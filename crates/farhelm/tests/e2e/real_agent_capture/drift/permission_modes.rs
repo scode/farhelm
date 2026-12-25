@@ -1,6 +1,11 @@
 //! Check the CLI choices the launcher exposes beyond the base category. The checks send no tool requests. A Custom
 //! launch for a tracked agent completes one text turn so the test can inspect the command Restart will use.
 //!
+//! For most modes the check reads nothing from the agent's screen. A pass there means only that the launch carried the
+//! mode's words and the agent reached its composer with them, and the output does not call the mode confirmed. Goose
+//! takes its mode from an environment variable. The check reads that back from the running process, because a lost
+//! variable causes no error. That proves delivery only: a Goose that no longer used `GOOSE_MODE` would still pass.
+//!
 //! Where the supervisor reads a harness's permission footer, the check also reads the live footer itself: a YOLO launch
 //! must show the bypass footer, read and latched into the session listing, and a Guarded launch of a harness whose
 //! reader recognizes a non-bypass footer must show that footer, read as definitely not bypass rather than unreadable. A
@@ -12,7 +17,8 @@ use farhelm_supervisor::agent_kind::{
     StatusLineYoloSupport, status_line_yolo_for_test, status_line_yolo_support_for_test,
 };
 
-/// The literal words establish that the intended mode reached the CLI. Custom words also have to survive Restart.
+/// A permission choice and the literal words its launch must carry, flags or environment assignments. The words show
+/// what Farhelm passed, not what the agent made of it. Custom words also have to survive Restart.
 struct Mode {
     permission: LaunchPermission,
     words: &'static [&'static str],
@@ -97,7 +103,16 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
             && mode.permission == LaunchPermission::Custom
             && profile.hook_witness.is_some();
         match result {
-            Ok(()) => println!("permission mode confirmed: {label}"),
+            // Claim no more than the footer check read: a non-bypass footer rules YOLO out without naming the mode.
+            Ok(()) => match footer_reading(harness, mode.permission) {
+                Some(true) => println!("permission mode confirmed: {label}"),
+                Some(false) => println!("permission mode shown as not YOLO: {label}"),
+                None => {
+                    println!(
+                        "permission mode launched, not confirmed on the agent's screen: {label}"
+                    )
+                }
+            },
             Err(DriftError::CouldNotRun(reason)) => unavailable.push(format!("{label}: {reason}")),
             Err(DriftError::Failed(error)) => {
                 eprintln!("permission mode {label}: {error:#}");
@@ -113,6 +128,16 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         return Err(DriftError::CouldNotRun(unavailable.join("\n")));
     }
     Ok(())
+}
+
+/// Whether a mode's word is an environment assignment (`NAME=value`), which shows up in the agent's environment and
+/// never on its command line. The shape is all this sees: an option's own `key=value` value also matches, so a mode
+/// that needs one also needs its word's position checked here.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// Give every mode its own session so a previous CLI's screen or capture cannot count as new evidence.
@@ -140,6 +165,9 @@ async fn check_mode(profile: &Harness, harness: LaunchHarness, mode: &Mode) -> D
             terminal
                 .ready(profile, TrustPolicy::AutoAnswer, false)
                 .await?;
+            for word in mode.words.iter().filter(|word| is_assignment(word)) {
+                check_child_words(&terminal, "environ", &[word])?;
+            }
             if let Some(expected) = footer_reading(harness, mode.permission) {
                 wait_for_permission_footer(&mut terminal, id, harness, expected).await?;
             }
@@ -406,7 +434,10 @@ drift_cases! {
     drift_goose => Goose,
 }
 
-/// New permission choices must get a deliberate drift case. The base category already starts YOLO-only agents.
+/// New permission choices must get a deliberate drift case, or a mode the launcher offers goes unchecked against the
+/// real agent without anyone deciding that. Specified: the category covers exactly the terminal agents that offer more
+/// than YOLO; every listed mode is offered and has words; and every offered mode is listed, except the agent's own
+/// default, which the other categories already launch. The base category already starts YOLO-only agents.
 #[farhelm_testtrace::test]
 fn permission_modes_cover_agents_with_permission_choices() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
@@ -431,12 +462,30 @@ fn permission_modes_cover_agents_with_permission_choices() {
             );
             assert!(!mode.words.is_empty(), "missing words for {harness:?}");
         }
-        assert_eq!(
-            modes
-                .iter()
-                .any(|mode| mode.permission == LaunchPermission::Custom),
-            harness.offers_permission(LaunchPermission::Custom)
-        );
+        for permission in LaunchPermission::ALL {
+            assert!(
+                !harness.offers_permission(permission)
+                    || harness.omitted_permission() == Some(permission)
+                    || modes.iter().any(|mode| mode.permission == permission),
+                "{harness:?} offers {permission:?}, which no live check launches"
+            );
+        }
+    }
+}
+
+/// An assignment missed here would leave Goose's modes with no evidence from the process, and an option taken for one
+/// would fail a correct launch. Specified: Goose's words are assignments; options, with or without an attached value,
+/// and an option's JSON value are not.
+#[farhelm_testtrace::test]
+fn only_environment_assignments_are_looked_up_in_the_process() {
+    assert!(
+        modes(LaunchHarness::Goose)
+            .iter()
+            .flat_map(|mode| mode.words)
+            .all(|word| is_assignment(word))
+    );
+    for word in ["--yolo", "--mode=auto", "read-only", r#"{"a":"b=c"}"#, "=x"] {
+        assert!(!is_assignment(word), "{word}");
     }
 }
 

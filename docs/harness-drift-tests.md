@@ -161,8 +161,11 @@ as bypass, and the session listing must then report YOLO. Claude, Grok and Muse 
 must read as a recognized non-YOLO footer: a footer Farhelm cannot read at all fails, rather than passing as not YOLO,
 so a vendor rewording or moving its footer is caught on both kinds of launch. Which agents have which footer readers
 comes from the supervisor itself, so a reader added there is checked here for any agent that already has a case in this
-category. Tracked agents complete one text turn with Custom permission flags. The test checks that Restart keeps those
-arguments in order and that the new process reaches its composer.
+category. Only these footers are evidence from the agent itself: a YOLO footer is reported as confirmed, and a non-YOLO
+one only as not YOLO. For every other mode a pass shows only that the agent accepted the launch. Goose takes its mode
+from `GOOSE_MODE`, which the check also reads back from the running process. That shows that the variable arrived, not
+that Goose still uses it. Tracked agents complete one text turn with Custom permission flags. The test checks that
+Restart keeps those arguments in order and that the new process reaches its composer.
 
 The `named_conversation` category seeds a conversation from each test workspace, kept in the vendor's own store like any
 other, and checks that a launch with an explicit ID or file recalls the seed. Pi and OMP exercise both absolute and

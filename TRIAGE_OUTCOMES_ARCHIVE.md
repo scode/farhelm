@@ -76268,3 +76268,48 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Call the existing wait before Stop in those four files. About 20 lines, tests included.
 - Execution: Fixed as decided. Change `xkyoxxol`, bookmark `plan/tests-real-agents/04-stop-after-the-turn`,
   [#6492](https://github.com/scode/farhelm/pull/6492/changes).
+
+## goose-permission-drift-unverified.md
+
+- Outcome: `fix code`
+- Assessment: You start Goose in a mode that asks before acting. If a Goose update renamed that setting, Goose could
+  stop asking. The maintainer's live check would still say the mode is confirmed, because it looks only at the command
+  Farhelm wrote and never at Goose. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  check_mode compares the mode's words with the compiled command before any process exists
+  (crates/farhelm/tests/e2e/real_agent_capture/drift/permission_modes.rs:122-127) and then waits for the prompt. Goose
+  has no footer reader and offers no custom flags (LaunchHarness::offers_permission), so nothing else runs before
+  "permission mode confirmed" is printed (:91). Goose's mode is an environment assignment, which a program that no
+  longer reads it would ignore silently. Codex, OMP and Antigravity YOLO also get no footer check, but an unknown flag
+  normally makes those programs refuse to start. Not verified: Whether Goose shows its mode on screen, and what it does
+  with a value it does not know. Bucket: `other`. `other` is right. If a Goose release were shown to ignore the setting,
+  that product bug would be `highest`; nothing here shows it.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Smallest: check the assignment in the running process, and stop calling the mode confirmed when
+  the agent itself showed nothing. Better, if Goose shows its mode: require that text. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `yuovpyuu`, bookmark `plan/tests-real-agents/05-permission-evidence`,
+  [#6493](https://github.com/scode/farhelm/pull/6493/changes).
+
+## new-permission-mode-guard-test-gap.md
+
+- Outcome: `fix code`
+- Assessment: If Farhelm offered a new approval mode for an agent, a test is meant to insist on a live check that the
+  agent honors it. The test would stay green, so the mode could ship unchecked. Nothing is missing today. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  permission_modes_cover_agents_with_permission_choices
+  (crates/farhelm/tests/e2e/real_agent_capture/drift/permission_modes.rs, "New permission choices must get a deliberate
+  drift case") checks that the listed modes are offered, but never that the offered modes are listed. modes() matches on
+  the agent only. Comparing offers_permission and omitted_permission (crates/farhelm-proto/src/launch.rs:623, 827) with
+  modes() shows that the unlisted modes are only the ones an agent uses by default: Guarded for Codex, OMP and
+  Antigravity, and YOLO for Goose. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads
+  correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: For every offered mode, require a listed case unless it is the agent's default mode. About 12
+  lines, tests included.
+- Execution: Fixed as decided. Change `yuovpyuu`, bookmark `plan/tests-real-agents/05-permission-evidence`,
+  [#6493](https://github.com/scode/farhelm/pull/6493/changes).
