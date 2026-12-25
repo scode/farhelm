@@ -20,7 +20,7 @@
 //! runs.
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use farhelm_proto::{ControlMsg, CredentialFileSlot, ErrorKind, Frame, SecretText};
@@ -218,6 +218,24 @@ fn validate(slot: CredentialFileSlot, content: &str) -> Result<(), Refusal> {
     }
 }
 
+/// Remove `path`, a file directly in `state_dir`, so that a crash cannot bring back a credential the helm has recorded
+/// as withdrawn (R-4FXJF). A file that is already absent is a success.
+///
+/// The directory is synced in that case too. The file can be absent because an earlier attempt unlinked it and then
+/// failed or was killed before its own sync, and that unlink is still undone by a power loss. The helm stops
+/// repeating the removal once this one is reported done, so nothing later would make it durable.
+fn remove_durably(
+    path: &Path,
+    state_dir: &Path,
+    seam: &dyn crate::files::FaultSeam,
+) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    seam.fsync_dir(&std::fs::File::open(state_dir)?)
+}
+
 /// Validate, then write or remove the slot's file under the supervisor-wide credential file lock, unless the fence
 /// is above the request's connection or the slot has already tried an order at least as great.
 ///
@@ -277,13 +295,7 @@ async fn apply(
             Some(SecretText(text)) => {
                 crate::files::write_durable_sync(&path, text.as_bytes(), &crate::files::RealFs)
             }
-            // The directory fsync makes the removal as durable as a write, so a crash cannot bring back a
-            // credential the helm has recorded as withdrawn.
-            None => match std::fs::remove_file(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error),
-                Ok(()) => std::fs::File::open(&state_dir).and_then(|dir| dir.sync_all()),
-            },
+            None => remove_durably(&path, &state_dir, &crate::files::RealFs),
         };
         done.map(|()| Ok(Applied::Done))
     });
@@ -688,6 +700,39 @@ mod tests {
             ControlMsg::CredentialFileSynced { req_id: 4 }
         );
         assert!(!token.exists());
+    }
+
+    /// A retried removal finds the file already unlinked, yet the unlink may not be on disk: the first attempt can
+    /// have failed or died before its directory sync. The helm records this answer as final, so a success without a
+    /// sync would let a power loss bring the withdrawn credential back for good.
+    ///
+    /// Specified: removing an absent file syncs the state directory once, and a failure of that sync is the
+    /// removal's result rather than a success.
+    #[farhelm_testtrace::test]
+    fn removing_an_absent_file_still_syncs_the_directory() {
+        use std::os::unix::fs::MetadataExt;
+
+        /// Fails the directory sync after recording which directory it was given. A missing file looks the same
+        /// with or without a sync, so only the seam can tell the two apart.
+        #[derive(Default)]
+        struct FailingSync(std::cell::RefCell<Vec<u64>>);
+        impl crate::files::FaultSeam for FailingSync {
+            fn fsync_dir(&self, dir: &std::fs::File) -> std::io::Result<()> {
+                self.0.borrow_mut().push(dir.metadata()?.ino());
+                Err(std::io::Error::other("fictional sync failure"))
+            }
+        }
+
+        let state = StateDir::new();
+        let path = slot_path(state.path(), CredentialFileSlot::GithubToken);
+        assert!(!path.exists(), "premise: there is nothing to unlink");
+        let seam = FailingSync::default();
+        let error = remove_durably(&path, state.path(), &seam).expect_err("the sync failed");
+        assert_eq!(error.to_string(), "fictional sync failure");
+        let synced = std::fs::metadata(state.path()).unwrap().ino();
+        assert_eq!(*seam.0.borrow(), [synced]);
+
+        remove_durably(&path, state.path(), &crate::files::RealFs).expect("absence is a success");
     }
 
     /// A refused delivery must leave the host's working credentials alone and must not echo the secret into an

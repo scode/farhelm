@@ -389,6 +389,7 @@ kind / errno, never content) in both the log and the Error reply (R-4Z3DG).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_delivery_installs_and_replaces_the_exact_private_file,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_removal_unlinks_only_its_slot_and_tolerates_absence,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::removing_an_absent_file_still_syncs_the_directory,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::refused_content_leaves_the_installed_file_and_is_never_echoed,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::failed_file_operations_report_the_os_error_without_the_token,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_ordered_before_an_applied_one_is_behind_and_leaves_the_file,
