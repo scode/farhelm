@@ -16,10 +16,10 @@ open. A user who has met those questions expects one here.
 
 Bucket: `highest`, uncertain. Running work ends on one unconfirmed click, and the bucket rules name lost processes. The
 conversation can often be resumed with Restart, but not the interrupted turn, the processes, or a command that ran in a
-shell session. An agent whose conversation Farhelm did not capture cannot be resumed at all. The queue keeps the equally
-well labelled one-click Delete of a credential in `highest` (`credential-delete-asks-nothing.md`). The argument for
-`high` is that the control says that it ends the agent and its processes, so the harm does not go beyond what the user
-pressed and needs a slip or a wrong expectation.
+shell session. An agent whose conversation Farhelm did not capture cannot be resumed at all. The queue kept the equally
+well labelled one-click Delete of a credential in `highest` until it was fixed (`credential-delete-asks-nothing.md`, in
+`TRIAGE_OUTCOMES_ARCHIVE.md`). The argument for `high` is that the control says that it ends the agent and its
+processes, so the harm does not go beyond what the user pressed and needs a slip or a wrong expectation.
 
 `asks` (`crates/gui/farhelm-gui/src/session_list/stop.rs:102`) is true only when the row lists terminal tabs. The module
 documentation says that Stop asks "never just because the agent is alive ... as in the old app". Restart asks when the

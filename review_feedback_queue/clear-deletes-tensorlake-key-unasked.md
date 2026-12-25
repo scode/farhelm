@@ -29,9 +29,9 @@ Suggested bucket: `highest`. A stored credential is lost at one press with no un
 can normally be replaced and no work is lost, so `high` is defensible.
 
 Possible cover: R-QAZZH says 'Clear removes it' and accepts nothing more. For a saved credential, the maintainer decided
-that Delete asks (`credential-delete-asks-nothing.md`, planned in `always-ask-before-hidden-loss`), but that plan does
-not name this button. The plan `replaced-key-keeps-sandboxes` says 'Clear does not ask. Without a key, nothing is read
-as deleted, so nothing can be lost.' That is the planner's choice about losing track of sandboxes. It does not consider
-the loss of the key itself.
+that Delete asks (`credential-delete-asks-nothing.md`, built by the plan `always-ask-before-hidden-loss`), but that plan
+does not name this button. The plan `replaced-key-keeps-sandboxes` says 'Clear does not ask. Without a key, nothing is
+read as deleted, so nothing can be lost.' That is the planner's choice about losing track of sandboxes. It does not
+consider the loss of the key itself.
 
 This came from the whole-product user-experience review. It rests on reading the source; nothing was built or run.

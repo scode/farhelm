@@ -1788,6 +1788,13 @@ retired: R-M5WZD
   host's settings. Until then letting go asked for the opposite of the new value, so it could grant a permission the
   user was removing. Source: `product-council/decisions/2026-12-23-switch-changes-while-pressed.md` and triage outcome
   `trailing-permission-switch-held-press-flips.md`, executed by the `questions-need-a-fresh-click` plan.
+- 2026-12-24 (R-RW2E7, R-4PAGG, R-YNKQ8, R-2805S): the maintainer decided that deleting a saved credential asks first
+  ("Deleting a credential asks, like deleting a recipe does", "Ask in place, starting on Cancel"), whether or not
+  session confirmations are skipped. Before, the editor's Delete, which sits beside Cancel and Save, removed the only
+  copy Farhelm had of a secret on one click, as the web app's editor did. This adds saved credentials to the deletions
+  that start on Cancel, which the 2026-12-13 R-YNKQ8, R-4PAGG entry extended to disposable sandbox and container hosts;
+  that entry stands. Source: triage outcome `credential-delete-asks-nothing.md`, executed by plan
+  `always-ask-before-hidden-loss`.
 
 ## Desktop app chrome
 

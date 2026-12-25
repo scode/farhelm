@@ -21,6 +21,7 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-P2BMH: Credential names use the recipe-name grammar, are unique across all kinds, and cannot change after creation;
   nor can a saved credential's kind.
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
+  Delete always asks in place, starting on Cancel, whether or not session confirmations are skipped.
 - R-N95H3: The credential editor keeps its fields in one card.
 - R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret except in an
   explicit opt-in configuration export with credentials included.
@@ -135,7 +136,11 @@ review
 
 ### R-RW2E7: The credential editor
 
+Why: Farhelm never shows the secret again, and Delete sits beside Cancel and Save.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmations_skipped,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_credential_delete_confirmed_after_a_recipe_began_using_it_sends_nothing,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::back_and_cancel_discard_the_draft_without_asking, review
 
 ### R-N95H3: The credential editor's card

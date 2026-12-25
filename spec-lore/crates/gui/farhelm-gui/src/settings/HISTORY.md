@@ -22,3 +22,6 @@ retired: R-EDHH3
   I0382.6 (trust saves through the configuration ordering funnel, dismissal through the per-field preference queue with
   a pending dismissal shown) and the code's one operation key; source: resolved on the maintainer's behalf 2026-12-08,
   at their request, as a question needing no product judgment
+- 2026-12-24 (R-2JC9M): a credential's inline Delete question can replace its editor's footer row too, since the
+  maintainer decided on that day that deleting a saved credential asks in place. Source: triage outcome
+  `credential-delete-asks-nothing.md`, executed by the `always-ask-before-hidden-loss` plan.

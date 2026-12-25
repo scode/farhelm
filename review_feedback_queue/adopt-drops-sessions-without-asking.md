@@ -16,10 +16,10 @@ running on the old machine.
 
 Suggested bucket: `highest`, borderline. One click with no question permanently deletes the outbound tunnels the user
 typed in, the credential choices and the host's list of sessions, and the text that lists what is lost leaves the
-sessions out. Tunnel mappings are not something a user recreates in a moment. The queue already keeps one-click losses
-of this kind in `highest` (`credential-delete-asks-nothing.md`). It is uncertain whether these settings and the list of
-sessions count as user-owned work. If they do not, this is `high`: the lost settings can be entered again, the named
-credentials stay in the catalog, and the sessions themselves are not touched on the old machine.
+sessions out. Tunnel mappings are not something a user recreates in a moment. The queue kept a one-click loss of this
+kind in `highest` until it was fixed (`credential-delete-asks-nothing.md`). It is uncertain whether these settings and
+the list of sessions count as user-owned work. If they do not, this is `high`: the lost settings can be entered again,
+the named credentials stay in the catalog, and the sessions themselves are not touched on the old machine.
 
 The menu item is at `crates/gui/farhelm-gui/src/hosts/menu.rs:372-402`. Its visible description is only the ID; the
 settings loss is in hover help. The remedy sentence is at `crates/gui/farhelm-gui/src/hosts/identity/phase.rs:713-716`

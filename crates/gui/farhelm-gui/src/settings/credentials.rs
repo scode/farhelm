@@ -35,7 +35,7 @@
 //! - **Who uses it, and Delete.** Each row and the open editor name the recipes and the ordinary SSH hosts that use the
 //!   credential (R-8C32M); host names are the hosts' own text, so they are drawn as host text (R-BHA03, R-07RYQ),
 //!   while recipe names are the user's own catalog entries. Delete is unavailable while either uses it (R-CQFT2): the
-//!   helm refuses that delete too.
+//!   helm refuses that delete too. Otherwise it asks first in the editor's footer, starting on Cancel (R-RW2E7).
 //! - **An open editor follows each read.** A read's answer refreshes the open editor's credential, so its use line and
 //!   Delete's availability follow it without touching the unsaved secret (R-CQFT2: "Reference changes
 //!   refresh an open credential editor"). The old app read again whenever the helm's change feed moved; the helm pushes

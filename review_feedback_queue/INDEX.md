@@ -62,10 +62,6 @@ consequences.
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
 
-- [`credential-delete-asks-nothing.md`](credential-delete-asks-nothing.md) — Credential Delete
-  (`settings/credentials/editor.rs:255`) destroys a write-only saved token on one click, next to Cancel and Save, while
-  recipe and custom agent Delete ask first (may be intended).
-
 - [`failed-voice-upload-loses-recording.md`](failed-voice-upload-loses-recording.md) — `finished()` and `hand_over()`
   (`terminal/attachments.rs:1019`, `:1073`) keep no copy of a recording's bytes, so a failed upload or a session switch
   loses up to ten minutes of speech (borderline `highest`/`high`).
