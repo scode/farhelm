@@ -4457,25 +4457,6 @@
   inspect and import round trip against the real helm. About 100 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-connections.md`
 
-## fake-terminal-repeats-replay-complete.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. The app's tests use a stand-in for the real terminal connection, and it
-  can say twice that old output has finished loading, which the real one never does. A test could therefore check
-  something that cannot happen and miss a real mistake. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. replay_complete in crates/farhelm-helm-client/src/fake/terminal.rs:307-312 never checks replay_ended,
-  while replay_idle (318-328) asserts it. The real stream emits the event only when catch_up.take() returns something
-  (crates/farhelm-helm-client/src/terminal.rs, serve). The parity note in terminal/tests/parity.rs:12-20 excludes timing
-  but not this. Not verified: No GUI test was found relying on the difference; this was a search, not a run. Bucket:
-  `other`. other is right: no user effect.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Make the stand-in ignore a marker once the replay has ended, as the real stream does, and add a
-  repeated and a late marker to the parity script. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-connections.md`
-
 ## agent-host-remove-rename-rules-disagree.md
 
 - Outcome: `fix spec`

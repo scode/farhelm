@@ -143,6 +143,7 @@ pub struct FakeStream<I, O> {
     attachments: u64,
     /// Whether the live attachment's replay has ended, by either end. The real stream ends the catch-up on an idle
     /// bound only for an attachment still catching up, so [`FakeStream::replay_idle`] needs this false.
+    /// [`FakeStream::replay_complete`] does nothing once it is true.
     replay_ended: bool,
     received: Vec<FakeStreamRequest<I>>,
     /// Whether one input encodes, by the real stream's codec for `I`. The real stream drops a whole group when any
@@ -306,9 +307,17 @@ impl<I, O> FakeStream<I, O> {
     }
 
     /// The end of the attachment's replay; what follows is live. Panics unless a socket is open.
+    ///
+    /// Does nothing once the attachment's replay has ended, whether by this marker or by [`FakeStream::replay_idle`]:
+    /// the real stream drops a repeated or late marker, so a GUI test that saw a second one would be checking something
+    /// that cannot happen.
     pub fn replay_complete(&mut self) {
         self.require_socket();
+        // Going live comes before the check because it starts a new attachment, whose replay has not ended.
         self.go_live();
+        if self.replay_ended {
+            return;
+        }
         self.replay_ended = true;
         self.emit(StreamEvent::ReplayComplete);
     }

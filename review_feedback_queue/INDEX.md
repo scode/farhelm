@@ -2070,10 +2070,6 @@ consequences.
   `tests/real_helm.rs:188` claims all pushed collections and transfer routes but omits `SshQuestions`,
   `SshSignInCompletions`, `CustomAgents` and configuration export, inspection and import.
 
-- [`fake-terminal-repeats-replay-complete.md`](fake-terminal-repeats-replay-complete.md) — Test gap: the fake's
-  `replay_complete` (`farhelm-helm-client/src/fake/terminal.rs:307`) emits a second or late end-of-replay event that the
-  real stream drops, and `parity.rs` never sends one.
-
 - [`agent-host-remove-rename-rules-disagree.md`](agent-host-remove-rename-rules-disagree.md) — Spec text: `R-ZC715` and
   `R-4H358`'s summary refuse an agent's host remove when any shown field changed, while `R-4H358`'s detail, `R-N4JZD`
   and the code let it go ahead after a rename.
