@@ -1506,9 +1506,11 @@ impl AttachedTerminal {
 
     /// The wheel over the terminal, by the old app's policy (grid-terminal.js's wheel listener at the reference
     /// commit; `wheel_goes_to_program`): with mouse reporting on, or on the alternate screen, it is the program's, as
-    /// one wheel message per event that moves at least a line (a mouse report, or arrow keys the supervisor makes on
-    /// the alternate screen without reporting); otherwise it scrolls the terminal's own history. A wheel the program
-    /// owns goes out only while the terminal is live. After exit the wheel scrolls retained output locally.
+    /// one wheel message per event that completes a line (a mouse report, or arrow keys the supervisor makes on
+    /// the alternate screen without reporting). On a Mac, a clicking wheel sends one per event however little it turned
+    /// ([`WheelAccumulator::consume`]). Otherwise the wheel scrolls the terminal's own history. While the terminal is
+    /// not live no program hears the wheel, so it scrolls the history of the screen that was kept whatever the program
+    /// had asked for, as it does after exit (R-VW7J4). An inert terminal gets no wheel at all: its scrim lies over it.
     ///
     /// A turn over an attachment strip that scrolls is the strip's alone ([`Attachments::takes_wheel`]).
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1529,16 +1531,21 @@ impl AttachedTerminal {
         };
         let modifiers = event.modifiers;
         let (mouse, alternate) = program_mouse_state(view.read(cx).state);
-        if wheel_goes_to_program(mouse, alternate) {
-            let (true, Some(attachment)) = (self.is_live(), self.attachment) else {
-                return;
-            };
+        let program = self
+            .attachment
+            .filter(|_| self.is_live() && wheel_goes_to_program(mouse, alternate));
+        if let Some(attachment) = program {
             let mods = modifier_bits(modifiers);
             let rows = u16::try_from(view.read(cx).rows.len()).unwrap_or(u16::MAX);
             // The accumulator takes the browser's sign (positive toward newer lines), the opposite of GPUI's.
-            let lines =
-                self.program_wheel
-                    .consume(-delta, unit, f64::from(cell.height), rows, mods);
+            let lines = self.program_wheel.consume(
+                -delta,
+                unit,
+                f64::from(cell.height),
+                rows,
+                mods,
+                actions::THIS_PLATFORM == Platform::Mac,
+            );
             let Some((x, y)) = self.cell_at(event.position, cx) else {
                 return;
             };

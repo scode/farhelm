@@ -14,12 +14,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use farhelm_helm_client::fake::terminal::{FakePhase, FakeTerminal, FakeTerminalRequest};
+use farhelm_proto::grid::GridOutput;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
     KeyedEntry, RefreshView, SessionRow,
 };
-use farhelm_proto::{DetachCode, LifecycleDirection, SessionStatus};
+use farhelm_proto::{DETACH_REASON_STALLED, DetachCode, LifecycleDirection, SessionStatus};
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, px, size};
@@ -43,7 +44,7 @@ use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::menu_tests::{drawn, label_of, push, snapshot};
 use crate::session_list::status::HostLookup;
 use crate::session_list::tests::{Fixture, TEST_NOW, change, listing_meta, painted, session};
-use crate::terminal::attached::INERT_SCRIM_ID;
+use crate::terminal::attached::{INERT_SCRIM_ID, STATUS_BANNER_ID};
 use crate::terminal::set::STRIP_ID;
 use crate::test_support::{self, MainWindow, focused_id, frame, started, terminal_focused};
 
@@ -320,6 +321,79 @@ fn a_session_whose_host_drops_away_keeps_its_terminal_inert_under_the_card(
     assert_eq!(inert(&mut main, &pane), Some((false, vec![false])));
     assert!(!drawn(main.cx, CARD_ID));
     assert!(terminal_focused(main.cx), "the terminal takes focus back");
+}
+
+/// The terminal beneath the card is inert, the wheel included (R-WHJ9X). A disconnected terminal scrolls its history by
+/// wheel whatever its program had asked for (R-VW7J4), so only the scrim keeps a turn over the card from moving the
+/// screen that is meant to stay as it was.
+///
+/// Specified: a terminal with history, whose program took the mouse and whose stream was detached, scrolls under a
+/// wheel turn while its host is reachable (the premise). With the card up, the same turn at the same place leaves its
+/// text as it was and sends nothing.
+#[gpui::test]
+fn a_wheel_turn_over_the_card_leaves_the_terminal_beneath_it_alone(cx: &mut TestAppContext) {
+    let output =
+        |message: serde_json::Value| -> GridOutput { serde_json::from_value(message).unwrap() };
+    let (mut main, pane) = open(cx, fleet(&[a(false), session("b")], connected()));
+    {
+        let mut terminals = main.terminals.borrow_mut();
+        let asked = terminals[0].attach();
+        let (cols, rows) = (asked.cols, asked.rows);
+        let history: Vec<_> = (0..40)
+            .map(|line| {
+                let text = format!("h{line}");
+                json!({"w":false,"r":[[0,text.len(),text,[0,-1,-1]]]})
+            })
+            .collect();
+        let mut replay = test_support::blank_screen(cols, rows);
+        replay[0] = output(json!({"t":"hello","cols":cols,"rows":rows,"history_cap":1000}));
+        replay.push(output(
+            json!({"t":"history","first":0,"rows":history,"cols":cols}),
+        ));
+        replay.push(output(
+            json!({"t":"state","mouse":"click","focus":false,"alt_screen":false,
+            "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":null}),
+        ));
+        for message in replay {
+            terminals[0].output(message);
+        }
+        terminals[0].replay_complete();
+    }
+    test_support::settle(main.cx);
+    main.terminals.borrow_mut()[0].detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
+    test_support::settle(main.cx);
+    let terminal = main.cx.update(|_, cx| {
+        let set = pane.update(cx, |pane, cx| pane.terminal_set(cx)).unwrap();
+        set.read(cx).terminals().next().unwrap().clone()
+    });
+    let text = |main: &mut MainWindow| {
+        main.cx
+            .update(|_, cx| terminal.read(cx).terminal_text(cx))
+            .expect("the terminal keeps its screen")
+    };
+    // Below the detached terminal's status band, over its rows.
+    let banner = test_support::bounds(main.cx, STATUS_BANNER_ID);
+    let at = gpui::point(banner.center().x, banner.bottom() + px(100.));
+    let turn = |main: &mut MainWindow, notches: f32| {
+        main.cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., notches)),
+            ..Default::default()
+        });
+        test_support::settle(main.cx);
+    };
+    let bottom = text(&mut main);
+    turn(&mut main, 3.);
+    assert_ne!(text(&mut main), bottom, "the premise: it scrolls");
+    turn(&mut main, -3.);
+    assert_eq!(text(&mut main), bottom, "the premise: back at the bottom");
+    main.program_input();
+
+    push_a(&mut main, a(true), unreachable());
+    assert_eq!(inert(&mut main, &pane), Some((true, vec![true])));
+    turn(&mut main, 3.);
+    assert_eq!(text(&mut main), bottom, "the kept screen did not move");
+    assert_eq!(main.program_input(), 0);
 }
 
 /// R-QTNR6: "The terminal never takes focus from a control that holds it", and things the user did

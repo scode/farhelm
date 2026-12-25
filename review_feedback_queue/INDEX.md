@@ -410,10 +410,6 @@ consequences.
   (`farhelm-grid-model/src/links.rs:21`, `paths.rs:66`) know only ASCII punctuation, so in Chinese or Japanese replies a
   following `，` or `。` breaks the web or file link (borderline `high`/`other`).
 
-- [`smooth-scroll-sends-full-steps.md`](smooth-scroll-sends-full-steps.md) — `WheelAccumulator::consume`
-  (`farhelm-input-mapping/src/pointer.rs:189`) does not add up fractions of a line, so on Linux an X11 touchpad or
-  high-resolution wheel sends a full-screen program a whole step per tiny move.
-
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
   (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
   code between them as Markdown (`R-Z6HX9`).
@@ -1727,10 +1723,6 @@ consequences.
   `URLS` (`farhelm-grid-model/src/links.rs:23`) allows `*`, so clicking `**https://example.test/a**` opens `.../a*`, and
   a bold `http://localhost:5173` is not a link.
 
-- [`wheel-notch-scrolls-history-threefold.md`](wheel-notch-scrolls-history-threefold.md) — `wheel_pixels`
-  (`farhelm-input-mapping/src/pointer.rs:214`) takes one line as one notch, but GPUI on Linux sends three lines per
-  notch, so the wheel moves history 150 pixels instead of 50 and Alt+wheel 750.
-
 - [`review-host-double-click-advises-denying.md`](review-host-double-click-advises-denying.md) — A second press on
   Review host… tells the user to close the open Add host dialog and try again, but that dialog is the request's own and
   closing it denies the request (`approvals/region.rs:369`).
@@ -2275,9 +2267,9 @@ consequences.
   (`CONTRACT/terminal-core.md:111`) says every retained line can be scrolled to, but `hides_primary_history` hides it
   behind a running full-screen program, and the rule's own enforcing test asserts that.
 
-- [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `wheel()`
-  (`terminal/attached.rs:1485`) drops the event when the program had mouse reporting on and the terminal is not live,
-  instead of scrolling the kept history as the module docs promise.
+- [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
+  (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
+  terminal is not live, so the kept text can't be selected, and the notice's advice can't work.
 
 - [`pointer-motion-counts-as-typing.md`](pointer-motion-counts-as-typing.md) — In mode 1003 `hover_moved`
   (`terminal/attached.rs:4002`) reports moves through `send_user`, so a move suppresses a voice prompt's Enter and

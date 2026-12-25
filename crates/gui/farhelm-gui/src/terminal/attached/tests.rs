@@ -3369,16 +3369,21 @@ impl Harness<'_> {
         redraw(self.cx);
     }
 
-    /// One wheel event over the middle of the grid: `lines` notches, positive toward older lines.
-    fn wheel(&mut self, lines: f32) {
-        self.wheel_at(point(px(200.), px(200.)), lines);
+    /// One wheel event over the middle of the grid: `notches` of an ordinary wheel, positive toward older lines.
+    fn wheel(&mut self, notches: f32) {
+        self.wheel_at(point(px(200.), px(200.)), notches);
     }
 
-    /// [`Self::wheel`] with the pointer at `position`.
-    fn wheel_at(&mut self, position: Point<Pixels>, lines: f32) {
+    /// [`Self::wheel`] with the pointer at `position`. A notch is as many lines as the platform sends for one: three on
+    /// Linux, one on a Mac.
+    fn wheel_at(&mut self, position: Point<Pixels>, notches: f32) {
+        let lines_per_notch = match THIS_PLATFORM {
+            Platform::Mac => 1.,
+            Platform::Linux => 3.,
+        };
         self.cx.simulate_event(ScrollEvent {
             position,
-            delta: ScrollDelta::Lines(point(0., lines)),
+            delta: ScrollDelta::Lines(point(0., notches * lines_per_notch)),
             ..Default::default()
         });
         settle(self.cx);
@@ -4282,6 +4287,37 @@ fn a_stalled_snapshot_still_selects_and_copies_and_sends_nothing(cx: &mut TestAp
     assert_eq!(h.sent(), [], "neither the key nor the click reached anyone");
     assert!(h.status().is_some_and(|line| line.offers_reconnect));
     assert!(h.text().unwrap().contains("hello world"));
+}
+
+/// A program that takes the wheel must not keep it once the terminal has lost its connection. No program hears the
+/// wheel then, and the user could not read back through the output that the kept screen still holds (R-VW7J4, R-QT6HH).
+///
+/// Specified: with history above the screen and mouse reporting on, a notch goes to the program while the terminal is
+/// live. After it is detached, a notch up scrolls into the history, one down returns to the bottom, and neither sends
+/// anything.
+#[gpui::test]
+fn the_wheel_scrolls_a_disconnected_terminal_whose_program_took_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.fake().output(mouse_mode("click"));
+    settle(h.cx);
+    h.wheel(1.);
+    assert_eq!(h.sent().len(), 1, "the premise: the program has the wheel");
+    assert!(h.following(), "the premise: it did not scroll the history");
+
+    h.fake()
+        .detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
+    settle(h.cx);
+    assert!(!h.read(|owner, _| owner.is_live()), "the premise: detached");
+    h.wheel(1.);
+    assert!(!h.following(), "a notch up scrolls back");
+    assert!(
+        h.text().unwrap().lines().any(|line| line.starts_with('h')),
+        "history shows"
+    );
+    h.wheel(-1.);
+    assert!(h.following(), "a notch down returns to the bottom");
+    assert_eq!(h.sent(), [], "nobody was sent any of it");
 }
 
 /// A drag held above the screen scrolls back through the history while it stays there, extending the selection with

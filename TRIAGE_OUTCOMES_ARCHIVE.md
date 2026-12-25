@@ -75838,3 +75838,73 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qnwrlyuvlwvo`, bookmark
   `plan/keyboards-type-their-letters/05-bracket-file-names`,
   [#6501](https://github.com/scode/farhelm/pull/6501/changes).
+
+## smooth-scroll-sends-full-steps.md
+
+- Outcome: `fix code`
+- Assessment: You use Farhelm on Linux under X11 with a touchpad, or with a high-resolution mouse wheel, and scroll
+  inside a full-screen program such as a pager. Each tiny movement counts as a whole step, so a short swipe can race
+  through the text. Scrolling Farhelm's own history is not affected. Partly correct. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. WheelAccumulator::consume adds up fractions only for pixel deltas and returns line
+  deltas as they are (crates/gui/farhelm-input-mapping/src/pointer.rs:178-191), and the caller sends one step for any
+  nonzero result (terminal/attached.rs:1494-1508), although its own doc says "one wheel message per event that moves at
+  least a line". X11 smooth scrolling arrives as fractional lines, unrounded
+  (vendor/gpui_platform_linux/src/linux/x11/client.rs:2540-2549, 2576-2615), and Wayland high-resolution wheels do too
+  (wayland/client.rs:2746-2775). Wayland touchpads and Mac devices send pixels and are fine. Farhelm's own history uses
+  wheel_pixels, which scales fractions. Marked partly because the size of the real steps is not measured. Not verified:
+  How small the steps from common X11 touchpads and wheels are, and so how fast scrolling runs away, needs a real
+  device. Bucket: `high`. `high` is fair for X11 touchpad users; `other` is reasonable until someone feels it on a
+  device.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Add up fractional lines as pixels are added up, without the pixel damping, and send a step only
+  when a whole line is reached. Add a test with fractional lines. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `mulkrrloyuov`, bookmark `plan/terminal-scrolls-and-draws/01-wheel`,
+  [#6512](https://github.com/scode/farhelm/pull/6512/changes).
+
+## wheel-notch-scrolls-history-threefold.md
+
+- Outcome: `fix code`
+- Assessment: On Linux you turn a mouse wheel one click over a session's history. The view jumps three times the
+  intended distance, so it is easy to scroll past what you were reading. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/gui/farhelm-input-mapping/src/pointer.rs:208-228 multiplies each line of
+  wheel movement by 50 px. vendor/gpui_platform_linux platform.rs:46 already multiplies a notch by SCROLL_LINES = 3.0
+  (x11/client.rs:1316-1319 and 2546, wayland/client.rs:2738 and 2766), and terminal/attached.rs:1488-1535 passes it on
+  unchanged: 150 px per notch. The tests (pointer.rs:249, attached/tests.rs:3278) feed 1.0, which Linux never sends. The
+  Mac path (events.rs:282-288) has no such multiplier. Programs that handle the wheel themselves get one report per
+  event and are unaffected. Not verified: Read from source only; the real scroll distance was not measured. Bucket:
+  `other`. Could fit high: ordinary use for Linux wheel users, though it is an annoyance with no loss. Not highest.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Divide line-based wheel movement by the platform's three lines on Linux before applying the
+  distance, and make the tests use the value the platform sends. Alternative: keep the faster speed and correct the
+  comments and tests. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `mulkrrloyuov`, bookmark `plan/terminal-scrolls-and-draws/01-wheel`,
+  [#6512](https://github.com/scode/farhelm/pull/6512/changes).
+
+## wheel-dead-on-disconnected-terminal.md
+
+- Outcome: `fix code`
+- Assessment: An agent that handles the mouse itself loses its connection, and you want to scroll back through the
+  screen that is still shown. The wheel does nothing, although the scrollbar and keyboard still work. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. wheel in crates/gui/farhelm-gui/src/terminal/attached.rs
+  ~1470-1540 stops the event and returns when the program owns the wheel and the terminal is not live. The module docs
+  ("The pointer") say the wheel still scrolls the kept screen. Narrowed: with an unreachable host the cover over the
+  terminal takes the wheel by design, so this affects the reconnecting, stalled, refused and error states. Workarounds
+  are the scrollbar and Shift+PageUp. Not verified: How many of the affected agents have any scrollback to show. Bucket:
+  `other`. Other fits: rare with workarounds.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: When not live, fall through to scrolling the kept screen locally, plus a test. About 30 lines,
+  tests included.
+- Execution: Fixed as decided. Change `mulkrrloyuov`, bookmark `plan/terminal-scrolls-and-draws/01-wheel`,
+  [#6512](https://github.com/scode/farhelm/pull/6512/changes).
