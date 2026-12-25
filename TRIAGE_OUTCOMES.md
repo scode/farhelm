@@ -1844,27 +1844,6 @@
   follow the original rule (60 lines or more). No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-acp-drift-outer-timeout-preempts-inner.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. When Antigravity hangs while
-  starting, for example because it needs a login, the check reports a plain timeout failure. It should show where
-  startup stopped, or say that a login is missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. attach (crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:336-372) wraps its loop in a timeout
-  of START_LIMIT, 90 s (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:34), and gives the same limit to the
-  two waits inside it, which start later. The outer one therefore always fires first on a hang and returns "ACP startup
-  timed out before a ready attachment", so failure() never prints the phase or looks for a login or usage refusal. A
-  start that ends in a failed phase still goes through failure(), so only a true hang is affected. Not verified: Whether
-  a real Antigravity login problem shows up as a hang or as a failed start. Bucket: `other`. `other` is right: the harm
-  stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Compute one deadline at entry and pass the time that remains to each inner wait, instead of the
-  outer timeout. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## trailing-recovery-card-omits-suspend-button.md
 
 - Outcome: `fix code`
@@ -1882,27 +1861,6 @@
 - Completion criteria: Build the recovery button in the pane and pass it to the card, which wraps its failure line as
   the header does. About 50 lines, tests included.
 - Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
-## trailing-acp-drift-test-requires-deprecated-modes.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. If Antigravity drops an old field
-  that Farhelm already ignores, the check fails although Farhelm works. If Antigravity drops the approval-mode setting
-  Farhelm does use, this check would not name it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. Wire::record requires a non-empty result.modes.availableModes and any non-empty configOptions
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119-125), and opened() fails without both (:165-168).
-  R-3CZP5: "read permission modes only from the `configOptions` entry with ID `mode`" and "Ignore deprecated `modes`".
-  The check never looks for the `mode` entry, which the finding did not stress. A Guarded launch without that entry
-  would still fail at startup. Not verified: Whether any Antigravity release has dropped the old field. Bucket: `other`.
-  `other` is right: the harm stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Require a configOptions entry with ID `mode` that has options, and drop the check of the old
-  field. Adjust the message and the sentence about modes in docs/harness-drift-tests.md if needed. About 20 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
 
 ## trailing-proto-direct-agent-manifest-omits-r-mc1dx.md
 

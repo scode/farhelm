@@ -1,7 +1,7 @@
 +++
 summary = "The multi-call farhelm binary: CLI conventions, the hidden internal namespace (incl. internal stdio), supervisor run, licenses; and the whole-system e2e tests (isolation, real hosts, opt-in drift tests)."
 depends = ["crates/farhelm-common","crates/farhelm-helm","crates/farhelm-helm/src/launches","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","crates/agent-host","crates/terminal-host","vendor","website"]
-wire_depends = ["packaging/installer"]
+wire_depends = ["packaging/installer","crates/farhelm-supervisor/src/direct_agent"]
 implements_rules = ["R-RXATZ","R-CEY1Z"]
 implements = ["agent-cli-core","install-local","durability-and-upgrades","hosts-connection","harness-custom","checkouts","direct-agents","hosts-supported-setup","environments-sandbox-sessions","environments-containers","agent-integration","hosts-provisioning","app-updates"]
 mixed = ["crates/farhelm/src","crates/farhelm/tests/cli_support","crates/farhelm/tests/terminal_host_support"]
