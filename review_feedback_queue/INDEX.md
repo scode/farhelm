@@ -2550,10 +2550,6 @@ consequences.
   (`sessions.rs:4098`) logs a host's refusal text cut to 400 characters but not escaped, so a compromised host can add
   forged lines to the helm's log.
 
-- [`workspace-trust-default-tests-check-retired-field.md`](workspace-trust-default-tests-check-retired-field.md) — Test
-  gap: `sessions_tests.rs:1964` and `:4815` assert that `remembered_workspace_trust` is not set, but that retired field
-  always reads as unset (`store.rs:7139`), so neither check can fail.
-
 - [`late-stop-drops-unclosed-tab-notice.md`](late-stop-drops-unclosed-tab-notice.md) — `log_late_failure`
   (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could
   not close; it is neither shown nor logged (`R-PHXYW`).
