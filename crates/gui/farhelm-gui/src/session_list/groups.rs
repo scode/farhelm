@@ -410,6 +410,7 @@ pub(super) fn move_menu(
     )
     // Every other item in the row menu says in a line what it does; without one this item read as a bare label.
     .description("Keep related sessions together")
+    .help_covers_line()
     .disabled(busy)
     .focus(focus);
     let face = item.face();

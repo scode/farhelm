@@ -71,7 +71,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   puts each host value in a left-to-right isolate, except that an approval card's prose drawn alone keeps its own
   direction inside its isolate. Wrapped rows stand in reading order, whatever the text's direction.
 - R-N9C6S: Host text meets the app's words only through a `HostSentence`.
-- R-95RYK: Hover help names a host value only through host sentences, drawn escaped and described escaped.
+- R-95RYK: Hover help names a host value only through host sentences, drawn escaped and described escaped. A menu item's
+  description has its visible line and its help, or only the fuller one where both say the same.
 - R-TRNS6: A dialog title names a host value only through a host sentence, drawn and named escaped.
 
 **The component layer**
@@ -259,14 +260,18 @@ Host text is never concatenated with the app's words in any other way than a hos
 
 enforced_by: review
 
-### R-95RYK: Host values in hover help
+### R-95RYK: Host values in hover help, and what a menu item's description says
 
 Hover help may name a host value (the agent mark's, the permission shield's) only as a host sentence, or as several, one
 per paragraph. The tooltip draws each through the escaping element, and the control's accessible description is the
-sentences' accessible text: the same words with each host value escaped.
+sentences' accessible text: the same words with each host value escaped. A menu item's description also has its visible
+line and leaves out help that only repeats its label or that its name already says. Of a line and a help that say the
+same, only the fuller one is spoken.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::help_naming_a_host_value_draws_it_escaped_in_the_tooltip
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::help_naming_a_host_value_draws_it_escaped_in_the_tooltip,
+test:crates/gui/farhelm-gui/src/components/menu_item.rs::the_spoken_description_adds_help_that_says_something_else,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_that_wait_for_a_launch_are_greyed_and_say_so
 
 ### R-TRNS6: Host values in dialog titles
 

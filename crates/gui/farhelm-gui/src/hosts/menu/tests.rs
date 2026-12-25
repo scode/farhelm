@@ -471,6 +471,51 @@ fn adopts_help_says_what_adopting_resets_on_this_kind_of_host(cx: &mut TestAppCo
     }
 }
 
+/// Why this matters: a sighted user reads in the hover help why Suspend waits and what Adopt resets. The menu shows
+/// neither, so a screen reader user heard "Suspend" with no reason, and could accept a new identity from the menu
+/// without being told there that it clears the host's saved credentials (R-R6TZG).
+///
+/// Specified: on an SSH host whose identity changed, Adopt is described by the identity it accepts, as shown, and by
+/// what its help says it resets. Settings, whose help says what its line does more fully, is described by the help
+/// alone. While a launch to a sandbox is still going, its Suspend is described by the reason it is unavailable.
+#[gpui::test]
+fn a_menus_help_reaches_a_screen_reader(cx: &mut TestAppContext) {
+    let (mut helm, cx) = crate::hosts::environment_tests::panel(cx, connected(), Vec::new());
+    let mut listed = reference_hosts();
+    listed[1].state = HostStateView::IdentityMismatch {
+        recorded: "old-id".into(),
+        reported: "new-id".into(),
+    };
+    listed.push(crate::hosts::environment_tests::sandbox(connected()));
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: hosts(&listed).meta,
+        upsert: hosts(&listed).entries,
+        remove: Vec::new(),
+    });
+    test_support::settle(cx);
+    click(cx, "host-menu-toggle-2");
+    let adopt = test_support::spoken_description(cx, "Adopt").expect("Adopt is described");
+    assert!(adopt.starts_with("Accept identity new-id. "), "{adopt}");
+    assert!(
+        adopt.contains("clears its saved credentials and configured outbound tunnels"),
+        "{adopt}"
+    );
+    assert_eq!(
+        test_support::spoken_description(cx, "Settings").as_deref(),
+        Some("Edit this host's connection, appearance, checkouts, and permissions")
+    );
+    keys(cx, "escape");
+
+    // The launch comes last: while one is going, Adopt waits for it too, and its help says that instead (R-X9EF2).
+    crate::launcher::launch_tests::launch_to(&mut helm, cx, 4);
+    click(cx, "host-menu-toggle-4");
+    assert_eq!(
+        test_support::spoken_description(cx, "Suspend").as_deref(),
+        Some("A session is still starting on this host. Try again once it finishes.")
+    );
+}
+
 /// Why this matters: the old toggle opened its menu from the keyboard with Down on the first command and Up on the
 /// last, as every menu toggle in the app does (`components::menu_keys`), so a keyboard user reaches a host's Remove or
 /// Delete in one key rather than walking past every other command. The last command differs by host kind, which is
@@ -1169,6 +1214,8 @@ fn commands_that_wait_for_a_launch_are_greyed_and_say_so(cx: &mut TestAppContext
             assert!(!takes_clicks(cx, id), "{id} is greyed");
             assert_eq!(label(&frame(cx), id), waiting(name));
             assert_eq!(hover_help(cx, id).as_deref(), Some(LAUNCH_PENDING), "{id}");
+            let spoken = test_support::spoken_description(cx, &waiting(name)).unwrap_or_default();
+            assert!(!spoken.contains(LAUNCH_PENDING), "{id} says it twice");
             click(cx, id);
             assert!(helm.commands().is_empty(), "{id} sent nothing");
             assert!(any_open(cx), "{id} left the menu open");

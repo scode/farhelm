@@ -50,7 +50,8 @@ use crate::operations::{Command, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
 
-/// The menu's Stop item's hover help (the item's description line says the same at more length).
+/// The menu's Stop item's hover help. In a sandbox or container the item's description line says something else: what
+/// keeps running there after the Stop.
 pub(super) fn menu_help(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         "Stop: end the shell and its processes, and close terminal tabs"

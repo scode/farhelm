@@ -38,7 +38,7 @@ use crate::test_support::{
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
 /// The Tensorlake sandbox `gpubox` (host 4) in `state`, created from `rust-dev` at 2 CPUs and 4 GB.
-fn sandbox(state: HostStateView) -> HostView {
+pub(super) fn sandbox(state: HostStateView) -> HostView {
     let mut view = host(4, "tensorlake", state);
     view.name = "gpubox".into();
     view.alias = Some("gpubox".into());
@@ -103,7 +103,7 @@ fn skips_both(cx: &mut VisualTestContext) -> bool {
 }
 
 /// The panel over the reference hosts, `gpubox` in `state`, `crate-1`, and `more`.
-fn panel(
+pub(crate) fn panel(
     cx: &mut TestAppContext,
     state: HostStateView,
     more: Vec<CollectionState>,
@@ -751,8 +751,8 @@ fn a_retry_pressed_before_the_redraw_does_nothing_once_its_meaning_changed(
 
 // ---- A sandbox's Re-run --------------------------------------------------------------------------------------------
 
-/// MenuItem uses the same line for its painted and accessible descriptions. The driver exposes
-/// only the painted one. Look under Re-run so a warning elsewhere on the panel cannot satisfy this.
+/// MenuItem's painted line is part of its accessible description, and the driver exposes only the painted one. Look
+/// under Re-run so a warning elsewhere on the panel cannot satisfy this.
 fn rerun_note(nodes: &[gpui::DriverNode]) -> &gpui::DriverText {
     let item = nodes
         .iter()

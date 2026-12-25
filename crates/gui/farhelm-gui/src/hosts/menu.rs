@@ -492,6 +492,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description(description)
+            .help_covers_line()
             .focus(&self.retry_focus)
             .on_click(move |_, window, cx| {
                 // The mark of this click, taken before the menu closes; a refusal opens only through it.
@@ -617,7 +618,7 @@ impl Render for HostMenu {
                         .text(". ")
                         .text(note),
                 ),
-                None => item.description(which.description()),
+                None => item.description(which.description()).help_covers_line(),
             };
             hold.draw(item, enabled)
                 .focus(&self.rerun_focus)
@@ -661,6 +662,7 @@ impl Render for HostMenu {
                     offered.acts(),
                 )
                 .description(offered.description(THIS_PLATFORM))
+                .help_covers_line()
                 .focus(&self.update_focus)
                 .on_click(move |_, window, cx| {
                     match offered {
@@ -695,6 +697,7 @@ impl Render for HostMenu {
             Role::MenuItem,
         )
         .description(description)
+        .help_covers_line()
         .disabled(!offered.settings_enabled)
         .focus(&self.settings_focus)
         .on_click(move |_, window, cx| {
@@ -723,6 +726,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description("Forget this host")
+            .help_covers_line()
             .danger()
             .focus(&self.remove_focus)
             .on_click(move |_, window, cx| {
@@ -780,6 +784,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description("Remove Farhelm from this host, keeping its data")
+            .help_covers_line()
             .danger()
             .focus(&self.uninstall_focus)
             .on_click(move |_, window, cx| {

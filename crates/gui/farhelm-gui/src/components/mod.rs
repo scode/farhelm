@@ -28,11 +28,11 @@
 //! [`focus_stop`] is a tab stop on a focus handle its caller owns, with a role, a name and the keyboard's ring, for a
 //! place where focus rests (the session pane's interrupted card, home while it shows), which must be able to be home
 //! before its first frame. [`scroll_stop`] is the same stop with a handle of its own plus the scroll keys, for a region
-//! that scrolls and holds nothing focusable (`scroll_box.rs` has the full account), and [`scroll_stop_on`] is that stop
-//! on a handle its caller owns, for a region that scrolls and is also where focus rests (the session pane's unavailable
-//! card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways, and [`split_scroll_stop_on`] a
-//! table that pans sideways inside a region that scrolls. None draws hover help. [`overflow_cue`] is the thumb for a
-//! stop whose content can scroll away without the user having scrolled it.
+//! that scrolls and may hold nothing focusable (`scroll_box.rs` has the full account), and [`scroll_stop_on`] is that
+//! stop on a handle its caller owns, for a region that scrolls and is also where focus rests (the session pane's
+//! unavailable card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways, and
+//! [`split_scroll_stop_on`] a table that pans sideways inside a region that scrolls. None draws hover help.
+//! [`overflow_cue`] is the thumb for a stop whose content can scroll away without the user having scrolled it.
 
 mod banner;
 mod button;
@@ -186,8 +186,9 @@ pub(crate) fn capitalize_validation(mut reason: String) -> String {
 /// Every control has one: the layer manager shows it as a tooltip on hover and on keyboard focus ([`with_hover_help`]),
 /// and it doubles as the control's accessible description. R-XWXS5 lets a control that already shows its
 /// explanation beside itself (a menu item with a description line) count that text as its hover help instead. That
-/// form is not built: [`MenuItem`], the first control to draw such a description, takes a tooltip as well and makes its
-/// description line its accessible description.
+/// form is not built: [`MenuItem`], the first control to draw such a description, takes a tooltip as well, and its
+/// accessible description is that line together with whatever the help adds to it, or the help alone where it says the
+/// same more fully.
 ///
 /// Help is the app's own wording ([`HoverHelp::tooltip`]), a sentence that names host values beside it
 /// ([`HoverHelp::sentence`]), or several such sentences as paragraphs ([`HoverHelp::paragraphs`], for help such as the
