@@ -21,8 +21,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and in-flight
   uploads; a drop or paste that exceeds the remaining slots is refused whole before uploading any file, with a visible
   warning.
-- R-DMFXM: Pasted plain text passes through as ordinary terminal input, or into a directly integrated agent's prompt
-  editor (Paste via file upload intercepts it: R-E2PP7).
+- R-DMFXM: Pasted plain text passes through as ordinary terminal input without ASCII control characters (tabs and line
+  breaks stay), or into a directly integrated agent's prompt editor (Paste via file upload intercepts it: R-E2PP7).
 - R-9A5T9: Dropped directories are rejected with a visible error in v1.
 - R-6KW0W: File and image interception is unconditional, for remote and local sessions alike, regardless of the agent's
   native paste handling.
@@ -126,8 +126,16 @@ review
 
 ### R-DMFXM: Plain text passes through
 
+A paste into a terminal loses every ASCII control character (below U+0020, and U+007F) except tab, carriage return and
+line feed, whether or not the program asked for bracketed paste. Text copied from elsewhere can hide one, such as
+Ctrl+C, that makes a shell end the paste early and run what follows by itself. The two-byte C1 controls (U+0080 to
+U+009F) stay. Keys the user types are not affected.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_puts_one_line_at_each_cursor
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_puts_one_line_at_each_cursor,
+test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_paste_loses_its_hidden_control_characters,
+test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_dropped_control_character_changes_nothing_else_in_the_paste,
+test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_typed_ctrl_c_is_still_sent
 
 ### R-9A5T9: Directories are refused
 

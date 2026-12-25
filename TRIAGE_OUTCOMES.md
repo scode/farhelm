@@ -840,21 +840,6 @@
   behavior.
 - Execution: planned in `plans/queue/paste-flags-and-proxy-secrets.md`
 
-## paste-keeps-hidden-interrupt-character.md
-
-- Outcome: `fix spec+code`
-- Assessment: You paste a command copied from a web page into a terminal. A hidden Ctrl+C in it can break the shell's
-  paste protection, so the lines after it run without Enter. Confirmed that Farhelm passes the character on. The shell's
-  reaction rests on public reports about other terminals. Checked on main (`c755f4a1f`) by source inspection, not
-  reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-  Rules to change: R-DMFXM.
-- Completion criteria: Drop hidden control characters from pastes; about 40 lines. Covered by a test. The rule states
-  the behavior.
-- Execution: planned in `plans/queue/paste-flags-and-proxy-secrets.md`
-
 ## trash-delete-destroys-nested-archives.md
 
 - Outcome: `fix code`

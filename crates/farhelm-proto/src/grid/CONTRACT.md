@@ -1,6 +1,7 @@
 +++
 summary = "Grid stream format: how a terminal reaches its viewer as styled runs; JSON control and binary row/frame/history payloads, bounds, tolerance of unknown fields; golden fixtures replayed by proto and the GUI grid model."
 implements = ["terminal-core","terminal-links"]
+implements_rules = ["R-DMFXM"]
 
 [[owns]]
 path = "crates/farhelm-proto/grid-fixtures/"

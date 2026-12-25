@@ -392,6 +392,94 @@ fn pasted_text_cannot_close_the_bracketed_paste() {
     );
 }
 
+/// Text copied from an untrusted page can hide a Ctrl+C. The terminal driver
+/// acts on it in the middle of the paste, so a shell can abandon the paste and
+/// run what follows without Enter, inside intact markers or without any. So a
+/// paste loses every ASCII control character but tab and line endings
+/// (R-DMFXM), and nothing the user can see: U+009B shows that the two-byte C1
+/// controls stay.
+#[test]
+fn a_paste_loses_its_hidden_control_characters() {
+    let bracketed = Modes {
+        bracketed_paste: true,
+        ..plain()
+    };
+    for byte in (0x00..=0x1f).chain([0x7f]) {
+        let control = char::from(byte);
+        let expected = match control {
+            '\t' => "a\tb",
+            '\r' | '\n' => "a\rb",
+            _ => "ab",
+        };
+        let text = paste(&format!("a{control}b"), true);
+        assert_eq!(
+            encode(&text, &plain(), SIZE),
+            expected.as_bytes(),
+            "byte {byte:#04x} without bracketed paste"
+        );
+        assert_eq!(
+            encode(&text, &bracketed, SIZE),
+            format!("\x1b[200~{expected}\x1b[201~").as_bytes(),
+            "byte {byte:#04x} in a bracketed paste"
+        );
+    }
+    let visible = "h\u{e9}llo\u{9b}\u{4f60}\u{1f600}\tx";
+    assert_eq!(
+        encode(&paste(visible, true), &plain(), SIZE),
+        visible.as_bytes()
+    );
+}
+
+/// Dropping a control character must not disturb the two rules that look at
+/// neighboring bytes, wherever the paste is split: a marker with a character
+/// hidden inside it still loses its ESC, so it cannot close the paste, and a
+/// CRLF with one inside stays one line ending.
+#[test]
+fn a_dropped_control_character_changes_nothing_else_in_the_paste() {
+    let bracketed = Modes {
+        bracketed_paste: true,
+        ..plain()
+    };
+    for (text, expected) in [
+        ("a\x1b\x03[201~b", "a[201~b"),
+        ("a\x1b[20\x031~b", "a[201~b"),
+        ("a\x03\x1b[201~\x03b", "ab"),
+        ("a\r\x03\nb", "a\rb"),
+        ("a\n\x03\nb", "a\r\rb"),
+    ] {
+        let expected = format!("\x1b[200~{expected}\x1b[201~");
+        for cut in 0..=text.len() {
+            let mut encoder = InputEncoder::new();
+            let (first, rest) = text.split_at(cut);
+            let mut sent = encoder
+                .encode(&paste(first, false), &bracketed, SIZE)
+                .unwrap();
+            sent.extend(
+                encoder
+                    .encode(&paste(rest, true), &bracketed, SIZE)
+                    .unwrap(),
+            );
+            assert_eq!(
+                String::from_utf8(sent).unwrap(),
+                expected,
+                "{text:?} split at {cut}"
+            );
+        }
+    }
+}
+
+/// Only pastes are filtered. Ctrl+C typed by the user is how they interrupt a
+/// program, so its byte must still arrive, from a key and from text input.
+#[test]
+fn a_typed_ctrl_c_is_still_sent() {
+    let pressed = key("c", "KeyC", 67, modifiers::CTRL);
+    assert_eq!(encode(&pressed, &plain(), SIZE), b"\x03");
+    let typed = GridInput::Text {
+        data: "\x03".to_owned(),
+    };
+    assert_eq!(encode(&typed, &plain(), SIZE), b"\x03");
+}
+
 /// The markers must pair up: whether a paste is bracketed is decided when
 /// it begins, so a program changing mode 2004 while the parts arrive gets
 /// neither a lone opening marker nor a lone closing one.
