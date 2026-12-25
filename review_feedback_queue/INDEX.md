@@ -1401,10 +1401,6 @@ consequences.
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
 
-- [`trailing-launcher-template-heading-id-collision.md`](trailing-launcher-template-heading-id-collision.md) —
-  Empty-field template rows (`launcher-template-{name}`) can collide with sibling `launcher-template-heading` element
-  ID.
-
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
@@ -1805,22 +1801,6 @@ consequences.
 - [`effort-word-names-session-while-models-load.md`](effort-word-names-session-while-models-load.md) — With an agent
   chosen and the model list pending or failed, launcher search offers an effort word such as `high` as the session name,
   and `effort:high` warns of no match (launcher/search.rs:867, 973).
-
-- [`refused-side-column-row-silent-on-enter.md`](refused-side-column-row-silent-on-enter.md) — take_start_row
-  (launcher/view/search/start.rs:143) drops the reason a side-column row is refused, so Enter on a grayed recent or
-  template in Replace with or Restart with is silent (R-NY78N).
-
-- [`refused-search-row-unreadable-on-highlight.md`](refused-search-row-unreadable-on-highlight.md) — typed_choice
-  (launcher/view/search/start.rs:618) picks resting inks for a refused row that is drawn with the selection fill, so its
-  second line has a calculated contrast of about 1.3 to 1 in light mode.
-
-- [`retired-container-refusal-hidden-on-command-tab.md`](retired-container-refusal-hidden-on-command-tab.md) — The side
-  column writes the retired-container refusal to a line only the Agent tab draws (launcher/view/search/start.rs:163,
-  view.rs:2290), so on the Command tab the pick does nothing silently (R-TWC9W).
-
-- [`recent-setups-vanish-for-other-spelling.md`](recent-setups-vanish-for-other-spelling.md) — canonical_destination
-  (launcher/recents.rs:94) knows only each folder's newest spelling, so \~/project no longer matches setups last used
-  under the full path, and a clicked setup drops out of the list (R-7Y3X4).
 
 - [`menu-stays-open-over-scrolled-away-row.md`](menu-stays-open-over-scrolled-away-row.md) — After an open row menu's
   row scrolls out of the list, a press where its hidden button lies runs the control there but leaves the menu open

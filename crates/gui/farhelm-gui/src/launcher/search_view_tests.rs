@@ -1262,6 +1262,130 @@ fn a_press_whose_template_is_removed_before_release_applies_nothing(cx: &mut Tes
     assert!(creates(&mut helm, cx).is_empty());
 }
 
+/// A template may be called `heading`. Its row is named after it, and the section's title sits in the same list, so the
+/// title must have an id no template name can produce: two elements with one id stop a debug build that has assistive
+/// technology attached (R-VZ0AB), and leave it unclear which of them a press or a reading is about.
+///
+/// Specified: with only a template `heading`, its row and the "Templates" title are drawn once each under different
+/// ids, and a click on the row applies the template.
+#[gpui::test]
+fn a_template_named_heading_does_not_share_the_section_titles_id(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_these_templates(
+        cx,
+        templates_choosing(&[("heading", LaunchHarness::Codex)]),
+        LaunchDraft::new(Some(1), "~".into(), None),
+    );
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    let nodes = test_support::frame(cx);
+    let drawn = |id: &str| {
+        nodes
+            .iter()
+            .filter(|node| node.element_id.as_deref() == Some(id))
+            .count()
+    };
+    assert_eq!(drawn("launcher-templates-heading"), 1, "the section title");
+    assert_eq!(drawn("launcher-template-heading"), 1, "the template's row");
+    assert_eq!(
+        name_of(cx, "launcher-template-heading").as_deref(),
+        Some("Template: heading")
+    );
+    assert_eq!(draft(cx).agent.harness, None, "the premise: no agent yet");
+    test_support::click(cx, "launcher-template-heading");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+}
+
+/// The matched letters' underlines inside the row drawn as `id`, in the color they were painted, with its opacity. An
+/// underline takes its text's color, and the driver's record of a frame has no colors, so this is how a test reads the
+/// ink of a result's title. The other text of a row is never underlined, so its ink cannot be read here.
+fn match_inks(cx: &mut VisualTestContext, id: &'static str) -> Vec<gpui::Hsla> {
+    let row = test_support::bounds(cx, id);
+    cx.update(|window, _| {
+        let row = row.scale(window.scale_factor());
+        window
+            .painted_underlines()
+            .into_iter()
+            .filter(|line| row.contains(&line.bounds.center()))
+            .map(|line| line.color)
+            .collect()
+    })
+}
+
+/// A highlighted result is as readable when it cannot be used as when it can. Why: an unavailable row is dimmed as a
+/// whole, and on the accent fill that brought the words and the fill so close together that someone going through the
+/// results with the arrow keys could not read which one they were on.
+///
+/// Specified, in the wide layout during a Restart with, whose agent type is fixed: the highlighted, refused `Codex`
+/// result paints the accent fill and its matched words at full strength, in the ink for that fill, and shows no Enter
+/// cap, since Enter does not take it. A refused result beside it that is not highlighted stays dimmed in the resting
+/// ink.
+///
+/// NOTE: The row's mark and second line take the highlight's inks as well, but this window paints no glyphs, so no
+/// test here can see their colors.
+#[gpui::test]
+fn a_highlighted_refused_result_is_drawn_at_full_strength(cx: &mut TestAppContext) {
+    let mut source = super::draft_tests::session(codex(None, None, None));
+    source.restart_offer = RestartOffer::Resume;
+    let restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
+    let (_helm, cx) = launcher_on(cx, restart);
+    assert!(
+        test_support::drawn(cx, "launcher-command-pane"),
+        "the premise: the wide layout"
+    );
+    test_support::click(cx, "launcher-search-row");
+    assert!(search_focused(cx), "the premise: the click focused the box");
+    type_in(cx, "harness:co");
+    let highlighted = search_option(cx, 0);
+    let other = search_option(cx, 1);
+    assert_eq!(selected_state(cx, highlighted), Some(true));
+    assert_eq!(selected_state(cx, other), Some(false));
+    assert!(
+        test_support::frame(cx)
+            .iter()
+            .filter(|node| node
+                .element_id
+                .as_deref()
+                .is_some_and(|id| id == highlighted || id == other))
+            .all(|node| !node.flags.click),
+        "the premise: both results are refused"
+    );
+    let (fill, on_fill, resting) = cx.update(|_, cx| {
+        let palette = crate::theme::palette(cx);
+        (
+            crate::theme::color(palette.accent_fill),
+            crate::theme::color(palette.on_fill),
+            crate::theme::color(palette.fg_0),
+        )
+    });
+    assert_ne!(on_fill, resting, "the premise: the two inks differ");
+    let bounds = test_support::bounds(cx, highlighted);
+    let filled = cx.update(|window, _| {
+        let bounds = bounds.scale(window.scale_factor());
+        test_support::painted_boxes(window)
+            .iter()
+            .any(|painted| painted.bounds == bounds && painted.fill == Some(fill.into()))
+    });
+    assert!(filled, "the highlighted result's fill is undimmed");
+    let inks = match_inks(cx, highlighted);
+    assert!(
+        !inks.is_empty() && inks.iter().all(|ink| *ink == on_fill),
+        "the highlighted result's words: {inks:?}, not {on_fill:?}"
+    );
+    let inks = match_inks(cx, other);
+    assert!(
+        !inks.is_empty()
+            && inks
+                .iter()
+                .all(|ink| ink.alpha(1.) == resting && ink.a < resting.a),
+        "the other result's words: {inks:?}, not a dimmed {resting:?}"
+    );
+    assert!(
+        !super::view_tests::painted_under(cx, highlighted)
+            .iter()
+            .any(|text| text == "⏎"),
+        "a refused result offers no Enter"
+    );
+}
+
 /// With and without a query, clicking a template from a catalog frame that has since changed keeps the draft intact.
 /// The template would edit the folder if the handler accidentally used the withdrawn row.
 #[gpui::test]

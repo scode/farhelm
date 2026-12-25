@@ -253,8 +253,16 @@ fn an_omitted_default_and_its_explicit_value_are_one_setup() {
     assert_eq!(ranked(&history, &yolo, None).len(), 1);
 }
 
-/// Two spellings of one folder group by its canonical path, and the draft's spelling finds them through the history's
-/// folders. Why: a symlinked alias is the same folder (old `search_and_recents_group_aliases_by_canonical_destination`).
+/// Two spellings of one folder group by its canonical path, and either spelling in the draft finds them. Why: a
+/// symlinked alias is the same folder (old `search_and_recents_group_aliases_by_canonical_destination`), and the
+/// history's saved folder keeps only the newest spelling, so the setups of a folder reached both ways used to vanish
+/// for whoever typed the other one.
+///
+/// Specified: the saved spelling finds the folder's one setup, and so does the other spelling, through the launch that
+/// used it, also when a launch the helm never resolved left a saved folder that only names itself. A newer launch into
+/// an environment that used the same spelling does not decide where it leads: its path is inside another machine. An
+/// older launch without a canonical path stays offered for its own spelling, as a row of its own, even though a newer
+/// launch shows where that spelling leads.
 #[test]
 fn aliases_group_by_canonical_folder() {
     let mut alias = launch("~/w", selection(LaunchHarness::Codex));
@@ -277,6 +285,45 @@ fn aliases_group_by_canonical_folder() {
     );
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].cwd, "~/w", "the newest spelling is the row");
+
+    // The reverse: `/link/w` is an earlier spelling of the folder now saved as `~/w`.
+    let mut elsewhere = launch("/link/w", selection(LaunchHarness::Goose));
+    elsewhere.canonical_cwd = Some("/root/w".into());
+    elsewhere.target = Some(LaunchTarget::Environment {
+        recipe: "web".into(),
+        place: Place::PodmanHost(4),
+    });
+    let mut earlier = launch("/link/w", selection(LaunchHarness::Codex));
+    earlier.canonical_cwd = Some("/home/u/w".into());
+    let mut unresolved = launch("/link/w", selection(LaunchHarness::Codex));
+    unresolved.canonical_cwd = None;
+    let unrelated = launch("/other", selection(LaunchHarness::Claude));
+    history.folders.push(FolderHistoryEntry {
+        host: 1,
+        canonical_cwd: "/link/w".into(),
+        canonical_proven: false,
+        display_cwd: "/link/w".into(),
+        created_at: 0,
+        creation_seq: None,
+    });
+    history.launches.insert(0, elsewhere);
+    history.launches.extend([earlier, unresolved, unrelated]);
+    let rows = ranked(
+        &history,
+        &RecentFilter::default(),
+        Some(DraftDestination::Folder("/link/w")),
+    );
+    let mut on_the_host: Vec<_> = rows
+        .iter()
+        .filter(|row| row.target.is_none())
+        .map(|row| (row.cwd.as_str(), row.canonical_cwd.as_deref()))
+        .collect();
+    on_the_host.sort_unstable();
+    assert_eq!(
+        on_the_host,
+        [("/link/w", None), ("~/w", Some("/home/u/w"))],
+        "the folder's own setup and the unresolved launch, apart, and nothing else"
+    );
 }
 
 /// Repeated fresh checkouts of one repository are one setup; a folder destination still offers checkout setups; a

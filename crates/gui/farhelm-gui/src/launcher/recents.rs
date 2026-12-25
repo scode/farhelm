@@ -91,12 +91,35 @@ fn launch_destination(entry: &LaunchHistoryEntry) -> LaunchDestination {
 }
 
 /// The canonical path the history knows for the folder spelled `cwd`, or that spelling when it knows none.
+///
+/// A saved folder keeps one spelling, the newest one used, so a folder reached both through a link and by its real path
+/// is not found by the older of the two. An older launch whose path the helm never resolved can also have left a saved
+/// folder that only names itself, which says nothing about where its spelling leads. Each launch keeps the spelling it
+/// was started with, so in both cases the newest launch that used `cwd` and has a resolved path says where it led.
+/// Launches into a repository or a new environment don't count: the first chose a repository rather than a folder, and
+/// the second's path is inside a machine of its own, which says nothing about this host's folder of that name.
 fn canonical_destination(history: &LaunchHistoryReply, cwd: &str) -> String {
-    history
+    let saved = history
         .folders
         .iter()
-        .find(|folder| folder.display_cwd == cwd)
-        .map_or_else(|| cwd.to_owned(), |folder| folder.canonical_cwd.clone())
+        .find(|folder| folder.display_cwd == cwd && folder.canonical_cwd != cwd)
+        .map(|folder| &folder.canonical_cwd);
+    let launched = || {
+        history
+            .launches
+            .iter()
+            .filter(|entry| entry.cwd == cwd && started_in_a_folder(entry))
+            .find_map(|entry| entry.canonical_cwd.as_ref())
+    };
+    saved
+        .or_else(launched)
+        .map_or_else(|| cwd.to_owned(), Clone::clone)
+}
+
+/// Whether `entry` started in a folder the user named on the host itself: neither in a repository's checkout nor in a
+/// new environment's home.
+fn started_in_a_folder(entry: &LaunchHistoryEntry) -> bool {
+    entry.github_repo.is_none() && entry.target.is_none()
 }
 
 /// What makes launches one setup: their choices as the helm reads them, their destination, and the new environment's
@@ -166,6 +189,12 @@ pub fn ranked<'a>(
         .iter()
         .filter(|entry| !entry.selection.harness.is_retired());
     let has_repositories = offered.clone().any(|entry| entry.github_repo.is_some());
+    let folder = match destination {
+        Some(DraftDestination::Folder(cwd)) => Some(LaunchDestination::Folder(
+            canonical_destination(history, cwd),
+        )),
+        Some(DraftDestination::Repository(_) | DraftDestination::RepositoryInput) | None => None,
+    };
     let wanted = |entry: &LaunchHistoryEntry| -> bool {
         match destination {
             None => true,
@@ -177,8 +206,13 @@ pub fn ranked<'a>(
             Some(DraftDestination::Folder(cwd)) => {
                 entry.target.is_some()
                     || (has_repositories && entry.github_repo.is_some())
-                    || launch_destination(entry)
-                        == LaunchDestination::Folder(canonical_destination(history, cwd))
+                    || folder.as_ref() == Some(&launch_destination(entry))
+                    // An older launch the helm kept no canonical path for is known by its spelling alone. It stays
+                    // offered for that spelling when a newer launch shows where the spelling leads, but it keeps a
+                    // group of its own, since nothing proves the two are one folder (R-WJ053).
+                    || (started_in_a_folder(entry)
+                        && entry.canonical_cwd.is_none()
+                        && entry.cwd == cwd)
             }
         }
     };
@@ -287,7 +321,7 @@ pub fn remembered_folder(history: &LaunchHistoryReply) -> String {
     history
         .launches
         .iter()
-        .find(|entry| entry.github_repo.is_none() && entry.target.is_none())
+        .find(|entry| started_in_a_folder(entry))
         .map_or_else(|| "~".to_owned(), |entry| entry.cwd.clone())
 }
 

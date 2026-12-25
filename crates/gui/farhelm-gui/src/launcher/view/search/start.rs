@@ -135,6 +135,10 @@ impl Launcher {
     }
 
     /// An empty-list recent setup can submit after filling; a query result and a template only apply their choice.
+    ///
+    /// A row that cannot be used says why under the command field, as a typed result does. Both tabs draw that line,
+    /// and a keyboard user has no hover help to read the reason from (R-0GZCQ). The highlight stays, so the reason and
+    /// the row it is about are on screen together until the user types or moves on.
     fn take_start_row(
         &mut self,
         row: Row,
@@ -142,7 +146,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.row_disabled(&row, cx).is_some() {
+        if let Some(reason) = self.row_disabled(&row, cx) {
+            self.search_box.refusal = Some(reason);
+            cx.notify();
             return;
         }
         let Row::Recent { entry, .. } = row else {
@@ -165,7 +171,11 @@ impl Launcher {
                     self.press_at(None, Mark::take(cx), window, cx);
                 }
             }
-            Err(RecentRefusal::Retired) => self.notice = Some(RETIRED_CONTAINER_REASON.into()),
+            Err(RecentRefusal::Retired) => {
+                self.search_box.refusal = Some(
+                    HostSentence::new("launcher-refusal-reason").text(RETIRED_CONTAINER_REASON),
+                );
+            }
             Err(RecentRefusal::Stale) => self.refuse_stale_choice(None, window, cx),
             Err(RecentRefusal::Held) => {}
         }
@@ -289,10 +299,12 @@ impl Launcher {
             let refusal = self.row_disabled(&taken, cx);
             let disabled = refusal.is_some();
             if previous != Some(recent) {
+                // A template's row is `launcher-template-<name>` with a name the user chose, so its section's title
+                // must not start that way: a template named "heading" would share the title's id (R-VZ0AB).
                 let (id, label) = if recent {
                     ("launcher-recent-heading", "Recent")
                 } else {
-                    ("launcher-template-heading", "Templates")
+                    ("launcher-templates-heading", "Templates")
                 };
                 children.push(command_heading(id, label, palette));
                 previous = Some(recent);
@@ -589,9 +601,10 @@ fn recent_choice(
 /// Explain a result's effect where the group and name alone leave it unclear. The row keeps the same full accessible
 /// name as the narrow popover. Host values pass through HostSentence even when a match is underlined.
 ///
-/// `selected` is the highlighted row that Enter would take, which draws the selected inks and the Enter keycap; a
-/// refused row is never that. `filled` is whether the row draws the accent fill, which a highlighted refused row
-/// still does: the experimental badge follows it, so it never shows its resting look on the fill.
+/// `selected` is the highlighted row that Enter would take, which alone draws the Enter keycap; a refused row is never
+/// that. `filled` is whether the row draws the accent fill, which a highlighted refused row still does. Everything
+/// drawn on the fill follows it (the words, the mark and the experimental badge), because the resting inks are too
+/// close to the fill to read.
 #[expect(
     clippy::too_many_arguments,
     reason = "the row, how it is highlighted, and the launcher state its words come from, passed through once"
@@ -621,7 +634,7 @@ pub(super) fn typed_choice(
             orphans,
         );
     }
-    let (ink, quiet) = row_inks(selected, palette);
+    let (ink, quiet) = row_inks(filled, palette);
     let (title, detail, mark) = match row {
         Row::Host { id, label, .. } => {
             let connected = launcher
@@ -657,7 +670,7 @@ pub(super) fn typed_choice(
                 None,
                 Some((
                     harness::icon(mark),
-                    if selected {
+                    if filled {
                         ink
                     } else {
                         harness::ink(mark, palette).unwrap_or(quiet)
@@ -672,7 +685,7 @@ pub(super) fn typed_choice(
                 None,
                 Some((
                     harness::icon(mark),
-                    if selected {
+                    if filled {
                         ink
                     } else {
                         harness::ink(mark, palette).unwrap_or(quiet)
@@ -701,7 +714,7 @@ pub(super) fn typed_choice(
                         .get::<LaunchTemplate>(name)
                         .map(|template| &template.fields),
                 )
-                .appearance(selected, palette),
+                .appearance(filled, palette),
             ),
         ),
         Row::Github(_) => (

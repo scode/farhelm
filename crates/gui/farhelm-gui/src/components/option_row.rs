@@ -31,6 +31,10 @@
 //! with the control hover fill under the pointer, and on the selected row the solid accent fill with its accent edge,
 //! one step up the accent family under the pointer (`--accent-fill-hover`), so hovering the selection does not hide
 //! it. Hover only paints: it never moves the selection, as in the old switcher.
+//!
+//! An unavailable row ([`OptionRow::disabled`]) is dimmed, except while it is the selected one. The dimming thins the
+//! fill and the ink on it alike, which brings the two so close together that the row the user is on becomes the hardest
+//! one to read. Its owner says why it is unavailable, in hover help and when Enter tries it.
 
 use std::rc::Rc;
 
@@ -129,7 +133,8 @@ impl OptionRow {
         self
     }
 
-    /// Keep a choice visible with its refusal in hover help. A press keeps the field's focus and makes no edit.
+    /// Keep a choice visible with its refusal in hover help. A press keeps the field's focus and makes no edit. It is
+    /// dimmed unless it is the selected row (the module docs say why).
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -198,7 +203,7 @@ impl RenderOnce for OptionRow {
                 row.cursor_pointer()
                     .hover(move |style| style.bg(theme::color(hover_fill)))
             })
-            .when(self.disabled, |row| row.opacity(0.55))
+            .when(self.disabled && !self.selected, |row| row.opacity(0.55))
             // A press of any mouse button is this control's, though it takes no focus. Marked, it leaves focus on the
             // field under the page's empty-space rule, which runs on every button (as a disabled button's press does);
             // a dialog whose empty space takes focus ignores the mark, which is why the module docs limit where the row

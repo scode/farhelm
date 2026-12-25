@@ -77582,3 +77582,101 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and has made no further calls. About 15 lines, tests included.
 - Execution: Fixed as decided. Change `mvlozxlpsrvu`, bookmark `plan/tests-helm-store/07-recipe-delete`,
   [#6545](https://github.com/scode/farhelm/pull/6545/changes).
+
+## trailing-launcher-template-heading-id-collision.md
+
+- Outcome: `fix code`
+- Assessment: If you name a template "heading", its row in the launcher shares an internal identity with the section
+  title above it. No visible effect was found. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. launcher/view/search/start.rs (about 290) gives the section title the fixed id launcher-template-heading,
+  and the rows (about 763) use launcher-template- plus the template's name, inside the same parent. Duplicate ids stop
+  the app only in debug builds with assistive technology active (R-VZ0AB). Not verified: Whether a release build
+  misreports either item to a screen reader. Bucket: `other`. `other` fits.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `fix code`.
+- Completion criteria: Give the section title an id that no template row can produce. About 6 lines, tests included.
+- Execution: Fixed as decided. Change `qqqkoonn`, bookmark
+  `plan/launcher-lists-stay-steady/01-side-column-fixes`,
+  [#6551](https://github.com/scode/farhelm/pull/6551/changes).
+
+## refused-side-column-row-silent-on-enter.md
+
+- Outcome: `fix code`
+- Assessment: In Replace with or Restart with, you move to a greyed-out recent setup with the keyboard and press Enter.
+  Nothing happens and no reason appears, though hovering with the mouse explains it and picking the same setup from
+  search results does too. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view/search/start.rs:143-145 gets the reason from row_disabled (launcher/view/search.rs:523) and drops it.
+  take_search_row (search.rs:441) stores the same reason and shows it. The test at launcher/recents_view_tests.rs:757
+  checks the hover text and that Enter changes nothing, but not that Enter says why. Bucket: `other`. `other` fits.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Show the reason under the search field on Enter, as search results do, leaving the disabled
+  state's accessibility aside. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `qqqkoonn`, bookmark
+  `plan/launcher-lists-stay-steady/01-side-column-fixes`,
+  [#6551](https://github.com/scode/farhelm/pull/6551/changes).
+
+## refused-search-row-unreadable-on-highlight.md
+
+- Outcome: `fix code`
+- Assessment: You move to an unavailable result in the launcher's search with the arrow keys. It gets the blue highlight
+  but keeps its grey text, so you can hardly read which result you are on. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. typed_choice (launcher/view/search/start.rs:594, about 618) picks text colors as if
+  the row were not highlighted whenever it is disabled, while the row is still filled with the accent color and drawn at
+  reduced opacity. theme.rs gives the grey 0x4f5a70 on 0x4a63d8 in light mode and 0xa2aabb on 0x5268d0 in dark mode. Not
+  verified: The finding's contrast figures (about 1.3:1 light, 2.1:1 dark) are the reviewer's; I did not recompute them
+  or render the row. Bucket: `other`. `other` fits.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Use the highlighted text colors whenever the row is drawn with the highlight fill, disabled or
+  not. About 12 lines, tests included.
+- Execution: Fixed as decided. Change `qqqkoonn`, bookmark
+  `plan/launcher-lists-stay-steady/01-side-column-fixes`,
+  [#6551](https://github.com/scode/farhelm/pull/6551/changes).
+
+## retired-container-refusal-hidden-on-command-tab.md
+
+- Outcome: `fix code`
+- Assessment: With the launcher on its Command tab, you click a recent setup that used a kind of container Farhelm no
+  longer supports. It is refused, but the explanation is only shown on the Agent tab, so the click seems to do nothing.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/view/search/start.rs:163 stores
+  the reason in a notice that is drawn only at the end of the agent fields (launcher/view.rs, about 2290). The command
+  fields never draw it, and one agent branch returns before reaching it. The test at launcher/recents_view_tests.rs:853
+  covers the Agent tab only. Bucket: `other`. `other` fits: only old saved setups are affected. What settles it:
+  R-TWC9W: "Retired container selections in a stored setup are dropped or refused, with an explanation."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Show the reason under the search field, as typed search already does, so it appears on both tabs.
+  About 25 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `qqqkoonn`, bookmark
+  `plan/launcher-lists-stay-steady/01-side-column-fixes`,
+  [#6551](https://github.com/scode/farhelm/pull/6551/changes).
+
+## recent-setups-vanish-for-other-spelling.md
+
+- Outcome: `fix code`
+- Assessment: You reach the same project folder by two paths, such as a link and the real location. With the older
+  spelling in the launcher, your recent setups for that folder disappear, though they are for the same place. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/recents.rs:94 `canonical_destination`
+  finds the real folder only by comparing with the one spelling kept for display, and the filter at :169-189 then
+  compares real paths. crates/farhelm-helm/src/store.rs:155-170 replaces that spelling with the newest one used, so an
+  earlier spelling stops matching. The test `aliases_group_by_canonical_folder` covers only the matching spelling.
+  R-7Y3X4: "the row that filled the form stays marked". R-WJ053's "no aliases are guessed" concerns only old rows
+  without a proven path. Bucket: `other`. `other` is right: a convenience list goes missing, with nothing lost.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Also match the typed path against the spellings recorded with the recent launches, which carry
+  both the typed and the real path. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `qqqkoonn`, bookmark
+  `plan/launcher-lists-stay-steady/01-side-column-fixes`,
+  [#6551](https://github.com/scode/farhelm/pull/6551/changes).
