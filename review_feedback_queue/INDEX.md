@@ -1446,10 +1446,6 @@ consequences.
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
   shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
 
-- [`trailing-recipe-label-truncates-sandbox-size.md`](trailing-recipe-label-truncates-sandbox-size.md) — The launcher's
-  closed Recipe control truncates "name (label) · size" from the end and keeps the general help, so a label of about 28
-  characters can hide the billed sandbox's size (`R-X40DV`; character widths assumed, not rendered).
-
 - [`trailing-consent-rules-misstate-replace-and-gaps.md`](trailing-consent-rules-misstate-replace-and-gaps.md) — Spec
   text: `R-SBZ3E` says every refused Replace has already created its new session (contradicting `R-2PHC8`), and
   `R-MSEN9` calls accepted gaps that last as long as the question "1-frame".

@@ -1988,8 +1988,8 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
 /// A recipe as a choice names it: its name, then its display label in parentheses if it has one. The name comes first
 /// because it is what identifies the recipe, and two recipes may share a label. A choice too long for its control is cut
 /// from its end: whatever the caller puts after these words (a size, a reason) goes first, then the label, and the name
-/// last, which is why the choice's help repeats all of it ([`recipe_choice_help`]). The label is free text, so it is a
-/// host part of its own.
+/// last, which is why the choice's help repeats all of it ([`recipe_choice_help`]) in the open list and, in the launcher
+/// and the template editor, on the closed control. The label is free text, so it is a host part of its own.
 pub(crate) fn recipe_words(id: impl Into<SharedString>, recipe: &RecipeView) -> HostSentence {
     let words = HostSentence::new(ElementId::Name(id.into()))
         .host(&HostText::from_host(recipe.name.as_str()));
