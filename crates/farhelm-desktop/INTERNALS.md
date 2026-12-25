@@ -17,8 +17,8 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 
 **Startup**
 
-- R-CK10S: If the embedded helm task has ended, the app shows the startup-refusal surface and exits; there is no
-  in-process helm restarter.
+- R-CK10S: If the embedded helm task has ended, the app says on the startup-refusal surface, under its own title, that
+  Farhelm stopped unexpectedly, and exits; there is no in-process helm restarter.
 - R-GNYSX: After the second-launch check and before any runtime starts, the app runs the sessions' interactive login
   shell to learn the login PATH (a passwd lookup when `$SHELL` is unusable; how the shell runs in detail).
 - R-H3HCV: The app gives the interactive login shell 30 seconds. On timeout it sends SIGKILL to the shell's process
@@ -62,7 +62,8 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 - R-F8CXT: A supervisor started by hand during a replacement races the new one; if it wins, this launch fails to start
   and the next launch reuses it (accepted gap).
 - R-93MYF: A crash between spawn and record write leaves a supervisor the app treats as foreign: reused while it
-  answers, not replaced on an update until it exits (accepted gap).
+  answers, not replaced on an update until it exits (accepted gap). A refusal over its protocol says that Farhelm may
+  have started it and how to end it.
 
 **The saved window frame**
 
@@ -116,9 +117,11 @@ enforced_by: review
 ### R-CK10S: An ended embedded helm ends the app
 
 Beyond R-K4T2F (a helm that has ended inside the app makes the app say its helm stopped and exit): the app says so on
-its existing startup-refusal surface (R-8A7GJ).
+its existing startup-refusal surface (R-8A7GJ), with a title and words of its own instead of those for an app that
+cannot start. They say that Farhelm stopped unexpectedly, that sessions keep running and to open Farhelm again, and then
+say how the helm ended, with its error if it gave one.
 
-enforced_by: review
+enforced_by: test:src/lib.rs::an_ended_helm_says_farhelm_stopped_and_sessions_keep_running, review
 
 ### R-GNYSX: Learning the login PATH
 
@@ -279,9 +282,11 @@ enforced_by: review
 
 ### R-93MYF: A crash before the record is written
 
-The record is written right after the spawn.
+The record is written right after the spawn. Without it the app cannot tell such a supervisor from one started by hand.
+When their protocols do not match, the refusal therefore names both origins: stop it if you started it, otherwise reboot
+the computer, which also ends the programs running in sessions.
 
-enforced_by: review
+enforced_by: test:src/lib.rs::a_refusing_local_supervisor_ends_startup_with_its_state_and_remedy, review
 
 ### R-TFCB6: The window file
 

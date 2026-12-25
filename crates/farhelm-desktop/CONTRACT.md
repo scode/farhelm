@@ -1,7 +1,7 @@
 +++
 summary = "The desktop app process: embedded helm, the local supervisor it starts or adopts, startup refusals, window frame, native glue."
 depends = ["crates/farhelm-helm","crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core/host_launch","crates/gui/farhelm-gui","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/voice"]
-implements_rules = ["R-WYD8B","R-PPJJJ","R-EF4P7","R-2P4J5","R-MC1DX","R-6VHWT","R-3J7J9"]
+implements_rules = ["R-WYD8B","R-PPJJJ","R-EF4P7","R-2P4J5","R-MC1DX","R-6VHWT","R-3J7J9","R-HNJRC"]
 wire_depends = ["crates/farhelm","packaging/installer"]
 exports = ["crates/farhelm-desktop/src/updater"]
 implements = ["helm-connection","desktop-chrome-and-ui","durability-and-upgrades","install-local","session-creation","notifications-alerts","terminal-links","file-links","attachments","security","keyboard-focus","app-updates","notifications-notices"]
@@ -76,6 +76,11 @@ reason = "stays in crates/farhelm-desktop/src"
 file = "INTERNALS.md"
 kind = "summary"
 reason = "36 rule summaries come to 6.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "three concerns of the app process (startup and refusals, replacing the local supervisor, the saved window frame) with their accepted gaps and the reasons nobody could reconstruct come to about 22 KB; splitting needs submodules for them"
 +++
 
 # The desktop app process: contract

@@ -268,7 +268,8 @@ test:crates/farhelm-helm-client/tests/real_helm.rs::a_wrong_credential_is_not_re
 The cannot-connect state is R-ZN7G5's. When the helm inside the app has ended, the app says its helm stopped and exits,
 since nothing restarts the helm inside a running app.
 
-enforced_by: test:crates/farhelm-helm-client/src/channel/tests.rs::helm_ended_is_final, review
+enforced_by: test:crates/farhelm-helm-client/src/channel/tests.rs::helm_ended_is_final,
+test:crates/farhelm-desktop/src/lib.rs::an_ended_helm_says_farhelm_stopped_and_sessions_keep_running, review
 
 ### R-JF0J0: One UI holds the seat
 

@@ -595,29 +595,6 @@
   rule that a stalled network drive used for checkouts is accepted too. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## unrecorded-supervisor-blocks-updated-app.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm crashes in the instant after it starts its background service. Weeks later you update, and the new
-  version refuses to open. It tells you to stop a supervisor 'you started', which you never did. It keeps refusing until
-  you restart the computer or end that process by hand. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. SpawnInputs::spawn starts the detached supervisor and only then calls record.write
-  (crates/farhelm-desktop/src/lib.rs:1444-1465). Without a record own_supervisor returns None (lib.rs:1136) and
-  plan_local_supervisor picks Reuse for one that answers (lib.rs:961). After a protocol change local_supervisor_refusal
-  says 'Stop the supervisor you started for {dir}' (lib.rs:1642) on every launch. The function's own documentation
-  states the first half of this. Bucket: `high`. `other` fits better: the window is an instant between two adjacent
-  steps, nothing is lost, and a restart clears it. The consequence (the app won't open) is what put it in `high`.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: Smallest: reword the refusal so that it says Farhelm may have started the process itself, and how
-  to end it (for example by restarting the computer). Larger: write a record of intent before starting the service, so
-  the next launch can claim it. About 30 lines, tests included.
-- Execution: planned in `plans/queue/app-starts-and-explains.md`
-
 ## owned-elsewhere-blocks-desktop-startup.md
 
 - Outcome: `fix code`
@@ -7319,25 +7296,6 @@
 - Completion criteria: Delete the helper's binding step so that the tests press the chords the app installs, and correct
   its doc. About 15 lines, tests included.
 - Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
-## helm-crash-alert-says-cannot-start.md
-
-- Outcome: `fix code`
-- Assessment: You are working in Farhelm and an internal part crashes. The app closes with a message saying it cannot
-  start, although it had been running, and does not tell you that your sessions carry on and that you can open it again.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/lib.rs about
-  746-772: the thread watching the embedded helm calls refuse_and_exit, whose title is fixed as
-  `farhelm-desktop cannot start` (about 1824). `helm_ended()` is called only from
-  crates/helm-client/src/channel/tests.rs:569, so the test cited by R-K4T2F covers a path the app does not use. The code
-  comment accepts showing an alert and exiting, not that title. Not verified: No known defect causes this crash, so I
-  could not judge how often it happens. Bucket: `other`. `other` is right: very rare, and only the wording is wrong.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Give this case its own title and text, for example that Farhelm stopped unexpectedly, that
-  sessions are still running, and to open it again. About 30 lines, tests included.
-- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## notices-window-not-keyboard-scrollable.md
 
