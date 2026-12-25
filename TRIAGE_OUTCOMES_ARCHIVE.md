@@ -77295,3 +77295,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   its doc. About 15 lines, tests included.
 - Execution: Fixed as decided. Change `unvpruyz`, bookmark `plan/tests-launcher-and-templates/04-shared-gui-tests`,
   [#6532](https://github.com/scode/farhelm/pull/6532/changes).
+
+## busy-wake-minute-limit-untested.md
+
+- Outcome: `fix code`
+- Assessment: When you start a sleeping host that keeps answering that it is busy, Farhelm should stop retrying after
+  about a minute and say so. If a later change broke that limit, the launch could wait much longer or give up too soon,
+  and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/wake_tests.rs:801 sends one busy reply, one retry, then a new suspension; :1058 sends one busy retry then a
+  refusal. HostBusy appears only there (:810, :1069). The give-up text "stayed busy for" occurs only at
+  launcher/launch/wake_state.rs:251 and in no test. Rules read: R-6J06Y, R-4EK5D. The current code looks right; only the
+  coverage is missing. Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: a missing test over
+  code that reads as correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a test that keeps answering busy past the limit, and checks that a quiet period does not use
+  up the limit. A single give-up test would be cheaper, about 30 lines. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `rpsyrwto`, bookmark `plan/tests-launcher-and-templates/05-busy-minute`,
+  [#6533](https://github.com/scode/farhelm/pull/6533/changes).

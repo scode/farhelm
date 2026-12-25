@@ -428,6 +428,7 @@ A sandbox whose setup has not recorded where Farhelm is installed cannot connect
 (R-RHMWC).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_stays_busy_ends_the_launch_after_a_minute,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unfinished_suspended_sandbox_is_refused_without_a_resume,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_woken_host_that_needs_the_user_points_to_hosts,

@@ -209,6 +209,8 @@ Beyond R-6J06Y (the launch keeps retrying within one minute while another operat
 marker is retried, once a second.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_stays_busy_ends_the_launch_after_a_minute,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::waiting_on_an_accepted_resume_does_not_spend_the_busy_minute,
 review
 
 ### R-QH0VN: A create the helm proves unaccepted is settled
