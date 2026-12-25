@@ -2637,10 +2637,6 @@ consequences.
   `HostSentence::folded_title` (`host_text.rs:763`) cuts a right-to-left row at the text index under the right edge, so
   a slightly long Hebrew or Arabic row keeps only its first few characters.
 
-- [`notification-time-called-last-activity.md`](notification-time-called-last-activity.md) — A session's notification
-  list labels each entry's full time 'Last activity \<time>' (`notices_bell.rs:636`), although it is when the
-  notification was recorded; a test pins the wrong words.
-
 - [`notifications-panel-not-keyboard-scrollable.md`](notifications-panel-not-keyboard-scrollable.md) — The sidebar's
   notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
   button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).

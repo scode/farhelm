@@ -641,8 +641,10 @@ fn entry(
             )
         })
         .children(age::of(notification.at, now, zone).map(|age| {
-            // The row's buckets with "ago" after them, except "now"; the full stamp is the hover help, as the row's
-            // age has it.
+            // The row's buckets with "ago" after them, except "now". The full time is the hover help and the accessible
+            // name, as the row's age has it (R-ACM8Z), but in words of its own: the row's say "Last activity", and this
+            // is when the notification was sent.
+            let sent = format!("Sent {}", local_time::stamp(notification.at, zone));
             let words = if age.short == "now" {
                 age.short.clone()
             } else {
@@ -650,8 +652,8 @@ fn entry(
             };
             StatusMark::new(
                 format!("{AGE_ID_PREFIX}{seq}"),
-                age.full.clone(),
-                HoverHelp::tooltip(age.full),
+                sent.clone(),
+                HoverHelp::tooltip(sent),
                 Role::Label,
                 words,
             )

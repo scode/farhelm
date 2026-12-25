@@ -469,9 +469,10 @@ fn the_bell_opens_its_list_beside_it_without_opening_the_session(cx: &mut TestAp
 /// apart entries new since it was last opened", the full time "the same way the row's activity age has it"; and
 /// resolved entries "stay visible, greyed and marked "Resolved"" (R-CX011), never new. Specified: under a read mark of
 /// 4, with entries 4 (an hour ago), 5 (two minutes ago, unresolved) and 6 (resolved), the list draws 6, 5, 4 top to
-/// bottom; the word New appears once and Resolved once; entry 5's age reads "2m ago" and is named by its full stamp in
-/// the viewer's local time (two hours east of UTC here, which moves it into the next day); the bell counts one unread,
-/// the resolved entry not among them.
+/// bottom; the word New appears once and Resolved once; entry 5's age reads "2m ago", and its name and hover help are
+/// "Sent" with its full stamp in the viewer's local time (two hours east of UTC here, which moves it into the next
+/// day), not in the row's words, which speak of the session's activity; the bell counts one unread, the resolved entry
+/// not among them.
 #[gpui::test]
 fn entries_are_newest_first_with_new_ones_set_apart_and_resolved_greyed(cx: &mut TestAppContext) {
     let notes = json!([
@@ -500,9 +501,16 @@ fn entries_are_newest_first_with_new_ones_set_apart_and_resolved_greyed(cx: &mut
     assert_eq!(texts.iter().filter(|text| *text == "Resolved").count(), 1);
     let age = node(&nodes, "notification-age-5").expect("entry 5's age");
     assert!(texts.contains(&"2m ago".to_owned()), "{texts:?}");
+    assert_eq!(age.label.as_deref(), Some("Sent 2025-07-02 01:57:58"));
+    let at = test_support::center(cx, "notification-age-5");
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
     assert_eq!(
-        age.label.as_deref(),
-        Some("Last activity 2025-07-02 01:57:58")
+        cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+            .as_deref(),
+        Some("Sent 2025-07-02 01:57:58"),
+        "the hover help says the same"
     );
 }
 

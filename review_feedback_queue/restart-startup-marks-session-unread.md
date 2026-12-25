@@ -24,9 +24,11 @@ their rules. The change to Idle publishes the time, and the app sees activity ne
 (`crates/gui/farhelm-gui/src/session_list/status.rs:341`). The Running to Idle change also rings the turn-finished sound
 (`sounds/rules.rs:251`).
 
-Antigravity (Farhelm) has a simpler path: every protocol line dates activity, the start-up exchange included
-(`direct_agent/runtime.rs`, `on_stdout_line`). `plans/queue/status-follows-the-agent.md`, PR 4, narrows that to lines in
-a turn "or when the agent was starting", so this case stays after that plan. The two should be decided together.
+Antigravity (Farhelm) has a simpler path: a live protocol line dates activity while the agent starts (R-R1Z4Y,
+`line_dates_activity` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs`), and a new run's activity time starts
+at 0. The agent's reply to the first startup message therefore moves the time to now, and the true last-active time is
+lost. Lines from the startup exchange, and any history the agent replays then, should be left out, while a prompt that
+starts work right away should still count. A fix changes R-R1Z4Y too. The two cases should be decided together.
 
 The position in the list does not move, and a session that is open is marked seen as usual.
 

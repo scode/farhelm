@@ -35,9 +35,8 @@ Fix: recognize both agents' sign-in screens as Waiting, with captured fixtures.
 Confidence: likely for Codex, from both sources; unverified for Claude. Possible cover: R-HSP22 accepts wrong status in
 general. R-X67KB says that a definite gap for Claude Code or Codex is a defect.
 
-The same screens can also raise a false warning. The first Enter in a session starts a clock of 65 seconds, unless the
-last reading was waiting (`crates/farhelm-supervisor/src/service/capture.rs:226-267`). Choosing the sign-in method is
-such an Enter. A sign-in through the browser often takes longer, and a loud notification then says that the agent should
-have reported its conversation by now, although the user has not sent a prompt yet. The plan `status-follows-the-agent`
-removes this for Codex and keeps Claude's clock. R-C7QWK defers the clock only for a recognized question. It was not
-checked whether Claude's hook runs before the sign-in.
+Claude's screen can also raise a false warning. The first Enter in a session starts a clock of 65 seconds, unless the
+last reading was waiting (`crates/farhelm-supervisor/src/service/capture.rs`, `note_first_input`). Choosing the sign-in
+method is such an Enter. A sign-in through the browser often takes longer, and a loud notification then says that the
+agent should have reported its conversation by now, although the user has not sent a prompt yet. Codex's clock starts
+only at recognized work (R-C7QWK). It was not checked whether Claude's hook runs before the sign-in.
