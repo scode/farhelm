@@ -53,11 +53,11 @@
 
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
-use super::{HoverHelp, Ring, scroll_handle, scroll_stop_on};
+use super::{HoverHelp, Ring, rows_below, scroll_handle, scroll_stop_on};
 use crate::focus;
 use crate::layers::TallSide;
 use crate::theme::{self, metrics};
@@ -85,6 +85,7 @@ pub struct ScrollBox {
     min_height: Option<Pixels>,
     max_height: Option<Pixels>,
     monospace: bool,
+    scroll: Option<ScrollHandle>,
 }
 
 impl ScrollBox {
@@ -114,6 +115,7 @@ impl ScrollBox {
             min_height: None,
             max_height: None,
             monospace: false,
+            scroll: None,
             on_dark: false,
         }
     }
@@ -140,6 +142,23 @@ impl ScrollBox {
         self.monospace = true;
         self
     }
+
+    /// Scroll with `scroll`, a handle the caller keeps across frames, instead of the box's own. For an owner that shows
+    /// something about the box beside it, such as how much of its text is out of view ([`ScrollBox::rows_below`]).
+    pub(crate) fn scroll(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// How many rows of `text`-sized text lie below the visible part of the box that `scroll` scrolls, as it was last
+    /// laid out. It lives here because the box owns the line height and the padding under the last row.
+    ///
+    /// The row height is rounded to the screen's pixels as GPUI rounds the rows it draws. Rounded any other way, it
+    /// drifts from the drawn rows with every row: half a pixel on a Retina display, which hides two lines of a hundred
+    /// from the count.
+    pub(crate) fn rows_below(scroll: &ScrollHandle, text: Pixels, window: &Window) -> usize {
+        rows_below(scroll, PADDING.0, window.pixel_snap(text * LINE_HEIGHT))
+    }
 }
 
 impl RenderOnce for ScrollBox {
@@ -149,7 +168,9 @@ impl RenderOnce for ScrollBox {
         } else {
             theme::palette(cx)
         };
-        let scroll = scroll_handle(format!("{}-scroll", self.id), window, cx);
+        let scroll = self
+            .scroll
+            .unwrap_or_else(|| scroll_handle(format!("{}-scroll", self.id), window, cx));
         let scroller = div()
             .id(ElementId::Name(format!("{}-scroller", self.id).into()))
             .debug_selector(|| format!("{}-scroller", self.id))

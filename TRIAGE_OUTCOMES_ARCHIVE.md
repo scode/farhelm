@@ -61905,3 +61905,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nyrsxmsq`, bookmark
   `plan/paste-flags-and-proxy-secrets/03-mask-special-proxy-passwords`,
   [#6143](https://github.com/scode/farhelm/pull/6143/changes).
+
+## approval-text-box-hides-lines-unmarked.md
+
+- Outcome: `fix spec+code`
+- Assessment: An agent asks to start a session with a long message or command. The card shows at most six lines and
+  looks complete. You allow text you never saw. Confirmed, and common: agent-written messages are often longer. That the
+  cut looks like normal spacing is estimated. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-NXJE0.
+- Completion criteria: Say how much more there is; about 50–90 lines plus a test, shared with the next one. Covered by a
+  test. The rule states the behavior.
+- Execution: Fixed as decided. Change `pqusummy`, bookmark
+  `plan/approvals-show-hidden-text/01-mark-hidden-lines`,
+  [#6150](https://github.com/scode/farhelm/pull/6150/changes).

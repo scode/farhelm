@@ -34,9 +34,9 @@
 //! through approval, failure, edit, reply and reattachment, a turn of long commands with one failure, and a form the agent
 //! waits on from its first frame to the row it leaves, at normal and minimum sizes.
 //!
-//! The agent approval card has its own two scenes, wide and narrow, and the Add host dialog as an agent's host add
-//! request opens it one more, in both appearances. A dialog's notices made a stop of their own have one too, focused
-//! with the keyboard's ring.
+//! The agent approval card has scenes of its own, among them one whose text doesn't fit, and the Add host dialog as an
+//! agent's host add request opens it one more, in both appearances. A dialog's notices made a stop of their own have
+//! one too, focused with the keyboard's ring.
 //!
 //! These are test references, not documentation media: they pin what each component draws, so a change to a token, a
 //! padding or a font shows up as a failing test that names the new picture and its reference.
@@ -1360,6 +1360,12 @@ static SCENES: &[Scene] = &[
         name: "approval-template-unavailable-permission",
         size: (684., 570.),
         draw: unavailable_template_permission,
+        setup: no_setup,
+    },
+    Scene {
+        name: "approval-hidden-text",
+        size: (544., 690.),
+        draw: approval_hidden_text,
         setup: no_setup,
     },
     Scene {

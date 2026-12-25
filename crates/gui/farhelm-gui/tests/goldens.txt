@@ -10,6 +10,8 @@ linux/approval-card--dark.png 095b675f2577817552daf2d39d199aebe1b97d24
 linux/approval-card--light.png c15d9a21c51dd9b3537246397fefa605381837d8
 linux/approval-card-narrow--dark.png 12de950a9afec1ac7682e7aaf7d2ae66d729874a
 linux/approval-card-narrow--light.png 1216d99deaa2a050811a63a6efa06c72cd82ee2f
+linux/approval-hidden-text--dark.png 025d7348637e53c1ed12e65a60c27aa9c3b124a7
+linux/approval-hidden-text--light.png 56c11eb88c1e112f718f3746f13fca8111d20d05
 linux/approval-shell-template--dark.png 3bc490670265740770e07883c9a3fa4bb5cc9864
 linux/approval-shell-template--light.png 66ae393f0c1559b2379b1b4df2e1209982794f89
 linux/approval-template-unavailable-permission--dark.png f89bbaca8a1c572d1f163df38f6cced242d45733

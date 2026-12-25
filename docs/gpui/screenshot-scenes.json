@@ -2640,6 +2640,11 @@
       "reference": null
     },
     {
+      "golden": "approval-hidden-text",
+      "title": "An approval card whose command and folder are too long, each saying how much of it is out of view",
+      "reference": null
+    },
+    {
       "golden": "terminal-styles",
       "title": "Terminal text styles, colors and box drawing",
       "reference": null
