@@ -1093,11 +1093,11 @@ enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_
 
 ### R-HMDVC: Uninstall stays on the inspected Tailscale peer
 
-Beyond R-HG9BC (Uninstall verifies at confirmation that Tailscale identifies the same peer, and the run keeps that
-peer's address, keys and policy): Uninstall keeps the peer that inspected the removal proposal to compare against.
-Confirmation prepares access once and checks it against that proposal, even when continuing after the supervisor has
-stopped. The matching confirmation access then supplies the interactive sign-in, the supervisor probe, the inspection
-and every removal command.
+Beyond R-HG9BC (Setup, Update and Uninstall verify at confirmation that Tailscale identifies the same peer, and the run
+keeps that peer's address, keys and policy): Uninstall keeps the peer that inspected the removal proposal to compare
+against. Confirmation prepares access once and checks it against that proposal, even when continuing after the
+supervisor has stopped. The matching confirmation access then supplies the interactive sign-in, the supervisor probe,
+the inspection and every removal command.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift

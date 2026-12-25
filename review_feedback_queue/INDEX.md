@@ -531,10 +531,6 @@ consequences.
   (`provisioning/macos.rs:93`) or local, get no `LANG` or `LC_*` from Farhelm, so without one in startup files programs
   likely run as plain ASCII, unlike over SSH (`R-06JRG`; macOS premise unverified).
 
-- [`tailscale-setup-reresolves-peer-each-step.md`](tailscale-setup-reresolves-peer-each-step.md) — Each setup or Update
-  step looks a Tailscale node name up again (`provisioning/backend.rs:1090`), so if the name moves to another machine
-  mid-run, the rest runs there; only Uninstall pins the peer (`R-HG9BC`; `R-MXNY1` may accept it).
-
 - [`older-protocol-host-hides-other-owner.md`](older-protocol-host-hides-other-owner.md) — A protocol refusal never
   reports the owner, so Update (automatic by default) replaces the supervisor of a host another Farhelm owns
   (`provisioning/service.rs:3745`) and locks that Farhelm out (`R-QPEP8`).

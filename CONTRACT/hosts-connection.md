@@ -96,8 +96,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   contacted.
 - R-505C2: The New session dialog's default host and recent setups stay tied to the install the user saw; they do not
   follow the entry to a new identity.
-- R-HG9BC: Uninstall of a Tailscale host with an unchanged destination verifies at confirmation that Tailscale still
-  identifies the same peer, and uses that peer throughout the run.
+- R-HG9BC: Setup, Update and Uninstall of a Tailscale host with an unchanged destination verify at confirmation that
+  Tailscale still identifies the same peer, and use that peer for every step except the sessions connection that ends a
+  Setup or Update, which is checked afterwards.
 
 **One owning helm**
 
@@ -481,10 +482,10 @@ clone, an "Always allow" answer, a change to the setting for running `farhelm` c
 uninstall) may be carried out against the entry's new machine, and Farhelm adds no check of the installation identity to
 prevent that.
 
-Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's Uninstall (R-HG9BC), and an ordinary SSH host's
-credential choices and outbound tunnels. Saving either checks the identity the user saw, and adopting a new identity
-resets both (R-NQMYN). Forgetting a container host checks the recorded machine and account again at confirmation
-(R-S6JK2).
+Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's setup, Update and Uninstall (R-HG9BC), and an
+ordinary SSH host's credential choices and outbound tunnels. Saving either checks the identity the user saw, and
+adopting a new identity resets both (R-NQMYN). Forgetting a container host checks the recorded machine and account again
+at confirmation (R-S6JK2).
 
 enforced_by: review
 
@@ -508,15 +509,23 @@ the user saw too, and, unlike approvals and settings, neither follows the entry 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
 review
 
-### R-HG9BC: A Tailscale host's Uninstall checks its peer
+### R-HG9BC: Confirmed work on a Tailscale host checks its peer
 
-The run keeps that peer's address, advertised SSH keys and connection policy for its checks and removals. This narrows
-R-MXNY1.
+The run keeps that peer's address, advertised SSH keys and connection policy for its checks, installation and removals.
+An automatic Update makes the same check when its run starts. If any of these changed since the plan was made, the run
+stops before it changes anything on the machine, and a new plan is needed; a host being added stays in the list. Setup
+and Update end by waiting for the host's sessions connection, which finds the peer for itself. If that connection does
+not match them, the run fails and says so. Accepted gap: the entry then stays connected to the machine it reached, and a
+host set up for the first time has recorded that machine's identity. This narrows R-MXNY1.
 
 Why: the same name can come to resolve to another machine.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning.rs::tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift
+test:crates/farhelm-helm/src/provisioning.rs::tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift,
+test:crates/farhelm-helm/src/provisioning.rs::tailscale_setup_and_update_stay_on_the_checked_peer,
+test:crates/farhelm-helm/src/provisioning.rs::a_tailscale_setup_that_finds_farhelm_running_checks_the_sessions_peer,
+test:crates/farhelm-helm/src/provisioning.rs::a_new_host_whose_tailscale_peer_changed_stays_listed,
+test:crates/farhelm-helm/src/provisioning.rs::uploads_reach_the_pinned_tailscale_peer
 
 ### R-JBJRM: One owning helm
 

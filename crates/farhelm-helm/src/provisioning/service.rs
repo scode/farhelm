@@ -1305,7 +1305,7 @@ impl ProvisioningService {
             .new_entry
             .as_ref()
             .is_some_and(|entry| entry.from_agent);
-        let (target, registration) = self.target(&request, access, stored.as_ref())?;
+        let (mut target, registration) = self.target(&request, access, stored.as_ref())?;
         // An add from the add host dialog is refused before anything
         // contacts the destination when the destination is already a host
         // entry or the alias is already a host's name. Registration checks
@@ -1318,6 +1318,10 @@ impl ProvisioningService {
         {
             self.store.check_new_entry(destination, entry).await?;
         }
+        // Pinned before anything contacts the host, so the sign-in check, the probe, the inspection and the plan all
+        // describe one machine (R-HG9BC).
+        self.pin_tailscale_peer(&mut target.transport, None, ProvisioningOperation::Add)
+            .await?;
         if let Some(setup) = &self.setup_sign_in {
             setup
                 .prepare(&target.transport, stored.as_ref(), SignInIntent::Discovery)
@@ -2051,7 +2055,14 @@ impl ProvisioningService {
                 refusal,
             )));
         }
-        let original_target = self.probe_target_for_row(&row).await?;
+        let mut original_target = self.probe_target_for_row(&row).await?;
+        // As for a setup: one peer for the whole plan, chosen before anything contacts the host (R-HG9BC).
+        self.pin_tailscale_peer(
+            &mut original_target.transport,
+            None,
+            ProvisioningOperation::Update,
+        )
+        .await?;
         if let (Some(intent), Some(setup)) = (interactive, &self.setup_sign_in) {
             setup
                 .prepare(&original_target.transport, Some(&row), intent)
@@ -2443,12 +2454,17 @@ impl ProvisioningService {
         })
     }
 
-    /// Select one Tailscale peer for the removal checks. Even a disconnected continuation needs to compare
-    /// against the peer originally inspected, since it has no supervisor identity to verify.
-    async fn pin_uninstall_target(
+    /// Select one Tailscale peer for every step that uses `target`, so that a name which moves to another machine
+    /// cannot split the work between two (R-HG9BC). Other targets keep resolving their access when commands run.
+    ///
+    /// Confirmation passes the planned target as `expected`, and any other peer is refused. The peer is the only
+    /// evidence in two cases: a first setup has no recorded identity to compare with, and an Uninstall that continues
+    /// without a connection has no supervisor to ask.
+    async fn pin_tailscale_peer(
         &self,
         target: &mut ProvisioningTarget,
         expected: Option<&ProvisioningTarget>,
+        operation: ProvisioningOperation,
     ) -> anyhow::Result<()> {
         if let ProvisioningTarget::Remote {
             route:
@@ -2461,11 +2477,16 @@ impl ProvisioningService {
         {
             let peer = self
                 .backend
-                .prepare_uninstall_access(self.helm_state_dir(), destination)
+                .prepare_tailscale_access(self.helm_state_dir(), destination)
                 .await
                 .map_err(|error| {
+                    let action = match operation {
+                        ProvisioningOperation::Add => "setup",
+                        ProvisioningOperation::Update => "update",
+                        ProvisioningOperation::Uninstall => "uninstall",
+                    };
                     BackendFailure::own(
-                        "preparing Tailscale uninstall access",
+                        format!("Couldn't prepare Tailscale access for {action}"),
                         format!("{error:#}"),
                     )
                 })?;
@@ -2473,10 +2494,7 @@ impl ProvisioningService {
                 && !matches!(target.prepared_access(),
                     Some(crate::ssh::SshAccess::Tailscale(earlier)) if earlier.same_peer(&peer))
             {
-                return Err(ProvisioningRequestError::Refused(
-                    "The Tailscale peer changed after the uninstall plan was made. Choose Uninstall again to see a new plan."
-                        .into(),
-                ).into());
+                return Err(ProvisioningRequestError::Refused(changed_peer(operation)).into());
             }
             *prepared = Some(Box::new(crate::ssh::SshAccess::Tailscale(peer)));
         }
@@ -2576,8 +2594,12 @@ impl ProvisioningService {
             Some(client) => {
                 self.refuse_uninstall_of_referenced_place(host, true)
                     .await?;
-                self.pin_uninstall_target(&mut target.transport, expected)
-                    .await?;
+                self.pin_tailscale_peer(
+                    &mut target.transport,
+                    expected,
+                    ProvisioningOperation::Uninstall,
+                )
+                .await?;
                 require_no_running_sessions(client, &target.transport).await?;
                 self.sign_in_for_uninstall(&target.transport, row, expected.is_some())
                     .await?;
@@ -2665,8 +2687,12 @@ impl ProvisioningService {
                 }
                 self.refuse_uninstall_of_referenced_place(host, false)
                     .await?;
-                self.pin_uninstall_target(&mut target.transport, expected)
-                    .await?;
+                self.pin_tailscale_peer(
+                    &mut target.transport,
+                    expected,
+                    ProvisioningOperation::Uninstall,
+                )
+                .await?;
                 self.sign_in_for_uninstall(&target.transport, row, expected.is_some())
                     .await?;
                 if expected.is_some() && self.setup_sign_in.is_some() {
@@ -3330,7 +3356,16 @@ impl ProvisioningService {
                     .await
             }
             Ok(Revalidation::UseAsIs(message)) => {
-                self.finish_use_as_is(host, message, host_write).await
+                let checked = self
+                    .sessions_reach_checked_peer(host, &pending.plan.target)
+                    .await;
+                match checked {
+                    Ok(()) => self.finish_use_as_is(host, message, host_write).await,
+                    Err(error) => {
+                        self.finish_preflight_failure(host, error.rendered(), host_write)
+                            .await
+                    }
+                }
             }
             Err(error) => {
                 self.finish_preflight_failure(host, error.rendered(), host_write)
@@ -3399,13 +3434,17 @@ impl ProvisioningService {
         }
     }
 
+    /// Check a confirmed plan against the host as it is now, before the run changes anything there.
+    ///
+    /// For a Tailscale host this also replaces the plan's pin with one prepared now for the same peer. The plan's may
+    /// be old, and it names the setup connection of its own time; every later step uses the new one.
     async fn revalidate(
         &self,
         host: HostId,
         pending: &mut PendingPlan,
         automatic: bool,
     ) -> Result<Revalidation, BackendFailure> {
-        match &pending.confirmation {
+        match &mut pending.confirmation {
             PendingConfirmation::Add {
                 registration,
                 original_target,
@@ -3417,6 +3456,12 @@ impl ProvisioningService {
                 if let Some(reason) = self.known_owner_refusal(host) {
                     return Err(BackendFailure::new(reason, ""));
                 }
+                self.confirm_tailscale_peer(
+                    &mut original_target.transport,
+                    &mut pending.plan.target,
+                    ProvisioningOperation::Add,
+                )
+                .await?;
                 if let Some(setup) = &self.setup_sign_in {
                     setup
                         .establish_for_run(&original_target.transport, host)
@@ -3536,6 +3581,12 @@ impl ProvisioningService {
                     .await?;
                 self.require_provisionable_lifecycle(&row)?;
                 self.require_update_trusted(host).await?;
+                self.confirm_tailscale_peer(
+                    &mut target.transport,
+                    &mut pending.plan.target,
+                    ProvisioningOperation::Update,
+                )
+                .await?;
                 // An automatic Update has already had its chance to ask during planning. If its master
                 // expires while the files download, the same batch probe fails with ordinary progress.
                 if !automatic && let Some(setup) = &self.setup_sign_in {
@@ -3724,6 +3775,27 @@ impl ProvisioningService {
                 Ok(Revalidation::Execute)
             }
         }
+    }
+
+    /// Pin the peer again at confirmation for the two targets a setup or Update uses: the one it probes and the one its
+    /// steps run on. They are separate values of one machine, and a step that kept the old pin would sign in through
+    /// another setup connection.
+    async fn confirm_tailscale_peer(
+        &self,
+        probed: &mut ProvisioningTarget,
+        planned: &mut ProvisioningTarget,
+        operation: ProvisioningOperation,
+    ) -> Result<(), BackendFailure> {
+        let expected = probed.clone();
+        self.pin_tailscale_peer(probed, Some(&expected), operation)
+            .await
+            .map_err(|error| {
+                error
+                    .downcast::<BackendFailure>()
+                    .unwrap_or_else(|error| BackendFailure::new(format!("{error:#}"), ""))
+            })?;
+        *planned = probed.clone();
+        Ok(())
     }
 
     /// Return the row whose registration still matches the confirmed plan.
@@ -3955,6 +4027,37 @@ impl ProvisioningService {
             | HostState::Retired { .. }
             | HostState::Deleting { .. } => None,
         })
+    }
+
+    /// End a setup that found Farhelm already running the way an installing one ends: on a Tailscale host, by checking
+    /// which machine the sessions connection reached (R-HG9BC).
+    ///
+    /// The supervisor that was found may be one this helm refuses, for its protocol version say, and Hosts then offers
+    /// what helps. So unlike after an installation, a refusal from the checked machine still ends the run as done. A
+    /// connection that never came, or that waits for a sign-in, fails it, since nobody knows yet where it leads.
+    async fn sessions_reach_checked_peer(
+        &self,
+        host: HostId,
+        target: &ProvisioningTarget,
+    ) -> Result<(), BackendFailure> {
+        // No pin, nothing to compare: other hosts end at once, as before.
+        if on_checked_peer(None, target) {
+            return Ok(());
+        }
+        let Err(failure) = self.attach_supervisor(host, target).await else {
+            return Ok(());
+        };
+        let refused_there = self.manager.status(host).is_some_and(|status| {
+            matches!(
+                status.state,
+                HostState::VersionSkew { .. }
+                    | HostState::IdentityMismatch { .. }
+                    | HostState::IdentityUnverified { .. }
+                    | HostState::Duplicate { .. }
+                    | HostState::OwnedElsewhere { .. }
+            ) && on_checked_peer(status.dialed_peer.as_deref(), target)
+        });
+        if refused_there { Ok(()) } else { Err(failure) }
     }
 
     async fn finish_use_as_is(
@@ -4298,7 +4401,7 @@ impl ProvisioningService {
                 // speaks an older protocol is refused there, with the advice
                 // to update it, which is what the user just did.
                 if plan.operation == ProvisioningOperation::Update
-                    && let Some(failure) = self.old_build_answered(host)
+                    && let Some(failure) = self.old_build_answered(host, &plan.target)
                 {
                     return Err(BackendFailure::new(failure, ""));
                 }
@@ -4318,16 +4421,23 @@ impl ProvisioningService {
     /// waits for a new connection (R-ZXJSR). The user has to stop the other
     /// supervisor, because Update doesn't (R-27MHZ). Only the helm's own
     /// release has a known version to compare with, and a connection that is
-    /// already gone again says nothing about what answered.
-    fn old_build_answered(&self, host: HostId) -> Option<String> {
+    /// already gone again says nothing about what answered. Neither does one
+    /// that reached another Tailscale peer than `target`, whether it was
+    /// accepted or refused: its supervisor is on a machine this run did not
+    /// touch, and the attach step's refusal says so.
+    fn old_build_answered(&self, host: HostId, target: &ProvisioningTarget) -> Option<String> {
         if !self.payloads.installs_own_release() {
             return None;
         }
-        let (Some(HostState::Connected { build_version, .. })
-        | Some(HostState::VersionSkew {
+        let status = self.manager.status(host)?;
+        if !on_checked_peer(status.dialed_peer.as_deref(), target) {
+            return None;
+        }
+        let (HostState::Connected { build_version, .. }
+        | HostState::VersionSkew {
             peer_build: build_version,
             ..
-        })) = self.manager.state(host)
+        }) = status.state
         else {
             return None;
         };
@@ -4346,6 +4456,12 @@ impl ProvisioningService {
     /// Wait for a new usable connection after setup or a prepared clone's
     /// boot. The caller owns run progress and install-coordinate admission;
     /// attachment retains the same refusal ticket and fresh retry window.
+    ///
+    /// The sessions connection finds a Tailscale peer for itself, so a name
+    /// that moved during the run can lead it to another machine than the one
+    /// just installed. A first setup has no recorded identity that would catch
+    /// that, so this compares the peers. The entry stays connected to the
+    /// machine it reached (R-HG9BC).
     pub(super) async fn attach_supervisor(
         &self,
         host: HostId,
@@ -4403,9 +4519,12 @@ impl ProvisioningService {
                 )
             })?;
             if status.state.is_connected()
-                && status.client.is_some()
+                && let Some(client) = &status.client
                 && Some(status.incarnation) != previous_incarnation
             {
+                if !on_checked_peer(client.tailscale_peer(), target) {
+                    return Err(unchecked_sessions_peer());
+                }
                 return Ok(ActionOutcome::Completed);
             }
             if matches!(status.state, HostState::SignInNeeded) {
@@ -4424,7 +4543,12 @@ impl ProvisioningService {
                     BackendFailure::new(format!("Couldn't read your list of hosts: {error:#}"), "")
                 })?;
                 if let Some(failure) = attach_refusal(&status.state, twin.as_deref()) {
-                    return Err(failure);
+                    // Its advice is about the machine that refused, which need not be the one this run worked on.
+                    return Err(if on_checked_peer(status.dialed_peer.as_deref(), target) {
+                        failure
+                    } else {
+                        unchecked_sessions_peer()
+                    });
                 }
             }
             if matches!(
@@ -4630,6 +4754,50 @@ impl ProvisioningService {
     }
 }
 
+/// Whether a sessions connection that reached `reached` is on the Tailscale peer that `target` is pinned to. A target
+/// without a pin names no peer to compare with, so any connection fits it.
+fn on_checked_peer(
+    reached: Option<&crate::ssh::tailscale::TailscaleSshAccess>,
+    target: &ProvisioningTarget,
+) -> bool {
+    match target.prepared_access() {
+        Some(crate::ssh::SshAccess::Tailscale(peer)) => {
+            reached.is_some_and(|reached| reached.same_peer(peer))
+        }
+        _ => true,
+    }
+}
+
+/// Why a setup or Update fails although its own steps went through: the supervisor that answered, or refused, the
+/// sessions connection is on another Tailscale peer than the one those steps used (R-HG9BC).
+fn unchecked_sessions_peer() -> BackendFailure {
+    BackendFailure::new(
+        "The connection for sessions doesn't match the Tailscale address, SSH keys, and network path checked for this \
+         run, so it may have reached another machine. Check this host's destination in Host settings, then choose \
+         Retry to reconnect.",
+        "",
+    )
+}
+
+/// Why confirmed work on a Tailscale host stopped before it changed anything: its name, keys or route now lead
+/// elsewhere than when the plan was made. What differs may be only the network path, so a setup or Update says that it
+/// *may* be another machine.
+fn changed_peer(operation: ProvisioningOperation) -> String {
+    let again = match operation {
+        ProvisioningOperation::Uninstall => {
+            return "The Tailscale peer changed after the uninstall plan was made. Choose Uninstall again to see a \
+                    new plan."
+                .into();
+        }
+        ProvisioningOperation::Add => "Choose Re-run to run setup again.",
+        ProvisioningOperation::Update => "Choose Update to try again.",
+    };
+    format!(
+        "Tailscale's address, SSH keys, or network path for this host changed after Farhelm checked it, so it may be \
+         another machine. {again}"
+    )
+}
+
 /// Refuse UNINSTALL while the host has any session that has not ended or
 /// any live terminal tab, naming them.
 ///
@@ -4662,11 +4830,7 @@ async fn require_no_running_sessions(
     let refused = |message: String| anyhow::Error::new(ProvisioningRequestError::Refused(message));
     // The live client's route was selected when its connection opened. Even two identityless
     // supervisors can answer the same destination over time. Only the pinned peer can clear removal.
-    if let Some(crate::ssh::SshAccess::Tailscale(peer)) = target.prepared_access()
-        && !client
-            .tailscale_peer()
-            .is_some_and(|connected| connected.same_peer(peer))
-    {
+    if !on_checked_peer(client.tailscale_peer(), target) {
         return Err(refused(
             "The sessions connection reaches a different Tailscale peer. Reconnect the host, then choose Uninstall again."
                 .into(),

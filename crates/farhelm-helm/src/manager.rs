@@ -1033,6 +1033,11 @@ struct ActorStatus {
     /// Published under the same withdrawal guard as the attempt's state.
     connection_failure: Option<ConnectionFailure>,
     client: Option<Arc<SupervisorClient>>,
+    /// The Tailscale peer that the latest opened transport reached, whatever
+    /// the supervisor there then answered. A refusal leaves no client to ask,
+    /// yet a setup or Update has to know whether the refusing supervisor is on
+    /// the machine it checked (R-HG9BC). `None` on every other route.
+    dialed_peer: Option<Box<crate::ssh::tailscale::TailscaleSshAccess>>,
     /// Latest evidence the environment ran, in unix milliseconds. A Farhelm
     /// suspend time older than this belongs to an episode that ended.
     /// Connection incarnations and actor replacements leave this evidence intact.
@@ -1629,6 +1634,9 @@ pub struct HostStatus {
     /// path PLAN_M6.md item 5 specifies, and `state` beside it is what says
     /// WHICH non-connected state it was.
     pub client: Option<Arc<SupervisorClient>>,
+    /// See [`ActorStatus::dialed_peer`]: where the answer behind `state` came
+    /// from, also when it was a refusal and there is no `client`.
+    pub(crate) dialed_peer: Option<Box<crate::ssh::tailscale::TailscaleSshAccess>>,
     /// This host's in-memory session list, non-empty only while a connected
     /// identity-less host has one — see [`HostSnapshot::live_sessions`],
     /// whose docs carry the whole reasoning. Read from the same borrow as
@@ -2427,6 +2435,7 @@ impl ConnectionManager {
                 last_error: None,
             },
             client: None,
+            dialed_peer: None,
             running_seen_at: None,
             takeover: None,
             live_sessions: None,
@@ -2701,6 +2710,7 @@ impl ConnectionManager {
                 None => published.client.clone(),
             },
             state: sealed.unwrap_or_else(|| published.state.clone()),
+            dialed_peer: published.dialed_peer.clone(),
             live_sessions: published.live_sessions.clone(),
             list_truncated: published.list_truncated,
             incarnation: published.incarnation,
@@ -6239,6 +6249,12 @@ impl HostActor {
                 return failure(row, error.context(stage_failure_context(progress.stage)));
             }
         };
+        // Not a change to show anyone, so it wakes no watcher. The answer to
+        // this dial, which follows, does.
+        self.status.send_if_modified(|status| {
+            status.dialed_peer.clone_from(&tailscale_peer);
+            false
+        });
         // Install ownership before the client can fail and drop its reader.
         // Historical memory receives only the non-owning observation.
         if let Some(ssh) = ssh.as_ref() {

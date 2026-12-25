@@ -529,11 +529,12 @@ mod tests {
         /// the script's output into the real planning checks without building
         /// an already-normalized inspection in the test.
         uninstall_script: Mutex<Option<Arc<SystemBackend>>>,
-        /// With a scripted resolver, every uninstall request records the exact access it would use.
-        uninstall_peers: Mutex<Option<UninstallPeers>>,
+        /// With a scripted resolver, every request records the exact access it would use. Without one, asking for a
+        /// Tailscale peer panics, so any test of an ordinary SSH host also shows that nothing asks for one there.
+        tailscale_peers: Mutex<Option<TailscalePeers>>,
     }
 
-    struct UninstallPeers {
+    struct TailscalePeers {
         available: VecDeque<crate::ssh::tailscale::TailscaleSshAccess>,
         requests: Vec<(&'static str, Option<crate::ssh::SshAccess>)>,
     }
@@ -552,8 +553,8 @@ mod tests {
 
     impl FakeBackend {
         /// Record the authority of an operation independently of its simulated result.
-        fn record_uninstall_peer(&self, operation: &'static str, target: &ProvisioningTarget) {
-            if let Some(fixture) = self.uninstall_peers.lock().unwrap().as_mut() {
+        fn record_peer(&self, operation: &'static str, target: &ProvisioningTarget) {
+            if let Some(fixture) = self.tailscale_peers.lock().unwrap().as_mut() {
                 fixture
                     .requests
                     .push((operation, target.prepared_access().cloned()));
@@ -597,7 +598,7 @@ mod tests {
                 unit_fragment: Mutex::new(None),
                 mounts: Mutex::new(Vec::new()),
                 uninstall_script: Mutex::new(None),
-                uninstall_peers: Mutex::new(None),
+                tailscale_peers: Mutex::new(None),
             })
         }
 
@@ -678,12 +679,12 @@ mod tests {
 
     #[async_trait]
     impl ProvisioningBackend for FakeBackend {
-        async fn prepare_uninstall_access(
+        async fn prepare_tailscale_access(
             &self,
             _state_dir: &Path,
             _destination: &str,
         ) -> anyhow::Result<crate::ssh::tailscale::TailscaleSshAccess> {
-            let mut fixture = self.uninstall_peers.lock().unwrap();
+            let mut fixture = self.tailscale_peers.lock().unwrap();
             let fixture = fixture.as_mut().expect("a scripted Tailscale resolver");
             fixture.requests.push(("resolve", None));
             Ok(fixture
@@ -790,7 +791,7 @@ mod tests {
             }
         }
         async fn probe(&self, target: &ProbeTarget) -> Result<ProbeObservation, BackendFailure> {
-            self.record_uninstall_peer("probe", &target.transport);
+            self.record_peer("probe", &target.transport);
             self.probes
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self
@@ -819,6 +820,7 @@ mod tests {
             &self,
             target: &ProbeTarget,
         ) -> Result<Option<String>, BackendFailure> {
+            self.record_peer("installed-version", &target.transport);
             let program = &target.probe_farhelm;
             self.asked_programs.lock().unwrap().push(program.clone());
             if let Some((path, version)) = &*self.installed_at.lock().unwrap()
@@ -833,7 +835,7 @@ mod tests {
         }
 
         async fn inspect(&self, target: &ProbeTarget) -> Result<ReachOutcome, BackendFailure> {
-            self.record_uninstall_peer("inspect", &target.transport);
+            self.record_peer("inspect", &target.transport);
             if let Some(message) = self.inspect_failure.lock().unwrap().take() {
                 return Err(BackendFailure::new("planted inspection failure", message));
             }
@@ -842,9 +844,10 @@ mod tests {
 
         async fn ensure_directories(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             directories: &[DirectorySpec],
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("create-directories", target);
             let registration = self.registration.lock().unwrap().take();
             if let Some((store, destination)) = registration {
                 let registered = store
@@ -884,22 +887,24 @@ mod tests {
 
         async fn upload_path(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             _payload: &PreparedPayload,
             _destination: &Path,
             _temporary: &Path,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("upload-farhelm", target);
             self.record("upload-farhelm")
         }
 
         async fn install_path(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             payload: &PreparedPayload,
             destination: &Path,
             _temporary: &Path,
             _mode: u32,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("install-farhelm", target);
             if self.stateful.load(std::sync::atomic::Ordering::SeqCst) {
                 tokio::fs::copy(payload.path(), destination)
                     .await
@@ -915,13 +920,14 @@ mod tests {
 
         async fn install_bytes_checked(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             content: &[u8],
             destination: &Path,
             _temporary: &Path,
             mode: u32,
             expected: Option<ExpectedSettings<'_>>,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("install-bytes", target);
             // A refused install must leave the fixture's previous bytes intact,
             // just as an unsuccessful atomic replacement does on the host.
             let event = if destination.ends_with("agent-credentials") {
@@ -975,23 +981,25 @@ mod tests {
             &self,
             target: &ProvisioningTarget,
         ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("daemon-reload", target);
+            self.record_peer("daemon-reload", target);
             self.record("daemon-reload")
         }
 
         async fn enable_now(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             _unit: &str,
             _unit_path: &Path,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("enable-supervisor", target);
             self.record("enable-supervisor")
         }
 
         async fn enable_linger(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("enable-linger", target);
             self.record("enable-linger")?;
             match self.linger.lock().unwrap().take().unwrap_or(Ok(())) {
                 Ok(()) => Ok(ActionOutcome::Completed),
@@ -1003,9 +1011,10 @@ mod tests {
 
         async fn restart(
             &self,
-            _target: &ProvisioningTarget,
+            target: &ProvisioningTarget,
             _unit: &str,
         ) -> Result<ActionOutcome, BackendFailure> {
+            self.record_peer("restart-supervisor", target);
             self.record("restart-supervisor")
         }
 
@@ -1017,7 +1026,7 @@ mod tests {
             paths: &[&Path],
             removed: &Path,
         ) -> Result<UninstallInspection, BackendFailure> {
-            self.record_uninstall_peer("inspect-uninstall", target);
+            self.record_peer("inspect-uninstall", target);
             self.operations
                 .lock()
                 .unwrap()
@@ -1083,7 +1092,7 @@ mod tests {
             target: &ProvisioningTarget,
             _unit: &str,
         ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("disable-supervisor", target);
+            self.record_peer("disable-supervisor", target);
             self.record("disable-supervisor")
         }
 
@@ -1092,7 +1101,7 @@ mod tests {
             target: &ProvisioningTarget,
             _destination: &Path,
         ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("remove-unit", target);
+            self.record_peer("remove-unit", target);
             self.record("remove-unit")
         }
 
@@ -1103,7 +1112,7 @@ mod tests {
             _farhelm_program: &Path,
             _state_dir: &Path,
         ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("stop-supervisor", target);
+            self.record_peer("stop-supervisor", target);
             self.record("stop-supervisor")
         }
 
@@ -1112,7 +1121,7 @@ mod tests {
             target: &ProvisioningTarget,
             _path: &Path,
         ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("remove-directory", target);
+            self.record_peer("remove-directory", target);
             self.record("remove-directory")
         }
     }
@@ -2901,6 +2910,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::supervisor(root.path().to_path_buf());
         assert!(probe_unused(&backend));
+        let peer = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        script_peers(&backend, [peer]);
         let service = service(&harness, backend.clone(), root.path());
         let mut request = new_entry_probe("user@tailnode.example", Some("Build box"));
         request.target = ProbeDestination::Ssh {
@@ -2934,6 +2945,8 @@ mod tests {
         let harness = harness().await;
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
+        let peer = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        script_peers(&backend, [peer]);
         let service = service(&harness, backend.clone(), root.path());
         let destination = "user@tailnode.example";
         let host = harness
@@ -8997,6 +9010,17 @@ master.touch()
         .unwrap()
     }
 
+    /// Let `backend` resolve these peers, one for each time a plan or a confirmed run asks for one.
+    fn script_peers<const N: usize>(
+        backend: &FakeBackend,
+        available: [crate::ssh::tailscale::TailscaleSshAccess; N],
+    ) {
+        *backend.tailscale_peers.lock().unwrap() = Some(TailscalePeers {
+            available: available.into(),
+            requests: Vec::new(),
+        });
+    }
+
     /// Capture the production command at the spawn boundary without starting SSH or a removal script.
     #[derive(Default)]
     struct UninstallCommandRecorder(Mutex<Vec<Vec<std::ffi::OsString>>>);
@@ -9191,7 +9215,7 @@ if gate.exists():
                 &original
             };
             let confirmed_access = crate::ssh::SshAccess::Tailscale(confirmed.clone());
-            *backend.uninstall_peers.lock().unwrap() = Some(UninstallPeers {
+            *backend.tailscale_peers.lock().unwrap() = Some(TailscalePeers {
                 available: VecDeque::from([original.clone(), confirmed.clone(), changed.clone()]),
                 requests: Vec::new(),
             });
@@ -9221,7 +9245,7 @@ if gate.exists():
             let mut list_requests = harness.fleet.host_requests(host);
             std::fs::remove_file(&receipt).unwrap();
             backend
-                .uninstall_peers
+                .tailscale_peers
                 .lock()
                 .unwrap()
                 .as_mut()
@@ -9321,10 +9345,376 @@ if gate.exists():
                     .iter()
                     .map(|&step| (step, Some(confirmed_access.clone()))),
             );
-            let peers = backend.uninstall_peers.lock().unwrap();
+            let peers = backend.tailscale_peers.lock().unwrap();
             let peers = peers.as_ref().unwrap();
             assert_eq!(peers.requests, expected);
             assert_eq!(peers.available, [changed]);
+        }
+    }
+
+    /// Setup, Update and an automatic Update do all their work on the Tailscale peer that was checked, or none.
+    ///
+    /// Why it matters: a name can move to another machine between the plan and the run. Each step used to look the name
+    /// up again, so a run could check one machine, copy files to a second and start the service on a third. A first
+    /// setup has no recorded identity that would catch it.
+    ///
+    /// Specified (R-HG9BC): planning uses one pin for every request. Confirmation prepares one more, and every step of
+    /// the run uses that one, never the planning pin, which may name another setup connection. Another address, key or
+    /// network path at confirmation fails the run with no action run and the host still listed. A sessions connection
+    /// that reaches another peer afterwards fails the run too, with that as the reason even when an older Farhelm
+    /// answers there, or refuses the connection over its protocol.
+    #[farhelm_testtrace::test]
+    async fn tailscale_setup_and_update_stay_on_the_checked_peer() {
+        for operation in ["setup", "update", "automatic"] {
+            for change in [
+                "none",
+                "address",
+                "key",
+                "policy",
+                "sessions-peer",
+                "refused-peer",
+            ] {
+                let case = format!("{operation}, {change}");
+                let root = tempfile::tempdir().unwrap();
+                let original =
+                    uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+                let (address, key, direct) = match change {
+                    "key" => ("100.100.1.11", "ssh-ed25519 BBBB", true),
+                    "policy" => ("100.100.1.11", "ssh-ed25519 AAAA", false),
+                    _ => ("100.100.1.12", "ssh-ed25519 AAAA", true),
+                };
+                let changed = uninstall_peer(root.path(), address, key, direct).await;
+                assert!(!original.same_peer(&changed));
+                // The same peer under another socket directory, which tells the confirmation's pin from the plan's.
+                let runtime = root.path().join("r");
+                std::fs::create_dir(&runtime).unwrap();
+                let relocated = uninstall_peer_in(
+                    root.path(),
+                    &runtime,
+                    "100.100.1.11",
+                    "ssh-ed25519 AAAA",
+                    true,
+                )
+                .await;
+                assert!(relocated.same_peer(&original) && relocated != original);
+                let drifted = matches!(change, "address" | "key" | "policy");
+                let confirmed = if drifted { &changed } else { &relocated };
+
+                let (harness, host, root, _, _) =
+                    uninstall_fixture_with_peer(Vec::new(), false, root, Some(original.clone()))
+                        .await;
+                harness.state._automatic_updates.stop();
+                // An older build is what an automatic Update looks for.
+                let previous = harness.manager.status(host).unwrap().incarnation;
+                harness
+                    .fleet
+                    .edit(host, |script| script.build = "1.0.0".into());
+                assert!(harness.manager.retry_now(host).await.unwrap());
+                harness.await_refreshed_after(host, previous).await;
+
+                let backend = FakeBackend::absent(root.path().to_path_buf());
+                script_peers(&backend, [original.clone(), confirmed.clone()]);
+                let fleet = Arc::clone(&harness.fleet);
+                let refuses = change == "refused-peer";
+                let sessions_peer = (refuses || change == "sessions-peer").then(|| changed.clone());
+                *backend.on_operation.lock().unwrap() = Some((
+                    "install-farhelm",
+                    Box::new(move || {
+                        fleet.edit(host, |script| match sessions_peer {
+                            // It keeps the older build, which must not become the reason.
+                            Some(peer) => {
+                                script.tailscale_peer = Some(peer);
+                                if refuses {
+                                    script.protocol = farhelm_proto::PROTOCOL_VERSION - 1;
+                                }
+                            }
+                            None => script.build = "2.0.0".into(),
+                        });
+                    }),
+                ));
+                let (service, payloads) =
+                    service_with_held_payloads(&harness, backend.clone(), root.path());
+                payloads
+                    .own_release
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+
+                let again = match operation {
+                    "setup" => {
+                        let mut request = new_entry_probe("uninstall.example", None);
+                        request.new_entry = None;
+                        let response = service.probe(request).await.unwrap();
+                        let ProbeResponse::Provisionable { probe_id, .. } = response else {
+                            panic!("{case}: an absent supervisor is offered setup: {response:?}");
+                        };
+                        // Accepting a setup saves the host's settings, which makes the helm dial it again. That dial
+                        // still reaches the checked peer, and the run would take it for the connection it waits for
+                        // if the installation were over first, as it can be in this fixture. So hold the first step
+                        // until the dial is over.
+                        backend
+                            .block_first
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        let previous = harness.manager.status(host).unwrap().incarnation;
+                        service.start_add(ordinary_add(probe_id)).await.unwrap();
+                        if !drifted {
+                            backend.entered.notified().await;
+                            harness.await_refreshed_after(host, previous).await;
+                            backend.release.notify_one();
+                        }
+                        "Choose Re-run to run setup again."
+                    }
+                    "update" => {
+                        let planned = service.plan_update(host).await.unwrap();
+                        let request = ProvisionRequest {
+                            probe_id: planned.probe_id,
+                        };
+                        service.start_update(host, request).await.unwrap();
+                        "Choose Update to try again."
+                    }
+                    _ => {
+                        service
+                            .scan_automatic_updates(&mut HashMap::new())
+                            .await
+                            .unwrap();
+                        "Choose Update to try again."
+                    }
+                };
+                let view = wait_finished(&service, host).await;
+                let message = view.message.unwrap_or_default();
+                let refusal = match change {
+                    "none" => None,
+                    "sessions-peer" | "refused-peer" => Some(
+                        "The connection for sessions doesn't match the Tailscale address"
+                            .to_string(),
+                    ),
+                    _ => Some(format!("so it may be another machine. {again}")),
+                };
+                if let Some(refusal) = refusal {
+                    assert_eq!(view.status, RunStatus::Failed, "{case}: {message}");
+                    assert!(message.contains(&refusal), "{case}: {message}");
+                    assert!(!message.contains("host stderr"), "{case}: {message}");
+                } else {
+                    assert_eq!(view.status, RunStatus::Completed, "{case}: {message}");
+                }
+                stored_row(&harness.store, host).await;
+
+                let peers = backend.tailscale_peers.lock().unwrap();
+                let peers = peers.as_ref().unwrap();
+                let resolutions: Vec<_> = (0..peers.requests.len())
+                    .filter(|&index| peers.requests[index].0 == "resolve")
+                    .collect();
+                let &[0, second] = &resolutions[..] else {
+                    panic!("{case}: one pin for the plan and one for the run: {resolutions:?}");
+                };
+                let used = |requests: &[(&'static str, Option<crate::ssh::SshAccess>)], pin| {
+                    let pin = Some(crate::ssh::SshAccess::Tailscale(Clone::clone(pin)));
+                    for (step, access) in requests {
+                        assert!(*access == pin, "{case}: {step} used another access");
+                    }
+                    requests.iter().map(|(step, _)| *step).collect::<Vec<_>>()
+                };
+                let planned = used(&peers.requests[1..second], &original);
+                assert!(planned.contains(&"probe") && planned.contains(&"inspect"));
+                let run = used(&peers.requests[second + 1..], confirmed);
+                if drifted {
+                    assert!(run.is_empty(), "{case}: {run:?}");
+                    assert!(backend.operations.lock().unwrap().is_empty(), "{case}");
+                } else {
+                    for step in ["probe", "upload-farhelm", "install-farhelm"] {
+                        assert!(run.contains(&step), "{case}: {run:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A setup that finds Farhelm already running still ends by checking which machine the sessions connection reached.
+    ///
+    /// Why it matters: such a run installs nothing, so it used to end without that check. If the supervisor it found
+    /// reported no identity, a name that moved in between then left the host on another machine without a word.
+    ///
+    /// Specified (R-HG9BC): the run fails with that reason when the sessions connection reaches another peer, whether
+    /// the supervisor there accepts or refuses it. On the checked peer it completes, also when the supervisor speaks
+    /// another protocol version, which Hosts offers to update. Either way nothing is done on the host.
+    #[farhelm_testtrace::test]
+    async fn a_tailscale_setup_that_finds_farhelm_running_checks_the_sessions_peer() {
+        for skewed in [false, true] {
+            for moved in [false, true] {
+                let case = format!("skewed {skewed}, moved {moved}");
+                let root = tempfile::tempdir().unwrap();
+                let checked =
+                    uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+                let other =
+                    uninstall_peer(root.path(), "100.100.1.12", "ssh-ed25519 BBBB", true).await;
+                let (harness, host, root, _, _) =
+                    uninstall_fixture_with_peer(Vec::new(), false, root, Some(checked.clone()))
+                        .await;
+                harness.state._automatic_updates.stop();
+                let backend = FakeBackend::absent(root.path().to_path_buf());
+                script_peers(&backend, [checked.clone(), checked]);
+                let service = service(&harness, backend.clone(), root.path());
+                let mut request = new_entry_probe("uninstall.example", None);
+                request.new_entry = None;
+                let response = service.probe(request).await.unwrap();
+                let ProbeResponse::Provisionable { probe_id, .. } = response else {
+                    panic!("{case}: an absent supervisor is offered setup: {response:?}");
+                };
+
+                // Between the plan and the run, a supervisor without an identity comes up.
+                let dial_farhelm = root.path().join("farhelm");
+                let dial_state_dir = Some(root.path().join("state"));
+                *backend.probe.lock().unwrap() = Some(Ok(if skewed {
+                    ProbeObservation::SkewedSupervisor {
+                        database_schema: None,
+                        peer_build: "0.1.1-old".to_string(),
+                        dial_farhelm,
+                        dial_state_dir,
+                    }
+                } else {
+                    ProbeObservation::Supervisor {
+                        database_schema: None,
+                        build_version: "1.0.0".into(),
+                        host_identity: None,
+                        dial_farhelm,
+                        dial_state_dir,
+                    }
+                }));
+                harness.fleet.edit(host, |script| {
+                    if skewed {
+                        script.protocol = farhelm_proto::PROTOCOL_VERSION - 1;
+                    }
+                    if moved {
+                        script.tailscale_peer = Some(other);
+                    }
+                });
+                service.start_add(ordinary_add(probe_id)).await.unwrap();
+                let view = wait_finished(&service, host).await;
+                let message = view.message.unwrap_or_default();
+                if moved {
+                    assert_eq!(view.status, RunStatus::Failed, "{case}: {message}");
+                    assert!(
+                        message.contains(
+                            "The connection for sessions doesn't match the Tailscale address"
+                        ),
+                        "{case}: {message}"
+                    );
+                } else {
+                    assert_eq!(view.status, RunStatus::Completed, "{case}: {message}");
+                    assert!(
+                        message.contains("a supervisor answered during confirmation"),
+                        "{case}: {message}"
+                    );
+                }
+                assert!(backend.operations.lock().unwrap().is_empty(), "{case}");
+            }
+        }
+    }
+
+    /// A new host whose name moved to another machine before its setup ran stays in the list, where Re-run starts its
+    /// setup again (R-HG9BC). Nothing was done on either machine.
+    #[farhelm_testtrace::test]
+    async fn a_new_host_whose_tailscale_peer_changed_stays_listed() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let planned = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        let moved = uninstall_peer(root.path(), "100.100.1.12", "ssh-ed25519 BBBB", true).await;
+        script_peers(&backend, [planned, moved]);
+        let service = service(&harness, backend.clone(), root.path());
+        let mut request = new_entry_probe("user@tailnode.example", Some("Build box"));
+        request.target = ProbeDestination::Ssh {
+            destination: "user@tailnode.example".into(),
+            tailscale: Some(true),
+        };
+        let response = service.probe(request).await.unwrap();
+        let ProbeResponse::Provisionable { probe_id, .. } = response else {
+            panic!("an absent supervisor must be offered setup: {response:?}");
+        };
+        let host = service
+            .start_add(ordinary_add(probe_id))
+            .await
+            .unwrap()
+            .host_id;
+        let view = wait_finished(&service, host).await;
+        let message = view.message.unwrap_or_default();
+        assert_eq!(view.status, RunStatus::Failed, "{message}");
+        assert!(
+            message.contains("Choose Re-run to run setup again."),
+            "{message}"
+        );
+        assert!(backend.operations.lock().unwrap().is_empty());
+        let row = stored_row(&harness.store, host).await;
+        assert_eq!(row.alias.as_deref(), Some("Build box"));
+    }
+
+    /// Record every ssh command line while its script runs locally.
+    #[derive(Default)]
+    struct RunningCommandRecorder(Mutex<Vec<Vec<std::ffi::OsString>>>);
+
+    impl CommandLauncher for RunningCommandRecorder {
+        fn spawn(
+            &self,
+            command: &mut tokio::process::Command,
+        ) -> std::io::Result<tokio::process::Child> {
+            assert_eq!(command.as_std().get_program(), "ssh");
+            self.0
+                .lock()
+                .unwrap()
+                .push(command.as_std().get_args().map(ToOwned::to_owned).collect());
+            super::ssh_stand_in::LyingSsh { omit_record: false }.spawn(command)
+        }
+    }
+
+    /// Copying a file to the host builds its own ssh command, and was the one step that ignored the pin: the bytes could
+    /// go to another machine than the checks before and after them (R-HG9BC). Specified: every command of a payload
+    /// upload and of a small file's install carries the pinned peer's options.
+    #[farhelm_testtrace::test]
+    async fn uploads_reach_the_pinned_tailscale_peer() {
+        let root = super::ssh_stand_in::control_root();
+        let peer = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        let target = ProvisioningTarget::Remote {
+            route: crate::access::RemoteRoute::Ssh {
+                destination: "uninstall.example".into(),
+                access: crate::ssh::SshAccessKind::Tailscale,
+            },
+            prepared: Some(Box::new(crate::ssh::SshAccess::Tailscale(peer.clone()))),
+        };
+        let recorder = Arc::new(RunningCommandRecorder::default());
+        let mut backend = SystemBackend::new(root.path().join("state"));
+        backend.launcher = recorder.clone();
+        let source = root.path().join("source");
+        std::fs::write(&source, "payload").unwrap();
+        let payload = super::backend::stage_payload(&source).await.unwrap();
+        let uploaded = root.path().join("farhelm.new");
+        backend
+            .upload_path(&target, &payload, &root.path().join("farhelm"), &uploaded)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&uploaded).unwrap(), b"payload");
+        let uploads = recorder.0.lock().unwrap().len();
+        let unit = root.path().join("unit");
+        backend
+            .install_bytes(
+                &target,
+                b"unit",
+                &unit,
+                &root.path().join("unit.new"),
+                0o600,
+            )
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&unit).unwrap(), b"unit");
+
+        let commands = recorder.0.lock().unwrap();
+        assert!(uploads > 1 && commands.len() > uploads + 1);
+        for args in commands.iter() {
+            for option in peer.options() {
+                assert!(
+                    args.iter()
+                        .any(|arg| arg.as_os_str() == std::ffi::OsStr::new(&option)),
+                    "missing {option}"
+                );
+            }
         }
     }
 

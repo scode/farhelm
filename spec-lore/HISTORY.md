@@ -1576,6 +1576,10 @@ retired: R-976QA
   state and never leave the user stuck, so sign-in shows Tailscale's browser-check link and waits for the user. A host
   can send any Tailscale link, and the maintainer decided that Farhelm shows it and says that the host sent it; source:
   triage outcome `tailscale-ssh-browser-check-link-hidden.md`, planned in `ssh-sign-in-completes`.
+- 2026-12-24 (R-MXNY1, R-HG9BC): the maintainer decided to fix the cases where Farhelm acts on a machine it did not
+  check. Setup and Update of a Tailscale host now stay on the peer checked at confirmation, as Uninstall does, which
+  adds to R-MXNY1's exceptions; source: triage outcome `tailscale-setup-reresolves-peer-each-step.md`, planned in
+  `ssh-sign-in-completes`.
 
 ## Host setup and provisioning
 
