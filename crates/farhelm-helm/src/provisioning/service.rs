@@ -959,6 +959,23 @@ impl ProvisioningService {
         }
     }
 
+    /// Make sure the setup connection to `destination`, an address typed for `host` and not saved, is signed in.
+    ///
+    /// `Ok` means a command can use it now, or that this connection cannot ask questions and the command will say
+    /// what is wrong. An error from [`super::provisioning_error`]'s pending kind means the user has to sign in first:
+    /// answer with it, start it through [`super::activate_pending_sign_in`], and expect the request again.
+    pub(crate) async fn sign_in_to_new_address(
+        &self,
+        host: &HostRow,
+        destination: &str,
+        deadline: tokio::time::Instant,
+    ) -> anyhow::Result<()> {
+        match &self.setup_sign_in {
+            Some(setup) => setup.prepare_new_address(host, destination, deadline).await,
+            None => Ok(()),
+        }
+    }
+
     /// Route edits take the host's route write guard after retiring its automatic-only preflight.
     pub(crate) fn cancel_automatic_sign_in_on_host(&self, host: HostId) {
         if let Some(setup) = &self.setup_sign_in {

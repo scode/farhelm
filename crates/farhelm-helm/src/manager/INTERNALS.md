@@ -60,8 +60,9 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-542A7: Active retries wait 1, 2, 4, 8, 15 and 30 seconds after an immediate attempt; then background re-probes run
   every 45 seconds, forever.
 - R-DG7E9: A re-probe is a single attempt that keeps the host's current state; a fresh active window comes only where
-  something changed: startup, losing a live connection, resolving a freeze, host edits (R-H7FQC), provisioning attach,
-  retrying a retired actor (R-2K0SM), an environment Resume, or a hold released with a fresh retry (R-TYBE0).
+  something changed: startup, losing a live connection, resolving a freeze, host edits (R-H7FQC), a container host's
+  confirmed new address for its unconnected containers (R-S6JK2), provisioning attach, retrying a retired actor
+  (R-2K0SM), an environment Resume, or a hold released with a fresh retry (R-TYBE0).
 - R-8G6T1: Version-skewed entries are re-probed on the 45-second cadence, so an upgraded host resurfaces by itself.
 - R-Y54PP: Identity-mismatch, duplicate, ownership refusal and sign-in needed are never re-probed on a timer; they wait
   for a user action.
@@ -298,16 +299,19 @@ test:crates/farhelm-helm/src/manager.rs::a_returning_host_reconnects_on_the_repr
 ### R-DG7E9: Active window versus re-probe
 
 The two regimes are distinct rather than one repeating ladder. A fresh active window is granted only where something
-changed: startup, losing a live connection, resolving a freeze, editing a host's connection fields (R-H7FQC),
-provisioning's attach after starting or restarting a supervisor, retrying a retired actor (R-2K0SM), a successful
-environment Resume, and releasing a hold that asks for a fresh retry: a failed removal or environment delete (R-TYBE0),
-a failed suspend or resume, a Tailscale SSH mode change, a retarget whose reconcile failed, and Tensorlake provisioning
-steps.
+changed: startup, losing a live connection, resolving a freeze, editing a host's connection fields (R-H7FQC), a
+container host's confirmed new address (R-S6JK2), for each container on it that is not connected, whose own row did not
+change, provisioning's attach after starting or restarting a supervisor, retrying a retired actor (R-2K0SM), a
+successful environment Resume, and releasing a hold that asks for a fresh retry: a failed removal or environment delete
+(R-TYBE0), a failed suspend or resume, a Tailscale SSH mode change, a retarget whose reconcile failed, and Tensorlake
+provisioning steps.
 
 Why: an entry unreachable overnight reads as unreachable instead of flickering into "connecting" every 45 seconds.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_lost_connection_re_enters_the_active_window_immediately,
-test:crates/farhelm-helm/src/manager.rs::active_retries_follow_the_ladder_then_settle_into_reprobing, review
+test:crates/farhelm-helm/src/manager.rs::active_retries_follow_the_ladder_then_settle_into_reprobing,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::containers_reconnect_as_soon_as_their_host_has_its_new_address,
+review
 
 ### R-8G6T1: Version skew is re-probed
 

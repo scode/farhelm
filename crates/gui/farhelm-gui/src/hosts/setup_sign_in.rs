@@ -1,5 +1,8 @@
 //! A pending setup sign-in holds the initiating host operation while SSH asks its questions. The hold leaves
 //! the UI channel free to send answers and ends on the helm's socket check, a reset, or dismissal.
+//!
+//! Setup, Update and Uninstall planning wait through [`plan`]. Add host and the address change of a container host
+//! ([`super::settings`]) show the question themselves, so they use [`Waiting`] directly.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -22,7 +25,8 @@ type Completion = Box<dyn FnOnce(Result<(), HostText>, Mark, &mut App)>;
 /// the initial launch and final socket check. A new question renews this local inactivity bound.
 const ABANDON_AFTER: Duration = Duration::from_secs(150);
 
-/// Only planning routes use this 202 shape. Accepted setup and update runs have a different reply.
+/// Only planning routes and a container host's address change use this 202 shape. Accepted setup and update runs have
+/// a different reply.
 pub(super) fn pending(outcome: &Outcome) -> Option<PendingSshSignIn> {
     let Outcome::Accepted(Some(body)) = outcome else {
         return None;
@@ -30,7 +34,8 @@ pub(super) fn pending(outcome: &Outcome) -> Option<PendingSshSignIn> {
     serde::Deserialize::deserialize(body).ok()
 }
 
-/// A dismissed Add dialog has no place for a later question. Cancel by the pending reply's attempt id.
+/// A dismissed Add dialog, or an address the user gave up on in Host settings, has no place for a later question.
+/// Cancel by the pending reply's attempt id.
 pub(super) fn cancel_draft(attempt: &str, cx: &mut App) {
     if let Ok(path) = ApiPath::api(&["ssh-sign-in-drafts", attempt, "cancel"]) {
         crate::operations::send(

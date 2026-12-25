@@ -19,14 +19,16 @@
 //! - **Switching sections** keeps everything the dialog made at opening (the folder field, Credentials, Tunnels,
 //!   every draft, save out and outcome line), so a page shows them again on return. The one exception is an idle open
 //!   Connection field: switching away cancels it, so Escape on another page never closes a field nobody can see. An
-//!   open field whose save is out stays open, hidden, until that save settles. The page body starts at its top.
+//!   open field whose save is out stays open, hidden, until that save settles, and so does a Destination field that
+//!   waits for its sign-in. The page body starts at its top.
 //! - **Connection.** The SSH destination (SSH hosts only) and the alias, each a value with Edit. Edit swaps the value
 //!   for a field over a [`DraftInput`] seeded with the stored raw value, with Save and Cancel; Save or Enter sends the
 //!   field as typed, except that an alias of nothing but spaces goes as `null` (clearing it), as the old dialog sent
 //!   it; nothing else is checked before sending (the helm trims an alias, clears it when empty, and refuses what it
 //!   will not store). Success closes the field; a refusal keeps the draft with the helm's words under it, including the
 //!   helm's answer that the change waits for a setup or Update running on the host. Escape closes an open field rather
-//!   than the dialog, and does nothing while its save is in flight.
+//!   than the dialog, and does nothing while its save is in flight. A container host's new address can first need an
+//!   SSH sign-in, whose question shows under the field ([`new_address`]).
 //!   SSH hosts also have a Tailscale switch, which saves on its own route and reconnects the host on success.
 //! - **During a launch.** Destination, Tailscale and tunnel saves wait while a session launch is in flight.
 //!   A destination's Save sends nothing while a session launch is in flight
@@ -91,6 +93,7 @@
 
 mod appearance;
 mod credentials;
+mod new_address;
 #[cfg(test)]
 mod tests;
 mod tunnels;
@@ -109,7 +112,7 @@ use gpui::{
 
 use super::identity::{display_name, host_mark, phase};
 use super::offers::HostKind;
-use super::phase_dot_and_words;
+use super::{phase_dot_and_words, setup_sign_in};
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier, scroll_from_controls,
@@ -309,7 +312,9 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
 /// 2. Escape with a field open on the shown Connection page closes the field rather than the dialog (the old dialog's
 ///    Escape followed its field's Cancel), dropping what was typed there as Cancel does. A close control goes on past
 ///    an open field to the next step, as does Escape on another page past a field left open there (its save was
-///    refused after the user switched away): that field is not Escape's to close where nobody can see it.
+///    refused after the user switched away): that field is not Escape's to close where nobody can see it. Escape with
+///    focus in the SSH question under the Destination field never gets here: it is that question's Cancel
+///    ([`new_address`]).
 /// 3. With unsaved changes in Connection (an open field's typing, [`HostSettingsDialog::connection_unsaved`]),
 ///    Checkouts, Credentials or Tunnels, the dialog stays and asks once whether to discard them, naming those sections
 ///    ([`HostSettingsDialog::ask_discard`]).
@@ -813,6 +818,8 @@ pub(crate) struct HostSettingsDialog {
     /// its row says so where its save errors show, until its next press gets past the launch check or it closes, and it
     /// replaces the busy line of an earlier press. The draft stays as typed.
     launch_refused: Option<Field>,
+    /// The SSH sign-in a Destination save waits for. The field is open and unsaved meanwhile, with no save out.
+    sign_in: Option<new_address::SignIn>,
     /// Set right after the layer opens; what the close controls close.
     layer: Option<LayerId>,
     /// The Credentials section, made with the dialog on a host whose kind offers it ([`HostKind::offers_credentials`]);
@@ -829,12 +836,17 @@ pub(crate) struct HostSettingsDialog {
     /// ([`HostSettingsDialog::retire_question_under_a_save`]), and a defensive guard against asking twice, which no
     /// input is expected to reach (see there).
     discard_question: Option<LayerId>,
+    /// Sends a save the question held back once the question closes ([`HostSettingsDialog::question_closed`]).
+    _discard_closed: Option<Subscription>,
     /// The store's pushes, which an open field follows while untouched.
     _pushes: Subscription,
     /// Observe the folder, credentials and tunnels for the sidebar dots and footer. Each has its own view, so
     /// its redraws alone would not redraw the dialog. A change that starts a save
     /// also takes an open discard question away ([`HostSettingsDialog::retire_question_under_a_save`]).
     _children: Vec<Subscription>,
+    /// The dialog's own changes and its end, both of which can leave a sign-in with no address to save
+    /// ([`HostSettingsDialog::end_superseded_sign_in`]).
+    _sign_in_watches: [Subscription; 2],
 }
 
 impl HostSettingsDialog {
@@ -915,10 +927,16 @@ impl HostSettingsDialog {
             tunnels,
             closing: std::cell::Cell::new(false),
             discard_question: None,
+            _discard_closed: None,
             refused: Refused::default(),
             launch_refused: None,
+            sign_in: None,
             _pushes: pushes,
             _children: children,
+            _sign_in_watches: [
+                cx.observe_self(Self::end_superseded_sign_in),
+                cx.on_release(|dialog, cx| dialog.end_sign_in(cx)),
+            ],
         }
     }
 
@@ -970,8 +988,10 @@ impl HostSettingsDialog {
             .cloned()
     }
 
-    /// The store changed: an open field follows its stored value while the user has not touched it.
+    /// The store changed: an open field follows its stored value while the user has not touched it, and a Destination
+    /// save waiting for its sign-in shows the question the helm asks now.
     fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_question(window, cx);
         let Some(field) = self.editing else {
             return;
         };
@@ -982,6 +1002,8 @@ impl HostSettingsDialog {
             .map(|view| field.stored(view).unwrap_or_default().to_owned());
         if let Some(stored) = stored {
             Self::input_of(field)(self).follow(&stored, window, cx);
+            // Following notifies nobody, so the dialog's watch on itself would not see it.
+            self.end_superseded_sign_in(cx);
         }
     }
 
@@ -1029,15 +1051,31 @@ impl HostSettingsDialog {
     }
 
     /// Save the open `field` as typed. Success closes it and a refusal stays on the row. An untouched alias closes
-    /// like Cancel because sending its old value could undo a rename still waiting for the host's locks.
+    /// like Cancel because sending its old value could undo a rename still waiting for the host's locks. A Destination
+    /// that waits for its sign-in saves by itself after it, so a press does nothing then.
     fn save_field(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing != Some(field) || self.input(field).draft().is_saving() {
+        if self.editing != Some(field)
+            || self.input(field).draft().is_saving()
+            || (field == Field::Destination && self.signing_in())
+        {
             return;
         }
         if field == Field::Alias && !self.input(field).draft().is_touched() {
             self.cancel(window, cx);
             return;
         }
+        self.send_field(field, Mark::take(cx), window, cx);
+    }
+
+    /// Send the open `field` as typed, for the user's action `mark` stands for: their Save, or the last answer of the
+    /// SSH sign-in their Save had to wait for ([`new_address`]).
+    fn send_field(
+        &mut self,
+        field: Field,
+        mark: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Each press leaves only its own line: a launch refusal replaces a busy line from an earlier press, and a press
         // that gets past the launch check takes the launch line away, whatever then becomes of its save.
         if field.waits_for_launches().is_some() && super::launch_in_flight(cx) {
@@ -1047,7 +1085,7 @@ impl HostSettingsDialog {
             return;
         }
         self.launch_refused = None;
-        let (host, mark) = (self.host, Mark::take(cx));
+        let host = self.host;
         let handle = window.window_handle();
         let started = DraftInput::save(
             self,
@@ -1056,9 +1094,11 @@ impl HostSettingsDialog {
             |value| field.command(host, value),
             window,
             cx,
-            move |_, settled, cx| {
+            move |dialog, settled, cx| {
                 if let Outcome::Done(_) = settled.outcome {
                     leave_editor_later(mark, handle, cx);
+                } else if let Some(pending) = setup_sign_in::pending(&settled.outcome) {
+                    dialog.wait_for_sign_in(pending.attempt, mark, handle, cx);
                 }
             },
         );
@@ -1265,6 +1305,9 @@ impl HostSettingsDialog {
                 let Some(dialog) = dialog.upgrade() else {
                     return;
                 };
+                // Whatever becomes of the dialog, this answer was not to save the address: a sign-in that finished under
+                // the question must not send it.
+                dialog.update(cx, |dialog, cx| dialog.end_sign_in(cx));
                 let (saving, now) = dialog.read(cx).close_state(cx);
                 if !saving && asked.covers(now) {
                     layers::close(layer, window, cx);
@@ -1273,6 +1316,12 @@ impl HostSettingsDialog {
             window,
             cx,
         );
+        let dialog = cx.weak_entity();
+        self._discard_closed = self.discard_question.and_then(|question| {
+            layers::when_closed(question, window, cx, move |window, cx| {
+                let _ = dialog.update(cx, |dialog, cx| dialog.question_closed(window, cx));
+            })
+        });
     }
 
     /// Close the discard question once a save the dismissal hook waits for has started under it, as Keep editing would,
@@ -1304,7 +1353,8 @@ impl HostSettingsDialog {
 
     /// Show `page`. Switching away from Connection cancels an open field whose save is not out, as Cancel would but
     /// without moving focus (the user's press is on the sidebar), so Escape on another page never closes a field
-    /// nobody can see; a field whose save is out stays open until the save settles, which closes it on success. Only
+    /// nobody can see; a field whose save is out stays open until the save settles, which closes it on success, and a
+    /// Destination field waiting for its sign-in stays open with its question. Only
     /// leaving Connection cancels: a field whose save was refused while another page was shown keeps what was typed
     /// through any further switches until the user is back on Connection to correct it. The new page's body starts at
     /// its top.
@@ -1316,6 +1366,7 @@ impl HostSettingsDialog {
             && self
                 .editing
                 .is_some_and(|field| !self.input(field).draft().is_saving())
+            && !self.signing_in()
         {
             self.editing = None;
             self.launch_refused = None;
@@ -1898,6 +1949,7 @@ impl HostSettingsDialog {
         let content = if self.editing == Some(field) {
             let input = self.input(field);
             let saving = input.draft().is_saving();
+            let signing_in = field == Field::Destination && self.signing_in();
             let mut text = TextInput::new(
                 format!("host-settings-{key}-input"),
                 input.input(),
@@ -1915,7 +1967,7 @@ impl HostSettingsDialog {
             )
             .tier(Tier::Primary)
             .compact()
-            .busy(saving)
+            .busy(saving || signing_in)
             .focus(&self.save_focus)
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |dialog, cx| dialog.save_field(field, window, cx));
@@ -1940,6 +1992,9 @@ impl HostSettingsDialog {
                 .text_size(metrics::TEXT_SM)
                 .child(text)
                 .child(div().flex().gap(px(8.)).child(save).child(cancel))
+                .when(field == Field::Destination, |open| {
+                    open.children(self.sign_in_part(palette))
+                })
                 .into_any_element()
         } else {
             let value = match field.stored(view).map(HostText::from_host) {

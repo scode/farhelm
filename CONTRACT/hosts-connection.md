@@ -44,7 +44,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-0JSSM: Adding a destination that is already a host entry (exactly as typed) is refused, naming that entry, before
   anything contacts it.
 - R-ZXKT0: An SSH entry's destination can be corrected without touching the host's identity or sessions (not for
-  Tensorlake sandboxes).
+  Tensorlake sandboxes; a container host in use only to the same machine and account, R-S6JK2).
 - R-NJ35R: Removing a host from the registry merely forgets it, leaving its supervisor and sessions untouched; removing
   an environment host destroys its resource instead.
 - R-5P8XB: The last-known sessions of a permanently gone host are disposed of by removing the host from the registry.
@@ -74,7 +74,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   known-hosts files; a host Tailscale cannot verify gets an actionable error (known gap in detail).
 - R-J6JCW: Changing the Tailscale setting reconnects the host, keeping its identity and sessions; it dismisses a sign-in
   opened only for an automatic update but not one a user's Update or Uninstall awaits.
-- R-G12EN: A host that still owns Podman resources has its SSH route protected from edits.
+- R-G12EN: A host that still owns Podman resources has its SSH route protected from edits, except an address change
+  confirmed to reach the same machine and account (R-S6JK2).
 
 **Host identity**
 
@@ -159,8 +160,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-72Z0W: Hosts replaces the session content with the complete host management surface; each host row and its rail
   avatar share one actions menu.
 - R-Q9DND: Leaving or hiding Hosts never stops a running host operation or hides its confirmation dialog.
-- R-RKE1Q: Remove works while a registered SSH host's Setup, Update or Uninstall check waits for a sign-in answer;
-  removing closes the question and ends the check.
+- R-RKE1Q: Remove works while a registered SSH host's Setup, Update, Uninstall or address-change check waits for a
+  sign-in answer; removing closes the question and ends the check.
 - R-R1GH5: A discovery result or setup confirmation that arrives later still belongs to the host entry it started from.
 - R-790N1: The final step of a successful Uninstall forgets the host under the same rules as Remove.
 
@@ -196,7 +197,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   default.
 - R-Q2R2Z: Add host shows the setup connection's sign-in question in the dialog below the destination; cancelling it
   stops the check and keeps the destination and alias.
-- R-17698: Setup, Update and Uninstall can ask for the setup connection through the attention row; an expired setup
+- R-17698: Setup, Update and Uninstall can ask for the setup connection through the attention row; a container host's
+  address change (R-S6JK2) asks there and under its Destination field, naming the new address; an expired setup
   connection can need another sign-in after confirming.
 - R-1664T: A sign-in question opened by a manual action takes focus only while the user still waits on that action; an
   automatic Update's Setup question waits in the attention row.
@@ -321,10 +323,13 @@ test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_destination_already_added_
 
 ### R-ZXKT0: Correcting a destination
 
-Exception: a Tensorlake sandbox Farhelm created cannot have its destination corrected (part `tensorlake-hosts`).
+Exception: a Tensorlake sandbox Farhelm created cannot have its destination corrected (part `tensorlake-hosts`). While
+containers, leftovers or recipe images refer to a container host, a new destination is accepted only once it is
+confirmed to reach the recorded machine and account (R-S6JK2).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::update_ssh_destination_preserves_everything_else,
-test:crates/farhelm-helm/src/hosts.rs::retargeting_a_host_reconnects_it_to_the_new_destination
+test:crates/farhelm-helm/src/hosts.rs::retargeting_a_host_reconnects_it_to_the_new_destination,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_new_address_of_the_same_machine_is_saved_after_its_question
 
 ### R-NJ35R: Removing forgets
 
@@ -415,7 +420,7 @@ test:crates/farhelm-helm/src/hosts.rs::tailscale_toggle_releases_the_old_route_b
 
 ### R-G12EN: Podman resources protect the route
 
-The resources are containers, images and helpers.
+The resources are containers, images and helpers. The Tailscale setting stays protected.
 
 enforced_by: review
 
@@ -594,14 +599,16 @@ The checkout folder field and the Credentials and Tunnels sections live as long 
 shows its drafts, a save still out and its outcome or refusal lines as they were. Switching away from Connection while a
 Destination or Alias field is open with no save out cancels that field, so Escape on another section never cancels a
 field nobody can see; a field whose save is out stays open until the save settles, and if the save is refused it stays
-open with what was typed and the refusal until the user corrects it on Connection. The section buttons follow the
-platform's normal Tab rules, and the footer stays visible on every section.
+open with what was typed and the refusal until the user corrects it on Connection. A Destination field waiting for its
+sign-in question (R-17698) stays open too. The section buttons follow the platform's normal Tab rules, and the footer
+stays visible on every section.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_away_cancels_an_idle_connection_field,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_field_survives_switches_between_other_pages,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::tab_walks_down_the_body_while_a_destination_save_is_held,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::switching_sections_keeps_the_question_and_the_save,
 review
 
 ### R-MQYRV: The Checkouts section
@@ -713,7 +720,8 @@ enforced_by: review
 ### R-RKE1Q: Remove during a sign-in
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::remove_starts_during_host_setup_sign_in_and_defers_ready_replay
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::remove_starts_during_host_setup_sign_in_and_defers_ready_replay,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::removing_the_host_ends_the_sign_in_and_saves_nothing
 
 ### R-R1GH5: Late results keep their entry
 
@@ -790,11 +798,13 @@ Farhelm sends answers to SSH without saving, logging or adding them to diagnosti
 its error text, that text can appear in the local GUI and in what the user copies. Farhelm does not keep answers to
 search for them in command output.
 
-This applies to interactive SSH sign-in for both host connections and setup preflights (Add host, Setup, Update, and
-Uninstall); post-question SSH error text stays in local GUI display (and Copy where offered) only, never in logs,
-persistent state, or agent replies.
+This applies to interactive SSH sign-in for host connections, setup preflights (Add host, Setup, Update, and Uninstall)
+and a container host's address change (R-S6JK2); post-question SSH error text stays in local GUI display (and Copy where
+offered) only, never in logs, persistent state, or agent replies.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_failed_sign_in_shows_what_ssh_said_and_logs_none_of_it,
+review
 
 ### R-1DB87: Where a sign-in question opens
 
@@ -830,7 +840,14 @@ test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::cancel_inline_ssh_sign_in_ke
 
 A setup connection that expired while a confirmation was open can require another sign-in before work starts.
 
-enforced_by: review
+Cancelling or failing the address change's sign-in saves nothing, keeps the typed address and leaves the host's current
+connection as it was.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::giving_up_the_sign_in_leaves_the_address_as_it_was,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::a_new_address_asks_under_its_field_and_is_saved_after_the_answer,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::a_failed_sign_in_keeps_the_typed_address_and_says_why,
+review
 
 ### R-1664T: When a sign-in question takes focus
 

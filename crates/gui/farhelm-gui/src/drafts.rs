@@ -117,9 +117,10 @@ impl<T: Clone + PartialEq> Draft<T> {
         self.refusal.as_ref()
     }
 
-    /// Depict a settled refusal without synthesizing a second operation in the screenshot fixture.
-    #[cfg(test)]
-    pub(crate) fn refuse_for_golden(&mut self, words: HostText) {
+    /// Show `words` as why this value was not saved, for a save that ended outside a reply to it: a sign-in the save
+    /// waited for failed. The value and the touched mark stay, as after a refusal. Fixtures use it to depict a settled
+    /// refusal without a second operation.
+    pub(crate) fn refuse(&mut self, words: HostText) {
         self.refusal = Some(words);
     }
 
@@ -155,9 +156,10 @@ impl<T: Clone + PartialEq> Draft<T> {
 
     /// Record how the save ended. A done save counts as saved and clears the touched mark, so later pushes are
     /// followed again: the store already holds the saved value. A refused one keeps the text and the mark and records
-    /// the helm's words. An accepted one (202, work the helm carries on with) keeps the text and the mark too: the
-    /// store does not hold the new value yet, so a push in the meantime would put the old one back, and the work may
-    /// still fail. No draft-backed save goes to such a route today.
+    /// the helm's words. An accepted one (202) keeps the text and the mark too: the store does not hold the new value
+    /// yet, so a push in the meantime would put the old one back, and it may never be saved. Only a container host's
+    /// Destination does this today, when its new address needs an SSH sign-in first. Nothing is saved then until the
+    /// feature sends the save again (`hosts::settings::new_address`).
     fn settle(&mut self, outcome: &Outcome) {
         self.saving = false;
         match outcome {
@@ -279,6 +281,11 @@ impl DraftInput {
     /// Compare across an async action on this field to tell if a user edit superseded it.
     pub(crate) fn edit_revision(&self) -> u64 {
         self.edit_revision
+    }
+
+    /// Show `words` as why the field was not saved ([`Draft::refuse`]).
+    pub(crate) fn refuse(&mut self, words: HostText) {
+        self.draft.refuse(words);
     }
 
     /// The field's state, for the editor to draw. The draft owns its subscription; the editor never subscribes to it.

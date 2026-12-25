@@ -52,6 +52,7 @@ pub(crate) fn question(id: &str, host: i64, prompt: &str, notice: bool) -> SshQu
         target: farhelm_proto::ui_channel::SshQuestionTarget::Host { host },
         purpose: SshConnectionPurpose::Sessions,
         startup: false,
+        new_address: None,
         prompt: prompt.to_owned(),
         notice,
         expires_at: i64::MAX,
@@ -131,6 +132,12 @@ fn open_with_remote_states<'a>(
                 remote(3, "bench-box", bench),
             ]),
             questions(pending),
+            // Without a first state the store ignores every later change to a collection.
+            CollectionState {
+                collection: Collection::SshSignInCompletions,
+                meta: meta(&[]),
+                entries: Vec::new(),
+            },
             progress(&[]),
         ],
     );
@@ -523,5 +530,89 @@ fn explicit_sign_in_waits_for_the_requested_hosts_question(cx: &mut TestAppConte
     assert_eq!(
         label(app.cx, "ssh-sign-in-question-0").as_deref(),
         Some("Verification code:")
+    );
+}
+
+/// Why this matters: a question about a container host's new address shows in Host settings, under the field the user
+/// typed it in, and on the host's attention row. The popover opens by itself for other questions a user's action led to,
+/// which here would put a second copy of the question over the dialog that shows it (R-17698). The two are one question,
+/// so settling it anywhere settles both. Specified, in the whole window: with the settings showing the question, the
+/// attention row offers Answer and no popover opens; once the question is answered elsewhere and the sign-in is ready,
+/// both are gone and the save goes out. With no dialog open, Answer opens the popover, which names the new address.
+#[gpui::test]
+fn a_new_address_question_shows_in_both_places_without_opening_the_popover(
+    cx: &mut TestAppContext,
+) {
+    let mut window = open(cx, &[], connected());
+    let about_move = SshQuestion {
+        attempt: "move".to_owned(),
+        purpose: SshConnectionPurpose::Setup,
+        new_address: Some("dev@newbox".to_owned()),
+        ..question(FIRST, 2, "Verification code:", false)
+    };
+    let opened = window.cx.update(|window, cx| {
+        let opener = cx.focus_handle();
+        let mark = crate::focus::Mark::take(cx);
+        crate::hosts::open_settings(2, &opener, &mark, window, cx)
+    });
+    assert!(opened.is_some(), "the premise: the settings opened");
+    settle(window.cx);
+    answer_everything(&mut window.helm);
+    settle(window.cx);
+    click(window.cx, "host-settings-edit-destination");
+    crate::test_support::select_all_text(window.cx);
+    keys(window.cx, "n e w b o x enter");
+    let sent = window.helm.commands();
+    assert_eq!(sent.len(), 1, "the save: {sent:?}");
+    assert_eq!(sent[0].path, "/api/hosts/2/destination");
+    window
+        .helm
+        .reply(sent[0].id, 202, Some(json!({ "attempt": "move" })));
+    settle(window.cx);
+    publish(
+        &mut window.helm,
+        std::slice::from_ref(&about_move),
+        &[],
+        window.cx,
+    );
+
+    assert!(answer_focused(window.cx), "the field's question has focus");
+    assert_eq!(label(window.cx, ANSWER).as_deref(), Some("Answer"));
+    assert_eq!(
+        label(window.cx, "ssh-sign-in-purpose"),
+        None,
+        "no popover opened"
+    );
+
+    publish(&mut window.helm, &[], &[FIRST], window.cx);
+    window.helm.push(CollectionChanges {
+        collection: Collection::SshSignInCompletions,
+        meta: meta(&["move"]),
+        upsert: vec![KeyedEntry {
+            key: "move".to_owned(),
+            value: json!({ "attempt": "move", "result": "ready" }),
+        }],
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+    assert_eq!(label(window.cx, ANSWER), None, "the row's copy went too");
+    let sent = window.helm.commands();
+    assert_eq!(sent.len(), 1, "the repeated save: {sent:?}");
+    assert_eq!(sent[0].path, "/api/hosts/2/destination");
+    window.helm.reply(sent[0].id, 200, None);
+    settle(window.cx);
+    keys(window.cx, "escape");
+    assert!(!any_open(window.cx), "the premise: the settings closed");
+
+    let about_move = SshQuestion {
+        id: SECOND.to_owned(),
+        ..about_move
+    };
+    publish(&mut window.helm, &[about_move], &[], window.cx);
+    assert!(!any_open(window.cx), "still nothing opens by itself");
+    click(window.cx, ANSWER);
+    assert_eq!(
+        label(window.cx, "ssh-sign-in-purpose").as_deref(),
+        Some("To check the new address dev@newbox")
     );
 }

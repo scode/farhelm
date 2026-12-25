@@ -1922,6 +1922,30 @@ pub fn is_open(id: LayerId, window: &Window, cx: &App) -> bool {
     stack(window, cx).is_some_and(|stack| stack.read(cx).layers.iter().any(|layer| layer.id == id))
 }
 
+/// Run `then` once, in `window`, after the layer `id` left the stack, however it closed. For the opener of a question
+/// that must go on when the user keeps what they had: Escape and Cancel close a question without telling its asker.
+/// An answer's own action has already run by then, since `then` waits for the update that closed the layer to finish.
+///
+/// `None` if the window has no layers. Dropping the subscription forgets `then`.
+pub(crate) fn when_closed(
+    id: LayerId,
+    window: &Window,
+    cx: &mut App,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+) -> Option<Subscription> {
+    let stack = stack(window, cx)?;
+    let window = window.window_handle();
+    let mut then = Some(then);
+    Some(cx.observe(&stack, move |stack, cx| {
+        if stack.read(cx).layers.iter().any(|layer| layer.id == id) {
+            return;
+        }
+        if let Some(then) = then.take() {
+            let _ = window.update(cx, |_, window, cx| then(window, cx));
+        }
+    }))
+}
+
 /// Whether another surface covers any of a link display's panel in the last rendered frame (R-PKRA3): a later surface
 /// that blocks pointer input over the panel's hitbox, or a display-only surface painted above the popovers over
 /// `bounds`, the panel's painted bounds in that frame. `None` means the panel's hitbox no longer belongs to the last

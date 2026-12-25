@@ -1104,6 +1104,17 @@ pub(crate) async fn add_host(
 /// an unknown id (404), an unusable destination (400), and a destination
 /// another host holds (409).
 ///
+/// ## A host that containers need
+///
+/// While containers, leftovers or recipe images refer to the host, the new
+/// address has to lead to the machine and account they were made on (R-S6JK2).
+/// [`move_referenced_place`] asks it first and refuses anything it cannot
+/// confirm. That check can need a sign-in, so this route can answer 202 with a
+/// pending one, as planning a setup does; the client repeats the same request
+/// once the sign-in succeeded, and every check runs again. Such a host answers
+/// busy instead of waiting for a setup or update, so nothing below about waiting
+/// applies to it.
+///
 /// ## Answering while a setup or Update runs
 ///
 /// Waiting for the provisioning lock means waiting for a whole install or
@@ -1132,11 +1143,183 @@ pub(crate) async fn set_destination(
     if let Err(error) = state.store.check_ssh_destination(host, &spec.ssh).await {
         return http_error(error);
     }
+    match leaves_a_referenced_place(&state, host, &spec.ssh).await {
+        Ok(false) => {}
+        Ok(true) => {
+            let reply = crate::sessions::within_host_reply_bound_saying(
+                move_referenced_place(Arc::clone(&state), host, spec),
+                confirmed_but_slow_message(),
+            )
+            .await;
+            return crate::provisioning::activate_pending_sign_in(&state.provisioning, reply);
+        }
+        Err(error) => return http_error(error),
+    }
     crate::sessions::within_host_reply_bound_saying(
         retarget(state, host, spec),
         waiting_for_run_message("destination"),
     )
     .await
+}
+
+/// Whether saving `destination` would take `host` away from the address that
+/// containers, leftovers or recipe images were made at. Saving the stored
+/// address again takes it nowhere, so it needs no check.
+async fn leaves_a_referenced_place(
+    state: &AppState,
+    host: HostId,
+    destination: &str,
+) -> anyhow::Result<bool> {
+    Ok(
+        registry_row(state, host).await?.destination.as_deref() != Some(destination)
+            && state.store.referenced_place_reason(host).await?.is_some(),
+    )
+}
+
+/// How long checking a new address may take, from finding out whether it needs
+/// a sign-in to the machine's own answer. One limit for both, because together
+/// they have to leave time for the refusal to arrive inside the host reply bound
+/// (`crate::sessions::HOST_REPLY_BOUND`). The user's time to answer an SSH
+/// question is not in it.
+const ADDRESS_CHECK: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The reply for a confirmed address whose save is still running at the host
+/// reply bound. The check cannot be what is late, since [`ADDRESS_CHECK`] ends
+/// it well before, so the reply can say that the machine was confirmed. It must
+/// not say that the change waits for a setup or update, because such a change
+/// never does (R-MBSGY).
+fn confirmed_but_slow_message() -> String {
+    format!(
+        "Farhelm confirmed that the new address reaches the same machine and account, but saving \
+         it took longer than {} seconds. The hosts list will show whether the address changed.",
+        crate::sessions::HOST_REPLY_BOUND.as_secs()
+    )
+}
+
+/// Change the address of a host that containers, leftovers or recipe images
+/// refer to, if the new one leads to the machine and account they were made on.
+///
+/// Takes the provisioning lock without waiting, as Remove does: a change that
+/// waited could only be refused with nobody left to read the refusal (R-MBSGY).
+/// The lock then keeps the address still through the check and the write.
+async fn move_referenced_place(
+    state: Arc<AppState>,
+    host: HostId,
+    spec: DestinationSpec,
+) -> axum::response::Response {
+    let confirmed = async {
+        let provisioning = provision_lock_or_busy(&state, host)?;
+        let row = registry_row(&state, host).await?;
+        let identity = confirm_new_address(&state, &row, &spec.ssh).await?;
+        anyhow::Ok((provisioning, row, identity))
+    }
+    .await;
+    match confirmed {
+        Ok((provisioning, row, identity)) => {
+            apply_destination(state, row, spec, provisioning, Some(identity)).await
+        }
+        Err(error) => crate::provisioning::provisioning_error(error),
+    }
+}
+
+/// Why the address of container host `row` stays when Farhelm never recorded
+/// which machine and account it is, with the way out for a Tailscale host.
+///
+/// Farhelm finds a Tailscale host only by the name Tailscale assigned (R-8NGCK).
+/// After a rename in Tailscale the saved name finds nothing, or finds another
+/// machine. Nothing can confirm a new address here, and deleting the containers
+/// needs the host to be reachable (R-S6JK2), so only a rename back gets the user
+/// out. Farhelm can't tell why the user is changing the address, so the sentence
+/// is conditional, and it doesn't promise that the user may rename machines
+/// there.
+///
+/// A host saved by IP address has no name to give back and gets the plain
+/// refusal. Where the control server assigns no names, Farhelm goes by the name
+/// a machine reports, which renaming it on the server may not change. The row
+/// doesn't say so, and such a host gets the sentence too.
+fn unrecorded_machine_message(row: &HostRow) -> String {
+    let plain = "Containers or recipe images need this host, and Farhelm hasn't recorded which \
+                 machine and account it uses, so it can't confirm that the new address reaches them.";
+    // Tailscale's own rename takes the first label; the rest of a full DNS name is the network's.
+    let saved_name = row
+        .destination
+        .as_deref()
+        .filter(|_| row.tailscale)
+        .and_then(|destination| crate::ssh::tailscale::destination_host(destination).ok())
+        .filter(|name| name.parse::<std::net::IpAddr>().is_err())
+        .and_then(|name| name.split('.').next());
+    match saved_name {
+        Some(name) => format!(
+            "{plain} If Farhelm can't reach this host because Tailscale lists it under a different \
+             name, renaming the machine to \"{name}\" in Tailscale makes it reachable again, as long as \
+             no other machine uses that name."
+        ),
+        None => plain.into(),
+    }
+}
+
+/// The recorded machine and account of container host `row`, once `destination`
+/// has proved to reach them. Every other outcome is a refusal that says why, or
+/// a pending sign-in ([`crate::provisioning::is_pending_sign_in`]).
+async fn confirm_new_address(
+    state: &AppState,
+    row: &HostRow,
+    destination: &str,
+) -> anyhow::Result<crate::store::PodmanPlaceIdentity> {
+    use crate::environment::podman_probe::PlaceAnswer;
+
+    let refused = |reason: String| {
+        anyhow::Error::new(crate::SupervisorError::helm(
+            farhelm_proto::ErrorKind::Conflict,
+            format!("The address was not changed. {reason}"),
+        ))
+    };
+    let deadline = tokio::time::Instant::now() + ADDRESS_CHECK;
+    // References left over from before Farhelm recorded identities, or from a
+    // host whose check never succeeded, have nothing to compare with.
+    let Some(identity) = state.store.podman_place_identity(row.id).await? else {
+        return Err(refused(unrecorded_machine_message(row)));
+    };
+    let unreachable = |reason: String| {
+        // SSH ends its own sentences with a period, which would stand inside
+        // the parenthesis beside this sentence's.
+        let reason = reason.trim_end_matches('.');
+        refused(format!(
+            "Containers or recipe images need this host, and Farhelm could not check that the new \
+             address reaches the same machine and account ({reason})."
+        ))
+    };
+    if let Err(error) = state
+        .provisioning
+        .sign_in_to_new_address(row, destination, deadline)
+        .await
+    {
+        if crate::provisioning::is_pending_sign_in(&error) {
+            return Err(error);
+        }
+        return Err(unreachable(format!("{error:#}")));
+    }
+    let mut moved = row.clone();
+    moved.destination = Some(destination.to_owned());
+    let route = crate::access::base_route(&moved)?;
+    match state
+        .podman_places
+        .identify(
+            &route,
+            crate::ssh::SharedConnection::Provisioning,
+            &identity,
+            deadline,
+        )
+        .await
+    {
+        PlaceAnswer::Confirmed => Ok(identity),
+        PlaceAnswer::Unconfirmed => Err(refused(
+            "Containers or recipe images need this host, and Farhelm could not confirm that the \
+             new address reaches the same machine and account."
+                .into(),
+        )),
+        PlaceAnswer::NoAnswer(reason) => Err(unreachable(reason)),
+    }
 }
 
 /// The reply a destination or alias change gives when it is still waiting
@@ -1152,23 +1335,39 @@ fn waiting_for_run_message(what: &str) -> String {
     )
 }
 
-/// The body of [`set_destination`]: the retarget itself, unbounded.
+/// The body of [`set_destination`] for a host nothing refers to: wait for the
+/// host's provisioning lock, however long that takes, then apply the change.
+/// The write refuses if a container started using the host during the wait.
 async fn retarget(
     state: Arc<AppState>,
     host: HostId,
     spec: DestinationSpec,
 ) -> axum::response::Response {
-    // The HTTP router owns the commit through reconciliation, so a client
-    // leaving cannot cancel the live connection's convergence on its new address.
-    //
-    // Held across the write AND the reconcile: see this function's docs for
-    // the in-flight write it fences out. Dropped before the reply is built,
-    // which needs nothing from it.
     let provisioning = state.manager.host_provision_lock(host).await;
     let old = match registry_row(&state, host).await {
         Ok(row) => row,
         Err(error) => return http_error(error),
     };
+    apply_destination(state, old, spec, provisioning, None).await
+}
+
+/// Write the new destination and reconcile the host's connection with it.
+/// `confirmed` is the identity a check just found at the new address, for a host
+/// whose containers or images depend on it.
+async fn apply_destination(
+    state: Arc<AppState>,
+    old: HostRow,
+    spec: DestinationSpec,
+    provisioning: crate::manager::ProvisionLockGuard,
+    confirmed: Option<crate::store::PodmanPlaceIdentity>,
+) -> axum::response::Response {
+    let host = old.id;
+    // The HTTP router owns the commit through reconciliation, so a client
+    // leaving cannot cancel the live connection's convergence on its new address.
+    //
+    // The provisioning lock is held across the write AND the reconcile: see
+    // [`set_destination`]'s docs for the in-flight write it fences out. Dropped
+    // before the reply is built, which needs nothing from it.
     let destination = if old.destination.as_deref() != Some(spec.ssh.as_str()) {
         match state.provisioning.lock_tailscale_destination(&old).await {
             Ok(guard) => guard,
@@ -1178,11 +1377,21 @@ async fn retarget(
         None
     };
     let serialized = state.manager.host_write_lock(host).await;
-    if let Err(e) = state
-        .podman_places
-        .retarget(&state.store, host, &spec.ssh)
-        .await
-    {
+    let written = match &confirmed {
+        Some(identity) => {
+            state
+                .podman_places
+                .retarget_confirmed(&state.store, &old, &spec.ssh, identity)
+                .await
+        }
+        None => {
+            state
+                .podman_places
+                .retarget(&state.store, host, &spec.ssh)
+                .await
+        }
+    };
+    if let Err(e) = written {
         return http_error(e);
     }
     let reconcile = state.manager.sync_registry().await;
@@ -1236,10 +1445,49 @@ async fn retarget(
         )));
     }
     drop(provisioning);
+    if confirmed.is_some() {
+        reconnect_containers(&state, host).await;
+    }
     tracing::info!(host, destination = spec.ssh.as_str(), "host retargeted");
     match host_view(&state, host).await {
         Ok(view) => axum::Json(view).into_response(),
         Err(e) => http_error(e),
+    }
+}
+
+/// Dial every container on container host `place` that is not connected, now
+/// that the host has another address.
+///
+/// The registry reconcile wakes only hosts whose own row changed. A container's
+/// row did not, although its route goes through this host's, so its sessions
+/// would stay unreachable until its next background attempt
+/// (`Cadence::reprobe`) while the host itself is back. The window is a fresh one
+/// because that host may still be connecting, and a single attempt could come
+/// too early. Failing here costs only the earlier attempt, so it is logged and
+/// the change still answers success.
+async fn reconnect_containers(state: &AppState, place: HostId) {
+    let rows = match state.store.list_hosts().await {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(host = place, error = %format!("{error:#}"), "could not look up the containers to reconnect");
+            return;
+        }
+    };
+    for row in rows {
+        let here = row
+            .podman
+            .as_ref()
+            .is_some_and(|podman| podman.place_host == place);
+        let connected = state
+            .manager
+            .status(row.id)
+            .is_some_and(|status| status.state.is_connected());
+        if !here || connected {
+            continue;
+        }
+        if let Err(error) = state.manager.retry_now_with_fresh_window(row.id).await {
+            tracing::warn!(host = row.id, error = %format!("{error:#}"), "could not reconnect a container");
+        }
     }
 }
 
@@ -2020,7 +2268,58 @@ pub(crate) async fn enable_lingering(
 
 #[cfg(test)]
 mod tests {
-    use super::{HostStateView, RefreshView, registry_row};
+    use super::{HostStateView, RefreshView, registry_row, unrecorded_machine_message};
+
+    /// A Tailscale host whose name no longer matches can't be reached to delete its containers. Without a recorded
+    /// machine its address can't be corrected either, so the refusal has to name the way out.
+    ///
+    /// Spec (R-S6JK2): refusing the address change of a Tailscale host with no recorded machine adds that renaming the
+    /// machine in Tailscale to the saved name makes it reachable, naming the short name alone when a login or a full
+    /// DNS name was saved. A host saved by IP address has no such name, and an ordinary SSH host is not found through
+    /// Tailscale, so neither says it.
+    #[farhelm_testtrace::test]
+    async fn an_unrecorded_machine_keeps_its_address_and_names_the_tailscale_rename() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        let read = async |host| {
+            let rows = store.list_hosts().await.unwrap();
+            rows.into_iter().find(|row| row.id == host).unwrap()
+        };
+        for (destination, tailscale, name) in [
+            ("dev", true, Some("dev")),
+            ("me@build.tail1.ts.net", true, Some("build")),
+            ("100.64.0.7", true, None),
+            ("fd7a:115c:a1e0::7", true, None),
+            ("plain", false, None),
+        ] {
+            let host = store.add_ssh_host(destination, None, None).await.unwrap();
+            if tailscale {
+                assert!(
+                    store
+                        .set_ssh_tailscale(&read(host).await, true)
+                        .await
+                        .unwrap()
+                );
+            }
+            let plain = "Containers or recipe images need this host, and Farhelm hasn't recorded which machine \
+                         and account it uses, so it can't confirm that the new address reaches them.";
+            let expected = match name {
+                Some(name) => format!(
+                    "{plain} If Farhelm can't reach this host because Tailscale lists it under a different name, \
+                     renaming the machine to \"{name}\" in Tailscale makes it reachable again, as long as no other \
+                     machine uses that name."
+                ),
+                None => plain.into(),
+            };
+            assert_eq!(
+                unrecorded_machine_message(&read(host).await),
+                expected,
+                "{destination}"
+            );
+        }
+    }
 
     /// Hosts uses the actor's observation, diagnosis and attribution so an
     /// older registry read cannot credit a later pause to Farhelm.

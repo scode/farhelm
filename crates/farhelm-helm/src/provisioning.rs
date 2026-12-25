@@ -60,8 +60,8 @@ pub(crate) use backend::{
     ENABLE_LINGER_SCRIPT, linger_admin_command, linger_failure_reason, linger_log_stderr,
 };
 pub(crate) use http::{
-    probe_host, provision_host, provisioning_error, provisioning_runs, provisioning_state,
-    take_over_discovered_host, uninstall_host, update_host,
+    activate_pending_sign_in, is_pending_sign_in, probe_host, provision_host, provisioning_error,
+    provisioning_runs, provisioning_state, take_over_discovered_host, uninstall_host, update_host,
 };
 pub(crate) use payloads::PayloadSelection;
 pub(crate) use plan::ProvisioningTarget;
@@ -77,6 +77,7 @@ pub(crate) use setup_sign_in::{cancel as cancel_ssh_sign_in, list as ssh_sign_in
 mod tests {
     mod automatic_sign_in;
     mod macos_real_tests;
+    mod new_address;
 
     #[allow(unused_imports)]
     use super::*;

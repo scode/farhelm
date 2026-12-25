@@ -388,6 +388,7 @@ a literal `${` takes the unshared batch path, with no interactive sign-in. A con
 reaching the host names the state-directory constraint that prevented a prompt.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
+test:/crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_state_directory_too_long_to_sign_in_is_named_in_the_refusal,
 review
 
 ### R-MX1T3: The waiting stage and a frozen attempt

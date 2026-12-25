@@ -228,23 +228,28 @@ Checkouts card heading while the host has a folder of its own, keeping the field
 **Save** runs as `Work::Save` under `OpKey::host` and draws busy, not disabled, while it is out. While it runs, both of
 the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook as Escape
 (R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out, and a Destination or Alias save out,
-hold them the same way. With no save out, Escape while a Destination or Alias field is open on the shown Connection
-section closes only that field. Any other dismissal while something is unsaved stays and asks once (R-DBKX9). Unsaved
-means a Destination or Alias field the user has typed into whose text differs from the stored value, choices changed so
-that they differ from the stored ones, changed tunnel rows (even incomplete ones), or a checkout folder typed and not
-saved. An open field the user has not typed into, or whose text matches the stored value, is not unsaved and closes with
-the dialog. A field that stayed open on Connection because its save was refused after the user switched away (R-48RSY)
-still holds what was typed, so Escape on another section asks about it like a close control does. The question names
-Connection, Checkouts, Credentials and Tunnels, whichever were unsaved when it opened, in sidebar order for all 15
-nonempty combinations (R-CYFE7), and says that discarding closes Host settings and drops those changes but does not
-cancel a save already sent: a Destination save that timed out can still be applied by the helm afterwards (R-MBSGY), so
-the question never promises that the host keeps its current value. Keep editing keeps the dialog, the section shown and
-the drafts. Discard closes the dialog only while no Destination, Alias, folder, credentials or tunnels save is out and
-nothing it did not name has become unsaved. Otherwise the dialog stays open and the next dismissal asks again. Switches
-save without holding the dialog open. If a field, folder, credentials or tunnels save starts while the question is open
-(a press that reached Save before the question was drawn), it closes the question, leaving the dialog, the section shown
-and the drafts as Keep editing does, so its outcome, a refusal included, stays readable on its page. The question offers
-no Save, so what a save says (delivery, or why a folder or field was refused) is read on its page.
+hold them the same way. A Destination save that waits for its SSH sign-in is unsaved, not a save that is out: a close
+asks as for any typed address. Discarding, cancelling the field or editing the address ends the sign-in, so only the
+address the sign-in was for is ever saved. If the sign-in succeeds while the close question is open, the repeated save
+waits for the answer: Keep editing sends it, and Discard drops it. With no save out, Escape while a Destination or Alias
+field is open on the shown Connection section closes only that field; with focus in the Destination field's sign-in
+question it is that question's Cancel and keeps the typed address (R-6E7NY, R-17698). Any other dismissal while
+something is unsaved stays and asks once (R-DBKX9). Unsaved means a Destination or Alias field the user has typed into
+whose text differs from the stored value, choices changed so that they differ from the stored ones, changed tunnel rows
+(even incomplete ones), or a checkout folder typed and not saved. An open field the user has not typed into, or whose
+text matches the stored value, is not unsaved and closes with the dialog. A field that stayed open on Connection because
+its save was refused after the user switched away (R-48RSY) still holds what was typed, so Escape on another section
+asks about it like a close control does. The question names Connection, Checkouts, Credentials and Tunnels, whichever
+were unsaved when it opened, in sidebar order for all 15 nonempty combinations (R-CYFE7), and says that discarding
+closes Host settings and drops those changes but does not cancel a save already sent: a Destination save that timed out
+can still be applied by the helm afterwards (R-MBSGY), so the question never promises that the host keeps its current
+value. Keep editing keeps the dialog, the section shown and the drafts. Discard closes the dialog only while no
+Destination, Alias, folder, credentials or tunnels save is out and nothing it did not name has become unsaved. Otherwise
+the dialog stays open and the next dismissal asks again. Switches save without holding the dialog open. If a field,
+folder, credentials or tunnels save starts while the question is open (a press that reached Save before the question was
+drawn), it closes the question, leaving the dialog, the section shown and the drafts as Keep editing does, so its
+outcome, a refusal included, stays readable on its page. The question offers no Save, so what a save says (delivery, or
+why a folder or field was refused) is read on its page.
 
 Each credential choice is its own draft. The tunnel list is one draft because rows have no stable identity across edits.
 Adding, removing or editing a row touches the list. Pushes replace only untouched drafts (R-67WK1). While a save is out
@@ -285,7 +290,10 @@ test:settings/tests.rs::every_combination_of_unsaved_sections_asks_about_exactly
 test:settings/tests.rs::a_close_between_a_done_save_and_its_field_closing_does_not_ask,
 test:settings/tests.rs::a_timed_out_save_applied_under_the_question_still_discards,
 test:settings/tests.rs::discard_declines_what_the_question_did_not_cover,
-test:settings/tests.rs::a_save_started_under_the_question_takes_the_question_away, review
+test:settings/tests.rs::a_save_started_under_the_question_takes_the_question_away,
+test:settings/tests/new_address.rs::editing_or_giving_up_the_address_ends_the_sign_in,
+test:settings/tests/new_address.rs::escape_in_the_question_cancels_only_the_question,
+test:settings/tests/new_address.rs::a_sign_in_that_succeeds_under_the_close_question_waits_for_its_answer, review
 
 ### R-PJQMQ: The app's sentence is the local host's only remedy
 

@@ -8,6 +8,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   required a saved true; schema 91 cleared earlier false choices to enroll upgraded installations in automatic updates;
   source: I0481.3.
 
+## Setup sign-in
+
+- 2026-12-24 (R-X5NMP, R-V13MW, R-RF83A): the setup sign-in was made to serve a container host's new address too
+  (R-S6JK2). Neither existing kind of attempt fitted: one tied to a host failed because its address was not the stored
+  one, and an Add draft's outlived the host's removal. The maintainer approved R-X5NMP's wording; source: the
+  `containers-leave-nothing-behind` plan.
+
 ## Payload sources
 
 - undated (R-XK3WH, R-T4J80, R-GJFFP, R-0RBHE, R-TNAMC, R-6RJWV): payload embedding was reversed. The earlier posture

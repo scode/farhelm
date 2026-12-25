@@ -571,7 +571,8 @@ impl Podman {
             .await
             .map_err(|error| {
                 // A place that no longer proves itself keeps its own reason: it says
-                // what to do (restore the destination) and carries nothing private.
+                // what to do (enter or restore a working address) and carries nothing
+                // private.
                 if error.is::<crate::transport::SessionLimitRefusal>()
                     || error.to_string() == CONTAINER_PLACE_UNVERIFIED
                 {

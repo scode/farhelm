@@ -50,7 +50,40 @@ pub(super) struct Pending {
 struct SetupRoute {
     destination: String,
     access: SshAccessKind,
-    entry: Option<(HostId, String)>,
+    entry: Option<SetupEntry>,
+}
+
+/// The registry entry a setup sign-in is for, as it stood when the check began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SetupEntry {
+    host: HostId,
+    uuid: String,
+    /// The entry's own address, which the row must still hold when the check starts. It differs from the route's
+    /// destination only while an address the user typed is being checked. Comparing both keeps a check of a typed
+    /// address and one of the stored address apart, so neither can stand in for the other (R-B4PFN).
+    stored: Option<String>,
+}
+
+impl SetupRoute {
+    /// Whether this signs in to an address typed for a registered host and not saved. Such a check belongs to the
+    /// field it was typed in as well as to its host: closing or editing that field ends it, as closing Add ends a
+    /// draft's.
+    fn is_unsaved_address(&self) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|entry| entry.stored.as_deref() != Some(self.destination.as_str()))
+    }
+
+    /// A fresh attempt for this route, whose questions go where the user asked for it.
+    fn attempt(&self) -> Attempt {
+        match &self.entry {
+            Some(entry) if self.is_unsaved_address() => {
+                Attempt::for_new_address(entry.host, &self.destination)
+            }
+            Some(entry) => Attempt::for_host(entry.host, SharedConnection::Provisioning),
+            None => Attempt::for_draft(),
+        }
+    }
 }
 
 /// Automatic cancellation releases the retry opportunity. A real sign-in failure consumes it.
@@ -102,13 +135,13 @@ impl AutomaticProgress {
         check: &ActiveAttempt,
         reason: &str,
     ) {
-        let Some((host, entry)) = &check.route.entry else {
+        let Some(SetupEntry { host, uuid, .. }) = &check.route.entry else {
             return;
         };
         if memory.busy.contains(host)
             || memory.runs.get(host).and_then(|run| run.run_id.as_ref())
                 != self.previous_run.as_ref()
-            || !service.automatic_connection_matches(*host, entry, self.incarnation)
+            || !service.automatic_connection_matches(*host, uuid, self.incarnation)
         {
             return;
         }
@@ -162,7 +195,7 @@ impl ActiveAttempt {
 
     /// Host removal can cancel every registered route check. An Add draft has no host to remove.
     fn host(&self) -> Option<HostId> {
-        self.route.entry.as_ref().map(|(host, _)| *host)
+        self.route.entry.as_ref().map(|entry| entry.host)
     }
 
     /// Publish the policy cancellation while this check is still covered by the active lock.
@@ -281,8 +314,60 @@ impl SetupSignIn {
         let route = SetupRoute {
             destination: destination.to_owned(),
             access,
-            entry: host.map(|row| (row.id, row.entry_uuid.clone())),
+            entry: host.map(|row| SetupEntry {
+                host: row.id,
+                uuid: row.entry_uuid.clone(),
+                stored: Some(destination.to_owned()),
+            }),
         };
+        let access = transport
+            .prepared_access()
+            .map_or(SignInAccess::Resolve(access), SignInAccess::Prepared);
+        self.prepare_route(route, access, intent, Instant::now() + self.connect_timeout)
+            .await
+    }
+
+    /// [`Self::prepare`] for an address typed for the registered `host` and not saved, checked with the host's own
+    /// Tailscale setting. The attempt stays apart from any check of the stored address, dies with the host's entry,
+    /// and can be cancelled by its id the way an Add draft's can.
+    ///
+    /// The caller answers a command, so its `deadline` caps the local preparation. The user's answer is not part of
+    /// it: that comes after the pending reply.
+    pub(super) async fn prepare_new_address(
+        &self,
+        host: &HostRow,
+        destination: &str,
+        deadline: Instant,
+    ) -> anyhow::Result<()> {
+        let Some(access) = host.ssh_access().filter(|access| access.asks_user()) else {
+            return Ok(());
+        };
+        let route = SetupRoute {
+            destination: destination.to_owned(),
+            access,
+            entry: Some(SetupEntry {
+                host: host.id,
+                uuid: host.entry_uuid.clone(),
+                stored: host.destination.clone(),
+            }),
+        };
+        self.prepare_route(
+            route,
+            SignInAccess::Resolve(access),
+            SignInIntent::Discovery,
+            deadline.min(Instant::now() + self.connect_timeout),
+        )
+        .await
+    }
+
+    /// Join the route's running check, find its setup connection already signed in, or hand back a check to start.
+    async fn prepare_route(
+        &self,
+        route: SetupRoute,
+        access: SignInAccess<'_>,
+        intent: SignInIntent,
+        deadline: Instant,
+    ) -> anyhow::Result<()> {
         let prefers_manual = intent == SignInIntent::ManualHostAction;
         if route.entry.is_some()
             && let Some(active) = self
@@ -300,24 +385,13 @@ impl SetupSignIn {
         }
         if self
             .relay
-            .setup_ready(
-                &self.program,
-                destination,
-                transport
-                    .prepared_access()
-                    .map_or(SignInAccess::Resolve(access), SignInAccess::Prepared),
-                Instant::now() + self.connect_timeout,
-            )
+            .setup_ready(&self.program, &route.destination, access, deadline)
             .await?
         {
             return Ok(());
         }
-        let attempt = match host {
-            Some(host) => Attempt::for_host(host.id, SharedConnection::Provisioning),
-            None => Attempt::for_draft(),
-        };
         Err(Pending {
-            attempt,
+            attempt: route.attempt(),
             route,
             existing: None,
             prefers_manual,
@@ -347,7 +421,7 @@ impl SetupSignIn {
             .route
             .entry
             .as_ref()
-            .and_then(|(host, _)| memory.runs.get(host))
+            .and_then(|entry| memory.runs.get(&entry.host))
             .and_then(|view| view.run_id.clone());
         let (attempt, outcome) = self.start(
             pending,
@@ -387,8 +461,8 @@ impl SetupSignIn {
             if !matches!(*outcome.borrow(), Some(SetupSettlement::Released)) {
                 return (attempt.id, outcome);
             }
-            if let Some((host, _)) = &route.entry {
-                attempt = Attempt::for_host(*host, SharedConnection::Provisioning);
+            if route.entry.is_some() {
+                attempt = route.attempt();
             }
         }
         if route.entry.is_some()
@@ -419,9 +493,9 @@ impl SetupSignIn {
         tokio::spawn(async move {
             let wait = async {
                 // The route guard keeps a Tailscale mode edit from overtaking this SSH process.
-                let _guard = if let Some((host, entry)) = &route.entry {
+                let _guard = if let Some(entry) = &route.entry {
                     let lookup = || async {
-                        service.host_row(*host).await.map_err(|error| {
+                        service.host_row(entry.host).await.map_err(|error| {
                             BackendFailure::own(
                                 "Could not read the host for SSH sign-in",
                                 error.to_string(),
@@ -429,10 +503,14 @@ impl SetupSignIn {
                         })
                     };
                     lookup().await?;
-                    let guard = service.manager.ssh_route_lock(*host).read_owned().await;
+                    let guard = service
+                        .manager
+                        .ssh_route_lock(entry.host)
+                        .read_owned()
+                        .await;
                     let row = lookup().await?;
-                    if row.entry_uuid != *entry
-                        || row.destination.as_deref() != Some(route.destination.as_str())
+                    if row.entry_uuid != entry.uuid
+                        || row.destination != entry.stored
                         || row.ssh_access() != Some(route.access)
                     {
                         anyhow::bail!(
@@ -526,12 +604,15 @@ impl SetupSignIn {
         (id, outcome)
     }
 
-    /// Closing Add can abandon its own draft even before a question id exists. Registered checks belong to their host.
+    /// Closing Add can abandon its own draft even before a question id exists, and so can dropping an address typed
+    /// for a registered host. Another window that saved the same address may have joined that sign-in, which then ends
+    /// there too; nothing was saved, and saving again starts a new one. A check of a host's stored address belongs to
+    /// the host, because an automatic update may have joined it.
     fn cancel_draft(&self, attempt: &str) {
         let mut active = self.active.lock().expect("SSH setup active mutex");
         if active
             .get(attempt)
-            .is_some_and(|active| active.host().is_none())
+            .is_some_and(|active| active.route.entry.is_none() || active.route.is_unsaved_address())
             && let Some(active) = active.remove(attempt)
         {
             let _ = active.cancel.send(());
@@ -690,7 +771,8 @@ pub(crate) async fn list(State(state): State<Arc<AppState>>) -> Json<serde_json:
     Json(serde_json::json!({ "completions": completions }))
 }
 
-/// Closing Add must also stop a still-silent SSH process. The attempt id is already known from its 202.
+/// Closing Add must also stop a still-silent SSH process, and so must dropping a typed address in Host settings.
+/// The attempt id is already known from its 202.
 pub(crate) async fn cancel(
     State(state): State<Arc<AppState>>,
     ApiPath(attempt): ApiPath<String>,

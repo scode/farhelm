@@ -606,7 +606,8 @@ impl Command {
     /// method and route, with any internal id hidden, as `POST /api/sessions/[session]/rename`).
     ///
     /// A route that answers 202 (accepted long work, such as host setup or a confirmed Update) settles as
-    /// [`Outcome::Accepted`], never as done: its result arrives later in the helm's pushed state.
+    /// [`Outcome::Accepted`], never as done: its result arrives later in the helm's pushed state. A setup sign-in that
+    /// waits for the user answers 202 as well; see there.
     pub fn new(
         work: Work,
         method: Method,
@@ -667,6 +668,10 @@ pub enum Outcome {
     /// Uninstall, the progress and result arrive in the hosts' pushed progress, which is where a feature shows them;
     /// a route whose result is not pushed (a recipe build) needs its own way to learn it. The body is the route's own
     /// reply (`{host_id, run_id}` for the host routes).
+    ///
+    /// A pending setup sign-in is the exception (R-JXQ38). It answers 202 too, but the helm has planned and saved
+    /// nothing: the feature repeats the request once the sign-in succeeded, and cancels the sign-in when the user gives
+    /// up.
     Accepted(Option<Value>),
     /// The helm refused: every reply that is not a 2xx. A host timeout is a refusal too (504), though the work goes on
     /// behind it, which a feature tells from the status ([`Refusal`]).

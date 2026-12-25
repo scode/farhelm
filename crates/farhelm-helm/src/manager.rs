@@ -3781,7 +3781,8 @@ impl ConnectionManager {
     ///
     /// The narrow sibling of [`Self::retry_now`] for callers with positive
     /// evidence the host is coming back: provisioning's `AttachSupervisor`
-    /// after starting the supervisor's unit, and an explicit sandbox Resume.
+    /// after starting the supervisor's unit, an explicit sandbox Resume, and
+    /// the containers of a host that just got a new address.
     /// A plain retry's single probe races that
     /// start latency and, on losing, resets the re-probe clock while
     /// buying only one dial — the next attempt lands a full

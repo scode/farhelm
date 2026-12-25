@@ -1631,6 +1631,10 @@ pub struct SshQuestion {
     /// The desktop also requires an untouched window before it can focus the answer field.
     #[serde(default)]
     pub startup: bool,
+    /// The address being signed in to, when it is one the user typed for a registered host and Farhelm has not
+    /// saved. Absent for every question about a host's stored address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_address: Option<String>,
     /// Host-supplied text, with original line breaks. The view escapes it before presenting it.
     pub prompt: String,
     /// A security-key touch notice has no answer. The helper exits when SSH no longer needs the notice.

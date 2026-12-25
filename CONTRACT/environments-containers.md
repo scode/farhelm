@@ -54,8 +54,9 @@ credentials in the environments-credentials part.
   another machine or account while it holds container resources, or a refused Farhelm connection; existing containers
   keep using the host.
 - R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup.
-- R-S6JK2: While environment rows or recipe images or helpers reference a container host, it cannot be removed or
-  retargeted and Farhelm cannot be uninstalled from it; the refusal names what to clean up.
+- R-S6JK2: While environment rows or recipe images or helpers reference a container host, it cannot be removed, Farhelm
+  cannot be uninstalled from it and its Tailscale setting cannot change; the refusal names what to clean up. Its address
+  can change only to one confirmed to reach the recorded machine and account.
 - R-45WQF: A container's session-owned host appears in Hosts, update eligibility (once its launch has recorded the
   installation) and the attention area, but has no rail icon and is no launch, template or agent destination.
 - R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
@@ -338,20 +339,26 @@ enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_fo
 
 ### R-S6JK2: Removing or retargeting a container host
 
-A container host cannot be removed or retargeted, and Farhelm cannot be uninstalled from it, while any environment row
-references it, including stopped environments and cleanup leftovers, or while recipe state records images or helpers
-there. The refusal names the environments or recipes to clean up first. Uninstall asks this when it is planned and again
-at confirmation, before anything on the host changes.
+A container host cannot be removed, Farhelm cannot be uninstalled from it and its Tailscale setting cannot change, while
+any environment row references it, including stopped environments and cleanup leftovers, or while recipe state records
+images or helpers there. Its address can then change only to one confirmed to reach the recorded machine and account.
+The refusal names the environments or recipes to clean up first. Uninstall asks this when it is planned and again at
+confirmation, before anything on the host changes. An address change that is not confirmed is refused with the reason
+and changes nothing. A host with no recorded machine and account cannot be confirmed, so its address change is refused.
 
 Why: it keeps the route available for confirmed resource cleanup.
 
-Known gap: a Tailscale host whose registered name is not, or is no longer, the one Tailscale assigned is not found by
-that name (R-8NGCK), and while it still holds such resources its address cannot be corrected either. Renaming the
+Known gap: without a recorded machine and account, a Tailscale host whose registered name is not, or is no longer, the
+one Tailscale assigned is not found by that name (R-8NGCK), and its address cannot be corrected either. Renaming the
 machine in Tailscale to the registered name restores the route, once no other machine holds that name. The refusal says
 so.
 
-enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
-test:crates/farhelm-helm/src/store/podman.rs::refusing_a_new_address_names_the_tailscale_rename,
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_names_all_referring_containers,
+test:crates/farhelm-helm/src/hosts.rs::an_unrecorded_machine_keeps_its_address_and_names_the_tailscale_rename,
+test:crates/farhelm-helm/src/store/podman.rs::a_referenced_place_moves_only_to_an_address_confirmed_for_its_claim,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_new_address_of_the_same_machine_is_saved_after_its_question,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::an_address_that_cannot_be_confirmed_is_refused_with_the_reason,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_claim_that_changes_during_the_check_refuses_the_save,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup,
 test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_that_containers_refer_to,
 test:crates/farhelm-helm/src/provisioning.rs::a_container_registered_after_planning_fails_the_run_before_any_change
@@ -532,7 +539,7 @@ test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_whol
 
 For a container with a recorded machine and account, the connection that checks for absence must verify both. If the
 container host's SSH destination now reaches another machine or account, the container and its sessions stay listed; the
-user restores the original destination and retries.
+user enters an address that reaches the recorded machine and account, and retries.
 
 enforced_by: test:crates/farhelm-helm/src/environment/podman_probe.rs::absence_needs_a_same_shell_place_proof,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::moved_container_place_keeps_the_session_and_offers_delete_retry

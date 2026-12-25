@@ -13,7 +13,7 @@ reason = "module file beside its directory"
 [[owns]]
 path = "crates/gui/farhelm-gui/src/sign_in_form.rs"
 tag = "move"
-reason = "one SSH question's form shared by the attention popover and Add host; belongs in hosts/sign_in/"
+reason = "one SSH question's form shared by the attention popover, Add host and the address field in Host settings; belongs in hosts/sign_in/"
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/sign_in.rs"
@@ -90,7 +90,8 @@ review
 
 ### R-D7K2G: The sign-in answer form's lifetime
 
-The form is shared by the attention popover and Add host (`crates/gui/farhelm-gui/src/sign_in_form.rs`).
+The form is shared by the attention popover, Add host and the address field in Host settings
+(`crates/gui/farhelm-gui/src/sign_in_form.rs`).
 
 enforced_by: review
 

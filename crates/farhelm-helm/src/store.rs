@@ -2678,6 +2678,12 @@ pub enum HostStoreError {
     /// [`HostKind::destination_is_editable`]).
     #[error("this host's address belongs to its environment and cannot be changed")]
     DestinationManaged,
+    /// Containers or recipe images need the host, and nothing that still holds
+    /// says that the new address reaches the same machine. Saving once more
+    /// runs the check for the host as it is then, which is what the text asks
+    /// for.
+    #[error("{0}")]
+    AddressNotConfirmed(&'static str),
     /// Ordinary SSH discovery or planning cannot admit a sandbox whose
     /// initial setup has not passed its copied-supervisor check. Checked
     /// inside the convergence transaction, after any remote probe returns.
@@ -2938,6 +2944,19 @@ fn alias_collision(
         .optional()
         .context("checking the local display name before a destination write")?;
     Ok(unaliased_local.map(|()| local_name))
+}
+
+/// How far a destination edit goes, and what vouches for the new address.
+enum DestinationWrite {
+    /// Run the checks on the address and roll back. References are not one of
+    /// them: whether they refuse depends on a check only the caller can run.
+    Check,
+    /// Nobody checked where the address leads, which is fine only while no
+    /// container, leftover or recipe image needs this host.
+    Unconfirmed,
+    /// A check just showed that the address reaches this machine and account,
+    /// with the entry's settings as they are in this row.
+    Confirmed(Box<HostRow>, podman::PodmanPlaceIdentity),
 }
 
 /// The connection-defining fields an attempt was dialed under, carried
@@ -9158,12 +9177,39 @@ impl HelmStore {
         host: HostId,
         destination: &str,
     ) -> anyhow::Result<bool> {
-        self.change_ssh_destination(host, destination, true).await
+        self.change_ssh_destination(host, destination, DestinationWrite::Unconfirmed)
+            .await
     }
 
-    /// Refuse exactly what [`Self::update_ssh_destination`] would refuse
-    /// now, writing nothing: the same checks in the same transaction, rolled
-    /// back instead of committed.
+    /// Move a container host that containers, leftovers or recipe images
+    /// need to an address already confirmed to reach the machine and account
+    /// `identity` (R-S6JK2), keeping its place claim.
+    ///
+    /// The confirmation was a remote check, so the write looks again: `row`
+    /// must still be the entry's settings and `identity` still its claim, or
+    /// nothing changes. Otherwise a claim that moved during the check would
+    /// let an address through that was confirmed for another machine.
+    pub(crate) async fn update_confirmed_ssh_destination(
+        &self,
+        row: &HostRow,
+        destination: &str,
+        identity: &podman::PodmanPlaceIdentity,
+    ) -> anyhow::Result<()> {
+        self.change_ssh_destination(
+            row.id,
+            destination,
+            DestinationWrite::Confirmed(Box::new(row.clone()), identity.clone()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Refuse what [`Self::update_ssh_destination`] would refuse now about
+    /// the address itself, writing nothing: the same checks in the same
+    /// transaction, rolled back instead of committed. The one refusal left
+    /// out is the one for containers or recipe images that need the host,
+    /// because such a host can still move to an address confirmed to reach
+    /// the same machine ([`Self::update_confirmed_ssh_destination`]).
     ///
     /// For a caller that answers before the write can run, such as the GUI's
     /// destination route while a setup or update holds the host (see
@@ -9176,18 +9222,17 @@ impl HelmStore {
         host: HostId,
         destination: &str,
     ) -> anyhow::Result<()> {
-        self.change_ssh_destination(host, destination, false)
+        self.change_ssh_destination(host, destination, DestinationWrite::Check)
             .await?;
         Ok(())
     }
 
-    /// The body of [`Self::update_ssh_destination`], committing only when
-    /// `commit` is set.
+    /// The body of every destination edit and of the check before one.
     async fn change_ssh_destination(
         &self,
         host: HostId,
         destination: &str,
-        commit: bool,
+        write: DestinationWrite,
     ) -> anyhow::Result<bool> {
         let conn = self.conn.clone();
         let destination = destination.to_string();
@@ -9237,7 +9282,32 @@ impl HelmStore {
                     Err(anyhow::Error::new(HostStoreError::DestinationManaged))
                 }
                 Some((HostKind::Ssh, alias, retargeted)) => {
-                    podman::refuse_referenced_place_retarget(&tx, host)?;
+                    // What the host's containers and images were created on has
+                    // to stay reachable, so an address nobody confirmed is
+                    // refused while anything refers to it. The refusal asks for
+                    // another save rather than for a cleanup: that save runs
+                    // the check, and nothing has to be deleted for it.
+                    match &write {
+                        DestinationWrite::Check => {}
+                        DestinationWrite::Unconfirmed => {
+                            if retargeted && podman::referenced_place_reason(&tx, host)?.is_some() {
+                                return Err(HostStoreError::AddressNotConfirmed(
+                                    "Containers or recipe images need this host, so Farhelm has to confirm the \
+                                     new address first. Save it again.",
+                                )
+                                .into());
+                            }
+                        }
+                        DestinationWrite::Confirmed(row, identity) => {
+                            if !podman::has_podman_place_claim(&tx, row, identity)? {
+                                return Err(HostStoreError::AddressNotConfirmed(
+                                    "This host changed while Farhelm was checking the new address, so the address \
+                                     was not changed. Save it again.",
+                                )
+                                .into());
+                            }
+                        }
+                    }
                     // Explicit aliases and the unaliased local display name
                     // are compared here. Colliding with another SSH row's
                     // plain, unaliased destination is not this check's job.
@@ -9260,9 +9330,11 @@ impl HelmStore {
                     {
                         return Err(anyhow::Error::new(HostStoreError::AliasTaken(name)));
                     }
-                    // The entry is unused. An explicit retarget frees the old
-                    // endpoint even if its new endpoint never answers a probe.
-                    if retargeted {
+                    // Without references the claim protects nothing. An explicit
+                    // retarget frees the old endpoint even if its new endpoint
+                    // never answers a probe. A confirmed address reaches the
+                    // claimed endpoint, so that claim stays.
+                    if retargeted && !matches!(write, DestinationWrite::Confirmed(..)) {
                         tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [host])?;
                     }
                     let changed = tx
@@ -9289,7 +9361,7 @@ impl HelmStore {
                         .context("lifting the sign-in freeze on retarget")?;
                     }
                     // A check rolls the update back by dropping the transaction.
-                    if commit {
+                    if !matches!(write, DestinationWrite::Check) {
                         tx.commit().context("committing destination update")?;
                     }
                     Ok(retargeted)
@@ -9550,9 +9622,10 @@ impl HelmStore {
             .await
     }
 
-    /// Why containers or recipe images on `host` stand in the way of changing
-    /// or removing it, naming what to clean up, or `None` when nothing there
-    /// needs the host. An error means the answer could not be read.
+    /// Why containers or recipe images on `host` stand in the way of removing
+    /// it, or of changing how it is reached without a check, naming what to
+    /// clean up, or `None` when nothing there needs the host. An error means
+    /// the answer could not be read.
     ///
     /// For an operation that does something else first (parking the host's
     /// connection, removing files there) and should refuse before that. The

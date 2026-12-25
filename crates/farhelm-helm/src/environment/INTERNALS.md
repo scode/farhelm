@@ -132,7 +132,7 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-420ZY: Private input still reaches whatever answers the route; it is not withheld until the proof arrives (known
   gap).
 - R-PPSYS: Most runtime lookups compare the cached check's identity with the bound one; a mismatch refreshes the check
-  once before refusing, so restoring the destination recovers.
+  once before refusing, so a destination that reaches the recorded machine again recovers.
 - R-8F68G: Three provisioning routes do not yet pass the bound identity and trust the last cached check (known gap; list
   in detail).
 - R-96JHS: Leftover discovery and Delete read the place's stored claim before anything can probe the route, and bind
@@ -266,8 +266,7 @@ enforced_by: review
 
 ### R-CGHWG: No cascade from a place host
 
-enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
-review
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_names_all_referring_containers, review
 
 ### R-KTG9B: Sandbox-session ownership
 
@@ -571,9 +570,7 @@ enforced_by: review
 
 ### R-PPSYS: A moved destination recovers
 
-Beyond R-KWVGX (if the destination now reaches another machine or account, the container stays listed and the user
-restores the original destination and retries): the lookups covered are those for an existing container or recipe
-artifact.
+Beyond R-KWVGX: the lookups covered are those for an existing container or recipe artifact.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman_probe.rs::runtime_refreshes_once_for_a_moved_identity_and_recovers_when_it_returns,
