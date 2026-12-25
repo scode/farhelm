@@ -1,3 +1,4 @@
+// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
 //! Developer tooling for inspecting the accessibility tree.
 //!
 //! [`A11yDebug`] retains the last [`TreeUpdate`] sent to the platform adapter so
@@ -96,6 +97,21 @@ impl A11yDebug {
     #[cfg(debug_assertions)]
     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
         self.last_node_info = node_info.clone();
+    }
+
+    /// The node named `label` that offers a press, in the last tree update. Panics if several do, since a test that
+    /// names one of them could not say which it meant.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
+        let mut found = self
+            .last_tree_update
+            .as_ref()?
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.supports_action(Action::Click) && node.label() == Some(label));
+        let (id, _) = found.next()?;
+        assert!(found.next().is_none(), "several nodes named {label:?} offer a press");
+        Some(*id)
     }
 
     /// Serialize the last tree update to a readable JSON string. Node ids are

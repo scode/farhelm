@@ -8329,6 +8329,19 @@ impl Window {
             accesskit::Action::Click => {
                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                     let center = bounds.center();
+                    // The press goes to whatever is at that point, so it is sent only if that is the node it was asked
+                    // of. A node behind a dialog, or scrolled out of view, is still in the accessibility tree, and
+                    // without this its press would hit what covers it. A node without a hitbox gets no press at all:
+                    // nothing says that a press there would be its own.
+                    let reachable = self
+                        .a11y
+                        .node_hitboxes
+                        .get(&request.target_node)
+                        .is_some_and(|hitbox| hitbox.is_hovered_at(center, self));
+                    if !reachable {
+                        log::debug!("a11y: ignored a press on a node that a mouse press at its middle would not reach");
+                        return;
+                    }
                     let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
                         button: MouseButton::Left,
                         position: center,

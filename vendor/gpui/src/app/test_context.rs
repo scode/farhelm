@@ -1089,6 +1089,23 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Simulates a screen reader pressing the control with the accessible name `label`, wherever it is drawn: a covered
+    /// or scrolled away control is in the accessibility tree too. Panics unless exactly one node with that name offers a
+    /// press. Call [`Self::simulate_accessibility_activation`] first, or there is no tree.
+    pub fn simulate_accessibility_press(&mut self, label: &str) {
+        let target_node = self
+            .update(|window, _| window.a11y.pressable_node(label))
+            .unwrap_or_else(|| panic!("no node named {label:?} offers a press"));
+        self.test_window(self.window)
+            .simulate_accessibility_action(accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node,
+                data: None,
+            });
+        self.background_executor.run_until_parked();
+    }
+
     /// Draw an element to the window. Useful for simulating events or actions
     pub fn draw<E>(
         &mut self,

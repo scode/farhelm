@@ -316,6 +316,11 @@ path = "tests/hitbox_occlusion.rs"
 required-features = ["test-support"]
 
 [[test]]
+name = "accessibility_press"
+path = "tests/accessibility_press.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "reduce_motion"
 path = "tests/reduce_motion.rs"
 required-features = ["test-support"]

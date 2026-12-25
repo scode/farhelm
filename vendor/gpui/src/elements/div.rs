@@ -2530,6 +2530,15 @@ impl Interactivity {
                             } else {
                                 None
                             };
+                            // Recorded for a press that assistive technology asks for (`A11y::node_hitboxes`).
+                            if window.a11y.is_active()
+                                && let Some(hitbox) = hitbox.as_ref()
+                                && let Some(node_id) =
+                                    global_id.map(GlobalElementId::accesskit_node_id)
+                                && window.a11y.node_bounds.contains_key(&node_id)
+                            {
+                                window.a11y.node_hitboxes.insert(node_id, hitbox.clone());
+                            }
 
                             // Window prepaint checks whether the active tooltip is still hovered
                             // after this, so it needs the bounds from this frame rather than the

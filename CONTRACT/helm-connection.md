@@ -80,6 +80,8 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
 
 - R-G9KB0: By default a pointer or keyboard action uses the target, consent and preconditions of the frame the user was
   shown, or is ignored when that frame has not been shown yet or its target is no longer in view (exceptions in detail).
+  A screen reader's press acts only if a mouse press at the middle of its control would reach that control; otherwise it
+  does nothing.
 - R-5NHH8: An action taken in the sub-second window before the screen updates, or in a dialog hidden behind another, may
   be carried out as delivered (accepted).
 - R-MJERP: A Cancel and a submit of one dialog that arrive together before a redraw may still submit, and confirming a
@@ -309,12 +311,15 @@ test:crates/farhelm-helm-client/tests/real_helm.rs::a_second_channel_displaces_t
 
 ### R-G9KB0: Input acts on the frame shown
 
-A drop lands where the pointer was released.
+A drop lands where the pointer was released. A screen reader's press on a control that is covered or scrolled away there
+neither presses what is on top nor scrolls the control into view.
 
 Exceptions: Enter on an arrow-key highlight out of view (R-P2EH0), and a stale control the helm will refuse or whose
 result is trivially undone (R-NX2GG). The accepted gaps R-5NHH8 and R-MJERP allow early input to act as delivered.
 
 enforced_by:
+test:vendor/gpui/tests/accessibility_press.rs::a_screen_readers_press_reaches_only_the_control_it_was_asked_of,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_screen_readers_press_on_the_page_behind_a_dialog_does_nothing,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_refuses_a_newly_drawn_unshown_session,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_button_ignores_presses_until_it_was_presented_available,

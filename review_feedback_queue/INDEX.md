@@ -54,10 +54,6 @@ consequences.
   (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
   Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
 
-- [`screen-reader-press-hits-control-on-top.md`](screen-reader-press-hits-control-on-top.md) — A screen reader's press
-  is replayed as a click at the control's center, so for a covered or scrolled-away control it can allow an agent's
-  request or delete a trashed folder (`vendor/gpui/src/window.rs:8329`; overlaps calculated).
-
 - [`sent-dictation-lost-on-quick-switch.md`](sent-dictation-lost-on-quick-switch.md) — Switching session or tab right
   after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
   (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).

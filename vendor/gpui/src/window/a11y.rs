@@ -1,3 +1,4 @@
+// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
 //! Accessibility support, provided by [AccessKit][accesskit].
 //!
 //! For a guide to making your app accessible, see the
@@ -104,7 +105,7 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+use crate::{App, Bounds, FocusId, Hitbox, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -150,6 +151,12 @@ pub(crate) struct A11y {
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    /// The hitbox that each node's element inserted this frame. A press that assistive technology asks for is sent as a
+    /// mouse press at the middle of the node's bounds, and only the node's own hitbox can say whether the mouse would
+    /// hit that node there, or something drawn over it, or nothing because it is scrolled out of view.
+    ///
+    /// An element that inserts none has no entry: a mouse press could not reach it either.
+    pub(crate) node_hitboxes: FxHashMap<NodeId, Hitbox>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -178,6 +185,7 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
+            node_hitboxes: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -277,6 +285,7 @@ impl A11y {
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.node_bounds.clear();
+        self.node_hitboxes.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }
@@ -294,6 +303,12 @@ impl A11y {
         #[cfg(debug_assertions)]
         self.debug.capture_node_info(&self.nodes.node_info);
         update
+    }
+
+    /// The node in the last tree sent to the platform that offers a press and is named `label`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
+        self.debug.pressable_node(label)
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {

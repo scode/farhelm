@@ -5119,6 +5119,88 @@ fn cards_beside_a_raised_dialog_stay_usable(cx: &mut TestAppContext) {
     assert!(is_open(cx, raised), "with the dialog still open");
 }
 
+/// Why this matters: a screen reader lists the page's controls while a dialog covers them, and GPUI carries out its press
+/// as a mouse press at the middle of the control, which used to hit what the dialog has there (R-G9KB0). The page behind
+/// a dialog must take no press this way either, while an approval card over the dialog takes its own (R-1Q5TH). The check
+/// is in the vendored GPUI, whose own test covers the kinds of covering surface; this one covers Farhelm's.
+///
+/// Specified, where a click focuses controls, with a page button whose middle is under the second of a dialog's two
+/// controls: a screen reader's press on the page button clicks nothing and leaves focus on the dialog's first control,
+/// where a press that landed on the second would have focused that; one on a card's Allow answers the card. With the
+/// dialog closed, the press on the page button clicks it.
+#[gpui::test]
+fn a_screen_readers_press_on_the_page_behind_a_dialog_does_nothing(cx: &mut TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    // Where the page button's middle goes; the dialog's control is measured first.
+    let middle = Rc::new(Cell::new(point(px(200.), px(200.))));
+    let (counted, at) = (clicks.clone(), middle.clone());
+    let cx = open(cx, move |_, _| {
+        let counted = counted.clone();
+        div()
+            .absolute()
+            .left(at.get().x - px(50.))
+            .top(at.get().y - px(20.))
+            .w(px(100.))
+            .h(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Button::new(
+                    "behind",
+                    "Behind",
+                    HoverHelp::tooltip("A page control"),
+                    Role::Button,
+                )
+                .on_click(move |_, _, _| counted.set(counted.get() + 1)),
+            )
+            .into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    let card = install_card(cx, top_right());
+    let (first, second) = (handle(cx), handle(cx));
+    let (dialog, _, _) = open_dialog(
+        cx,
+        vec![("first", first.clone()), ("second", second)],
+        &first,
+    );
+    settle(cx);
+    middle.set(center(cx, "second"));
+    cx.update(|window, _| window.refresh());
+    settle(cx);
+    let behind = center(cx, "behind");
+    assert!(
+        bounds(cx, "second").contains(&behind) && focused(cx, &first),
+        "the premise: the dialog's second control is drawn over the page button's middle, and focus is on the first"
+    );
+
+    cx.simulate_accessibility_press("Behind");
+    settle(cx);
+    assert_eq!(clicks.get(), 0, "the covered button took no press");
+    assert!(
+        focused(cx, &first) && is_open(cx, dialog),
+        "and nothing in the dialog did"
+    );
+    cx.simulate_accessibility_press("card-allow");
+    settle(cx);
+    assert_eq!(
+        card.answers.get(),
+        1,
+        "the card's button, over the dialog, took its press"
+    );
+
+    cx.update(|window, cx| layers::close(dialog, window, cx));
+    settle(cx);
+    cx.simulate_accessibility_press("Behind");
+    settle(cx);
+    assert_eq!(
+        clicks.get(),
+        1,
+        "uncovered, the page button takes the press"
+    );
+}
+
 // ---- Layers: a close leaves another owner's layers -------------------------------------------------------------------
 
 /// Open [`CloseScene`]'s page with a card in the window's top right corner, clear of every dialog, under the given
