@@ -1156,6 +1156,97 @@ async fn a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotati
     );
 }
 
+/// A Restart whose folder is gone, or whose path now leads to another
+/// folder, is refused before the running agent is touched.
+///
+/// The user has consented to stopping the agent, so nothing but the order of
+/// the checks protects it: a refusal that came after the stop would end their
+/// work and start nothing. The neighbors that stop the agent first
+/// ([`a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation`]
+/// and `restart_under_concurrency::a_repointed_working_directory_refuses_the_restart`)
+/// cannot see that. Specified for both cases, over a live agent and with
+/// consent: the refusal is an invalid request naming the folder (R-2S528) or,
+/// for a moved path, where the path leads now, and nothing starts there
+/// (R-VFWW4); the agent is the same process of the same launch generation and
+/// is listed live; and Delete still works.
+#[farhelm_testtrace::test]
+async fn a_missing_or_repointed_folder_refuses_the_restart_and_leaves_the_agent_alone() {
+    for repointed in [false, true] {
+        let h = harness().await;
+        let parent = farhelm_teststate::tempdir().expect("the folder's parent");
+        let real = parent.path().join("real");
+        let decoy = parent.path().join("decoy");
+        let link = parent.path().join("link");
+        std::fs::create_dir(&real).expect("the session's folder");
+        std::fs::create_dir(&decoy).expect("the folder the link moves to");
+        std::os::unix::fs::symlink(&real, &link).expect("link to the session's folder");
+        let cwd = if repointed { &link } else { &real };
+        let session = create_resumable_session(
+            &h,
+            &cwd.to_string_lossy(),
+            &fixture_cmd("fake-agent --script basic"),
+            80,
+            24,
+        )
+        .await;
+        wait_for_agent_ready(&h, &session.id).await;
+        let pid = agent_pid(&h, &session.id).await;
+        let generation = snapshot_of(&h, &session.id).await.generation;
+
+        // The text the refusal has to carry beside the session's own path: the
+        // missing folder itself, or the folder that path leads to now.
+        let named = if repointed {
+            std::fs::remove_file(&link).expect("drop the old link");
+            std::os::unix::fs::symlink(&decoy, &link).expect("repoint the link");
+            std::fs::canonicalize(&decoy).expect("resolve the new folder")
+        } else {
+            std::fs::remove_dir(&real).expect("remove the session's folder");
+            real.clone()
+        };
+
+        let err = h
+            .client
+            .restart_session(&session.id, true)
+            .await
+            .expect_err("the session's folder is not where the session was created");
+        let err = err
+            .downcast_ref::<SupervisorError>()
+            .expect("a precondition failure carries its classification");
+        assert_eq!(err.kind(), ErrorKind::InvalidRequest, "{}", err.message());
+        assert!(
+            err.message().contains(&*cwd.to_string_lossy())
+                && err.message().contains(&*named.to_string_lossy()),
+            "the refusal must name {} and {} (repointed: {repointed}): {}",
+            cwd.display(),
+            named.display(),
+            err.message()
+        );
+
+        // The process itself is asked too: a stop confirms the death before
+        // the exit record that the other checks go by has arrived.
+        assert!(
+            !process_is_gone(pid)
+                && !agent_has_exited(&h, &session.id).await
+                && agent_pid(&h, &session.id).await == pid,
+            "the refusal must leave the agent's own process {pid} running (repointed: {repointed})"
+        );
+        assert_eq!(
+            snapshot_of(&h, &session.id).await.generation,
+            generation,
+            "a refused restart opens no launch generation (repointed: {repointed})"
+        );
+        let live = listed(&h.client, &session.id).await;
+        assert!(
+            live.status.is_live(),
+            "the agent outlives the refusal (repointed: {repointed}): {live:?}"
+        );
+        h.client
+            .delete_session(&session.id)
+            .await
+            .expect("a session whose folder is gone or moved can still be deleted");
+    }
+}
+
 /// The environment variable the record-writing fixture reads a resumed
 /// conversation id from (`fake_agent::RESUME_ENV_VAR`).
 ///
