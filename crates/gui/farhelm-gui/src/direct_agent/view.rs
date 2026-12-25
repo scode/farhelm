@@ -212,6 +212,13 @@
 //! something unread. Losing any of these disarms the record ([`RenderedAsk::disarm`]), and the next uncovered frame to
 //! be shown starts over. The pick stays, since the question is still the same one.
 //!
+//! The guard starts again when the editor empties too (R-N40W8). A draft turns the plain keys into typing, so the moment
+//! it goes they mean answers again, and the second of two quick Enters meant for a message would approve what the
+//! message was about. The record remembers whether it was last drawn with a draft ([`RenderedAsk::drafted`]), which
+//! covers a sent message, a slash command, Ctrl+C, deleted text and a removed attachment without any of them knowing
+//! about the request. A click can arrive before that draw, so the check every answer passes looks for a vanished draft
+//! as well.
+//!
 //! The bar looks answerable only while it is (R-N40W8, R-K1HWE). `DirectAgentView::ask_bar` draws from
 //! `DirectAgentView::ask_ready`, the same check every key and click passes, so there is no second list of reasons to
 //! fall out of step with it. The buttons are dimmed and the line of keys is blank whenever that check refuses. Only an
@@ -1897,11 +1904,16 @@ struct RenderedAsk {
     /// The primary press that began on a fully shown, eligible button of this drawing. GPUI can
     /// retain its pending click while scrolling, including from a partly clipped button.
     pressed: Option<(usize, Point<Pixels>)>,
-    /// When this drawing was first presented uncovered: the guard's start. Empty until a frame that drew it uncovered
-    /// has been shown (`prompt::when_shown`), since a drawn frame alone does not mean the user saw it (R-TS3VJ), and
-    /// again after [`Self::disarm`]. The pending callback holds the cell it is to fill, so replacing the cell cancels
-    /// it, and drops the deadline a filled cell holds.
+    /// When this drawing's current guard started: its first uncovered presentation, or the one after the guard was
+    /// started again. Empty until a frame that drew it uncovered has been shown (`prompt::when_shown`), since a drawn
+    /// frame alone does not mean the user saw it (R-TS3VJ), and again after [`Self::disarm`] or once the draft goes
+    /// ([`Self::drafted`]). The pending callback holds the cell it is to fill, so replacing the cell cancels it, and
+    /// drops the deadline a filled cell holds.
     shown: Rc<OnceCell<AskShown>>,
+    /// Whether the editor held a draft ([`DirectAgentView::has_draft`]) when the bar was last drawn. A draw that finds
+    /// the draft gone starts the guard again (R-N40W8). [`DirectAgentView::ask_ready`] also asks for it: a key-down draws
+    /// a changed window before anything handles it, but a click does not, and one landing in between must wait as well.
+    drafted: bool,
     /// The option Up and Down picked, which Enter in an empty editor answers.
     pick: usize,
 }
@@ -4467,9 +4479,10 @@ impl DirectAgentView {
     /// same action and ordered choices on the current connection. The request ID must be unique since the supervisor
     /// takes the first matching request. The bar must be uncovered now ([`Self::ask_uncovered`]), not only when it was
     /// last drawn, since a click can arrive before the draw that notices a dialog. No answer may be in flight, and
-    /// [`ASK_GUARD`] must have passed since presentation. A changed request must be drawn and presented again. Whether
-    /// the editor holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer
-    /// past one.
+    /// [`ASK_GUARD`] must have passed since presentation, or since the editor last emptied. A changed request must be
+    /// drawn and presented again. Whether the editor holds a draft now ([`Self::has_draft`]) is the caller's to ask,
+    /// since Alt with a digit and clicks answer past one. Only a draft gone since the last draw counts here, because the
+    /// draw that starts its guard is still to come.
     ///
     /// The bar's look comes from here too ([`Self::ask_bar`]), so this must stay about the request as a whole. What
     /// refuses a single option (one partly out of view, or one whose ID another option shares) belongs in
@@ -4490,6 +4503,7 @@ impl DirectAgentView {
             && self.transcript.ask_unique()
             && self.ask_uncovered(window, cx)
             && self.answering.is_none()
+            && (!ask.drafted || self.has_draft(cx))
             && cx
                 .background_executor()
                 .now()
@@ -4617,9 +4631,10 @@ impl DirectAgentView {
         if !self.dock_open() && self.editor_has_focus(window, cx) {
             self.editor_used(cx);
         }
-        // A repeat never answers. The guard and the empty-editor rule both pass for a key held since before something
-        // else emptied the editor (a click on a slash-menu choice clears it and leaves focus there), so neither stops
-        // the next repeat; only the platform's held flag tells it from a new press.
+        // A repeat never answers. The guard and the empty-editor rule cannot stand in for this: when something else
+        // empties the editor (a click on a slash-menu choice clears it and leaves focus there), the guard starts again,
+        // but a key held since before then would answer as soon as it is over. Only the platform's held flag tells its
+        // repeats from a new press.
         if event.is_held {
             return;
         }
@@ -4694,8 +4709,10 @@ impl DirectAgentView {
     /// Only a fresh press moves the pick (R-N40W8, R-K1HWE): a held arrow's repeat is taken and does nothing, so the
     /// answer a fresh Enter sends is never one a held key walked to. The hazard is the same as for the answer keys: an
     /// arrow held while walking the slash menu, still down when a click on a choice closes the menu and empties the
-    /// editor, would otherwise walk the pick to the last option. A held arrow still moves through the open slash menu,
-    /// walks the history and moves the caret, since none of those is an answer.
+    /// editor, would otherwise walk the pick to the last option. That click also starts the guard again, so the repeat is
+    /// taken while the request takes no answers too, or it would start a history walk and put an old prompt in the
+    /// editor. A held arrow still moves through the open slash menu, goes on with a history walk and moves the caret,
+    /// since none of those is an answer.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -4740,18 +4757,18 @@ impl DirectAgentView {
             cx.notify();
             return true;
         }
-        if !self.has_draft(cx)
-            && self.history.is_none()
-            && !state.is_composing(window, cx)
+        let picks =
+            !self.has_draft(cx) && self.history.is_none() && !state.is_composing(window, cx);
+        // Taken while the request waits, ready or not, so a held arrow cannot fall through to the history walk or the
+        // caret either. Kit's binding runs this before any key listener could read the key-down, so the held flag comes
+        // from the focus coordinator's record of it (R-7H6BW).
+        if picks && self.rendered_ask.is_some() && crate::focus::key_held(cx) {
+            return true;
+        }
+        if picks
             && self.ask_ready(window, cx)
             && let Some(ask) = &mut self.rendered_ask
         {
-            // Taken either way, so a held arrow cannot fall through to the history walk or the caret either. Kit's
-            // binding runs this before any key listener could read the key-down, so the held flag comes from the focus
-            // coordinator's record of it (R-7H6BW).
-            if crate::focus::key_held(cx) {
-                return true;
-            }
             let last = ask.request.options.len().saturating_sub(1);
             ask.pick = match vertical {
                 Vertical::Up => ask.pick.saturating_sub(1),
@@ -8313,6 +8330,10 @@ impl DirectAgentView {
     /// cached, so this is where that cover is noticed. An approval card comes through the store, so
     /// [`Self::follow_store`] has already disarmed the bar for it.
     ///
+    /// A draw that finds the draft gone since the last one starts the guard again as well, so nothing that empties the
+    /// editor has to say so. It empties the guard's cell and drops a click under way, but does not disarm the record: the
+    /// user has not lost sight of the options, and a scrolled list must not have to be read again for every message sent.
+    ///
     /// The buttons are busy and the line of keys is hidden while [`Self::ask_ready`] refuses, so a bar that would ignore
     /// an answer never looks ready for one. An approval card is the one cover that can leave the bar in plain sight,
     /// with the editor focused, for as long as the card waits, so then the line, the buttons' help and their names say
@@ -8345,9 +8366,21 @@ impl DirectAgentView {
                     ask.options.iter().map(|_| ActionFrame::default()).collect(),
                 )),
                 shown: Rc::default(),
+                drafted: false,
                 pick,
             });
             self.next_ask_drawing += 1;
+        }
+        // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
+        // options name Alt with a digit and no option stands out as Enter's pick.
+        let draft = self.has_draft(cx);
+        if let Some(rendered) = &mut self.rendered_ask
+            && std::mem::replace(&mut rendered.drafted, draft)
+            && !draft
+        {
+            rendered.shown = Rc::default();
+            // A click held through the whole pause began before the message went, so it was never aimed at what follows.
+            rendered.pressed = None;
         }
         let uncovered = self.ask_uncovered(window, cx);
         if !uncovered {
@@ -8371,9 +8404,6 @@ impl DirectAgentView {
             });
         }
         let (pick, drawing) = (rendered.pick, rendered.drawing);
-        // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
-        // options name Alt with a digit and no option stands out as Enter's pick.
-        let draft = self.has_draft(cx);
         let card_waits = approval_card_open(cx);
         let busy = !self.ask_ready(window, cx);
         let warning = tone_color(Tone::Warning);

@@ -129,10 +129,6 @@ consequences.
   (`direct_agent/view.rs:4523`) skips the answer pick during a history walk but `submit` does not, so with an
   attachments-only prompt recalled, Down then Enter can approve instead of reject.
 
-- [`second-enter-after-send-approves-request.md`](second-enter-after-send-approves-request.md) — `submit`
-  (`direct_agent/view.rs:3764`) answers a waiting permission request as soon as the editor is empty, so a double Enter
-  that sends a prompt also approves the request (`R-5NHH8` may accept part of it).
-
 - [`replace-with-opens-other-sessions-launch.md`](replace-with-opens-other-sessions-launch.md) — open_replace_with and
   open_restart_with (launcher/entry.rs:271, 304) bring back any waiting launch before looking at the chosen session, so
   Replace with on B can open A's dialog, unnamed, and delete A (R-VXX1F; R-G2CDR covers only New and Clone).

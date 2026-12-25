@@ -5927,6 +5927,9 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     assert!(h.sent().is_empty(), "an arrow answers nothing");
     click(h.cx, "direct-agent-chip-0");
     assert!(h.read(|view, _| view.chips().is_empty()));
+    // Removing the last chip empties the editor, which starts the guard again.
+    h.present();
+    advance(h.cx, ASK_GUARD);
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
@@ -6040,8 +6043,9 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
 /// its XKB name on Linux, its virtual keycode on macOS. Only the few keys the fresh-press tests send are known.
 fn native_key(key: &str) -> gpui::NativeKey {
     // (key, XKB name, macOS virtual keycode)
-    const KEYS: [(&str, &str, u16); 9] = [
+    const KEYS: [(&str, &str, u16); 10] = [
         ("a", "AC01", 0x00),
+        ("x", "AB02", 0x07),
         ("space", "SPCE", 0x31),
         ("1", "AE01", 0x12),
         ("3", "AE03", 0x14),
@@ -6101,8 +6105,9 @@ fn keyboard_event(key: &'static str, held: bool) -> gpui::PlatformInput {
 /// same way, so the next fresh Enter sent a choice no key had picked (R-N40W8, R-K1HWE).
 ///
 /// Spec: for `a`, `2`, Alt+2 and Enter in turn, each with its own request waiting past [`ASK_GUARD`]: `/model ca` and
-/// a click on `Gemini 4 Carbon` send only the model setting and leave the focused editor empty. Two auto-repeats of the
-/// key then answer nothing, and those of `a` and `2` go on to the editor to type. A fresh press of the same key then
+/// a click on `Gemini 4 Carbon` send only the model setting and leave the focused editor empty. Once the pause after
+/// the editor emptied is over, so that only the held flag refuses them, two auto-repeats of the
+/// key answer nothing, and those of `a` and `2` go on to the editor to type. A fresh press of the same key then
 /// answers with the option it names as drawn: Allow always for the first three and, for Enter, the highlighted first
 /// option. Then, for a fifth request: with `/model ` typed, a held Down's repeat moves the menu's highlight from the
 /// active Neon to Carbon; a click on Carbon sends the setting and empties the editor; two more repeats of Down are
@@ -6127,7 +6132,8 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
         advance(h.cx, ASK_GUARD);
         request
     };
-    // The click every round goes through: it empties the editor and leaves focus there, past the guard.
+    // The click every round goes through: it empties the editor and leaves focus there. The pause that starts is waited
+    // out, or the repeats after it would be refused for that and prove nothing about the held flag.
     let click_carbon = |h: &mut Harness<'_>, key: &str| {
         h.click_row("direct-agent-slash-choice-carbon");
         assert_eq!(
@@ -6140,6 +6146,9 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
             h.editor_focused(),
             "the premise: the repeat reaches the editor"
         );
+        h.present();
+        advance(h.cx, ASK_GUARD);
+        assert_eq!(h.ask_look(), AskLook::Ready, "the premise: the pause ended");
     };
     let rounds = [
         ("a", true, "o-always"),
@@ -6191,15 +6200,320 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
     );
 }
 
+/// How a draft leaves the editor in [`an_emptied_editor_pauses_the_answers`].
+#[derive(Clone, Copy, Debug)]
+enum Emptied {
+    /// Enter sends the text as a prompt.
+    Sent,
+    /// Enter sends the text as a slash command.
+    Command,
+    /// Ctrl+C clears the text.
+    Cleared,
+    /// Backspace deletes the last character.
+    Deleted,
+    /// Its button removes the only attachment.
+    ChipRemoved,
+}
+
+/// Why: with a request waiting, a user who answers it in words ("no, use the other folder") and taps Enter twice sent
+/// the message with the first Enter and approved the request with the second, which by then met an empty editor. The
+/// maintainer decided that a waiting request takes no answer for a moment whenever the message box empties, however it
+/// does, by key or by click (R-N40W8, R-K1HWE).
+///
+/// Spec, for each way in [`Emptied`], with a request past its guard and its second answer highlighted: the draft leaves
+/// and the bar is dimmed at once. Before any frame has been shown, right after it and until 1 ms before a whole
+/// [`ASK_GUARD`] has passed, a fresh Enter answers nothing. Then the bar is ready and Enter sends the answer that was
+/// highlighted before, so the pause moved no pick.
+#[gpui::test]
+fn an_emptied_editor_pauses_the_answers(cx: &mut TestAppContext) {
+    for way in [
+        Emptied::Sent,
+        Emptied::Command,
+        Emptied::Cleared,
+        Emptied::Deleted,
+        Emptied::ChipRemoved,
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(advertising(
+            snapshot(Vec::new(), turn_one(), vec![three_way_ask("r1", None)]),
+            settings(),
+        ));
+        h.choose();
+        advance(h.cx, ASK_GUARD);
+        keyboard(&mut h, "down", false);
+        assert_eq!(h.ask_look(), AskLook::Ready, "the premise: {way:?}");
+        empty_the_editor(&mut h, way);
+        h.answers_only_after_a_new_guard("enter", "o-always");
+        app.quit();
+    }
+}
+
+/// Put a draft in the empty editor and take it out again the way `way` says, leaving focus in the editor. No frame is
+/// shown afterwards, and what went to the agent is taken, so a test sees only answers. Panics unless what the way sends
+/// was sent, which is what shows that the draft left by that way.
+fn empty_the_editor(h: &mut Harness<'_>, way: Emptied) {
+    let sent_one = match way {
+        Emptied::Sent => {
+            h.type_in("no");
+            keyboard(h, "enter", false);
+            true
+        }
+        Emptied::Command => {
+            h.type_in("/model carbon");
+            h.present();
+            keyboard(h, "enter", false);
+            true
+        }
+        Emptied::Cleared => {
+            h.type_in("no");
+            keys(h.cx, "ctrl-c");
+            false
+        }
+        Emptied::Deleted => {
+            h.type_in("n");
+            keys(h.cx, "backspace");
+            false
+        }
+        Emptied::ChipRemoved => {
+            h.attach_file(real_file(), "/srv/up/Cargo.toml");
+            h.present();
+            assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+            click(h.cx, "direct-agent-chip-0");
+            false
+        }
+    };
+    let sent = h.sent();
+    assert_eq!(sent.len(), usize::from(sent_one), "{way:?} sent {sent:?}");
+    assert!(
+        !sent
+            .iter()
+            .any(|(input, _)| matches!(input, DirectAgentInput::RespondPermission { .. })),
+        "{way:?} answered the request: {sent:?}"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some(String::new()),
+        "{way:?} left the editor empty"
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(h.editor_focused(), "{way:?} left focus in the editor");
+}
+
+/// Why: an arrow held while walking the slash menu is still down when a click on a choice empties the editor, and the
+/// pause that starts then means the request takes no pick. The repeat must still be taken: going on to the history walk,
+/// it would put an old prompt in the editor, one Enter away from being sent again (R-K1HWE).
+///
+/// Spec: with a request past its guard, a prompt is sent. Inside the pause two repeats of Up leave the editor empty, and
+/// a fresh Up recalls that prompt.
+#[gpui::test]
+fn a_held_arrow_recalls_nothing_while_the_answers_pause(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.type_in("no");
+    keyboard(&mut h, "enter", false);
+    h.present();
+    assert_eq!(h.ask_look(), AskLook::Dimmed, "the premise: the pause");
+    press_shown(h.cx, "up", true);
+    press_shown(h.cx, "up", true);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    press_shown(h.cx, "up", false);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("no".into()),
+        "the premise: there was a prompt to recall"
+    );
+}
+
+/// Why: the pause is one pause for the whole request. If a click or Alt with a digit still answered during it, the bar
+/// would have to look ready for them and not for the other keys, and a click on its way as the message went would answer
+/// something the user had just written about. Typing must go on meanwhile, or the next message would lose its first
+/// letters. And a draft that stays must cost nothing: Alt with a digit is how the user answers without giving it up
+/// (R-N40W8).
+///
+/// Spec: with a request past its guard, a message is sent with Enter. Before the app has drawn again, a press and release
+/// on the first answer sends nothing. Inside the pause neither do Alt+2 nor a click, while `x` goes on to the editor.
+/// Typing it neither ends the pause nor starts it again: a whole guard after the message went, with the `x` still there,
+/// Alt+2 answers. The same Alt+2 answers at once for a request that has been past its guard with a draft in the editor
+/// all along, and so does a click after the pause for a third.
+#[gpui::test]
+fn the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.type_in("no");
+    h.present();
+    assert_eq!(
+        h.ask_look(),
+        AskLook::Ready,
+        "the premise: the frame the click meets takes answers"
+    );
+    let first = {
+        let nodes = test_support::frame(h.cx);
+        option_node(&nodes, 0).bounds.center()
+    };
+    // The click runs once the Enter's own work is done and before anything draws, as one that arrives between two frames
+    // does: a deferred callback keeps that order, while an update of its own would find the window drawn again.
+    h.cx.update(|window, cx| {
+        window.dispatch_event(keyboard_event("enter", false), cx);
+        let button = gpui::MouseButton::Left;
+        let modifiers = Modifiers::none();
+        window.defer(cx, move |window, cx| {
+            for event in [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button,
+                    position: first,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button,
+                    position: first,
+                    modifiers,
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+        });
+    });
+    settle(h.cx);
+    let sent = h.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [(DirectAgentInput::SendPrompt { text, .. }, _)] if text == "no"
+        ),
+        "only the message went: {sent:?}"
+    );
+    h.present();
+    h.choose();
+    keys(h.cx, "alt-2");
+    h.click_option(0);
+    assert!(h.sent().is_empty(), "nothing answers inside the pause");
+    h.choose();
+    assert!(
+        keyboard(&mut h, "x", false),
+        "a letter goes on to the editor to type"
+    );
+    h.type_in("x");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("x".into()));
+    assert_eq!(h.ask_look(), AskLook::Dimmed, "typing does not end it");
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.ask_look(), AskLook::Ready, "typing does not restart it");
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    h.send(resolved("r1", "o-always"));
+
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    h.type_in("y");
+    h.present();
+    assert_eq!(
+        h.ask_look(),
+        AskLook::Ready,
+        "a draft that stays costs nothing"
+    );
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r2", "o-always")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("xy".into()));
+    h.send(resolved("r2", "o-always"));
+
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r3", None,
+    )));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "ctrl-c");
+    h.present();
+    h.click_option(2);
+    assert!(h.sent().is_empty(), "a click inside the pause");
+    advance(h.cx, ASK_GUARD);
+    h.click_option(2);
+    assert_eq!(h.sent(), [answered("r3", "o-no")], "a click after it");
+}
+
+/// Why: the pause judges a click when the button comes up. On macOS a press on an answer leaves focus in the editor, so
+/// the user can press the mouse on Allow, send a message with Enter and let go after the pause. That press was made
+/// before the message, and the maintainer decided that a press counts only for what it began on (R-K1HWE).
+///
+/// Spec: with a request past its guard and a draft in the editor, the primary button goes down on the first answer and
+/// Enter sends the message. A whole [`ASK_GUARD`] later the bar is ready again, and letting go on that answer sends
+/// nothing. A new click on it answers.
+#[gpui::test]
+fn a_click_held_through_the_pause_after_a_message_answers_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.type_in("no");
+    h.present();
+    assert_eq!(h.ask_look(), AskLook::Ready, "the premise");
+    let first = {
+        let nodes = test_support::frame(h.cx);
+        option_node(&nodes, 0).bounds.center()
+    };
+    h.cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    // The press focuses the button here, as it doesn't on macOS.
+    h.choose();
+    keyboard(&mut h, "enter", false);
+    let sent = h.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [(DirectAgentInput::SendPrompt { text, .. }, _)] if text == "no"
+        ),
+        "only the message went: {sent:?}"
+    );
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.ask_look(), AskLook::Ready, "the pause is over");
+    // GPUI finishes a click after a key only once the pointer has moved. The answer stays where it was.
+    let nudged = first + gpui::point(gpui::px(1.), gpui::px(0.));
+    h.cx.simulate_mouse_move(nudged, MouseButton::Left, Modifiers::none());
+    h.present();
+    h.cx.simulate_mouse_up(nudged, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "the click began before the message went"
+    );
+
+    h.click_option(0);
+    assert_eq!(h.sent().len(), 1, "a new click answers");
+}
+
 /// Why: on Wayland, a plain ASCII letter an input method commits arrives as a key-down that is never marked held, so
 /// the held flag cannot keep that input method's repeats of a held `a` from answering. Such a key-down is the only kind
 /// in a real session, besides GPUI's replays, with no native key identity, and the answer keys read that absence as a
 /// commit, failing closed: typing still works and Alt with a digit still answers (R-N40W8, R-K1HWE).
 ///
 /// Spec: past [`ASK_GUARD`] with an empty editor, an unmodified `a` with no native key identity and not held, as such
-/// a commit arrives, answers nothing and types `a` into the editor. With that letter deleted, the same kind of key-down
-/// for Alt+2 answers with the second option's ID as drawn, and a keyboard's fresh `n` for the next request answers with
-/// the reject option.
+/// a commit arrives, answers nothing and types `a` into the editor. With that letter deleted and the pause that starts
+/// over, the same kind of key-down for Alt+2 answers with the second option's ID as drawn, and a keyboard's fresh `n`
+/// for the next request answers with the reject option.
 #[gpui::test]
 fn an_input_method_commit_types_rather_than_answering(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6216,6 +6530,8 @@ fn an_input_method_commit_types_rather_than_answering(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("a".into()));
     keys(h.cx, "backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    h.present();
+    advance(h.cx, ASK_GUARD);
     keys(h.cx, "alt-2");
     assert_eq!(h.sent(), [answered("r1", "o-always")]);
     h.send(resolved("r1", "o-always"));
@@ -7260,8 +7576,9 @@ fn a_guard_cut_short_does_not_end_the_next_ones_dimmed_look(cx: &mut TestAppCont
 /// keys wraps, so its room differs from the reason's.
 ///
 /// Spec: in a wide pane and in the 320 px one, with real text widths, the bar, each answer, the line of keys and the
-/// editor have the same bounds while dimmed, ready and held back by an approval card. The reason stays inside the line of
-/// keys and is one line in both panes, while in the narrow one the keys take more.
+/// editor have the same bounds while dimmed, ready, dimmed again for the pause after the editor emptied, and held back by
+/// an approval card. The reason stays inside the line of keys and is one line in both panes, while in the narrow one the
+/// keys take more.
 #[test]
 fn nothing_moves_when_the_ask_bars_look_changes() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -7290,6 +7607,12 @@ fn nothing_moves_when_the_ask_bars_look_changes() {
                 places.push(bounds);
                 nodes
             };
+            place(&mut h, AskLook::Dimmed);
+            advance(h.cx, ASK_GUARD);
+            place(&mut h, AskLook::Ready);
+            h.type_in("n");
+            keys(h.cx, "backspace");
+            h.present();
             place(&mut h, AskLook::Dimmed);
             advance(h.cx, ASK_GUARD);
             place(&mut h, AskLook::Ready);

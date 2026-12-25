@@ -415,7 +415,9 @@ or a focus-taking dialog, menu or popover), while the window is inactive, or whi
 tab or parked out of view. Returning to an uncovered, active view restarts the guard and requires each option to be
 shown again, while keeping the highlighted option for an unchanged request. The guard also starts again when the request
 is presented on a new connection or a new request, changed action, changed details or changed or reordered answers
-appear. An unchanged uncovered redraw in an active window leaves the guard alone.
+appear. A permission request's guard starts again when the prompt editor empties too, however it does, so a quick second
+Enter after sending a message doesn't approve what the message was about. What the user types meanwhile goes to the
+editor. Otherwise an unchanged uncovered redraw in an active window leaves the guard alone.
 
 While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
 the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
@@ -456,6 +458,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_offers_no_ans
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::nothing_moves_when_the_ask_bars_look_changes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
