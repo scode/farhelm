@@ -444,10 +444,7 @@ fn the_cards_words_and_resume_follow_the_host() {
     assert_eq!(heading, "Session unavailable — host suspended");
     assert_eq!(resume, Some((2, false)), "Resume host");
 
-    let stopped = HostStateView::Stopped {
-        start_failed: None,
-        waiting_for_place: false,
-    };
+    let stopped = HostStateView::Stopped { start_failed: None };
     let (heading, _, _, resume) = words(environment_host(Provider::Container, stopped));
     assert_eq!(heading, "Session unavailable — host stopped");
     assert_eq!(resume, Some((2, true)));

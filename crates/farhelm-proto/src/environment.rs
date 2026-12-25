@@ -306,7 +306,8 @@ impl ProviderKind {
 pub enum StoppedStartPolicy {
     /// Leave the machine stopped until the user requests a resume.
     ManualResume,
-    /// Wait for any required place connection before spending the attempt.
+    /// Start it without being asked, once. The Stopped answer came through the
+    /// same route a start takes, so it already shows that a start can be tried.
     AutoStartOnce,
 }
 

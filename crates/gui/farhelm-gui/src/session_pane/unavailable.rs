@@ -41,9 +41,9 @@
 //!
 //! - **A suspended or stopped host offers Resume** ([`Offer`]): "Resume", the filled primary button, on a session's own
 //!   environment (`session_list::environment`), and "Resume host" on an ordinary host, the old card's, while the host
-//!   is suspended or stopped and not waiting for its place. It sends the same Resume as the row's and the header's,
-//!   with no question, on the session's key; a refusal shows on the card under the explanation rather than above it. A 504 at the helm's bound is not one: the card then follows the
-//!   pushed phase ("is resuming").
+//!   is suspended or stopped. It sends the same Resume as the row's and the header's, with no question, on the
+//!   session's key; a refusal shows on the card under the explanation rather than above it. A 504 at the helm's bound
+//!   is not one: the card then follows the pushed phase ("is resuming").
 //! - **A changed identity on an SSH host leads to Host settings.** The remedy names its SSH destination, so "Open Host
 //!   settings" stands under it and opens that host's settings there ([`phase::fixed_in_settings`], R-9BKQW). While the
 //!   host asks an SSH question the card shows that question's words and button instead.

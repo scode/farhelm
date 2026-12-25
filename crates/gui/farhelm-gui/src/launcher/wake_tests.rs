@@ -1010,7 +1010,6 @@ pub(crate) fn stopped_container(start_failed: Option<&str>) -> HostView {
         serde_json::from_value(fixture_hosts(&[11]).entries[0].value.clone()).unwrap();
     host.kind = "podman".into();
     host.state = HostStateView::Stopped {
-        waiting_for_place: false,
         start_failed: start_failed.map(str::to_owned),
     };
     host
@@ -1201,7 +1200,6 @@ fn a_repeated_container_start_failure_returns_the_draft_at_once(cx: &mut TestApp
         },
     );
     let failed_again = HostStateView::Stopped {
-        waiting_for_place: false,
         start_failed: Some(WHY.into()),
     };
     push(&mut helm, cx, &mut host, failed_again);

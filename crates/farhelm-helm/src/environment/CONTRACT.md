@@ -197,10 +197,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-4EN7D: The helm times idle independently per host. Expiry requires a complete live listing under the provisioning
   lock and local checks on both sides of that read. Recheck before withdrawing the connection. Failures back off and
   never trigger Resume. See detail for timeout changes, resets and shutdown.
-- R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman only while its container host
-  is connected and requires manual Resume for Tensorlake. Only place availability determines `waiting_for_place`. A
-  failed start shows its reason and offers Resume when the place is available, with no timed retry. Suspended
-  environments never auto-resume.
+- R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman, whose Stopped answer shows
+  that the container host can be used, and requires manual Resume for Tensorlake. A failed start shows its reason and
+  offers Resume, with no timed retry. Suspended environments never auto-resume.
 
 **Environment Delete and the seal**
 
@@ -830,17 +829,15 @@ test:crates/farhelm-helm/src/environment/auto_suspend.rs::a_provider_refusal_rea
 
 ### R-JXX48: One automatic start
 
-The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt while the container host
-is connected (R-3B3G0). A failure shows the reason and offers Resume (R-27AG8). Repeated observations do not retry the
-start. Tensorlake's `ManualResume` never starts a stopped machine automatically.
-
-`waiting_for_place` means the required place host is disconnected. A provider that needs no place host leaves it false
-even when it requires manual Resume, so the GUI can offer Resume.
+The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt (R-3B3G0). A failure
+shows the reason and offers Resume (R-27AG8). Repeated observations do not retry the start. Tensorlake's `ManualResume`
+never starts a stopped machine automatically.
 
 A Suspended environment never resumes automatically, whatever its provider.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting,
-test:crates/farhelm-helm/src/manager.rs::stopped_sandbox_needs_manual_resume_without_waiting_for_a_place
+enforced_by:
+test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected,
+test:crates/farhelm-helm/src/manager.rs::stopped_sandbox_needs_manual_resume
 
 ### R-25VX6: Who reaches environment session Delete
 

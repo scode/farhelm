@@ -55,11 +55,11 @@ Automatic starts. An automatic start is a spawned task that reads the registry (
   retries cannot become start retries") as soon as the Stopped state is published. Its later wait for two starts can be
   satisfied by a wrong second start. A change that re-armed the attempt after an unanswered read but kept the failure
   text could pass; one that reset the whole episode would be caught.
-- `stopped_container_waits_for_its_place_connection_before_starting` (17885) asserts zero starts as soon as the retried
-  status check is logged, so a Retry that bypassed the place gate would not be seen. Its first zero-starts assertion
-  follows a long wait and is sound.
-- R-3B3G0 (`CONTRACT/environments-containers.md`) names both tests; R-JXX48
-  (`crates/farhelm-helm/src/environment/CONTRACT.md`) names the second.
+- R-3B3G0 (`CONTRACT/environments-containers.md`) names this test.
+
+The finding also covered `stopped_container_waits_for_its_place_connection_before_starting`. That test and the wait it
+was about are gone since `plan/containers-leave-nothing-behind`: a stopped container now starts as soon as Podman
+answers.
 
 How to verify: make the Mismatch arm hold on the re-probe timer, or make a retired actor revive after
 `REPROBE_INTERVAL`, and run the matching test; clear only `StoppedEpisode::attempted` on a Failed outcome and run the

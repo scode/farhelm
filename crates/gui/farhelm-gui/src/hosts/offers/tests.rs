@@ -139,8 +139,7 @@ fn a_suspended_host_is_not_offered_update_or_rerun() {
     }
 }
 
-/// A retained failure must not bring Update or Rerun back on a stopped host, even once the place
-/// reconnects and Resume becomes available (R-C4QBW).
+/// A retained failure must not bring Update or Rerun back on a stopped host, where Resume is what helps (R-C4QBW).
 #[test]
 fn a_stopped_host_is_not_offered_update_or_rerun() {
     for operation in [ProvisioningOperation::Add, ProvisioningOperation::Update] {
@@ -148,38 +147,28 @@ fn a_stopped_host_is_not_offered_update_or_rerun() {
         let running = offers(&host(5, "podman", connected()), Some(&failed), false);
         assert_eq!(running.update, Some(Update::Available));
         assert!(running.rerun.is_some());
-        for waiting_for_place in [true, false] {
-            let stopped = host(
-                5,
-                "podman",
-                HostStateView::Stopped {
-                    start_failed: None,
-                    waiting_for_place,
-                },
-            );
-            let offered = offers(&stopped, Some(&failed), false);
-            assert_eq!(offered.update, None);
-            assert_eq!(offered.rerun, None);
-        }
+        let stopped = host(5, "podman", HostStateView::Stopped { start_failed: None });
+        let offered = offers(&stopped, Some(&failed), false);
+        assert_eq!(offered.update, None);
+        assert_eq!(offered.rerun, None);
     }
 }
 
-/// A stopped container can Resume once its container host is available. While it waits it has nothing to start or
-/// suspend, so Hosts offers neither action. A suspended sandbox with work in flight still has a disabled Resume.
+/// Resume is how a stopped container starts again, also after its automatic start failed, so Hosts always offers it and
+/// never Suspend. A suspended sandbox with work in flight still has a disabled Resume.
 #[test]
-fn stopped_containers_offer_resume_only_when_their_place_is_available() {
-    let stopped = |waiting_for_place| HostStateView::Stopped {
-        start_failed: None,
-        waiting_for_place,
-    };
-    assert_eq!(
-        offers(&host(5, "podman", stopped(false)), None, false).lifecycle,
-        Some((Lifecycle::Resume, true))
-    );
-    assert_eq!(
-        offers(&host(5, "podman", stopped(true)), None, false).lifecycle,
-        None
-    );
+fn a_stopped_container_offers_resume() {
+    for start_failed in [None, Some("the place refused the start".to_owned())] {
+        assert_eq!(
+            offers(
+                &host(5, "podman", HostStateView::Stopped { start_failed }),
+                None,
+                false
+            )
+            .lifecycle,
+            Some((Lifecycle::Resume, true))
+        );
+    }
     let suspended = HostStateView::Suspended {
         observed_at: 0,
         suspended_by_farhelm_at: None,

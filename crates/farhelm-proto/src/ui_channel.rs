@@ -1501,11 +1501,9 @@ pub enum HostStateView {
         resume_failed: Option<String>,
     },
     /// Stopped retains files without pretending paused processes survive.
+    /// Resume can always be offered (R-JXX48): only a provider that answered reports it.
     #[serde(rename = "stopped")]
-    Stopped {
-        start_failed: Option<String>,
-        waiting_for_place: bool,
-    },
+    Stopped { start_failed: Option<String> },
     /// No actor is running for this row — it retired with its registry row,
     /// or its task panicked. Reported rather than hidden so an operation
     /// refused against it has something honest to name.

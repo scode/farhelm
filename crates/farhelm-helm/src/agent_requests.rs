@@ -21106,13 +21106,7 @@ mod tests {
 
             assert!(
                 h.manager
-                    .hold_connection(
-                        owned,
-                        HostState::Stopped {
-                            start_failed: None,
-                            waiting_for_place: false,
-                        },
-                    )
+                    .hold_connection(owned, HostState::Stopped { start_failed: None })
                     .await
             );
             let (status, unasked, text, waited) =
@@ -21850,13 +21844,7 @@ mod tests {
                     End::NotConnected => {
                         assert!(
                             h.manager
-                                .hold_connection(
-                                    owned,
-                                    HostState::Stopped {
-                                        start_failed: None,
-                                        waiting_for_place: false,
-                                    },
-                                )
+                                .hold_connection(owned, HostState::Stopped { start_failed: None },)
                                 .await
                         );
                         drop(turn.take());

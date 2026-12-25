@@ -337,10 +337,10 @@ pub(crate) struct Offers {
     /// be chosen now: `false` while the host is busy. A deletion that failed offers it again beside Retry.
     pub(crate) delete: Option<(ProviderKind, bool)>,
     /// Suspend or Resume, on a sandbox or container ([`HostKind::provider`]) in every phase but its deletion, as the
-    /// old menu offered them: Resume where it is suspended, stopped with its place available, or between states (the
-    /// old row's `offers_resume`), Suspend otherwise, an unreachable one included. With whether it can be chosen now:
-    /// `false` while the host is busy or its change is under way, as the old item was disabled then. The menu draws
-    /// both, the row's inline Resume only Resume (`super::lifecycle`).
+    /// old menu offered them: Resume where it is suspended, stopped, or between states (the old row's
+    /// `offers_resume`), Suspend otherwise, an unreachable one included. With whether it can be chosen now: `false`
+    /// while the host is busy or its change is under way, as the old item was disabled then. The menu draws both, the
+    /// row's inline Resume only Resume (`super::lifecycle`).
     pub(crate) lifecycle: Option<(Lifecycle, bool)>,
     /// Uninstall, which removes Farhelm from the host, offered only where the panel uninstalls
     /// ([`HostKind::uninstalls_from_panel`]): `Some(true)` when it can be chosen now, `Some(false)` while the host is
@@ -435,36 +435,27 @@ pub(crate) fn lifecycle_changing(state: &HostStateView) -> bool {
 }
 
 /// The provider lifecycle command `host` offers in its phase, whatever is in flight on it: Resume where it is
-/// [`resumable`] or between states, and Suspend on the other provider phases that allow it. A stopped container whose
-/// container host is unavailable has no lifecycle action, just as on the session list. The Hosts panel checks the offer
-/// again before asking and before sending, since the phase can change during the activity read or confirmation.
+/// [`resumable`] or between states, and Suspend on the other provider phases that allow it. The Hosts panel checks the
+/// offer again before asking and before sending, since the phase can change during the activity read or confirmation.
 pub(super) fn lifecycle_of(host: &HostView) -> Option<Lifecycle> {
     HostKind::of(host).provider()?;
     match &host.state {
         // Any deletion, a failed one included, unlike `deleting` in [`offers`], which is a deletion under way only:
         // the old menu withheld Suspend and Resume on every deletion, so Retry or Delete is a failed one's only remedy.
         HostStateView::Deleting { .. } => None,
-        HostStateView::Stopped {
-            waiting_for_place: true,
-            ..
-        } => None,
         state if lifecycle_changing(state) || resumable(state) => Some(Lifecycle::Resume),
         _ => Some(Lifecycle::Suspend),
     }
 }
 
-/// Whether a machine in `state` is resumable: suspended, or stopped with its place available, as the old row's
-/// `offers_resume` and the old session controls counted it (a stopped container waiting for its container host has
-/// nothing to start yet). The one predicate for both surfaces: a session's control reads it too
+/// Whether a machine in `state` is resumable: suspended or stopped. A stopped container needs no Farhelm connection on
+/// its container host (R-3B3G0, R-JXX48): Podman reported it stopped, and Podman starts it.
+/// The one predicate for both surfaces: a session's control reads it too
 /// (`crate::session_list::environment::Environment::resumable`), though the two offer different things around it.
 pub(crate) fn resumable(state: &HostStateView) -> bool {
     matches!(
         state,
-        HostStateView::Suspended { .. }
-            | HostStateView::Stopped {
-                waiting_for_place: false,
-                ..
-            }
+        HostStateView::Suspended { .. } | HostStateView::Stopped { .. }
     )
 }
 
@@ -570,10 +561,9 @@ impl Update {
 /// - **Retry** in every phase of every kind but a deletion under way, and **Adopt** only for a mismatched identity,
 ///   both chosen only while the host is idle. The old menu offered Retry "in every phase, like the button it replaces",
 ///   and on a failed deletion its Retry deleted again.
-/// - **Resume** on a sandbox or container that is suspended, stopped with its place available, or between states
-///   ([`resumable`], the old row's `offers_resume`), chosen only while the host is idle and its change is not running;
-///   **Suspend** on one in any other phase but a deletion, an unreachable one included, chosen only while the host is
-///   idle ([`lifecycle_of`]).
+/// - **Resume** on a sandbox or container that is suspended, stopped, or between states ([`resumable`], the old row's
+///   `offers_resume`), chosen only while the host is idle and its change is not running; **Suspend** on one in any
+///   other phase but a deletion, an unreachable one included, chosen only while the host is idle ([`lifecycle_of`]).
 pub(crate) fn offers(
     host: &HostView,
     progress: Option<&ProvisioningView>,

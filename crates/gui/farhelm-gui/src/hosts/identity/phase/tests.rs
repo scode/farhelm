@@ -138,10 +138,7 @@ fn every_phase_has_its_words_and_tone() {
             Tone::Quiet,
         ),
         (
-            HostStateView::Stopped {
-                start_failed: None,
-                waiting_for_place: false,
-            },
+            HostStateView::Stopped { start_failed: None },
             "Stopped",
             Tone::Attention,
         ),
@@ -860,10 +857,7 @@ fn a_red_phase_stays_red_beside_undelivered_credentials() {
         HostStateView::Retired {
             reason: String::new(),
         },
-        HostStateView::Stopped {
-            start_failed: None,
-            waiting_for_place: false,
-        },
+        HostStateView::Stopped { start_failed: None },
         HostStateView::Deleting {
             failure: Some("quota".into()),
         },
@@ -972,42 +966,25 @@ fn a_change_names_whom_farhelm_asked() {
     }
 }
 
-/// Only a missing place should replace the Resume remedy with a wait. Preserve the last failure in both cases,
+/// A stopped machine always has a remedy, so its line names Resume and keeps the last start's failure beside it,
 /// including when the host has no provider to name.
 #[test]
-fn stopped_details_name_the_machine_and_explain_when_resume_is_available() {
-    for (kind, waiting_for_place, expected) in [
+fn stopped_details_name_the_machine_and_its_resume() {
+    for (kind, expected) in [
         (
             "podman",
-            true,
-            "Container is stopped. Waiting for its container host to reconnect.",
-        ),
-        (
-            "podman",
-            false,
             "Container is stopped. Resume to start it again — your files are kept.",
         ),
         (
             "tensorlake",
-            false,
             "Sandbox is stopped. Resume to start it again.",
         ),
-        (
-            "ssh",
-            true,
-            "Environment is stopped. Waiting for its host to reconnect.",
-        ),
-        (
-            "ssh",
-            false,
-            "Environment is stopped. Resume to start it again.",
-        ),
+        ("ssh", "Environment is stopped. Resume to start it again."),
     ] {
         let lines = lines_for(&host(
             5,
             kind,
             HostStateView::Stopped {
-                waiting_for_place,
                 start_failed: Some("quota".into()),
             },
         ));

@@ -436,14 +436,8 @@ pub(crate) fn host_evidence(
             lifecycle_infinitive(direction, *starting),
             local_time::stamp(requested_at / 1000, zone)
         )),
-        (
-            HostStateView::Stopped {
-                start_failed,
-                waiting_for_place,
-            },
-            Some(provider),
-        ) => stopped_line(
-            line.text(ProviderUi(provider).stopped_evidence(*waiting_for_place)),
+        (HostStateView::Stopped { start_failed }, Some(provider)) => stopped_line(
+            line.text(ProviderUi(provider).stopped_evidence()),
             start_failed.as_deref(),
         ),
         (HostStateView::Deleting { failure }, Some(provider)) => {
@@ -652,17 +646,10 @@ pub(crate) fn evidence(
             local_time::stamp(observed_at / 1000, zone)
         )),
         HostStateView::EnvironmentChanging { .. } => line.text("Waiting for confirmation."),
-        HostStateView::Stopped {
-            start_failed,
-            waiting_for_place,
-        } => {
-            let line = line.text(if *waiting_for_place {
-                "Environment is stopped. Waiting for its host to reconnect."
-            } else {
-                "Environment is stopped. Resume to start it again."
-            });
-            stopped_line(line, start_failed.as_deref())
-        }
+        HostStateView::Stopped { start_failed } => stopped_line(
+            line.text("Environment is stopped. Resume to start it again."),
+            start_failed.as_deref(),
+        ),
     }
 }
 

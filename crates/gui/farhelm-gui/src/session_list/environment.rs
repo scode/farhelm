@@ -16,7 +16,7 @@
 //!   resolved host can authorize plain Stop. A billed session's combined control stays visible while suspended.
 //! - **The host's pushed phase** supplies [`super::availability`] with the facts it needs. A frozen environment
 //!   blocks plain Stop, Restart and Replace. Resume replaces Suspend while the environment is suspended or stopped
-//!   and not waiting for its place ([`Environment::resumable`]). An edited launch can wake it in that phase.
+//!   ([`Environment::resumable`]). An edited launch can wake it in that phase.
 //!   Only Suspended draws the badge. A stopped container is never labelled Suspended.
 //! - **Being deleted refuses everything** ([`Environment::deleting`]). While the helm pushes the host as Deleting (its
 //!   Farhelm sealed it and the helm is destroying it, or a whole-environment Delete runs), or as Delete failed until
@@ -240,23 +240,16 @@ impl<'a> Environment<'a> {
     }
 
     /// An edited restart or replacement can wake a resumable host before it talks to the supervisor. An environment
-    /// changing state, waiting for its container host, or being deleted cannot prepare a new launch.
+    /// changing state or being deleted cannot prepare a new launch.
     pub(crate) fn permits_launch_preparation(self) -> bool {
         !self.frozen() || self.resumable()
     }
 
     /// Whether the environment is between states, so neither Suspend nor Resume is offered: the provider is changing it
-    /// (R-Y79SG: mid-transition there is "no competing lifecycle action"), it is stopped and waiting for its place, or
-    /// it is being deleted.
+    /// (R-Y79SG: mid-transition there is "no competing lifecycle action"), or it is being deleted.
     pub(super) fn changing(self) -> bool {
         lifecycle_changing(&self.host.state)
-            || matches!(
-                self.host.state,
-                HostStateView::Stopped {
-                    waiting_for_place: true,
-                    ..
-                } | HostStateView::Deleting { .. }
-            )
+            || matches!(self.host.state, HostStateView::Deleting { .. })
     }
 
     /// What its sessions show while the environment is being deleted (the module docs' "Being deleted" rule), `None`

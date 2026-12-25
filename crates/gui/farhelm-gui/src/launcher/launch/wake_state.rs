@@ -85,10 +85,7 @@ impl Watch {
                 }
                 _ => Observation::SuspendedAgain,
             },
-            HostStateView::Stopped {
-                waiting_for_place: false,
-                start_failed,
-            } => match &self.start {
+            HostStateView::Stopped { start_failed } => match &self.start {
                 HostStateView::Stopped {
                     start_failed: initial_failure,
                     ..
@@ -102,11 +99,7 @@ impl Watch {
                 self.connection_seen = true;
                 Observation::Waiting
             }
-            HostStateView::Stopped {
-                waiting_for_place: true,
-                ..
-            }
-            | HostStateView::Deleting { .. }
+            HostStateView::Deleting { .. }
             | HostStateView::Retired { .. }
             | HostStateView::SignInNeeded
             | HostStateView::VersionSkew { .. }

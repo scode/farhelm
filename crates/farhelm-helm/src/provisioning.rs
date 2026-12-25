@@ -6247,10 +6247,7 @@ mod tests {
         };
         for (state, remedy) in [
             (
-                HostState::Stopped {
-                    start_failed: None,
-                    waiting_for_place: false,
-                },
+                HostState::Stopped { start_failed: None },
                 "use Resume before setting it up or updating it",
             ),
             (

@@ -277,10 +277,7 @@ fn marked_resume_explains_a_stopped_container(cx: &mut TestAppContext) {
     use super::host_rail::tests::hover_help;
     let host = environment_host(
         Provider::Container,
-        farhelm_proto::ui_channel::HostStateView::Stopped {
-            start_failed: None,
-            waiting_for_place: false,
-        },
+        farhelm_proto::ui_channel::HostStateView::Stopped { start_failed: None },
     );
     let (_fake, cx) = open(
         cx,

@@ -186,12 +186,8 @@ impl From<&HostState> for HostStateView {
                 suspend_cause: suspension.map(|saved| saved.cause).unwrap_or_default(),
                 resume_failed: resume_failed.clone(),
             },
-            HostState::Stopped {
-                start_failed,
-                waiting_for_place,
-            } => HostStateView::Stopped {
+            HostState::Stopped { start_failed } => HostStateView::Stopped {
                 start_failed: start_failed.clone(),
-                waiting_for_place: *waiting_for_place,
             },
             HostState::Retired { reason } => HostStateView::Retired {
                 reason: reason.clone(),
@@ -2137,10 +2133,7 @@ mod tests {
             HostStateView::Retired {
                 reason: "removed".to_string(),
             },
-            HostStateView::Stopped {
-                start_failed: None,
-                waiting_for_place: true,
-            },
+            HostStateView::Stopped { start_failed: None },
             HostStateView::Deleting { failure: None },
         ] {
             let encoded = serde_json::to_value(&state).unwrap();

@@ -179,7 +179,6 @@ fn troubled(
 fn stopped() -> HostStateView {
     HostStateView::Stopped {
         start_failed: Some("the place refused the start".into()),
-        waiting_for_place: false,
     }
 }
 

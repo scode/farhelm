@@ -341,10 +341,7 @@ fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut Tes
 
     let stopped = environment_host(
         Provider::Container,
-        HostStateView::Stopped {
-            start_failed: None,
-            waiting_for_place: false,
-        },
+        HostStateView::Stopped { start_failed: None },
     );
     push_host(&mut fake, &stopped, cx);
     assert!(
