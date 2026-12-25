@@ -348,7 +348,8 @@ does not own its families: with no agent chosen, `neon` preselects Antigravity (
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::exact_family_words_preselect_current_models_without_reordering,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::bare_grok_can_choose_its_agent_before_the_catalog_arrives,
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_registered_agent_id_and_a_family_word_share_the_bare_shortcut
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_registered_agent_id_and_a_family_word_share_the_bare_shortcut,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::neon_prefers_antigravity_tui_until_its_farhelm_variant_is_chosen
 
 ### R-1BKS4: `name:` and `host:`
 
