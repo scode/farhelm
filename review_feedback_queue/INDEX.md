@@ -2710,25 +2710,13 @@ consequences.
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.
 
-- [`checkout-retry-tests-miss-duplicate-record.md`](checkout-retry-tests-miss-duplicate-record.md) — Test gap: two
-  managed-checkout retry tests (`service/core.rs:37910`, `:41322`) claim no second ownership record is made, but
-  `member_working_copy(...).is_some()` passes with any number of records.
-
 - [`create-retry-tests-skip-stored-session.md`](create-retry-tests-skip-stored-session.md) — Test gap: the create-retry
   tests for the first prompt and extra instructions (`service/core.rs:18651`, `:18695`) store no session row, so the
   path they claim to cover never runs; `R-6K6BY` and `R-NCDCD` rest on them.
 
-- [`oversized-wrapper-restart-test-skips-prefix-check.md`](oversized-wrapper-restart-test-skips-prefix-check.md) — Test
-  gap: `a_stored_wrapper_prefix_over_the_limits_still_restarts` (`service/core.rs:20252`) publishes a plain unwrapped
-  session in memory, so it would pass even if Restart applied the new wrapper limits.
-
 - [`mac-forwarder-test-checks-legacy-hooks-only.md`](mac-forwarder-test-checks-legacy-hooks-only.md) — Test gap:
   `a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder` (`service/core.rs:29049`) checks hook commands
   only through a test-only legacy function, so new launches naming a removable version folder would pass (`R-ND8DR`).
-
-- [`create-fingerprint-test-pins-one-form.md`](create-fingerprint-test-pins-one-form.md) — Test gap:
-  `the_persisted_fingerprint_encoding_is_pinned` (`service/core.rs`) checks literals for the plain and named-start forms
-  but not for the prompt form, so changing that encoding, which `R-W1XCE` freezes, could pass.
 
 - [`restart-races-conversation-switch.md`](restart-races-conversation-switch.md) — A conversation switch while Restart
   stops a terminal agent (`service/core.rs:13302`) can leave the agent stopped, the Restart refused and, for an unsaved
@@ -2753,10 +2741,6 @@ consequences.
 - [`bytes-cut-marker-reports-whole-size.md`](bytes-cut-marker-reports-whole-size.md) — `clamp_text`
   (`direct_agent/transcript.rs:92`) puts the text's whole length into "[N bytes cut]", so a label one byte over its
   limit claims about 1025 bytes were cut.
-
-- [`checkout-dispatch-test-wrong-refusal.md`](checkout-dispatch-test-wrong-refusal.md) — Test gap:
-  `github_checkout_dispatch_paths_preserve_authority_and_require_configuration` (`service/handlers.rs:8130`) is refused
-  for a stale name, not a missing root, and never asserts that no checkout is left.
 
 - [`missing-socket-rules-contradict.md`](missing-socket-rules-contradict.md) — Spec text: `R-HR1TV` calls a host absent
   when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code

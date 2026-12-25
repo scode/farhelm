@@ -21116,6 +21116,11 @@ pub(crate) mod tests {
     /// captured conversation), restart it without consent, and require that
     /// the relaunch got a terminal. The launch shim does not exist, so no
     /// agent runs; a refused relaunch fails before a terminal is recorded.
+    ///
+    /// Restart takes its argv from the row but prepares the launch from the
+    /// in-memory entry, so the entry carries the same launch and snapshot,
+    /// as every entry the product publishes does. With `entry_with`'s
+    /// default launch, the checks on the launch would be skipped.
     async fn restart_ambiguous_create(launch: farhelm_proto::SessionLaunch) {
         let state = StateDir::new();
         let cwd = tempfile::tempdir().expect("session cwd");
@@ -21147,7 +21152,7 @@ pub(crate) mod tests {
                     last_work_started_at: 0,
                     creation_seq: 0,
                     cwd: canonical.clone(),
-                    launch,
+                    launch: launch.clone(),
                     terminal_address: String::new(),
                     terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
@@ -21166,6 +21171,10 @@ pub(crate) mod tests {
         entry.info.id = id.to_string();
         entry.info.cwd = canonical.clone();
         entry.canonical_cwd = Some(canonical);
+        entry.snapshot = IntegrationSnapshot::of(&launch);
+        entry.info.agent_kind = entry.snapshot.kind;
+        entry.info.invocation = launch.display_command();
+        entry.info.launch = launch;
         // Such a row lists as unknown (`status::session_status`'s
         // `(Launching, no terminal)` arm), which is why Restart asks nothing.
         assert!(
@@ -30557,6 +30566,20 @@ exit 1
             r#"["named_session_launch_v1",null,"/work","title",{"kind":"agent","selection":{"harness":"codex","model":null,"effort":null,"permissions":null},"start":["codex","{farhelm_args}"],"resume":null},{"conversation":"conv-1","argv":["codex","resume","conv-1"]}]"#,
             "changing the encoding would permanently reject a matching named retry after upgrade"
         );
+        // A first prompt wraps the whole ordinary encoding, as a string, in a
+        // form with its own tag, so none of the literals above covers it.
+        assert_eq!(
+            create_fingerprint(
+                None,
+                "/work",
+                &named_launch,
+                Some("title"),
+                Some("first \"message\"\n")
+            ),
+            r#"["prompt_session_launch_v1","[\"session_launch_v1\",null,\"/work\",\"title\",{\"kind\":\"agent\",\"selection\":{\"harness\":\"codex\",\"model\":null,\"effort\":null,\"permissions\":null},\"start\":[\"codex\",\"{farhelm_args}\"],\"resume\":null}]","first \"message\"\n"]"#,
+            "changing the encoding would permanently reject a matching retry with a first prompt \
+             after upgrade"
+        );
     }
 
     /// A lost Replace reply leaves a reservation for the old launch. The
@@ -37036,7 +37059,7 @@ exit 1
     /// anything and never records a scoped launch, so teardown takes the
     /// plain process-tree sweep and a retry relies on the sentinel and
     /// terminal evidence alone.
-    fn scopeless_seams() -> SupervisorSeams {
+    pub(crate) fn scopeless_seams() -> SupervisorSeams {
         SupervisorSeams {
             scopes: Arc::new(crate::scope::ScopeManager::disabled()),
             ..host_seams()
@@ -39191,12 +39214,19 @@ exit 1
             1,
             "the replay allocated no second directory"
         );
-        assert!(
-            sup.store
-                .member_working_copy(&info.id)
-                .await
-                .expect("registry read")
-                .is_some(),
+        // Every record, not the session's first one: a lookup through the
+        // session would hide a duplicate.
+        let records: Vec<String> = sup
+            .store
+            .working_copy_rows()
+            .await
+            .expect("registry read")
+            .into_iter()
+            .map(|record| record.id)
+            .collect();
+        assert_eq!(
+            records,
+            [plan.id],
             "the original registry row stands; no second row was minted"
         );
     }
@@ -42601,13 +42631,20 @@ exit 1
             1,
             "still only the foreign directory"
         );
-        assert!(
-            sup.store
-                .member_working_copy(&row.id)
-                .await
-                .expect("registry read")
-                .is_some(),
-            "no second plan row was minted"
+        // Every record, not the session's first one: a lookup through the
+        // session would hide a duplicate.
+        let records: Vec<String> = sup
+            .store
+            .working_copy_rows()
+            .await
+            .expect("registry read")
+            .into_iter()
+            .map(|record| record.id)
+            .collect();
+        assert_eq!(
+            records,
+            [plan.id],
+            "the plan stands; no second plan row was minted"
         );
         let listed = crate::service::listing::list_all(&sup)
             .await

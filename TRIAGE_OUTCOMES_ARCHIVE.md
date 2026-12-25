@@ -74950,3 +74950,76 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the behavior.
 - Execution: Fixed as decided. Change `tqrqwkto`, bookmark `plan/tests-end-to-end/07-remove-agent-relay-script`,
   [#6467](https://github.com/scode/farhelm/pull/6467/changes).
+
+## checkout-retry-tests-miss-duplicate-record.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. If a future change recorded the same working folder twice when a create is
+  retried, the tests meant to catch it would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. core.rs:38290-38297 and about 41712-41719 only check that some record exists. store.rs:4137-4157
+  returns the first matching row, so a second one is invisible. A helper that lists all rows exists at store.rs:4290.
+  Bucket: `other`. other is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert that exactly one record exists, using the existing helper. About 8 lines, tests included.
+- Execution: Fixed as decided. Change `nluqsusoznok`, bookmark
+  `plan/tests-supervisor-sessions/01-create-checks`,
+  [#6468](https://github.com/scode/farhelm/pull/6468/changes).
+
+## oversized-wrapper-restart-test-skips-prefix-check.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. Sessions with a very long wrapper command from before the limit must still
+  restart; a future change that refused them would not be caught. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. core.rs:20638-20760 changes only the id and folder of a plain command entry (built at
+  core.rs:21825). The wrapper handling in the launch (core.rs:16268-16277 and 3226-3231) is therefore skipped, and the
+  oversized prefix is never examined. Bucket: `other`. other is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Give the test's entry the wrapped launch it is meant to restart. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `nluqsusoznok`, bookmark
+  `plan/tests-supervisor-sessions/01-create-checks`,
+  [#6468](https://github.com/scode/farhelm/pull/6468/changes).
+
+## create-fingerprint-test-pins-one-form.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. If a future version changed how it recognizes a retried create that has a first
+  prompt, a retry across an update would be refused as a different request, and no test would warn. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. core.rs:1949-1955 defines a separate form for creates with
+  a prompt. The test at core.rs:29949-30037 pins fixed values only for the plain and the named forms. A search of the
+  crates found the prompt form's label only at core.rs:1952 and core.rs:9883. R-W1XCE says these forms are frozen.
+  Bucket: `other`. other is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a fixed expected value for the prompt form to the existing test. About 14 lines, tests
+  included.
+- Execution: Fixed as decided. Change `nluqsusoznok`, bookmark
+  `plan/tests-supervisor-sessions/01-create-checks`,
+  [#6468](https://github.com/scode/farhelm/pull/6468/changes).
+
+## checkout-dispatch-test-wrong-refusal.md
+
+- Outcome: `fix code`
+- Assessment: A test should show that creating a session with its own checkout reaches the right code. It fails earlier
+  for a different reason and still passes, so that kind of session could stop working without the test noticing.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at handlers.rs:8140 only
+  asserts that the error does not contain "not supported yet". Its folder name "bar" differs from the computed "bar-1",
+  so the request stops as a conflict (core.rs around 10571). Corrected: the missing root folder is not the cause, since
+  it is created at core.rs:10512. Nothing checks that a checkout was recorded. Not verified: Not run; the exact error
+  was derived from source. Bucket: `other`. `other` fits: the product is not known to be wrong.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Use the matching folder name and assert the specific result that only the checkout route gives.
+  About 15 lines, tests included.
+- Execution: Fixed as decided. Change `nluqsusoznok`, bookmark
+  `plan/tests-supervisor-sessions/01-create-checks`,
+  [#6468](https://github.com/scode/farhelm/pull/6468/changes).
