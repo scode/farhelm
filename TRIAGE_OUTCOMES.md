@@ -83,23 +83,6 @@
   bring it back.
 - Execution: planned in `plans/queue/card-presses-hit-their-target.md`
 
-## trailing-session-switch-keeps-shell-tab-link-press.md
-
-- Outcome: `fix code`
-- Assessment: You hold the mouse on a link in a terminal tab, switch sessions with the keyboard and come back. Letting
-  go still opens the link, or your clipboard is overwritten by an abandoned selection. Confirmed. Very unlikely. Checked
-  on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like `other`.
-- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
-  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
-  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
-  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
-  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
-  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
-  complexity to actually make it completely correct."
-- Completion criteria: Treat leaving the session like hiding the tab; about 65 lines. Covered by a test. If this turns
-  out to need a lot of complexity for a tiny consequence, block and bring it back.
-- Execution: planned in `plans/queue/menus-act-on-what-you-chose.md`
-
 ## trailing-bulk-replace-skipped-confirm-closes-tabs.md
 
 - Outcome: `fix spec+code`

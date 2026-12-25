@@ -61,3 +61,8 @@ retired: R-0P8MA
   used to cover only links that passed the tunnel URL checks, so the rest opened on this Mac even with Cmd held. A link
   no tunnel can carry stays clickable, and its display says so; source: the maintainer's triage decision on outcome
   `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.
+- 2026-12-24 (R-DVRZ1): leaving a session whose terminals stay parked drops a held press as hiding the tab does. The
+  maintainer had confirmed the interrupted-click rule on 2026-12-22 (R-SMCM7), but it named only the tab, and a shell
+  tab of a parked session kept a held link press that then opened the link on return; source: the maintainer's triage
+  decision on `trailing-session-switch-keeps-shell-tab-link-press.md`, carried by the `menus-act-on-what-you-chose`
+  plan.

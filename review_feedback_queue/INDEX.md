@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
-  `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
-  session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
-  of #5954 (borderline `highest`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
   If a direct agent names its first conversation while no supervisor runs and its host ends too, bulk Replace sees no
   conversation and deletes a resumable session (what is left of a finding fixed otherwise; refusing would refuse every

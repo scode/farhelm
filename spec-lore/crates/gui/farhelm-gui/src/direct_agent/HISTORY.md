@@ -669,5 +669,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   answer was whole in its own list, and with a wide sidebar in a small window that list itself can be past the window's
   edge. Source: triage outcome `trailing-permission-option-off-window-counts-shown.md` ("Always show it or say so"),
   plan `chat-answers-match-the-screen`.
+- 2026-12-24 (R-CZFGC): a mouse press still held on a shell tab's link or text selection does not carry on after a
+  session switch. The rule listed only transfers, so it read as if a held press should finish too; source: the
+  maintainer's triage decision on `trailing-session-switch-keeps-shell-tab-link-press.md`, carried by the
+  `menus-act-on-what-you-chose` plan.
 
 retired: R-89Q4W
