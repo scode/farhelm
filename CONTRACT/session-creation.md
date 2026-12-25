@@ -92,8 +92,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   source (accepted).
 - R-9811D: Accepted command text reaches Bash unchanged except for placeholders, so tilde, variables, globs, pipes and
   the rest keep their Bash meaning.
-- R-YQCPT: In the launcher's editable command fields a spelled-out invisible character such as `<U+200B>` stands for
-  that character.
+- R-YQCPT: In the launcher's editable command fields, its Custom permission flags and its folder, and in the session
+  name of Clone and Replace with, a spelled-out invisible character such as `<U+200B>` stands for that character.
 - R-14MQV: Each placeholder must be its own unquoted Bash word and a whole word of the literal split; violations are
   refused at save and again at spawn.
 - R-9J7NV: Farhelm inserts each filled placeholder value as a single-quoted word, one word per argument for
@@ -419,6 +419,11 @@ enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::command_text_keeps_
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view/shown_text.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_spells_out_the_hidden_characters_of_its_name,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::agent_launch_text_holding_invisible_characters_shows_escaped,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::copied_command_text_holding_invisible_characters_shows_escaped_and_editable,
 review
 
 ### R-14MQV: Placeholder placement

@@ -519,6 +519,53 @@ fn clone_shows_its_copied_folder_and_name_escaped_and_editable(cx: &mut TestAppC
     assert_eq!(draft(cx).name.value(), "fix\u{202e} login\u{200b}\u{200b}");
 }
 
+/// New's folder shows the hidden characters of the open session's folder spelled out, before and after an edit beside
+/// them, and launches in exactly that folder. Why: the path comes from another machine or an agent; a field that hides
+/// or reorders part of it names a folder other than the one the agent starts in (R-07RYQ, R-YQCPT).
+#[gpui::test]
+fn new_spells_out_the_hidden_characters_of_its_folder(cx: &mut TestAppContext) {
+    for typed in ["", "x"] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = window_with(&mut window, Some("a"));
+        let source = session("a").host(9).cwd("/srv/\u{202e}work");
+        let mut changes = change(
+            listing_meta(&["a", "b", "c", "d"], 5, false),
+            &[source],
+            &[],
+        );
+        changes.upsert[0].value["host_identity"] = json!("identity9");
+        helm.push(changes);
+        settle(cx);
+        assert!(new(cx));
+        super::folder_default_tests::edit_draft(cx, |draft| {
+            draft.choose_tab(Tab::Command);
+            draft.edit_command("true".into());
+            draft.choose_command_yolo(false);
+        });
+        let field = |cx: &mut VisualTestContext| {
+            read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string())
+        };
+        assert_eq!(field(cx), "/srv/<U+202E>work");
+        if !typed.is_empty() {
+            click_in_body(cx, "launcher-folder");
+            test_support::keys(cx, "end");
+            cx.simulate_input(typed);
+            settle(cx);
+            // The recent folders cover Launch; Escape puts them away and keeps New open.
+            test_support::keys(cx, "escape");
+            assert_eq!(field(cx), format!("/srv/<U+202E>work{typed}"));
+        }
+        assert!(creates(&mut helm, cx).is_empty(), "nothing pressed yet");
+        test_support::click(cx, "launcher-launch");
+        let sent = creates(&mut helm, cx);
+        let [create] = &sent[..] else {
+            panic!("one create was expected, got {sent:?}")
+        };
+        let body = create.body.as_ref().expect("a create carries its draft");
+        assert_eq!(body["cwd"], json!(format!("/srv/\u{202e}work{typed}")));
+    }
+}
+
 /// The managed-checkout name is calculated from the copied title. Its automatic suffix must keep the title's
 /// spelling through draws. Editing the numbered suggestion makes it an exact name with the same hidden characters.
 #[gpui::test]

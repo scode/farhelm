@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-YQCPT, R-3K9DF): the maintainer decided that New's folder and Replace with's session name keep showing
+  hidden characters spelled out after an edit, as Clone's fields do, rather than only until the first edit. A spelling
+  typed there by hand stands for that character. This extends the acceptance of 2026-11-18 to those fields. Source:
+  planning question `new-folder-after-edit` of `folders-stay-with-their-machine`.
 - 2026-12-24 (R-EJQPF, R-N5PTQ): the maintainer decided that a folder set by a template that also names its host stays
   bound to that installation, as a folder from the host's history does, and approved the wording. Source: triage outcome
   `template-folder-follows-host-to-new-machine.md`, plan `folders-stay-with-their-machine`.

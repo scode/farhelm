@@ -40,6 +40,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   says where a value on its own has to be a host sentence; a directly integrated agent's surface already did that, and
   other places may. Source: triage outcome `approval-hides-right-to-left-prompt.md`, planned in
   `approvals-show-hidden-text`.
+- 2026-12-24 (R-3K9DF): the maintainer approved the second exception, for the launcher fields that R-YQCPT names. It
+  writes down what Clone's fields, the command line and the Custom permission flags already did, and covers New's folder
+  and Replace with's session name, which R-YQCPT gained that day. Source: planning question `new-folder-after-edit` of
+  `folders-stay-with-their-machine`.
 
 ## How the port compared with the old app
 

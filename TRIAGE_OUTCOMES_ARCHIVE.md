@@ -66825,3 +66825,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   maintainer.
 - Execution: Fixed as decided. Change `xwkqqznx`, bookmark `plan/folders-stay-with-their-machine/05-folder-list-filter`,
   [#6226](https://github.com/scode/farhelm/pull/6226/changes).
+
+## new-folder-field-shows-hidden-characters-raw.md
+
+- Outcome: `fix code`
+- Assessment: The launcher fills in a folder from a host's or session's history. If that path has invisible or
+  direction-changing characters, New shows it as if it were ordinary, so the folder you launch in may not be the one you
+  read. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/view/shown_text.rs
+  (about 164) shows the folder and name with hidden characters revealed only in Clone; New's folder and Replace with's
+  name stay raw. New's folder is prefilled from session or host history, so it is not always the user's own text. The
+  module comment lists the raw fields but gives no reason. The queued plan approvals-show-hidden-text.md also edits this
+  file, for more characters and the launcher's command fields; searching it found no mention of New's folder. Not
+  verified: I searched that plan rather than reading it in full. No route by which someone else could plant such a path
+  was traced. Bucket: `other`. `other` fits the misleading display that is established. It would belong in `highest` if
+  someone else could plant the path, which I did not show.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix code`.
+- Completion criteria: Show New's folder, and Replace with's name, with the same revealed view Clone uses while the text
+  is still the prefilled one. About 25 lines, tests included.
+- Execution: Fixed as decided, except that the spelling also stays after an edit, as the maintainer decided on
+  2026-12-24 (planning question `new-folder-after-edit`). Change `mzqmqxuq`, bookmark
+  `plan/folders-stay-with-their-machine/06-hidden-characters`,
+  [#6227](https://github.com/scode/farhelm/pull/6227/changes).

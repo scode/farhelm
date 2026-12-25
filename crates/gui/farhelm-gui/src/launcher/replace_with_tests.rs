@@ -17,7 +17,9 @@ use super::draft::{Mode, Tab};
 use super::entry::{open_clone, open_new, open_replace_with, quick_launch_available};
 use super::entry_tests::{destination, window_with};
 use super::folder_default_tests::edit_draft;
-use super::view_tests::{answer_catalog, draft, launch_help, name_of, shown_refusal};
+use super::view_tests::{
+    answer_catalog, click_in_body, draft, launch_help, name_of, read, shown_refusal,
+};
 use crate::local_state;
 use crate::operations::{OpKey, Work};
 use crate::session_list::tests::{
@@ -117,6 +119,41 @@ fn replace_with_prefills_the_source_and_holds_its_host(cx: &mut TestAppContext) 
             .any(|node| node.element_id.as_deref() == Some("launcher-host")),
         "the host picker is not offered; the host is held"
     );
+}
+
+/// Replace with's name shows the hidden characters of the source's title spelled out, before and after an edit beside
+/// them, and the replacement gets exactly that title. Why: the title can come from an agent, and a field that hides or
+/// reorders part of it shows a name the replacement will not have (R-07RYQ, R-YQCPT).
+#[gpui::test]
+fn replace_with_spells_out_the_hidden_characters_of_its_name(cx: &mut TestAppContext) {
+    for typed in ["", "x"] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = window_with(&mut window, Some("a"));
+        let source = session("a").host(9).title("fix\u{202e} login");
+        let mut changes = change(
+            listing_meta(&["a", "b", "c", "d"], 5, false),
+            &[source],
+            &[],
+        );
+        changes.upsert[0].value["host_identity"] = json!("identity9");
+        helm.push(changes);
+        settle(cx);
+        assert!(replace_with(cx, "a"));
+        let field = |cx: &mut VisualTestContext| {
+            read(cx, |launcher, _, cx| launcher.name.text(cx).to_string())
+        };
+        assert_eq!(field(cx), "fix<U+202E> login");
+        if !typed.is_empty() {
+            click_in_body(cx, "launcher-name");
+            keys(cx, "end");
+            cx.simulate_input(typed);
+            settle(cx);
+            assert_eq!(field(cx), format!("fix<U+202E> login{typed}"));
+        }
+        let body = pressed(&mut helm, cx).body.expect("a body");
+        let title = json!(format!("fix\u{202e} login{typed}"));
+        assert_eq!(body["with"]["title"], title);
+    }
 }
 
 /// Give the live Replace source a checkout whose working directory is below

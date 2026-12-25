@@ -59,10 +59,11 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-BHA03: Only one element draws host text, escaping hidden characters and isolating direction with the escape table
   shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
 - R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
-  spelling never becomes a saved value. A direct agent's prompt editor shows completed and restored command names
-  escaped and sends them under the exception in detail: a name goes out raw only when Farhelm wrote it there (a
-  completion, or a prompt put back), it is intact and the agent still advertises it; other typed and pasted text stays
-  literal, though a choice still matches its escaped ID.
+  spelling never becomes a saved value. A launcher field that R-YQCPT names shows hidden characters spelled out and
+  reads each complete spelling back as its character, for as long as that rule says. A direct agent's prompt editor
+  shows completed and restored command names escaped and sends them under the exception in detail: a name goes out raw
+  only when Farhelm wrote it there (a completion, or a prompt put back), it is intact and the agent still advertises it;
+  other typed and pasted text stays literal, though a choice still matches its escaped ID.
 - R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
   escaped); its compact form is named in full.
 - R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
@@ -176,15 +177,20 @@ Host text yields only its escaped spellings for display and accessibility, its r
 its plain stretches (`HostText::plain_stretches`). The two escaped spellings match except for abbreviated identities and
 shortened paths, both named in full. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
 
-One exception puts an escaped spelling in a text field the user edits: a directly integrated agent's command or choice
-completed into its prompt editor, or a command name in a prompt put back there (its whole name, words after a space
-included), goes in escaped, so the agent's invisible or direction-changing characters never sit there unseen; a prompt
-that went out as the user typed it holds no name Farhelm wrote and comes back exactly as it went (R-51AQN); where
+Two exceptions put an escaped spelling in a text field the user edits. First, a directly integrated agent's command or
+choice completed into its prompt editor, or a command name in a prompt put back there (its whole name, words after a
+space included), goes in escaped, so the agent's invisible or direction-changing characters never sit there unseen; a
+prompt that went out as the user typed it holds no name Farhelm wrote and comes back exactly as it went (R-51AQN); where
 Farhelm has no record of where an older prompt's name ends, every such character the name could hold goes in escaped,
 the user's own included (R-51AQN). A command name is sent raw only when Farhelm wrote it into the editor (a completion,
 or a prompt a history walk, a reattach, a retraction or a refusal put back), its name is still intact and the agent
 still advertises it; otherwise it is sent as shown. Typing or pasting the same spelling anew is never such a selection.
 A choice is matched by its escaped ID as well as its raw one, since setting it sends no text (R-51AQN, R-67S0N).
+
+Second, a launcher field that R-YQCPT names shows each hidden character in its value spelled out, and an edit reads
+every complete spelling in the field back as its character, one the user typed by hand included. This lasts as long as
+R-YQCPT says for that field. The draft and the launch hold the raw text, and a value nobody edited is sent byte for
+byte.
 
 A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
 escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated
@@ -204,7 +210,10 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cleared_draft_keeps_the
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_spells_out_the_hidden_characters_of_its_name
 
 ### R-9KBGZ: Identities never look alike
 
