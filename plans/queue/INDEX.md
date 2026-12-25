@@ -35,7 +35,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [blocked] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
 - [in-flight 958f5d] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
 - [in-flight ffea05] `tests-helm-store.md` — Repair twelve tests for saved hosts, settings import, containers and sandboxes that miss the faults they are meant to catch.
-- [pending] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.
+- [in-flight afbcc2] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.
 - [pending] `host-setup-questions-hold.md` — Make host questions, menus and Retry do what they showed, and report refused host work in a notice when Hosts is closed. (after `menus-act-on-what-you-chose.md`)
 - [pending] `terminal-links-open-whole.md` — Open printed web addresses and file paths whole, and make a click in the terminal do only one thing.
 - [pending] `launcher-environments-explain.md` — Make the launcher explain failed saves and unavailable recipes, ignore outdated presses, and find sessions by "local".
