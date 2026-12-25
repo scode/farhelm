@@ -1311,12 +1311,6 @@ consequences.
   over-declaration: prompt/CONTRACT.md adds whole-part `terminal-tabs` to `implements` instead of
   `implements_rules = ["R-M0DN7"]`.
 
-- [`trailing-r-c6p0z-still-scopes-non-restartable.md`](trailing-r-c6p0z-still-scopes-non-restartable.md) — R-C6P0Z in
-  CONTRACT/durability-and-upgrades.md still scopes interrupted-card Replace with to non-restartable legacy sessions.
-
-- [`trailing-r-ey4z6-stale-agent-clone-remedy.md`](trailing-r-ey4z6-stale-agent-clone-remedy.md) — R-EY4Z6 in
-  CONTRACT/durability-and-upgrades.md was made stale by changing agent clone's legacy-session remedy to name Clone only.
-
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
 

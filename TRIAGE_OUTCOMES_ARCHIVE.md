@@ -81169,3 +81169,48 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `sxvsoyoxxwwy`, bookmark
   `plan/rules-sessions-and-launching/05-restart-gaps`,
   [#6642](https://github.com/scode/farhelm/pull/6642/changes).
+
+## trailing-r-c6p0z-still-scopes-non-restartable.md
+
+- Outcome: `fix code`
+- Assessment: For an old session that needs changed settings, the app correctly offers to replace it with an edited
+  copy. One written rule promises this only for old sessions that cannot be restarted, so a reader could think
+  restartable ones are treated differently. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. R-C6P0Z limits its sentence to sessions that cannot be restarted. R-2DFP2's detail states the wider rule:
+  `For any legacy session (R-EY4Z6, R-C6P0Z) … offers Replace with in place of Replace`. Code and tests follow the wider
+  one (crates/gui/farhelm-gui/src/session_pane/card_tests.rs:1233, 1297). Corrected: the two rules do not contradict
+  each other; the narrower sentence is true, just confusing beside the wider rule that cites it. Bucket: `other`.
+  `other` is right: wording only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix code`.
+- Completion criteria: Keep the sentence in R-C6P0Z, which the maintainer kept on purpose on 2026-12-12, and point it to
+  R-2DFP2 for the general case. About 5 lines, tests included.
+- Execution: Fixed as decided. Change `rkmuknykmwpx`, bookmark
+  `plan/rules-sessions-and-launching/06-older-sessions`,
+  [#6643](https://github.com/scode/farhelm/pull/6643/changes).
+
+## trailing-r-ey4z6-stale-agent-clone-remedy.md
+
+- Outcome: `fix spec`
+- Assessment: Nothing goes wrong in the app. When an agent cannot copy a very old session, Farhelm now suggests only
+  making a copy by hand. The written rule still says it also suggests replacing the session, which deletes the original,
+  so someone following the rule could bring that advice back. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. R-EY4Z6 (CONTRACT/durability-and-upgrades.md:128-129) says all four actions refuse 'with a
+  remedy naming Replace with or a new launch'. Both agent clone paths pass CLONE_REMEDY, 'the user can start a copy with
+  Clone, which chooses a launch' (crates/farhelm-helm/src/agent_requests.rs:362, 4265, 4756), and mode_from_source
+  appends it to the legacy refusal (sessions.rs:2512-2515). The comment at agent_requests.rs:358 says why. Commit
+  0be30b0d5 (#5495) made the change on purpose. The legacy clone test (agent_requests.rs, around 11745) does not check
+  the remedy. Not verified: The exact remedies of the other three actions were not re-read. Bucket: `other`. other is
+  right: text only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-EY4Z6.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
+  R-EY4Z6 so that agent clone names Clone alone and the other three keep their remedy. Optionally assert the wording in
+  the legacy clone test. No code change.
+- Execution: Fixed as decided. Change `rkmuknykmwpx`, bookmark
+  `plan/rules-sessions-and-launching/06-older-sessions`,
+  [#6643](https://github.com/scode/farhelm/pull/6643/changes).
