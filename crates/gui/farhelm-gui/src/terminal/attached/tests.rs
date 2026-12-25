@@ -160,7 +160,7 @@ pub(in crate::terminal) type Opened = Rc<RefCell<Option<(FakeTerminal, FakeAttac
 /// (once it has).
 pub(in crate::terminal) struct Harness<'a> {
     pub(in crate::terminal) cx: &'a mut VisualTestContext,
-    helm: FakeHelm,
+    pub(in crate::terminal) helm: FakeHelm,
     /// The window's root view, which a test takes the terminal out of.
     pane: Entity<Pane>,
     connection: Entity<Connection>,
@@ -233,7 +233,7 @@ fn remote_hosts() -> Vec<serde_json::Value> {
 }
 
 /// The harness, connected with an empty preferences row and `more` collections.
-fn harness_connected(
+pub(in crate::terminal) fn harness_connected(
     cx: &mut TestAppContext,
     two: bool,
     more: Vec<farhelm_proto::ui_channel::CollectionState>,

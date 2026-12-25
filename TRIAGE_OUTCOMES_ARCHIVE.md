@@ -69074,3 +69074,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vyuyvwlmpops`, bookmark
   `plan/files-arrive-whole/09-mac-download-mark`,
   [#6289](https://github.com/scode/farhelm/pull/6289/changes).
+
+## session-switch-cancels-download-silently.md
+
+- Outcome: `fix spec+code`
+- Assessment: You click a file an agent printed, see Downloading…, and open another session while it runs. The download
+  is cancelled and nothing says so, then or when you come back. You think the file is in Downloads and it isn't.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The download's task belongs to the
+  terminal's file links, and its status shows only there (terminal/files/download.rs:127-151). Switching replaces the
+  terminals (session_pane.rs:544-567), and dropping the task abandons the save. Only a chat session with unsettled work
+  is kept, and there a download does finish (R-CZFGC). a_save_outlives_the_hover_but_not_the_terminal pins the
+  cancellation and says nothing about telling the user. Uploads cut off the same way get a lasting notice (R-DYVZK). Not
+  verified: Not run. How long typical downloads take, and so how often a switch lands inside one, was not measured;
+  small files finish quickly. Bucket: `high`. `high` is right: an ordinary gesture silently undoes a request. Nothing
+  original is lost.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-X7G70.
+- Completion criteria: Let the download finish in the background after a session switch, and report there how it ended.
+  This changes R-X7G70. If it turns out to need much more than the estimate, a notice naming the file is the minimum.
+  About 120 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `smxmsvmsmyrp`, bookmark
+  `plan/files-arrive-whole/10-background-saves`,
+  [#6290](https://github.com/scode/farhelm/pull/6290/changes).

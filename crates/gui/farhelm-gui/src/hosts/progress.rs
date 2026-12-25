@@ -345,7 +345,8 @@ pub(crate) fn status(
         | Work::SessionGroup
         | Work::StopAndSuspend
         | Work::EnvironmentDelete
-        | Work::ImportConfig => None,
+        | Work::ImportConfig
+        | Work::Download => None,
         // A host's Suspend and Resume run on its key (`super::lifecycle`), and start no run.
         Work::Suspend => Some(Status::Lifecycle(super::offers::Lifecycle::Suspend)),
         Work::Resume => Some(Status::Lifecycle(super::offers::Lifecycle::Resume)),

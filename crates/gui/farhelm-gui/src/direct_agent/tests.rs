@@ -21,7 +21,7 @@ use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest, FakePhase};
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
-use farhelm_helm_client::{TransferError, UploadSource};
+use farhelm_helm_client::{SavedDownload, TransferError, UploadSource};
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
@@ -198,8 +198,8 @@ struct Harness<'a> {
     sent_ids: Vec<String>,
 }
 
-/// A bootstrapped app connected to the fake helm, listing session `s1` as a direct agent's, with a view of it drawn
-/// in a window. The view has opened its stream (it opens at once), which is still attaching.
+/// A bootstrapped app connected to the fake helm, listing session `s1` as a direct agent's and selecting it, with a view
+/// of it drawn in a window. The view has opened its stream (it opens at once), which is still attaching.
 fn harness(cx: &mut TestAppContext) -> Harness<'_> {
     harness_with(cx, Vec::new())
 }
@@ -215,6 +215,7 @@ fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<
     helm.connect(snapshot);
     cx.run_until_parked();
     let session = test_support::current(&connection, cx).expect("the snapshot opened a session");
+    cx.update(|cx| crate::local_state::select("s1", cx));
     let opened = Opened::default();
     let slot = opened.clone();
     let made_for = session.clone();
@@ -15917,12 +15918,10 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
         "the refusal took the status line's place"
     );
 
-    saves
-        .remove(0)
-        .answer(Ok(farhelm_helm_client::SavedDownload {
-            path: "/home/u/Downloads/plan.md".into(),
-            open: farhelm_helm_client::OpenOutcome::NotAsked,
-        }));
+    saves.remove(0).answer(Ok(SavedDownload {
+        path: "/home/u/Downloads/plan.md".into(),
+        open: farhelm_helm_client::OpenOutcome::NotAsked,
+    }));
     settle(h.cx);
     test_support::redraw(h.cx);
     assert_eq!(h.refusal(), None, "the newer status puts the refusal away");
@@ -15933,6 +15932,143 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
             .is_some_and(|status| status.contains("/home/u/Downloads/plan.md")),
         "and says where the file went: {status:?}"
     );
+}
+
+impl Harness<'_> {
+    /// Attach the chat, whose reply names `notes/plan.md`, and click that: one save, still unanswered.
+    fn start_a_save(&mut self) -> FakeAnswer<SavedDownload> {
+        self.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "see notes/plan.md".into(),
+            }],
+            None,
+            Vec::new(),
+        ));
+        let file = self.link_point(0, 0);
+        self.rest_on(file);
+        self.disclose_file("/work/notes/plan.md");
+        self.click_at(file);
+        let mut saves: Vec<_> = self
+            .transfers
+            .take()
+            .into_iter()
+            .filter_map(|transfer| match transfer {
+                FakeTransfer::Download { answer, .. } => Some(answer),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(saves.len(), 1, "the premise: the click started a save");
+        assert!(
+            self.read(|view, cx| view.links.file_status_pending(cx)),
+            "the premise: the save's status line is up"
+        );
+        saves.remove(0)
+    }
+
+    /// The notices posted, as they read, oldest first.
+    fn posted(&mut self) -> Vec<String> {
+        let posted = self.cx.update(|_, cx| crate::notices::posted(cx));
+        posted
+            .iter()
+            .map(|notice| notice.text().to_string())
+            .collect()
+    }
+}
+
+/// Why: a parked chat keeps its view, and with it the file links a save reports to, so a save that ends meanwhile
+/// could write to a line nobody sees. And because the chat comes back as it was left, a "Downloading…" from before the
+/// switch would greet the user with something that stopped being true.
+///
+/// Spec (R-CZFGC and R-9XT34): a save started from the chat goes on after another session is shown. When it ends, one
+/// notice names the file, the session and where it was saved, and the chat has no file status line when it is shown
+/// again.
+#[gpui::test]
+fn a_save_that_ends_in_a_parked_chat_reports_in_a_notice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.start_a_save();
+
+    // What the session pane does when another session is chosen: it parks the chat and stops drawing it.
+    h.cx.update(|_, cx| crate::local_state::select("s2", cx));
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
+    h.show(false);
+    assert!(!answer.abandoned(), "parking the chat keeps the save");
+    answer.answer(Ok(SavedDownload {
+        path: "/home/u/Downloads/plan.md".into(),
+        open: farhelm_helm_client::OpenOutcome::NotAsked,
+    }));
+    settle(h.cx);
+    assert_eq!(
+        h.posted(),
+        ["Saved plan.md from Fix the widget to /home/u/Downloads/plan.md"]
+    );
+
+    h.cx.update(|_, cx| crate::local_state::select("s1", cx));
+    h.show(true);
+    assert_eq!(
+        test_support::label(h.cx, "terminal-file-message-line"),
+        None,
+        "the chat doesn't go on saying that the file is downloading"
+    );
+}
+
+/// Why: a dimmed chat is still the one shown, but it draws no file status line, so a failure written there would be
+/// gone for good once the user opened another session. The host that dropped away is an ordinary reason to fail, and it
+/// usually fails the save just before the card goes up.
+///
+/// Spec (R-9XT34, R-WHJ9X): a save that fails while the chat is dimmed under the unreachable card, or whose failure is
+/// on the status line when the card goes up, posts one notice with the file, the session and the reason, and the chat
+/// has no file status line once the card goes.
+fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
+    let mut h = harness(cx);
+    let answer = h.start_a_save();
+    let view = h.view.clone();
+    let dim = |cx: &mut VisualTestContext, inert| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(inert, cx)));
+        settle(cx);
+        test_support::redraw(cx);
+    };
+    if dimmed_first {
+        dim(h.cx, true);
+    }
+    answer.answer(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    settle(h.cx);
+    if !dimmed_first {
+        assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
+        test_support::redraw(h.cx);
+        assert_eq!(
+            test_support::label(h.cx, "terminal-file-message-line").as_deref(),
+            Some("Download failed: the host went away"),
+            "the premise: the line reports it"
+        );
+        dim(h.cx, true);
+    }
+    assert_eq!(
+        h.posted(),
+        ["Downloading plan.md from Fix the widget failed: the host went away"]
+    );
+    dim(h.cx, false);
+    assert_eq!(
+        test_support::label(h.cx, "terminal-file-message-line"),
+        None,
+        "the chat says neither that the file is downloading nor, a second time, why it failed"
+    );
+}
+
+/// The card goes up first ([`fails_around_the_card`]).
+#[gpui::test]
+fn a_save_that_fails_in_a_dimmed_chat_reports_in_a_notice(cx: &mut TestAppContext) {
+    fails_around_the_card(cx, true);
+}
+
+/// The save fails first ([`fails_around_the_card`]).
+#[gpui::test]
+fn a_failure_in_view_moves_to_a_notice_when_the_chat_is_dimmed(cx: &mut TestAppContext) {
+    fails_around_the_card(cx, false);
 }
 
 /// Why: R-8CCXS and R-5V0FF, which the transcript shares by R-Z6HX9 and R-KJ5VF: a display taller than the room above

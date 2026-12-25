@@ -3,7 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -122,7 +122,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
   app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG).
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
-- R-1ZM6T: Dropping a waiter never cancels work the helm accepted.
+- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a save into Downloads, which ends with a reset
+  (detail).
 - R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
   moved on; one that closes its own subject (a successful save closing its dialog) does not ask.
 - R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
@@ -349,13 +350,15 @@ Delete on another is in flight.
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::independent_work_on_two_sessions_keeps_its_own_completion, review
 
-### R-1ZM6T: Dropping a waiter cancels nothing
+### R-1ZM6T: Dropping a waiter cancels nothing but a save
 
 A waiter is a view, a completion, or a reset retiring the store; dropping one sends no cancel for work the helm
-accepted.
+accepted. A save into Downloads is different: its waiting task owns the HTTP transfer (R-TPNGF), so a reset that drops
+the task ends the save, and the helm removes what it staged (R-KE4A4).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_save_with_the_generic_notice_alone
 
 ### R-51X61: Completions ask whether the user moved on
 
@@ -371,11 +374,11 @@ review
 ### R-RY5HT: Typed keys
 
 The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
-and host adds (numbered, since neither has its ID yet), a session's tunnels, individual terminal tabs, approval
-requests, feedback submission, a host's trash, turning on lingering for a container host (R-8A4M7), credentials, custom
-agents, recipes, and configuration import. Keeping independent work (tunnels, tabs, trash, lingering) on separate key
-kinds prevents it from blocking session or host lifecycle actions, and keys of different kinds sharing an ID string stay
-independent.
+and host adds (numbered, since neither has its ID yet), saves into Downloads (numbered, since each is independent), a
+session's tunnels, individual terminal tabs, approval requests, feedback submission, a host's trash, turning on
+lingering for a container host (R-8A4M7), credentials, custom agents, recipes, and configuration import. Keeping
+independent work (tunnels, tabs, trash, lingering) on separate key kinds prevents it from blocking session or host
+lifecycle actions, and keys of different kinds sharing an ID string stay independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,

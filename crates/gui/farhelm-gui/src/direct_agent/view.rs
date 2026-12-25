@@ -2607,7 +2607,7 @@ impl DirectAgentView {
             // input against the last frame drawn, so a release can land before the scrim is, and would open a page or
             // a tunnel. The hover goes so that the next draw closes its display, which would otherwise float above the
             // veil and the card, and withdraws its file check, as when the pointer leaves the link.
-            self.links.went_inert();
+            self.links.went_inert(cx);
             // The scrollbar goes with its drag, so it never reports the release.
             self.tables.let_go();
             // Nor a press held on a slash-menu row, which would run if the surface came back before the menu closed with
@@ -2665,6 +2665,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(super) fn slash_rows_shown(&self) -> bool {
         self.slash.drawn_rows_shown()
+    }
+
+    /// Whether the surface is drawn dimmed under the unavailable card's veil ([`Self::set_inert`]). It then draws no
+    /// file status line, so a save that ends meanwhile has to be reported somewhere else.
+    pub(super) fn is_inert(&self) -> bool {
+        self.inert
     }
 
     /// Whether the surface shows its live attachment's transcript and can send.

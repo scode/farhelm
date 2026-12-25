@@ -24,7 +24,14 @@
 //!   "Downloading…" or "Copying…" rather than to nothing, so a transfer in flight is never left unannounced.
 //! - A refused click still takes the line outright: the refusal is the newest thing the user did, and its explanation
 //!   replaces the line whatever it said, as before.
+//!
+//! A save can take minutes, and the user need not wait for it: the operation store holds it, so it goes on after its
+//! session is left or its tab closed. If its terminal isn't the one shown when it ends, or is dimmed under the
+//! unavailable card, a notice reports it instead of the line (R-9XT34). A failure that is still on the line when that
+//! card goes up moves to a notice too, with any failed save it replaced there ([`FileLinks::dimmed`]). A reset still
+//! ends the save, with the generic notice alone (R-1ZM6T), and so does Quit.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::{OpenOutcome, SavedDownload, TransferError};
@@ -33,6 +40,9 @@ use gpui::{AnyElement, App, Context, EventEmitter, Modifiers};
 
 use super::{FileLinks, failure};
 use crate::host_text::{HostSentence, HostText};
+use crate::notices::{self, DownloadEnd, EndedDownload, Notice, Opening};
+use crate::operations::{OpKey, Work};
+use crate::session;
 use crate::terminal::disclosure::message_line;
 use crate::ticker;
 
@@ -49,10 +59,14 @@ pub(super) const SENTENCE_ID: &str = "terminal-file-message";
 
 /// What the status line says about the latest save or copy in the terminal, and how long it stays.
 pub(super) struct Status {
-    line: HostSentence,
-    /// Whether it is a failure, which stays until the next press in the terminal; progress and a success do not
-    /// answer to a press.
-    failure: bool,
+    pub(super) line: HostSentence,
+    leaves: Leaves,
+    /// The failed save the line is about, if it is about one: what the notice needs if the line gets dimmed before the
+    /// user has pressed it away ([`FileLinks::dimmed`]).
+    failed: Option<Rc<EndedDownload>>,
+    /// The failed saves whose lines this failure replaced, oldest first, for the same use. The line shows the newest
+    /// failure only (R-GJ3JZ), but a host that drops away fails everything it was sending at once.
+    replaced: Vec<Rc<EndedDownload>>,
     /// Takes a success away after [`SUCCESS_SHOWN`]; dropping it, with the status, cancels that.
     _fade: Option<ticker::Deadline>,
 }
@@ -107,6 +121,8 @@ impl FileLinks {
     /// as well when the click `requested` it ([`ClickAction::Open`]) and the check offered opening
     /// (`can_open`): a list that grew after the hover cannot add an opening the user was not offered, though the helm
     /// may still refuse one it was.
+    ///
+    /// The operation store holds the save (see the module docs), so nothing here ends it.
     pub(super) fn download(
         &mut self,
         path: String,
@@ -115,24 +131,39 @@ impl FileLinks {
         cx: &mut Context<Self>,
     ) {
         // A check succeeded, so the session has transfers; without them there is nothing to ask.
-        let Some(transfers) = self.transfers.clone() else {
+        let (Some(transfers), Some(operations)) =
+            (self.transfers.clone(), session::current_operations(cx))
+        else {
             return;
         };
         let open = requested && can_open;
-        let saving = transfers.download(&self.session, &path, open);
-        let id = self.next_download;
-        self.next_download += 1;
-        let task = cx.spawn(async move |files, cx| {
-            let saved = saving.await;
-            // Dropping the file links drops this task with the rest, which abandons the save (the helm then removes
-            // what it staged). The terminal holds them, and so does an open file display's popover, so a closed
-            // terminal's save is abandoned once that popover has closed too.
-            let _ = files.update(cx, |files, cx| {
-                files.downloads.remove(&id);
-                files.saved(saved, open, requested, cx);
-            });
+        // Read now: by the end the session's row can be gone, or renamed to something the user never saw here.
+        let file = HostText::from_host(path.rsplit('/').next().unwrap_or(&path));
+        let title = session::title(&self.session, cx);
+        let key = OpKey::new_download();
+        let (files, ending) = (cx.weak_entity(), key.clone());
+        let started = operations.update(cx, |operations, cx| {
+            operations.run(
+                &key,
+                Work::Download,
+                || transfers.download(&self.session, &path, open),
+                cx,
+                move |saved, cx| {
+                    let end = ended(saved, open, requested);
+                    let ended = Rc::new(EndedDownload::new(file, title, end));
+                    let reported =
+                        files.update(cx, |files, cx| files.download_ended(&ending, &ended, cx));
+                    if !reported.unwrap_or(false) {
+                        notices::post(Notice::DownloadEnded(ended), cx);
+                    }
+                },
+            )
         });
-        self.downloads.insert(id, task);
+        // The key is new, so only a store that a reset has retired refuses, and the reset's own notice covers that.
+        if started.is_err() {
+            return;
+        }
+        self.downloads.insert(key);
         self.show(
             HostSentence::new(SENTENCE_ID).text("Downloading…"),
             Leaves::Replaced,
@@ -140,49 +171,73 @@ impl FileLinks {
         );
     }
 
-    /// A save finished: say where the file went and what came of opening it, in the old app's words, or why it
-    /// failed. A modifier-click on a file the check offered no opening for saves and says so.
-    fn saved(
+    /// The save under `key` ended. Say so on the status line if the user can see it, and return whether that was so.
+    /// Otherwise the caller reports it.
+    ///
+    /// The line of a hidden tab, a parked chat or a dimmed terminal comes back with it, so a "Downloading…" that is no
+    /// longer true goes even though nobody sees the line now.
+    fn download_ended(
         &mut self,
-        saved: Result<SavedDownload, TransferError>,
-        open: bool,
-        requested: bool,
+        key: &OpKey,
+        ended: &Rc<EndedDownload>,
         cx: &mut Context<Self>,
-    ) {
-        match saved {
-            Ok(saved) => {
-                let line = HostSentence::new(SENTENCE_ID)
-                    .text("Saved to ")
-                    .host(&HostText::from_host(saved.path));
-                let line = match (open, saved.open) {
-                    (true, OpenOutcome::Opened) => line.text(" · opened"),
-                    (true, OpenOutcome::NotOpened(why)) => {
-                        line.text(" · not opened: ").host(&HostText::from_host(why))
+    ) -> bool {
+        self.downloads.remove(key);
+        let shown = self.shown(cx);
+        if shown {
+            let line = ended.end().sentence(SENTENCE_ID, None);
+            match ended.end() {
+                DownloadEnd::Saved { .. } => self.show(line, Leaves::Fading, cx),
+                DownloadEnd::Failed(_) => {
+                    self.show(line, Leaves::AtPress, cx);
+                    if let Some(status) = &mut self.status {
+                        status.failed = Some(ended.clone());
                     }
-                    // Asked to open, and the helm said nothing about it: no reason to give, and no claim either way.
-                    (true, OpenOutcome::NotAsked) => line.text(" · not opened"),
-                    (false, _) if requested => {
-                        line.text(" · not opened (this file type can't be opened automatically)")
-                    }
-                    (false, _) => line,
-                };
-                self.show(line, Leaves::Fading, cx);
+                }
             }
-            Err(error) => {
-                let line = HostSentence::new(SENTENCE_ID)
-                    .text("Download failed: ")
-                    .host(&failure(&error, "Download refused"));
-                self.show(line, Leaves::AtPress, cx);
-            }
+        } else if self.status_leaves() == Some(Leaves::Replaced) {
+            self.status_left(cx);
         }
+        shown
+    }
+
+    /// The unavailable card is going up over the terminal, which draws no status line until the card goes. A failed
+    /// save still on the line moves to a notice, and the line goes back to what still runs. So does every failed save
+    /// that the line's failure replaced, each to a notice of its own.
+    ///
+    /// A host that drops away usually gets here this way: the helm fails the host's transfers first and only then
+    /// reports the host gone, so the failure is on the line for an instant before the card hides it. The terminal, and
+    /// the line with it, may never come back: the user can open another session, or the host can return with the
+    /// session interrupted. A failure the user has read but not pressed away is repeated, which nothing here can tell.
+    /// A copy's failure stays on the line, since only downloads promise a notice (R-9XT34).
+    pub(crate) fn dimmed(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = &mut self.status else {
+            return;
+        };
+        for replaced in std::mem::take(&mut status.replaced) {
+            notices::post(Notice::DownloadEnded(replaced), cx);
+        }
+        if let Some(failed) = status.failed.take() {
+            notices::post(Notice::DownloadEnded(failed), cx);
+            self.status_left(cx);
+        }
+    }
+
+    /// How the line showing now leaves, or `None` while there is none.
+    fn status_leaves(&self) -> Option<Leaves> {
+        self.status.as_ref().map(|status| status.leaves)
     }
 
     /// Show `line` on the status line, replacing whatever it said (and cancelling that line's fade), until it `leaves`;
     /// the owner then puts a refusal away for it ([`StatusShown`]). A success (`Leaves::Fading`) does not replace a
     /// failure still showing: it is dropped unseen, since the failure explains something the user is still waiting to
     /// read about and the success would have faded on its own anyway.
+    ///
+    /// A failure takes over the failed saves of the failure it replaces, since those may not have been read yet and
+    /// [`Self::dimmed`] still owes them a notice. Any other line drops them: it follows a click, which counts as having
+    /// read them.
     pub(super) fn show(&mut self, line: HostSentence, leaves: Leaves, cx: &mut Context<Self>) {
-        if leaves == Leaves::Fading && self.status.as_ref().is_some_and(|status| status.failure) {
+        if leaves == Leaves::Fading && self.status_leaves() == Some(Leaves::AtPress) {
             return;
         }
         let fade = (leaves == Leaves::Fading).then(|| {
@@ -191,9 +246,18 @@ impl FileLinks {
                 let _ = files.update(cx, |files, cx| files.status_left(cx));
             })
         });
+        let replaced = match self.status.take() {
+            Some(mut old) if leaves == Leaves::AtPress => {
+                old.replaced.extend(old.failed);
+                old.replaced
+            }
+            _ => Vec::new(),
+        };
         self.status = Some(Status {
             line,
-            failure: leaves == Leaves::AtPress,
+            leaves,
+            failed: None,
+            replaced,
             _fade: fade,
         });
         cx.emit(StatusShown);
@@ -227,7 +291,9 @@ impl FileLinks {
             Some(words) => {
                 self.status = Some(Status {
                     line: HostSentence::new(SENTENCE_ID).text(words),
-                    failure: false,
+                    leaves: Leaves::Replaced,
+                    failed: None,
+                    replaced: Vec::new(),
                     _fade: None,
                 });
                 cx.notify();
@@ -239,7 +305,7 @@ impl FileLinks {
     /// A press in the terminal: a failure's line goes, as the old app's did on the next click there, back to what
     /// still runs ([`FileLinks::status_left`]).
     pub(crate) fn pressed(&mut self, cx: &mut Context<Self>) {
-        if self.status.as_ref().is_some_and(|status| status.failure) {
+        if self.status_leaves() == Some(Leaves::AtPress) {
             self.status_left(cx);
         }
     }
@@ -251,5 +317,24 @@ impl FileLinks {
         let status = self.status.as_ref()?;
         let label = status.line.accessible_name();
         Some(message_line(LINE_ID, label, status.line.clone(), cx))
+    }
+}
+
+/// What the helm's answer to a save says about its end. A modifier-click (`requested`) on a file the check offered no
+/// opening for saves without asking to `open` it, which the user is told.
+fn ended(saved: Result<SavedDownload, TransferError>, open: bool, requested: bool) -> DownloadEnd {
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(error) => return DownloadEnd::Failed(failure(&error, "Download refused")),
+    };
+    let opening = match (open, saved.open) {
+        (true, OpenOutcome::Opened) => Some(Opening::Opened),
+        (true, OpenOutcome::NotOpened(why)) => Some(Opening::Refused(HostText::from_host(why))),
+        (true, OpenOutcome::NotAsked) => Some(Opening::Unanswered),
+        (false, _) => requested.then_some(Opening::NotOffered),
+    };
+    DownloadEnd::Saved {
+        path: HostText::from_host(saved.path),
+        opening,
     }
 }

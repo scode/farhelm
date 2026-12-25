@@ -55,7 +55,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
-use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     App, Axis, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global, Image,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
@@ -917,13 +916,7 @@ impl Attachments {
             return;
         }
         let supersedes = self.added;
-        let title = session::current_store(cx).and_then(|store| {
-            store
-                .read(cx)
-                .collections()
-                .get::<SessionRow>(&self.session)
-                .map(|row| HostText::from_host(row.info.title.as_str()))
-        });
+        let title = session::title(&self.session, cx);
         for offered in offered {
             let queued = match offered {
                 Offered::File(path) => {

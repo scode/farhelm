@@ -580,12 +580,13 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::VoiceInputFailed(_)
         | Notice::KeptRecording(_)
         | Notice::TransferDropped(_)
-        | Notice::InterruptedUpload(_) => true,
+        | Notice::InterruptedUpload(_)
+        | Notice::DownloadEnded(_) => true,
         Notice::LateAnswer { .. } => false,
     }
 }
 
-/// Leave room for the workspace even when several interrupted uploads are waiting for Dismiss. A new or restored
+/// Leave room for the workspace even when several transfer notices are waiting for Dismiss. A new or restored
 /// stack reveals its latest notice without moving keyboard focus. Tab can still reach earlier Dismiss buttons.
 pub(crate) fn notice_banners(
     posted: Vec<Notice>,
@@ -707,6 +708,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             "Reopen the session launcher with your settings to see what happened",
         ),
         Notice::InterruptedUpload(upload) => Banner::new(upload.sentence()).flush_wrapped_actions(),
+        Notice::DownloadEnded(download) => Banner::new(download.sentence()).flush_wrapped_actions(),
         // Not always dismissable, and its Dismiss has to be remembered with the recording.
         Notice::KeptRecording(kept) => {
             return crate::voice::notice::banner(kept).into_any_element();
@@ -716,6 +718,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::InterruptedUpload(upload) => {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }
+        Notice::DownloadEnded(download) => format!("notice-dismiss-download-{}", download.key()),
         _ => format!("notice-dismiss-{notice:?}"),
     };
     banner

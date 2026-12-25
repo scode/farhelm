@@ -14,7 +14,9 @@ use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::identity::host_mark;
 use crate::layers::{self, Anchor, Popover};
-use crate::notices::{DroppedTransfer, InterruptedUploads, KeptRecording, Notice};
+use crate::notices::{
+    DownloadEnd, DroppedTransfer, EndedDownload, InterruptedUploads, KeptRecording, Notice, Opening,
+};
 use crate::prompt::{self, Answer, Question};
 use crate::theme;
 use crate::ticker;
@@ -1072,6 +1074,45 @@ pub(super) fn kept_recording_notices(_: &SceneState, _: &mut Window, _: &mut App
             KeptRecording::samples()
                 .map(|kept| crate::main_view::banner(Notice::KeptRecording(Rc::new(kept)))),
         )
+        .into_any_element()
+}
+
+/// The notices for downloads that ended out of view: one saved, one saved and asked to open but refused, from a session
+/// without a title, and one that failed. They pin how a file name, a title, a path and a reason read in one sentence.
+pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
+    let host = |text: &str| HostText::from_host(text);
+    let notice = |file: &str, title: &str, end| {
+        crate::main_view::banner(Notice::DownloadEnded(Rc::new(EndedDownload::new(
+            host(file),
+            Some(host(title)),
+            end,
+        ))))
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(notice(
+            "metrics.csv",
+            "Review the release",
+            DownloadEnd::Saved {
+                path: host("/Users/me/Downloads/metrics (1).csv"),
+                opening: None,
+            },
+        ))
+        .child(notice(
+            "overview.png",
+            "",
+            DownloadEnd::Saved {
+                path: host("/Users/me/Downloads/overview.png"),
+                opening: Some(Opening::Refused(host("no app opens it"))),
+            },
+        ))
+        .child(notice(
+            "trace.json",
+            "Review the release",
+            DownloadEnd::Failed(host("The host disconnected before the whole file arrived.")),
+        ))
         .into_any_element()
 }
 

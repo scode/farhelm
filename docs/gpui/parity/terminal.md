@@ -520,12 +520,13 @@ earlier notice deadline and retires a failure" by `a_success_fades_and_a_failure
 (deviation: the success line vanishes at five seconds rather than fading out over the old 200 ms, which the ticker's ten
 ticks a second would draw as two frames), and a late outcome replacing a refusal, as the old message did, by
 `a_save_failing_behind_a_refusal_shows_its_failure` and `a_refusal_takes_the_status_lines_place`. "terminal disposal
-clears notices and rejects a late native save result": by `a_save_outlives_the_hover_but_not_the_terminal`. The vendored
-`hitbox_occlusion` test measures the covering regions in the rendered frame. The grid-attach cases above exercise the
-actual approval card and click refusals. Superseded (no browser or DOM): the bounded Blob (the helm saves the desktop
-app's downloads), the browser timers' receiver, and construction without a terminal element. Deviation: the old path
-link was one span, so a cut path's head padding and tail indentation were underlined and hoverable; here only the path's
-own cells on each row are (pinned by `a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break`)
+clears notices and rejects a late native save result": superseded, since a save now goes on after its terminal and
+reports in a notice (R-9XT34), by `a_save_outlives_the_hover_and_the_terminal`. The vendored `hitbox_occlusion` test
+measures the covering regions in the rendered frame. The grid-attach cases above exercise the actual approval card and
+click refusals. Superseded (no browser or DOM): the bounded Blob (the helm saves the desktop app's downloads), the
+browser timers' receiver, and construction without a terminal element. Deviation: the old path link was one span, so a
+cut path's head padding and tail indentation were underlined and hoverable; here only the path's own cells on each row
+are (pinned by `a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break`)
 
 ### `clipboard-name.test.js` (unit tests)
 

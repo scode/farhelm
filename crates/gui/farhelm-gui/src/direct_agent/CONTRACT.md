@@ -122,9 +122,9 @@ it, as does the store showing the session gone, retired or in its recovery card 
 R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
 else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a download,
 a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes rather than being
-cut off by the switch. A mouse press still held on a link or a text selection does not carry on, in a shell tab or in
-the transcript: it is abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was
-said is kept (R-2P4J5).
+cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34). A mouse press
+still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on
+a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
@@ -145,7 +145,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_on_an_agent_that_e
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_uncertain_send_before_clear_keeps_the_parked_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing, review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing,
+test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 
 ### R-A70GF: A prompt is never resent
 
