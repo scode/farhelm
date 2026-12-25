@@ -271,6 +271,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-24 (R-NKEZ1): a container place carries a typed fact for a recipe changed since its image was built, so the
   app can warn as it does for a snapshot. The maintainer's decision is in the root history (R-1Q83D); source: triage
   outcome `container-recipe-ready-after-edit.md`.
+- 2026-12-25 (R-MG4R6, R-6A50T, R-BHMV9): the notice kind `InputRefused` joined protocol 117, which no tag had yet (the
+  newest, v0.48.0-rc.12, has 115). A refused input without an ID used to arrive as an ordinary warning, so a viewer
+  could not tell it from one the conversation keeps, and needs to: only the refusal is gone after a reattach. Guessing
+  from its text, or joining the text around every warning, would have been wrong for recorded ones. Source: triage
+  outcome `refused-input-splits-streaming-reply.md`, plan `direct-transcript-reads-right`.
 
 retired: R-8R7K7
 

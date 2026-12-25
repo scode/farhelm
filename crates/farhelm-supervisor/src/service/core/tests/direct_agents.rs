@@ -307,9 +307,9 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
 /// no viewer may send, on the other hand, must end the attachment rather
 /// than be skipped, as a grid attachment's broken input does.
 ///
-/// Specified: answering a permission request that is not waiting brings a
-/// warning notice on the same channel and no detach; a data frame that is
-/// not a direct-agent input message detaches the channel with
+/// Specified: answering a permission request that is not waiting brings an
+/// `InputRefused` notice on the same channel and no detach; a data frame that
+/// is not a direct-agent input message detaches the channel with
 /// `DetachCode::Other`.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_refused_input_is_shown_and_a_malformed_one_detaches() {
@@ -334,7 +334,7 @@ async fn a_refused_input_is_shown_and_a_malformed_one_detaches() {
         peer.on(2).iter().any(|event| {
             matches!(
                 event,
-                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                DirectAgentOutput::Notice { kind: NoticeKind::InputRefused, text }
                     if text.contains("no longer waiting")
             )
         })
@@ -4613,9 +4613,9 @@ async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
 
 /// Assert `peer`'s viewer on channel 2 is still attached to the session's
 /// runtime: an answer to a permission request that is not waiting reaches
-/// the runtime, which refuses it with a warning naming `refusal`, and the
+/// the runtime, which refuses it with a notice naming `refusal`, and the
 /// channel was never detached. A viewer a Restart detached ("session
-/// restarted") gets no such warning, so this waits out [`WAIT`] and fails.
+/// restarted") gets no such notice, so this waits out [`WAIT`] and fails.
 #[cfg(target_os = "linux")]
 async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
     peer.input(
@@ -4631,7 +4631,7 @@ async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
             || peer.on(2).iter().any(|event| {
                 matches!(
                     event,
-                    DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                    DirectAgentOutput::Notice { kind: NoticeKind::InputRefused, text }
                         if text.contains(refusal)
                 )
             })
@@ -4778,7 +4778,7 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
         peer.on(2).iter().any(|event| {
             matches!(
                 event,
-                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                DirectAgentOutput::Notice { kind: NoticeKind::InputRefused, text }
                     if text.contains("no longer waiting")
             )
         })

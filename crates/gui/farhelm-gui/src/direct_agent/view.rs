@@ -1686,7 +1686,7 @@ struct RowCache {
     tables: Vec<TableRows>,
     /// The times beside `rows`.
     clocks: Clocks,
-    /// The last row is a delimiter that may still go away ([`super::transcript::Layout::pending`]).
+    /// One row is a delimiter that may still go away ([`super::transcript::Layout::pending`]).
     pending: bool,
     generation: u64,
     rows: Vec<Row>,

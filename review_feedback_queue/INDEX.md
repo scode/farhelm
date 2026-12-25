@@ -2439,10 +2439,6 @@ consequences.
   ordinal (`direct_agent/transcript.rs:1055`), so refused input that split a thought, or a snapshot cut inside a turn,
   moves an opened thought's fold to another thought (`R-W4Y0S`).
 
-- [`refused-input-splits-streaming-reply.md`](refused-input-splits-streaming-reply.md) — A live refusal notice
-  (`direct_agent/transcript.rs:1262`) splits the reply still streaming, so an open code block is forgotten and the text
-  after it is drawn as code until a reconnect.
-
 - [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A mid-turn prompt ends the open
   turn as finished (`acp.rs:3315`), so a prompt overtaken before the agent reacted shows `Turn complete · 0s`
   (`direct_agent/transcript.rs:1955`) though work on it goes on.

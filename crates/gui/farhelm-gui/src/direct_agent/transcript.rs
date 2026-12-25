@@ -67,6 +67,15 @@
 //! Opening work is how the user reads it, so the model also remembers which work that is ([`Transcript::inspecting`]).
 //! The view stops following new output for as long.
 //!
+//! ## A refusal of what this viewer sent
+//!
+//! When the host refuses an input, only the viewer that sent it is told, at any point of the stream, so also in the
+//! middle of a word the agent is writing (R-HCKBW). The refusal is an item like any other notice
+//! ([`NoticeKind::InputRefused`]), but the host doesn't keep it and the next snapshot comes without it (R-6A50T). What
+//! the agent writes therefore goes on in the newest item that isn't a refusal ([`Transcript::newest`]), and nothing
+//! that asks what follows a reply counts one ([`Transcript::after`]). Otherwise the rest of a code block would read as
+//! prose until the next reattach, and a thought would leave a number behind that the replay gives to another one.
+//!
 //! ## The phase, runs and startup output
 //!
 //! The model keeps the agent's phase ([`DirectAgentPhase`]): the snapshot's on every rebuild, then each live
@@ -157,7 +166,8 @@ pub(crate) const DRAWER_LINES: usize = 12;
 pub(crate) const MAX_ITEMS: usize = 8192;
 
 /// The most text the model's items hold, in bytes: the supervisor's transcript byte budget (`TRANSCRIPT_BYTES`). The
-/// newest item is kept whatever its size, so a reply being streamed is never dropped from under the reader.
+/// newest item is kept whatever its size, and so is one that only refusals of this viewer's input follow, so a reply being
+/// streamed is never dropped from under the reader.
 pub(crate) const MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
 
 /// How many items a trim leaves at most: three quarters of [`MAX_ITEMS`], so the next trim is a quarter of the budget
@@ -165,7 +175,7 @@ pub(crate) const MAX_ITEM_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const TRIM_ITEMS: usize = MAX_ITEMS / 4 * 3;
 
 /// How much item text a trim leaves at most, in bytes: three quarters of [`MAX_ITEM_BYTES`], for the same reason as
-/// [`TRIM_ITEMS`]. The newest item stays even past it.
+/// [`TRIM_ITEMS`]. What [`MAX_ITEM_BYTES`] always keeps stays even past it.
 pub(crate) const TRIM_BYTES: usize = MAX_ITEM_BYTES / 4 * 3;
 
 /// The most current-run checkout-preparation notices a trim keeps while startup output shows: the supervisor's own
@@ -652,7 +662,8 @@ pub(super) struct Layout {
     pub(super) rows: Vec<Row>,
     pub(super) positions: SinceDraw,
     pub(super) tables: Vec<TableRows>,
-    /// The last row may turn out to be a table's delimiter, which isn't drawn once it is complete.
+    /// The last row of a reply that is still arriving may turn out to be a table's delimiter, which isn't drawn once it
+    /// is complete. Only refusals of this viewer's input can be below that row.
     pub(super) pending: bool,
 }
 
@@ -871,6 +882,9 @@ impl Transcript {
     /// Once the model is past either bound, drop the oldest items until it is under three quarters of both, keeping the
     /// newest whatever its size and the startup notices [`Transcript::kept_startup_items`] names; count the rows they
     /// made and say that earlier events are gone (see "Bounds and the view's cache" in the module docs).
+    ///
+    /// The item above any refusals at the end stays as well. A reply or a thought can still be arriving there, and what
+    /// comes next has to find it.
     fn trim(&mut self) {
         if self.items.len() <= 1 || (self.items.len() <= MAX_ITEMS && self.bytes <= MAX_ITEM_BYTES)
         {
@@ -878,6 +892,7 @@ impl Transcript {
         }
         let kept = self.kept_startup_items();
         let mut kept = kept.iter().peekable();
+        let newest = self.newest();
         let mut doomed = Vec::new();
         let mut remaining = self.items.len();
         let mut bytes = self.bytes;
@@ -885,7 +900,7 @@ impl Transcript {
             if remaining <= TRIM_ITEMS && bytes <= TRIM_BYTES {
                 break;
             }
-            if kept.next_if_eq(&&index).is_some() {
+            if kept.next_if_eq(&&index).is_some() || newest == Some(index) {
                 continue;
             }
             bytes -= item_bytes(item);
@@ -997,6 +1012,20 @@ impl Transcript {
         self.next_occurrence += 1;
     }
 
+    /// The newest item apart from any refusals below it. What the agent goes on writing belongs there (see "A refusal of
+    /// what this viewer sent" in the module docs).
+    fn newest(&self) -> Option<usize> {
+        self.items.iter().rposition(|item| !is_refusal(item))
+    }
+
+    /// What comes after the item at `index`, not counting refusals of this viewer's input. With `None` the item is the
+    /// newest, and may still grow.
+    fn after(&self, index: usize) -> Option<&Item> {
+        self.items[index + 1..]
+            .iter()
+            .find(|item| !is_refusal(item))
+    }
+
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
     /// here. A phase change adds no item, but can hide or show the current run's startup notices.
     fn add(&mut self, event: DirectAgentOutput) {
@@ -1097,7 +1126,7 @@ impl Transcript {
             DirectAgentOutput::AssistantTextDelta {
                 text,
                 observed_at_ms,
-            } => match self.items.last_mut() {
+            } => match self.newest().map(|index| &mut self.items[index]) {
                 Some(Item::Reply {
                     text: reply,
                     observed_at_ms: last,
@@ -1112,22 +1141,24 @@ impl Transcript {
                     observed_at_ms,
                 }),
             },
-            DirectAgentOutput::ThoughtDelta { text } => match self.items.last_mut() {
-                Some(Item::Thought { text: thought, .. }) => {
-                    thought.push_str(&text);
-                    self.bytes += text.len();
+            DirectAgentOutput::ThoughtDelta { text } => {
+                match self.newest().map(|index| &mut self.items[index]) {
+                    Some(Item::Thought { text: thought, .. }) => {
+                        thought.push_str(&text);
+                        self.bytes += text.len();
+                    }
+                    _ => {
+                        let turn = self.current_turn();
+                        let ordinal = self.thoughts.entry(turn).or_default();
+                        let key = FoldKey::Thought {
+                            turn,
+                            ordinal: *ordinal,
+                        };
+                        *ordinal += 1;
+                        self.push(Item::Thought { key, text });
+                    }
                 }
-                _ => {
-                    let turn = self.current_turn();
-                    let ordinal = self.thoughts.entry(turn).or_default();
-                    let key = FoldKey::Thought {
-                        turn,
-                        ordinal: *ordinal,
-                    };
-                    *ordinal += 1;
-                    self.push(Item::Thought { key, text });
-                }
-            },
+            }
             DirectAgentOutput::ToolCallStarted {
                 id,
                 kind,
@@ -1325,9 +1356,10 @@ impl Transcript {
                     self.refused.clear();
                 }
             }
-            // The user reads why their prompt was refused where any other warning about their input shows.
+            // The user reads why their prompt was refused where the refusal of any other input shows. As an item it is
+            // the same thing: the view settles the prompt it names.
             DirectAgentOutput::PromptRefused { text, .. } => self.push(Item::Notice {
-                kind: NoticeKind::Warning,
+                kind: NoticeKind::InputRefused,
                 text,
             }),
             DirectAgentOutput::OutputGap { omitted } => {
@@ -2181,10 +2213,11 @@ impl Transcript {
     }
 
     /// How the reply at `index` ends, as far as is known. Any later item says that it is over, an interrupted turn's
-    /// end included. Lost output doesn't, whether it left a gap or only the notice about it, since the rest of the
-    /// reply may have been in it. Nor does a snapshot's end, which is just where the stream was when it was taken.
+    /// end included, except a refusal of this viewer's input, which the reply goes on above. Lost output doesn't,
+    /// whether it left a gap or only the notice about it, since the rest of the reply may have been in it. Nor does a
+    /// snapshot's end, which is just where the stream was when it was taken.
     fn reply_end(&self, index: usize) -> ReplyEnd {
-        match self.items.get(index + 1) {
+        match self.after(index) {
             Some(
                 Item::Gap { .. }
                 | Item::Notice {
@@ -2288,11 +2321,12 @@ impl Transcript {
                 let first = rows.len();
                 let end = self.reply_end(index);
                 let pending = reply_into(rows, text, &self.folds, end, occurrence, tables);
-                tables.pending = pending && index + 1 == self.items.len();
+                let over = self.after(index).is_some();
+                tables.pending = pending && !over;
                 // The trailing reply can still grow while the turn is open. A subsequent item seals
                 // that block even if a background command keeps the turn alive. A fence alone draws
                 // no row, so there's nowhere to put an age in that case.
-                if (index + 1 < self.items.len() || self.turn.is_none())
+                if (over || self.turn.is_none())
                     && let Some(row) = rows.get_mut(first)
                 {
                     row.timing = observed_at_ms.map(Timing::Reply);
@@ -2402,7 +2436,9 @@ impl Transcript {
             Item::Notice { kind, text } => {
                 let tone = match kind {
                     NoticeKind::Info | NoticeKind::CheckoutPrep => Tone::Dim,
-                    NoticeKind::Warning | NoticeKind::OutputLost => Tone::Warning,
+                    NoticeKind::Warning | NoticeKind::OutputLost | NoticeKind::InputRefused => {
+                        Tone::Warning
+                    }
                     NoticeKind::Error => Tone::Error,
                 };
                 lines_into(rows, layout_lines(text), Mark::Notice, tone);
@@ -2449,6 +2485,17 @@ impl Transcript {
 /// Whether there is an item at `index` and it is work ([`is_work`]).
 fn is_work_at(items: &[Item], index: usize) -> bool {
     items.get(index).is_some_and(is_work)
+}
+
+/// Whether `item` says that the host refused something this viewer sent. No snapshot brings it back.
+fn is_refusal(item: &Item) -> bool {
+    matches!(
+        item,
+        Item::Notice {
+            kind: NoticeKind::InputRefused,
+            ..
+        }
+    )
 }
 
 /// Whether `item` is a checkout-preparation notice.
@@ -7250,8 +7297,7 @@ mod tests {
     ///
     /// Specified: a table at the end of a reply is growing, and its last line arriving, until something comes after the
     /// reply. A later item shows that the table is complete too. A gap in the output doesn't, nor a notice that output
-    /// was lost, because the rest of the table can have been in it. An unfinished delimiter is pending only as the
-    /// transcript's last row.
+    /// was lost, because the rest of the table can have been in it. An unfinished delimiter is pending only until then.
     #[test]
     fn a_table_is_open_until_its_reply_is_over() {
         let state = |transcript: &Transcript| {
@@ -7308,6 +7354,146 @@ mod tests {
         for (cut, _) in text.char_indices().skip(1) {
             let (before, after) = text.split_at(cut);
             assert_eq!(laid_out(&[before, after]), whole, "cut at {cut}");
+        }
+    }
+
+    // ---- A refusal while the agent writes ---------------------------------------------------------------------------
+
+    /// The two events that tell this viewer its input was refused. Both say `no` and make the same row.
+    fn refusals() -> [DirectAgentOutput; 2] {
+        [
+            DirectAgentOutput::PromptRefused {
+                prompt_id: "p".into(),
+                text: "no".into(),
+            },
+            notice(NoticeKind::InputRefused, "no"),
+        ]
+    }
+
+    /// Why: a refusal can arrive in the middle of a word. A reply that ended there would be read as two, so the rest of
+    /// a code block turned into prose and the prose after it into code, until a reattach put them together again.
+    ///
+    /// Specified: wherever a refusal cuts a reply with prose, a code block and a table, the reply is laid out as if it
+    /// weren't there, before the rest comes and after, and the refusal is one row below. That goes for the tables and
+    /// for whether a delimiter is still arriving too.
+    #[test]
+    fn a_refusal_leaves_an_arriving_reply_whole() {
+        let text =
+            "Run `ls -l`\n```\n**not** bold\n```\n**bold**\n| A | B |\n|--|--|\n| 1 | 2 |\nend";
+        let whole = |text: &str| {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot(vec![said(text)]));
+            let layout = transcript.layout();
+            (layout.rows, layout.tables, layout.pending)
+        };
+        for refusal in refusals() {
+            for (cut, _) in text.char_indices().skip(1) {
+                let (before, after) = text.split_at(cut);
+                let mut live = Transcript::default();
+                live.apply(snapshot(vec![said(before)]));
+                live.apply(refusal.clone());
+                for (piece, so_far) in [("", before), (after, text)] {
+                    live.apply(said(piece));
+                    let mut layout = live.layout();
+                    let last = layout.rows.pop().map(|row| texts(&[row]));
+                    assert_eq!(last, Some(vec!["no".to_owned()]), "cut at {cut}");
+                    assert_eq!(
+                        (layout.rows, layout.tables, layout.pending),
+                        whole(so_far),
+                        "cut at {cut}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Why: a reply shows its age once it is over (R-3WY57). An age in the middle of one would say that the agent is
+    /// done with it.
+    ///
+    /// Specified: a refusal below a reply that is still arriving gives it no age. The next item does, from its last
+    /// text, which came after the refusal.
+    #[test]
+    fn a_refusal_gives_an_arriving_reply_no_age() {
+        let delta = |ms| DirectAgentOutput::AssistantTextDelta {
+            text: "word ".into(),
+            observed_at_ms: Some(ms),
+        };
+        for refusal in refusals() {
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 1,
+            });
+            for event in [delta(5), refusal, delta(9)] {
+                t.apply(event);
+                assert!(timings(&mut t).is_empty());
+            }
+            t.apply(read_call("a"));
+            assert_eq!(timings(&mut t), [Timing::Reply(9)]);
+        }
+    }
+
+    /// Why: a thought is known by its number in the turn. A refusal that ended one made two of it, so every later
+    /// thought had another number than after a reattach, and what the user had opened moved to a different one
+    /// (R-W4Y0S).
+    ///
+    /// Specified: a thought cut by a refusal goes on as one, and it and the next thought have the text and the number a
+    /// snapshot without the refusal gives them.
+    #[test]
+    fn a_refusal_leaves_an_arriving_thought_whole() {
+        let thoughts = |t: &Transcript| {
+            t.items()
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Thought { key, text } => Some((key.clone(), text.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for refusal in refusals() {
+            let mut events = vec![
+                DirectAgentOutput::TurnStarted {
+                    turn: 1,
+                    started_at_ms: 1,
+                },
+                thought("one "),
+                refusal,
+                thought("piece"),
+                read_call("a"),
+                thought("next"),
+            ];
+            let mut live = Transcript::default();
+            for event in events.clone() {
+                live.apply(event);
+            }
+            events.remove(2);
+            let mut replayed = Transcript::default();
+            replayed.apply(snapshot(events));
+            assert_eq!(thoughts(&live), thoughts(&replayed));
+            let said: Vec<String> = thoughts(&live).into_iter().map(|(_, text)| text).collect();
+            assert_eq!(said, ["one piece", "next"]);
+        }
+    }
+
+    /// Why: a trim keeps the newest item because it may still grow. With a refusal at the end that is the item above
+    /// it, and without that one the rest of a long reply would start a reply of its own.
+    ///
+    /// Specified: once a long reply with a refusal below it passes the bound, the older items go, and both of these
+    /// stay. The reply's next text still joins it.
+    #[test]
+    fn a_trim_keeps_the_reply_above_a_refusal() {
+        for refusal in refusals() {
+            let mut t = Transcript::default();
+            t.apply(prompt("old"));
+            t.apply(said(&"x".repeat(MAX_ITEM_BYTES - 100)));
+            t.apply(refusal);
+            assert_eq!(t.items().len(), 3, "within the bound");
+            for more in ["y".repeat(200), "end".to_owned()] {
+                t.apply(said(&more));
+                assert!(t.earlier_omitted());
+                assert!(matches!(t.items(), [Item::Reply { text, .. }, last]
+                        if text.starts_with('x') && text.ends_with(&more) && is_refusal(last)));
+            }
         }
     }
 }

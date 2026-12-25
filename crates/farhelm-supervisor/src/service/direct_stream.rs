@@ -55,7 +55,8 @@
 //! exactly that prompt. A refused answer to a question is named by the
 //! question and the submission (`DirectAgentOutput::QuestionResponseRefused`),
 //! so the app can unlock exactly the form that sent it. Any other refused
-//! input is a warning notice.
+//! input is a notice of its own kind (`NoticeKind::InputRefused`), so the
+//! app can tell it from the warnings the conversation keeps.
 //!
 //! The runtime also refuses input made over a state it has since rebuilt
 //! from the host's checkpoint, since the viewer acted on what the earlier
@@ -143,7 +144,7 @@ impl Refused {
 
 impl Refusal {
     /// What the viewer is told: the refused input by its own ID, or a
-    /// warning when it has none.
+    /// notice that some input was refused when it has none.
     fn into_output(self) -> DirectAgentOutput {
         let text = self.reason;
         match self.of {
@@ -157,7 +158,7 @@ impl Refusal {
                 text,
             },
             Refused::Other => DirectAgentOutput::Notice {
-                kind: NoticeKind::Warning,
+                kind: NoticeKind::InputRefused,
                 text,
             },
         }
@@ -610,9 +611,10 @@ mod tests {
         }
     }
 
-    fn warning(text: &str) -> DirectAgentOutput {
+    /// The refusal of an input that has no ID to name.
+    fn refused(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::Notice {
-            kind: NoticeKind::Warning,
+            kind: NoticeKind::InputRefused,
             text: text.to_string(),
         }
     }
@@ -684,7 +686,7 @@ mod tests {
                 harness.publish_and_hold(&shape).await;
                 harness.refuse("mid-batch");
                 let mut expected = shape.clone();
-                expected.push(warning("mid-batch"));
+                expected.push(refused("mid-batch"));
                 assert_eq!(
                     harness.read_events(expected.len()).await,
                     expected,
@@ -705,7 +707,7 @@ mod tests {
                 let events = harness.read_events(shape.len() + 1).await;
                 let refusal = events
                     .iter()
-                    .position(|event| *event == warning("alongside"))
+                    .position(|event| *event == refused("alongside"))
                     .unwrap_or_else(|| panic!("trial {trial}: the refusal is shown: {events:?}"));
                 let mut batch = events.clone();
                 batch.remove(refusal);
@@ -728,10 +730,11 @@ mod tests {
     ///
     /// Specified: when the runtime refuses a prompt, its viewer gets one
     /// `PromptRefused` with that prompt's ID and the reason. When it refuses
-    /// any other input, the viewer gets that reason as a warning notice.
-    /// Neither ends the attachment.
+    /// any other input, the viewer gets that reason as an `InputRefused`
+    /// notice, never as a warning, which would read as one the conversation
+    /// keeps. Neither ends the attachment.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_refused_prompt_is_named_and_other_refused_input_is_a_warning() {
+    async fn a_refused_prompt_is_named_and_other_refused_input_is_a_notice() {
         let mut harness = Harness::start().await;
         let send = |harness: &Harness, input: DirectAgentInput| {
             harness
@@ -759,7 +762,7 @@ mod tests {
             );
         }
         send(&harness, DirectAgentInput::CancelTurn);
-        assert_eq!(harness.read_events(1).await, [warning(reason)]);
+        assert_eq!(harness.read_events(1).await, [refused(reason)]);
         assert!(!harness.task.is_finished());
     }
 
@@ -768,13 +771,13 @@ mod tests {
     /// permission request must then be refused, since the number it names can
     /// belong to another request by now, and the refusal goes to the viewer
     /// that sent it (R-HCKBW). A take-back must stay silent, as one that
-    /// finds nothing always is: a warning would report a problem the user
+    /// finds nothing always is: a refusal would report a problem the user
     /// does not have.
     ///
     /// Specified: with an input side made over another core than the
     /// runtime has now, a take-back shows the viewer nothing, a prompt comes
-    /// back refused by its ID, and an Allow and a cancel each come back as a
-    /// warning, all naming the reconnect. The attachment stays up. The
+    /// back refused by its ID, and an Allow and a cancel each come back as an
+    /// input refusal, all naming the reconnect. The attachment stays up. The
     /// refusals arriving in that order, with none before the prompt's, is
     /// what shows that the take-back gave none.
     #[tokio::test]
@@ -809,8 +812,8 @@ mod tests {
                     prompt_id: "prompt-1".to_string(),
                     text: stale.to_string(),
                 },
-                warning(stale),
-                warning(stale),
+                refused(stale),
+                refused(stale),
             ]
         );
         assert!(!harness.task.is_finished());
@@ -818,13 +821,13 @@ mod tests {
 
     /// Why: while an answer to a question is on its way the app locks the
     /// form, and only a refusal that names both the form and that attempt
-    /// may unlock it. A plain warning would leave it locked, and one that
+    /// may unlock it. A plain notice would leave it locked, and one that
     /// named the form alone could unlock a second attempt still on its way
     /// (R-HCKBW).
     ///
     /// Specified: each refused answer, decline or cancel comes back as one
     /// refusal carrying its own request and submission IDs and the runtime's
-    /// reason, with no warning beside it, and the attachment stays up.
+    /// reason, with no notice beside it, and the attachment stays up.
     #[tokio::test]
     async fn a_refused_question_response_names_its_form_and_its_attempt() {
         let mut harness = Harness::start().await;

@@ -731,6 +731,7 @@ mod tests {
             reject("other").to_vec(),
             vec![notice(NoticeKind::CheckoutPrep, "hidden once ready")],
             vec![notice(NoticeKind::Warning, "careful")],
+            vec![notice(NoticeKind::InputRefused, "no")],
             vec![notice(NoticeKind::OutputLost, "lost")],
             vec![Event::OutputGap { omitted: None }],
             vec![restart()],

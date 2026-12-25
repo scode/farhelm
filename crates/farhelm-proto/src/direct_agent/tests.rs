@@ -354,6 +354,10 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
             prompt_id: "prompt-3".into(),
             text: "too many prompts are waiting for the agent".into(),
         },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::InputRefused,
+            text: "this request is no longer waiting for an answer".into(),
+        },
         DirectAgentOutput::QuestionRequested(question()),
         DirectAgentOutput::QuestionResponseRefused {
             request_id: "q1".into(),
@@ -1113,6 +1117,34 @@ fn snapshot_transcript_refuses_a_prompt_refusal() {
     assert!(refusal.validate().is_ok());
     inner.transcript.push(refusal);
     let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Why: the refusal of an input without an ID is a notice like any other but for its kind. In a transcript it would show
+/// every later viewer a refusal of someone else's input, and the viewers rely on it never being there when they join
+/// the text around one (R-6A50T).
+///
+/// Specified: a snapshot whose transcript holds an `InputRefused` notice is refused by `validate`, by `encode` and by
+/// `decode`, while the same notice outside a snapshot is valid. A warning in the same place is fine.
+#[test]
+fn snapshot_transcript_refuses_an_input_refusal() {
+    let holding = |kind| {
+        let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+            unreachable!()
+        };
+        let notice = DirectAgentOutput::Notice {
+            kind,
+            text: "no".into(),
+        };
+        assert!(notice.validate().is_ok());
+        inner.transcript.push(notice);
+        DirectAgentOutput::Snapshot(inner)
+    };
+    assert!(holding(NoticeKind::Warning).encode().is_ok());
+    let nested = holding(NoticeKind::InputRefused);
     assert!(nested.validate().is_err());
     assert!(nested.encode().is_err());
     let bytes = serde_json::to_vec(&nested).unwrap();

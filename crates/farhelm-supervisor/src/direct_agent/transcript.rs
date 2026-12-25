@@ -775,7 +775,7 @@ impl Transcript {
 
     /// Keep one event (already fitted with [`fit_event`]). Snapshots,
     /// live changes to phase, queue or turn uncertainty, forms still waiting
-    /// for an answer, and refusals of a viewer's prompt or answer stay out of
+    /// for an answer, and refusals of a viewer's input stay out of
     /// history (R-6A50T). The active turn
     /// carries its own uncertainty even after the gap drops out. The
     /// runtime pushes live updates here with the other events of a driver
@@ -799,6 +799,10 @@ impl Transcript {
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
                 | DirectAgentOutput::PromptRefused { .. }
+                | DirectAgentOutput::Notice {
+                    kind: NoticeKind::InputRefused,
+                    ..
+                }
                 | DirectAgentOutput::QuestionRequested(_)
                 | DirectAgentOutput::QuestionResponseRefused { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
@@ -1417,6 +1421,10 @@ mod tests {
         transcript.push(DirectAgentOutput::PromptRefused {
             prompt_id: "prompt-1".to_string(),
             text: "too many prompts are waiting for the agent".to_string(),
+        });
+        transcript.push(DirectAgentOutput::Notice {
+            kind: NoticeKind::InputRefused,
+            text: "this request is no longer waiting for an answer".to_string(),
         });
         transcript.push(DirectAgentOutput::QuestionRequested(padded_question(
             "q0",

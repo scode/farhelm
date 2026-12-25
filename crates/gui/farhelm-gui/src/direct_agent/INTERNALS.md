@@ -35,21 +35,21 @@ links are found and followed.
   surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a
   reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
   following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
-- R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
-  excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
-  survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
-  not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
-  only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
-  Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
-  only once something it depends on may have changed (detail). While assistive technology is not active
-  (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out the rows, except a
-  table's heading, that are out of reach and whose height is known, with blank space of exactly that height in their
-  place. Within reach are one view's height beyond the view and whatever a pane that gets higher or wider could show in
-  the same frame, so that no frame shows that space (detail). Panning redraws without rebuilding row content. Keep
-  sparse rows sparse, bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell,
-  zero rescoring on clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping
-  stale evidence on replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim
-  never touches it.
+- R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
+  of this viewer's input follow, and shown startup notices, excluding waiting permission requests). Count rows lost from
+  the two-level grouped layout, never a header that survives, and prune both group folds with the members they are on. A
+  closed work group is one row whose contents are not laid out. Rebuild rows on generation bumps, reusing unchanged
+  index entries. A work-group header is the same row only while everything it says is the same. Clock ticks leave
+  generation, row identity and selection alone (detail). Keep each row's exact height from frame to frame, apart from
+  its content and from what is drawn, and measure it again only once something it depends on may have changed (detail).
+  While assistive technology is not active (`!window.is_a11y_active()`) and no test driver looks
+  (`!window.driver_enabled()`), leave out the rows, except a table's heading, that are out of reach and whose height is
+  known, with blank space of exactly that height in their place. Within reach are one view's height beyond the view and
+  whatever a pane that gets higher or wider could show in the same frame, so that no frame shows that space (detail).
+  Panning redraws without rebuilding row content. Keep sparse rows sparse, bound per-table adaptive sizing evidence and
+  live rescoring (retaining no `ShapedLine` per cell, zero rescoring on clock/spinner ticks), and retire horizontal and
+  sizing state with its table occurrence (dropping stale evidence on replacement, eviction or metric change). A waiting
+  form is held apart from the items too, and a trim never touches it.
 
 **Focus**
 
@@ -420,13 +420,14 @@ test:tests/reach.rs::leaving_out_rows_shows_in_nothing, test:tests/reach.rs::a_m
 
 The supervisor bounds its own transcript (R-6A50T's snapshot carries `earlier_omitted`), but a live view appends for as
 long as it stays attached, so the GUI's model has its own bound: at most 8192 items and 2 MiB of item text. Past either,
-it drops items from the front until it is under three quarters of both (the newest item stays whatever its size) and
-marks the cut above the first row as a cut snapshot does (`earlier_omitted`). Compare the grouped layout before and
-after the cut for `trimmed_rows`, removing the dropped items' positions from `SinceDraw` (R-Q76YA). Count neither kept
-startup notices nor an outer or inner group row that still stands for surviving members as lost. Carry both folds by the
-surviving members and drop the choices of the ones that went (R-W4Y0S). The slack keeps trims rare: trimming only to the
-budget would cut again on every later delta once a long session reached it, moving the rows under a reader and every
-row's index.
+it drops items from the front until it is under three quarters of both (the newest item stays whatever its size, and so
+does the newest one that isn't a refusal of this viewer's input, since a reply or thought can go on above such a
+refusal, R-F20D9) and marks the cut above the first row as a cut snapshot does (`earlier_omitted`). Compare the grouped
+layout before and after the cut for `trimmed_rows`, removing the dropped items' positions from `SinceDraw` (R-Q76YA).
+Count neither kept startup notices nor an outer or inner group row that still stands for surviving members as lost.
+Carry both folds by the surviving members and drop the choices of the ones that went (R-W4Y0S). The slack keeps trims
+rare: trimming only to the budget would cut again on every later delta once a long session reached it, moving the rows
+under a reader and every row's index.
 
 While startup output shows (R-20EX4), a trim keeps the current run's checkout-preparation notices however old, up to the
 supervisor's own bound on those it keeps ahead of a longer transcript (64 notices, 128 KiB), and drops the oldest of the
@@ -521,6 +522,7 @@ or a snapshot leaves it out. The settled form's row is an ordinary item and goes
 
 enforced_by: test:tests/questions.rs::history_never_brings_a_form_back,
 test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+test:transcript.rs::a_trim_keeps_the_reply_above_a_refusal,
 test:transcript/work.rs::a_cut_through_a_group_counts_only_what_left,
 test:transcript/work.rs::a_group_folds_to_one_row_and_opens_to_its_drawers,
 test:tests/work.rs::a_late_failure_changes_the_heading_and_drops_its_selection,
@@ -1381,8 +1383,8 @@ drops a link press under way and keeps the release from opening or closing a lin
 user pressed is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new
 output brings under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display
 scale can produce with nothing changed, is no move. The same link found again keeps its hover, its check and any hold,
-except that all three go when the table under the pointer is panned or its columns change, or when the rows move because
-a pinned heading comes, goes or changes its height.
+except that all three go when the table under the pointer is panned, also by a wider pane that pulls its view back, or
+its columns or indentation change, or when the rows move because a pinned heading comes, goes or changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1463,6 +1465,8 @@ test:tests.rs::a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_displa
 test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
 test:tests.rs::a_refused_loopback_address_stays_held_back_under_a_still_pointer,
 test:tests.rs::a_newer_file_status_replaces_a_link_refusal, test:tests/tables.rs::a_panned_link_waits_for_the_pointer,
+test:tests/tables.rs::a_link_a_wider_pane_moves_waits_for_the_pointer,
+test:tests.rs::a_refused_file_click_is_refused_again_for_the_same_reason,
 test:tests/tables.rs::a_press_ends_when_its_table_is_panned,
 test:tests/tables.rs::a_link_moved_by_a_heading_waits_for_the_pointer,
 test:tests/tables.rs::a_table_elsewhere_leaves_a_link_alone,
