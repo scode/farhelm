@@ -18,7 +18,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight fae338] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
 - [held] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
 - [pending] `direct-approvals-show-the-action.md` — Show an agent's whole request or cancel it, and refuse wrong conversations and unconfirmed settings in the Farhelm interface. (after `chat-answers-match-the-screen.md`)
-- [pending] `direct-history-survives-restart.md` — Keep conversations, warnings and messages in the Farhelm interface through restarts, updates, lost connections and slow links. (after `failed-restart-keeps-conversation.md`)
+- [pending] `direct-history-survives-restart.md` — Keep conversations in the Farhelm interface through a Restart, reconnects and slow links, and clean up after failed launches. (after `failed-restart-keeps-conversation.md`)
 - [in-flight 50cf69] `restart-finds-the-conversation.md` — Bring back the right conversation on Restart, and say so when a new Claude conversation has to start.
 - [pending] `approval-cards-tell-everything.md` — Make approval cards name the checkout, the fresh start and any refusal, and keep the keyboard on a request you open. (after `approvals-show-hidden-text.md`, `card-presses-hit-their-target.md`)
 - [pending] `bulk-actions-cover-what-you-see.md` — Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused. (after `always-ask-before-hidden-loss.md`)
