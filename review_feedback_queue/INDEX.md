@@ -2241,10 +2241,6 @@ consequences.
   container still running after 20 seconds is shown as "Couldn't remove this host" with a "Keep this host" Cancel
   (`hosts/remove.rs:399`), though the deletion goes on (`R-KJ5VF`).
 
-- [`host-switch-refusal-after-settings-close.md`](host-switch-refusal-after-settings-close.md) — A host switch or
-  Tailscale change refused after Host settings closed is reported only in the Hosts view, which may be closed
-  (`hosts/settings.rs:1128`), so the user believes it took effect (`R-0GZCQ` against `R-VJ0D4`).
-
 - [`commands-permission-help-untested.md`](commands-permission-help-untested.md) — Test gap:
   `each_permissions_help_follows_its_switch` (`hosts/settings/tests.rs:1532`) never checks the help of 'Run farhelm
   commands without asking', so swapping its on and off texts would pass.

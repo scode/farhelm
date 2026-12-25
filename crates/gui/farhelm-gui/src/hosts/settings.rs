@@ -73,16 +73,18 @@
 //!   Edit (the destination's, or the alias's on a host without one), as the old dialog's did. Escape, the header's
 //!   close control and Close close it, and focus returns to where it was before the dialog opened (R-DK175), which is
 //!   the control it was opened from (the menu's toggle) only when that control held focus; a press outside does
-//!   nothing. It closes by itself when the registry no longer lists the host. A save in flight goes on after it closed,
-//!   except that Escape and both close controls leave the dialog open while a field, folder, credentials or
-//!   tunnel save is out (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook
-//!   ([`dismissed`]), which holds the dialog for any of them. Escape with a field open on Connection closes only the
-//!   field, as its Cancel does. Unsaved changes hold every other dismissal: typing in an open Destination or Alias
-//!   field that differs from what the host stores, a changed checkout folder, credential choice or tunnel list. The
-//!   dialog asks once whether to discard them, naming those sections (Keep editing or Discard), and its Discard closes
-//!   the dialog only while that list still covers everything unsaved and no save is out. A save that starts under the
-//!   question anyway (a press that reached Save before the question was drawn) closes the question, as Keep editing
-//!   would, so its outcome stays readable (R-VJ0D4).
+//!   nothing. It closes by itself when the registry no longer lists the host, and a save in flight then goes on after
+//!   it closed. Otherwise every save here holds the dialog open while it is out (R-DBKX9, R-KB711): the close controls
+//!   go through the same dismissal hook as Escape ([`dismissed`]). After a field, folder, credentials or tunnel save the
+//!   user closes again, since what those report is meant to be read on their page. A close pressed while a switch or an
+//!   icon choice is being saved is remembered instead (`waiting_close`) and goes on by itself once that is saved. If
+//!   it is refused, the dialog stays and shows the refusal ([`HostSettingsDialog::settle_waiting_close`]). Escape with a
+//!   field open on Connection closes only the field, as its Cancel does. Unsaved changes hold every other dismissal:
+//!   typing in an open Destination or Alias field that differs from what the host stores, a changed checkout folder,
+//!   credential choice or tunnel list. The dialog asks once whether to discard them, naming those sections (Keep editing
+//!   or Discard), and its Discard closes the dialog only while that list still covers everything unsaved and no save is
+//!   out. A save that starts under the question anyway (a press that reached Save before the question was drawn) closes
+//!   the question, as Keep editing would, so its outcome stays readable (R-VJ0D4).
 //!
 //! NOTE: The old dialog disabled every control while any host write ran and while a field was open, the checkout folder
 //! included (its `disabled: busy || editing.is_some()`). That lock is not ported, the folder's included: here only the
@@ -109,7 +111,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    div, prelude::FluentBuilder as _, px,
+    div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::identity::{display_name, host_mark, phase};
@@ -272,9 +274,9 @@ pub(crate) fn busy(host: i64, cx: &App) -> bool {
 
 /// Start the same route edit the host settings switch sends so the golden can show a server refusal.
 #[cfg(test)]
-pub(crate) fn enable_tailscale_for_golden(cx: &mut App) {
+pub(crate) fn enable_tailscale_for_golden(window: &mut Window, cx: &mut App) {
     let dialog = layers::last_opened::<HostSettingsDialog>(cx).expect("host settings opened");
-    dialog.update(cx, |dialog, cx| dialog.toggle_tailscale(true, cx));
+    dialog.update(cx, |dialog, cx| dialog.toggle_tailscale(true, window, cx));
 }
 
 /// Show the last opened host settings dialog's Credentials page, for the golden of that page: like
@@ -313,18 +315,22 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
 /// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls
 /// (R-KB711). R-DBKX9 decides, in this order:
 ///
-/// 1. While a field, folder, credentials or tunnel save is out the dialog stays,
-///    whichever was pressed (an editor whose save is in flight stays, shown or not).
+/// 1. While a field, folder, credentials or tunnel save is out the dialog stays, whichever was pressed (an editor whose
+///    save is in flight stays, shown or not).
 /// 2. Escape with a field open on the shown Connection page closes the field rather than the dialog (the old dialog's
 ///    Escape followed its field's Cancel), dropping what was typed there as Cancel does. A close control goes on past
 ///    an open field to the next step, as does Escape on another page past a field left open there (its save was
 ///    refused after the user switched away): that field is not Escape's to close where nobody can see it. Escape with
 ///    focus in the SSH question under the Destination field never gets here: it is that question's Cancel
 ///    ([`new_address`]).
-/// 3. With unsaved changes in Connection (an open field's typing, [`HostSettingsDialog::connection_unsaved`]),
+/// 3. While a switch or an icon choice is being saved the dialog stays too, but this press is remembered and the close
+///    goes on once the save is done (`waiting_close`). These save at once and have no page the user would otherwise
+///    stay on to read the result, and a Tailscale change can take several seconds, during which a close that did
+///    nothing and said nothing would look stuck. A repeated press replaces the remembered one.
+/// 4. With unsaved changes in Connection (an open field's typing, [`HostSettingsDialog::connection_unsaved`]),
 ///    Checkouts, Credentials or Tunnels, the dialog stays and asks once whether to discard them, naming those sections
 ///    ([`HostSettingsDialog::ask_discard`]).
-/// 4. Otherwise the dialog closes.
+/// 5. Otherwise the dialog closes.
 fn dismissed(
     dialog: &WeakEntity<HostSettingsDialog>,
     window: &mut Window,
@@ -333,18 +339,20 @@ fn dismissed(
     let Some(dialog) = dialog.upgrade() else {
         return Dismissal::Close;
     };
-    let (editing, saving, by_close, unsaved) = {
+    let (editing, saving, choosing, by_close, unsaved) = {
         let dialog = dialog.read(cx);
         let (saving, unsaved) = dialog.close_state(cx);
         (
             dialog.editing.filter(|_| dialog.page == Page::Connection),
             saving,
+            dialog.choice_saving(),
             dialog.closing.get(),
             unsaved,
         )
     };
     dialog.read(cx).closing.set(false);
-    if saving {
+    // One host has one operation at a time, so with a choice being saved no other save here is out.
+    if saving && !choosing {
         return Dismissal::Stay;
     }
     if editing.is_some() && !by_close {
@@ -352,11 +360,28 @@ fn dismissed(
         dialog.update(cx, |dialog, cx| dialog.leave_editor(&mark, window, cx));
         return Dismissal::Stay;
     }
+    if choosing {
+        let mark = Mark::take(cx);
+        dialog.update(cx, |dialog, _| dialog.waiting_close = Some(mark));
+        return Dismissal::Stay;
+    }
     if unsaved.any() {
         dialog.update(cx, |dialog, cx| dialog.ask_discard(unsaved, window, cx));
         return Dismissal::Stay;
     }
     Dismissal::Close
+}
+
+/// A switch, or the icon picker, as [`HostSettingsDialog::save_now`] needs it: a control that saves its new value at
+/// once. After a refusal it shows the stored value again, so the helm's words under it are all that is left of the
+/// attempt, and this says where they are.
+struct ImmediateControl {
+    /// Its element id, which the line under it that says why a press sent nothing goes by ([`Refused`]).
+    id: SharedString,
+    /// The page that draws it and the helm's words after a refusal.
+    page: Page,
+    /// What to bring into view for those words. `None` for the icon picker, whose refusal is the last line of its page.
+    focus: Option<FocusHandle>,
 }
 
 /// Which sections hold unsaved changes a dismissal would drop: what [`HostSettingsDialog::ask_discard`] names, and the
@@ -840,6 +865,13 @@ pub(crate) struct HostSettingsDialog {
     /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
     /// outside the dialog's own update, and a close control's handler must not be inside one when it dismisses.
     closing: std::cell::Cell<bool>,
+    /// The press that asked to close while a switch or an icon choice was being saved ([`dismissed`]). That save's
+    /// completion settles it ([`Self::settle_waiting_close`]): any later input means that the user went on with
+    /// something else, and the close is dropped (R-NR1D5, R-8E0C9). One host has one operation at a time, so there is
+    /// at most one save to wait for, and unlike Settings' own waiting close this one counts nothing.
+    waiting_close: Option<Mark>,
+    /// The refused control whose words the page drawn next scrolls to, because its refusal stopped a waiting close.
+    refusal_to_show: Option<ImmediateControl>,
     /// The question asking whether to discard unsaved changes, while it may be open
     /// ([`HostSettingsDialog::ask_discard`]): what a save starting under it closes
     /// ([`HostSettingsDialog::retire_question_under_a_save`]), and a defensive guard against asking twice, which no
@@ -935,6 +967,8 @@ impl HostSettingsDialog {
             credentials,
             tunnels,
             closing: std::cell::Cell::new(false),
+            waiting_close: None,
+            refusal_to_show: None,
             discard_question: None,
             _discard_closed: None,
             refused: Refused::default(),
@@ -1124,43 +1158,102 @@ impl HostSettingsDialog {
     /// Save `value` into the draft `field` reaches at once, with `command`, under the host's key: what a switch or a
     /// picker choice does on a click. A press while that draft's own save is in flight, or while other work on the host
     /// is (the operation store refuses the key), sends nothing: the draft, not saving, goes on showing the stored
-    /// value, and `control`, the element id the press was on, says why ([`Refused`]).
+    /// value, and `control`, which the press was on, says why ([`Refused`]).
+    ///
+    /// A close pressed while the save is out waits for it, and the save's completion settles that close
+    /// ([`Self::settle_waiting_close`]).
     fn save_now<T: Clone + PartialEq + std::fmt::Debug + 'static>(
         &mut self,
-        control: impl Into<SharedString>,
+        control: ImmediateControl,
         field: impl Fn(&mut Self) -> &mut Draft<T> + Copy + 'static,
         value: T,
         command: impl FnOnce(&T) -> Result<Command, PathError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let id = control.id.clone();
         if field(self).edit(value) {
             let key = OpKey::host(&HostView::key(self.host));
-            let started = drafts::save(self, field, &key, command, cx, |_, _, _| {});
-            self.refused.record(control, &started);
+            // The completion has no window at hand, and a close needs one.
+            let handle = window.window_handle();
+            let started = drafts::save(
+                self,
+                field,
+                &key,
+                command,
+                cx,
+                move |dialog, settled, cx| {
+                    dialog.settle_waiting_close(control, &settled.outcome, handle, cx)
+                },
+            );
+            self.refused.record(id, &started);
+            self.retire_question_under_a_save(window, cx);
             if let Err(not_started) = started {
                 tracing::debug!(value = ?field(self).value(), ?not_started, "host setting not saved");
             }
         } else {
             // The draft's own save is in flight: work on the same key.
-            self.refused.refuse(control);
+            self.refused.refuse(id);
         }
         cx.notify();
     }
 
+    /// Go on with the close that waited for `control`'s save, if one did and the user has done nothing since.
+    ///
+    /// A done save lets it close the dialog as the close control would, which asks first about anything unsaved. A
+    /// refused one keeps the dialog and shows `control`'s page, scrolled to the helm's words: after the close they would
+    /// have been readable only in Hosts, where the user may not be looking.
+    ///
+    /// The close is deferred, because this runs inside the dialog's update and the dismissal hook reads the dialog.
+    fn settle_waiting_close(
+        &mut self,
+        control: ImmediateControl,
+        outcome: &Outcome,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mark) = self.waiting_close.take() else {
+            return;
+        };
+        if focus::has_moved_on(&mark, cx) {
+            return;
+        }
+        if let Outcome::Refused(_) = outcome {
+            self.turn_to(control.page, cx);
+            self.refusal_to_show = Some(control);
+            return;
+        }
+        let dialog = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| Self::close(&dialog, window, cx));
+        });
+    }
+
     /// The user turned `permission`'s switch to `on`: save it on its route.
-    fn toggle(&mut self, permission: Permission, on: bool, cx: &mut Context<Self>) {
+    fn toggle(
+        &mut self,
+        permission: Permission,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (index, host) = (permission.index(), self.host);
         self.save_now(
-            permission.id(),
+            ImmediateControl {
+                id: permission.id().into(),
+                page: Page::Permissions,
+                focus: Some(self.switches[index].focus.clone()),
+            },
             move |dialog: &mut Self| &mut dialog.switches[index].draft,
             on,
             |on| permission.command(host, *on),
+            window,
             cx,
         );
     }
 
     /// Save a route change through the same host operation key as a destination edit.
-    fn toggle_tailscale(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn toggle_tailscale(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.tailscale_launch_refused = super::launch_in_flight(cx);
         if self.tailscale_launch_refused {
             self.refused.record(TAILSCALE_SWITCH, &Ok(()));
@@ -1169,7 +1262,11 @@ impl HostSettingsDialog {
         }
         let host = HostView::key(self.host);
         self.save_now(
-            TAILSCALE_SWITCH,
+            ImmediateControl {
+                id: TAILSCALE_SWITCH.into(),
+                page: Page::Connection,
+                focus: Some(self.tailscale.focus.clone()),
+            },
             |dialog: &mut Self| &mut dialog.tailscale.draft,
             on,
             |on| {
@@ -1181,25 +1278,36 @@ impl HostSettingsDialog {
                     "POST /api/hosts/[host]/tailscale",
                 ))
             },
+            window,
             cx,
         );
     }
 
     /// The user chose `choice` (a new icon with the shown color, or the shown icon with a new color): save the pair.
-    fn choose(&mut self, choice: (HostIcon, HostColor), cx: &mut Context<Self>) {
+    fn choose(
+        &mut self,
+        choice: (HostIcon, HostColor),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let host = self.host;
         self.save_now(
-            APPEARANCE,
+            ImmediateControl {
+                id: APPEARANCE.into(),
+                page: Page::Appearance,
+                focus: None,
+            },
             |dialog: &mut Self| &mut dialog.appearance,
             choice,
             |choice| appearance_command(host, *choice),
+            window,
             cx,
         );
     }
 
-    /// Close the dialog from either close control, through its dismissal hook (R-KB711), which keeps it open while a
-    /// save the hook holds for is out, and asks first about unsaved changes ([`dismissed`]). An open field with no save
-    /// out holds it only when it holds unsaved typing.
+    /// Close the dialog from either close control, or for a close that waited ([`Self::settle_waiting_close`]), through
+    /// its dismissal hook (R-KB711), which keeps it open while a save is out and asks first about unsaved changes
+    /// ([`dismissed`]). An open field with no save out holds it only when it holds unsaved typing.
     ///
     /// Takes the dialog weakly, outside its own update: the hook reads the dialog, which GPUI refuses during one.
     fn close(dialog: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
@@ -1217,14 +1325,15 @@ impl HostSettingsDialog {
         }
     }
 
-    /// What a dismissal reads now (R-DBKX9): whether a save the dialog waits for is out (an open field's, shown or not,
-    /// the checkout folder's, credentials' or tunnels'), and which sections hold unsaved changes.
+    /// What a dismissal reads now (R-DBKX9): whether any save of this dialog is out (an open field's, shown or not, a
+    /// switch's or the icon's, the checkout folder's, credentials' or tunnels'), and which sections hold unsaved changes.
     fn close_state(&self, cx: &App) -> (bool, Unsaved) {
         let section = self.credentials.as_ref().map(|section| section.read(cx));
         let tunnels = self.tunnels.as_ref().map(|section| section.read(cx));
         let folder = self.checkout.read(cx).edit_state();
         (
             self.field_saving()
+                || self.choice_saving()
                 || folder == EditState::Saving
                 || section.is_some_and(|section| section.saving())
                 || tunnels.is_some_and(|section| section.saving()),
@@ -1241,6 +1350,14 @@ impl HostSettingsDialog {
     fn field_saving(&self) -> bool {
         self.editing
             .is_some_and(|field| self.input(field).draft().is_saving())
+    }
+
+    /// Whether a switch (Tailscale or a permission) or an icon choice is being saved, which a close waits for and then
+    /// goes on by itself ([`dismissed`]).
+    fn choice_saving(&self) -> bool {
+        self.tailscale.draft.is_saving()
+            || self.appearance.is_saving()
+            || self.switches.iter().any(|switch| switch.draft.is_saving())
     }
 
     /// Whether the open Destination or Alias field holds typing a close would drop: the user touched it and its text
@@ -1266,14 +1383,14 @@ impl HostSettingsDialog {
     /// ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog, the shown page
     /// and every draft as they were; Discard closes the dialog directly, past the hook, and the drafts go with it.
     ///
-    /// The question names what was unsaved when it opened, and its Discard acts on that (R-CYFE7): if by then a save
-    /// the hook waits for is out, or a section the question did not name holds unsaved changes (a press that reached
-    /// the dialog before the question was drawn, say), Discard closes only the question and the dialog stays for a
-    /// fresh close to ask again. A save that starts under the question takes the question away at once
-    /// ([`Self::retire_question_under_a_save`]), so the save-out case only guards a Discard that races that. Consent to
-    /// drop what the question listed is not consent to drop something else, and a save out must be allowed to report. A
-    /// section that stopped being unsaved since (a push brought the typed value, a refused save's timeout having
-    /// applied it after all, R-MBSGY) is simply nothing more to drop.
+    /// The question names what was unsaved when it opened, and its Discard acts on that (R-CYFE7): if by then a save is
+    /// out, or a section the question did not name holds unsaved changes (a press that reached the dialog before the
+    /// question was drawn, say), Discard closes only the question and the dialog stays for a fresh close to ask again.
+    /// A save that starts under the question takes the question away at once ([`Self::retire_question_under_a_save`]),
+    /// so the save-out case only guards a Discard that races that. Consent to drop what the question listed is not
+    /// consent to drop something else, and a save out must be allowed to report. A section that stopped being unsaved
+    /// since (a push brought the typed value, a refused save's timeout having applied it after all, R-MBSGY) is simply
+    /// nothing more to drop.
     ///
     /// The question offers no Save, unlike the Settings and template editors' leave questions. What a save says
     /// (whether the host received the credentials, or why not; why a folder or a destination was refused) shows on the
@@ -1337,22 +1454,21 @@ impl HostSettingsDialog {
         });
     }
 
-    /// Close the discard question once a save the dismissal hook waits for has started under it, as Keep editing would,
-    /// leaving the dialog, the shown page and the drafts. The question is modal, but a press that reached a footer Save
-    /// before the question was drawn can still start one (R-CYFE7). Its Discard was consent to drop drafts with nothing
-    /// sent, and a Discard pressed after that save settled would close the dialog over its outcome, a refusal included;
-    /// with the question gone, the outcome stays on its page and the next close asks afresh. Called wherever such a
-    /// save starts: the inline field's Save, and any change on Checkouts, Credentials or Tunnels, which
-    /// covers their Save and Use default. Deferred, because the observers run inside updates the layer manager must not
-    /// re-enter.
+    /// Close the discard question once a save has started under it, as Keep editing would, leaving the dialog, the shown
+    /// page and the drafts. The question is modal, but a press that reached a footer Save or a switch before the question
+    /// was drawn can still start one (R-CYFE7). Its Discard was consent to drop drafts with nothing sent, and a Discard
+    /// pressed after that save settled would close the dialog over its outcome, a refusal included; with the question
+    /// gone, the outcome stays on its page and the next close asks afresh. Called wherever a save starts: the inline
+    /// field's Save, a switch or an icon choice, and any change on Checkouts, Credentials or Tunnels, which covers their
+    /// Save and Use default. Deferred, because the observers run inside updates the layer manager must not re-enter.
     ///
     /// Where focus lands is the layer manager's. The question goes before it was ever drawn, so the manager cannot tell
     /// that focus was inside it: focus stays on a Save the click focused, or, where a click focuses nothing (macOS),
     /// falls to the dialog itself rather than back to the control it came from. Closing it only after the next frame
     /// was tried; the test harness settles without drawing, so that close never ran there. A press before the question
-    /// is drawn that starts no save the hook waits for (a Save refused before sending, or a switch, whose save goes
-    /// out without holding the dialog) leaves the question open with focus under it; such a press acts as delivered (R-5NHH8), and a question that was never shown gets no focus return of its
-    /// own (R-DK175 covers what the user was shown; R-RW94D's exception for a layer closed before its first frame).
+    /// is drawn that starts no save (one refused before sending) leaves the question open with focus under it; such a
+    /// press acts as delivered (R-5NHH8), and a question that was never shown gets no focus return of its own (R-DK175
+    /// covers what the user was shown; R-RW94D's exception for a layer closed before its first frame).
     fn retire_question_under_a_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(question) = self.discard_question else {
             return;
@@ -1384,6 +1500,13 @@ impl HostSettingsDialog {
             self.editing = None;
             self.launch_refused = None;
         }
+        self.turn_to(page, cx);
+    }
+
+    /// Put `page` beside the sidebar, from its top, and leave everything else as it is. This is how the dialog itself
+    /// changes the page ([`Self::settle_waiting_close`]). When the user does ([`Self::show`]), an idle open field on
+    /// Connection is cancelled, but here nobody chose to leave it, and its typing must survive (R-48RSY).
+    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.page_scroll.set_offset(gpui::Point::default());
         cx.notify();
@@ -1562,6 +1685,22 @@ impl Render for HostSettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
+        if let Some(refused) = self.refusal_to_show.take() {
+            // The refusal sits under its control, which can be below the fold. From the page's bottom, the reveal puts
+            // the control at the top of the view or leaves it where it is, so its line shows either way. The reveal
+            // waits for this frame, since only a drawn control has a position. By then focus recovery may have scrolled
+            // the page elsewhere (the control that held focus went with the page shown before), so the page goes back
+            // to its bottom first.
+            self.page_scroll.scroll_to_bottom();
+            let scroll = self.page_scroll.clone();
+            window.defer(cx, move |window, cx| {
+                scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+                if let Some(control) = refused.focus {
+                    focus::reveal_control(&control, window, cx);
+                }
+                window.refresh();
+            });
+        }
         let close = Button::new(
             "host-settings-footer-close",
             "Close",
@@ -1910,8 +2049,9 @@ impl HostSettingsDialog {
                     LABEL,
                     HELP,
                     Some(shown(&self.tailscale.draft, view.tailscale)),
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, cx));
+                    move |on, window, cx| {
+                        let _ =
+                            weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, window, cx));
                     },
                     window,
                     cx,
@@ -2114,8 +2254,8 @@ impl HostSettingsDialog {
         let weak = cx.weak_entity();
         let picker = appearance::picker(
             shown(&self.appearance, (view.icon, view.color)),
-            move |choice, _, cx| {
-                let _ = weak.update(cx, |dialog, cx| dialog.choose(choice, cx));
+            move |choice, window, cx| {
+                let _ = weak.update(cx, |dialog, cx| dialog.choose(choice, window, cx));
             },
             palette,
         );
@@ -2223,8 +2363,9 @@ impl HostSettingsDialog {
                     permission.label(),
                     permission.tooltip(),
                     Some(switch_on(permission)),
-                    move |on, _, cx| {
-                        let _ = weak.update(cx, |dialog, cx| dialog.toggle(permission, on, cx));
+                    move |on, window, cx| {
+                        let _ =
+                            weak.update(cx, |dialog, cx| dialog.toggle(permission, on, window, cx));
                     },
                     window,
                     cx,

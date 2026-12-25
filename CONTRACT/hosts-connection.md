@@ -134,8 +134,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   when the window is too short. Checkouts, Credentials and Tunnels mark unsaved changes and offer Discard and Save in
   the footer; Connection marks an unsaved field but saves it in place (detail).
 - R-48RSY: Switching sections in host settings keeps unsaved drafts, saves in flight and their outcome lines, except
-  that an idle open Connection field is cancelled; the footer stays visible and section buttons follow the platform's
-  normal Tab rules.
+  that an idle open Connection field is cancelled when the user switches away; the footer stays visible and section
+  buttons follow the platform's normal Tab rules.
 - R-MQYRV: The host settings' Checkouts section sits between Appearance and Permissions, needs an explicit Save, checks
   only the path's shape, and affects only new checkouts.
 - R-35CEX: Only ordinary SSH hosts offer Tunnels after Credentials. Saving replaces that host's outbound mappings,
@@ -674,13 +674,15 @@ shows its drafts, a save still out and its outcome or refusal lines as they were
 Destination or Alias field is open with no save out cancels that field, so Escape on another section never cancels a
 field nobody can see; a field whose save is out stays open until the save settles, and if the save is refused it stays
 open with what was typed and the refusal until the user corrects it on Connection. A Destination field waiting for its
-sign-in question (R-17698) stays open too. The section buttons follow the platform's normal Tab rules, and the footer
-stays visible on every section.
+sign-in question (R-17698) stays open too. When the dialog itself changes the section, to show why a switch or icon
+choice was refused after a close (R-VJ0D4), an open Destination or Alias field stays open with its text. The section
+buttons follow the platform's normal Tab rules, and the footer stays visible on every section.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_away_cancels_an_idle_connection_field,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_field_survives_switches_between_other_pages,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_switch_keeps_the_typing_in_an_open_destination,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::tab_walks_down_the_body_while_a_destination_save_is_held,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::switching_sections_keeps_the_question_and_the_save,
 review

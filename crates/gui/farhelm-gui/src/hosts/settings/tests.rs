@@ -3845,6 +3845,330 @@ fn a_save_started_under_the_question_takes_the_question_away(cx: &mut TestAppCon
     );
 }
 
+// ---- A close that waits for a switch or the icon --------------------------------------------------------------------
+
+const TAILSCALE: &str = "host-settings-tailscale";
+const YOLO: &str = "host-yolo-without-asking";
+
+/// The text in the Destination field's draft, whether or not its page is shown.
+fn typed_destination(cx: &mut VisualTestContext) -> String {
+    let dialog = dialog(cx);
+    cx.update(|_, cx| dialog.read(cx).destination.draft().value().clone())
+}
+
+/// Why this matters: a switch or an icon choice saves as it is pressed, so a user flips it and closes at once. A close
+/// that went on over the save left a refusal with nowhere to show but Hosts, and one that did nothing would look stuck
+/// while a Tailscale change waits seconds for its answer (R-VJ0D4, R-0GZCQ). Specified: with a permission's, the
+/// Tailscale switch's and an icon choice's save out, Escape, the header's close control and the footer's Close each
+/// leave the dialog open and ask nothing, with that save still on the host's key; the helm's push and reply then close
+/// the dialog with no further input, and nothing more is sent. Pressing the same thing again while the Tailscale change
+/// is out, as an impatient user does, keeps the close waiting rather than counting as having moved on.
+#[gpui::test]
+fn a_close_waits_for_a_switch_or_icon_save_then_goes_on(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let cases: [(Page, &'static str, &str, Stores); 3] = [
+        (Page::Permissions, YOLO, "yolo-without-asking", |host| {
+            host.yolo_without_asking = true
+        }),
+        (Page::Connection, TAILSCALE, "tailscale", |host| {
+            host.tailscale = true
+        }),
+        (Page::Appearance, "host-icon-rocket", "appearance", |host| {
+            host.icon = HostIcon::Rocket
+        }),
+    ];
+    let mut first = true;
+    for (page, control, route, stores) in cases {
+        for close in [
+            "escape",
+            "host-settings-close",
+            "host-settings-footer-close",
+        ] {
+            if !std::mem::take(&mut first) {
+                push_build_box(&mut helm, |_| {}, cx);
+                open_from_menu(&mut helm, cx, "host-menu-toggle-2");
+            }
+            show(cx, page);
+            click(cx, control);
+            let (id, path, _) = one_command(&mut helm);
+            assert_eq!(path, format!("/api/hosts/2/{route}"), "the premise");
+            let presses = if page == Page::Connection { 2 } else { 1 };
+            for _ in 0..presses {
+                if close == "escape" {
+                    keys(cx, "escape");
+                } else {
+                    click(cx, close);
+                }
+            }
+            assert!(any_open(cx), "{route}, {close}: the close waits");
+            assert!(!drawn(cx, "prompt"), "{route}, {close}: asking nothing");
+            assert_eq!(host_work(cx), Some(Work::Save), "{route}, {close}");
+
+            push_build_box(&mut helm, stores, cx);
+            assert!(any_open(cx), "{route}, {close}: the push is no answer yet");
+            helm.reply(id, 200, None);
+            settle(cx);
+            assert!(!any_open(cx), "{route}, {close}: the answer closed it");
+            assert_eq!(host_work(cx), None, "{route}, {close}: the key is free");
+            assert!(helm.commands().is_empty(), "{route}, {close}: sent nothing");
+        }
+    }
+}
+
+/// Why this matters: a Tailscale change is the one with an ordinary refusal (the helm waits for other work on the host
+/// and then gives up), and a user who flips it and closes used to believe it took effect. The dialog has to come back
+/// to the switch, or its words would sit on a page nobody is looking at (R-VJ0D4, R-0GZCQ). Specified: with the
+/// Tailscale switch's save out, Permissions shown and Escape pressed, the dialog stays; the helm's refusal keeps it
+/// open, asks nothing, and shows Connection with the switch back off and the helm's words under it. The next Escape
+/// closes the dialog at once.
+#[gpui::test]
+fn a_refused_tailscale_change_keeps_a_waiting_close_open_on_connection(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, TAILSCALE);
+    let (id, path, _) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/tailscale", "the premise");
+    show(cx, Page::Permissions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits");
+    helm.reply(id, 409, Some(json!("This host is busy")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps the dialog");
+    assert!(!drawn(cx, "prompt"), "asking nothing");
+    assert_eq!(shown_page(cx), Page::Connection, "on the switch's page");
+    assert_eq!(on(cx, TAILSCALE), Some(false), "the stored value is back");
+    assert_eq!(
+        label(cx, "host-settings-tailscale-error").as_deref(),
+        Some("This host is busy")
+    );
+
+    keys(cx, "escape");
+    assert!(!any_open(cx), "the close was dropped, not left waiting");
+    assert!(helm.commands().is_empty());
+}
+
+/// Why this matters: when the user leaves Connection, an open field with no save out is cancelled, but here the dialog
+/// changes the page by itself, and dropping what the user typed on the way would lose it without a word (R-48RSY).
+/// Specified: with a destination typed on Connection while a permission's save is out, the footer's Close waits; the
+/// refusal shows Permissions with the helm's words, and the field is still open with the typed text. The next close
+/// asks about Connection. The same with the Tailscale switch, which stands on the field's own page: the refusal leaves
+/// Connection shown with the field as typed.
+#[gpui::test]
+fn a_refused_switch_keeps_the_typing_in_an_open_destination(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
+    click(cx, YOLO);
+    let (id, _, _) = one_command(&mut helm);
+    show(cx, Page::Connection);
+    click(cx, "host-settings-edit-destination");
+    select_all_text(cx);
+    keys(cx, "n e w b o x");
+    click(cx, "host-settings-footer-close");
+    assert!(any_open(cx), "the premise: Close waits");
+    assert!(!drawn(cx, "prompt"), "and asks nothing before the answer");
+    helm.reply(id, 409, Some(json!("fixture refusal")));
+    settle(cx);
+    assert_eq!(shown_page(cx), Page::Permissions, "the switch's page");
+    assert_eq!(
+        label(cx, "host-yolo-without-asking-error").as_deref(),
+        Some("fixture refusal")
+    );
+    assert_eq!(editing(cx), Some(Field::Destination), "the field is open");
+    assert_eq!(typed_destination(cx), "newbox", "with its text");
+    click(cx, "host-settings-footer-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?"),
+        "the next close asks about it"
+    );
+    click(cx, "prompt-cancel");
+
+    show(cx, Page::Connection);
+    click(cx, TAILSCALE);
+    let (id, _, _) = one_command(&mut helm);
+    click(cx, "host-settings-footer-close");
+    assert!(!drawn(cx, "prompt"), "the premise: Close waits");
+    helm.reply(id, 409, Some(json!("This host is busy")));
+    settle(cx);
+    assert_eq!(shown_page(cx), Page::Connection);
+    assert_eq!(
+        label(cx, "host-settings-tailscale-error").as_deref(),
+        Some("This host is busy")
+    );
+    assert_eq!(editing(cx), Some(Field::Destination));
+    assert_eq!(typed_destination(cx), "newbox");
+}
+
+/// Why this matters: a page the dialog turns to starts at its top, and Permissions' last switch and the icon picker's
+/// last line are below the fold there, so a refusal that stopped a close would be out of sight and the close would look
+/// ignored (R-VJ0D4, R-0GZCQ). Specified: in a window 480 pixels tall, with the last permission's or an icon choice's
+/// save out, Connection shown and Escape pressed, the helm's refusal shows the choice's page with the helm's words
+/// wholly inside the body's visible part. That holds with focus on the sidebar, which stays, and with focus on
+/// Connection's Edit, which goes with its page: focus recovery then scrolls to a control of the new page as well.
+#[gpui::test]
+fn a_refusal_below_the_fold_is_scrolled_into_view_when_it_stops_a_close(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    cx.simulate_resize(size(px(1000.), px(480.)));
+    settle(cx);
+    let permission = (
+        Page::Permissions,
+        "host-local-links-without-asking",
+        "host-local-links-without-asking-error",
+    );
+    let icon = (
+        Page::Appearance,
+        "host-icon-rocket",
+        "host-settings-appearance-error",
+    );
+    for ((page, control, error), from_edit) in [
+        (permission, false),
+        (icon, false),
+        (permission, true),
+        (icon, true),
+    ] {
+        show(cx, page);
+        reach(cx, control);
+        keys(cx, "space");
+        let (id, _, _) = one_command(&mut helm);
+        show(cx, Page::Connection);
+        if from_edit {
+            reach(cx, "host-settings-edit-destination");
+        }
+        keys(cx, "escape");
+        assert!(any_open(cx), "the premise: {page:?}: Escape waits");
+        helm.reply(id, 409, Some(json!("fixture refusal")));
+        settle(cx);
+        assert_eq!(shown_page(cx), page);
+        assert_eq!(label(cx, error).as_deref(), Some("fixture refusal"));
+        let line = node(&frame(cx), error).expect("the line is drawn").bounds;
+        let body = bounds(cx, "host-settings-body");
+        assert!(
+            line.top() >= body.top() && line.bottom() <= body.bottom(),
+            "{page:?}, from Edit {from_edit}: the words at {line:?} are inside {body:?}"
+        );
+        let dialog = dialog(cx);
+        let offset = cx.update(|_, cx| dialog.read(cx).page_scroll.offset().y);
+        assert!(
+            line.bottom() - offset > body.bottom(),
+            "the premise: {page:?}: from the page's top they are below the fold"
+        );
+    }
+}
+
+/// Why this matters: the waiting close belongs to the press that asked for it. A user who then goes on with something
+/// else must not have the dialog closed under them when the save answers (R-NR1D5, R-8E0C9). Specified: with a
+/// permission's save out and Escape pressed, showing Appearance keeps the dialog open there once the save is answered,
+/// with nothing asked; the next Escape closes it.
+#[gpui::test]
+fn input_after_a_waiting_close_cancels_it(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
+    click(cx, YOLO);
+    let (id, _, _) = one_command(&mut helm);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits");
+    show(cx, Page::Appearance);
+    push_build_box(&mut helm, |host| host.yolo_without_asking = true, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(any_open(cx), "the later input cancelled the close");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(shown_page(cx), Page::Appearance);
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+}
+
+/// Why this matters: Escape in an open field is that field's Cancel (R-VJ0D4), and a switch's save out must neither take
+/// that away nor turn it into a close the user did not ask for. Specified: with the Tailscale switch's save out and the
+/// alias field open, Escape closes the field alone; the save's answer then leaves the dialog open.
+#[gpui::test]
+fn escape_closes_an_open_field_while_a_switch_saves(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, TAILSCALE);
+    let (id, _, _) = one_command(&mut helm);
+    click(cx, "host-settings-edit-alias");
+    assert_eq!(editing(cx), Some(Field::Alias), "the premise");
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape left the dialog");
+    assert_eq!(editing(cx), None, "and closed the field");
+    push_build_box(&mut helm, |host| host.tailscale = true, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(any_open(cx), "no close was waiting");
+}
+
+/// Why this matters: a close that goes on by itself is still a close, and must not drop choices that wait for their own
+/// Save (R-DBKX9). Asking before the switch's save is answered would offer a Discard that could close over its refusal.
+/// Specified: with a GitHub token chosen and not saved and a permission's save out, Escape asks nothing; once the save
+/// is done the dialog asks "Discard unsaved changes in Credentials?", and Keep editing leaves it open with the choice.
+#[gpui::test]
+fn a_waiting_close_asks_about_unsaved_choices_once_the_switch_is_saved(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    show(cx, Page::Permissions);
+    click(cx, YOLO);
+    let (id, _, _) = one_command(&mut helm);
+    keys(cx, "escape");
+    assert!(!drawn(cx, "prompt"), "nothing is asked while it saves");
+    push_build_box(&mut helm, |host| host.yolo_without_asking = true, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Credentials?")
+    );
+    click(cx, "prompt-cancel");
+    assert!(drawn(cx, "host-settings"), "the dialog stays");
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token")
+    );
+}
+
+/// Why this matters: like a footer Save, a switch can be pressed on the frame the window presented before the close
+/// question was drawn. Left open, the question's Discard would close the dialog over the switch's refusal (R-CYFE7,
+/// R-VJ0D4). Specified: with a GitHub token chosen and Permissions presented, the footer's Close and then a real click
+/// on the YOLO switch land before the next frame; the save goes out, the question is gone and the dialog stays; the
+/// helm's refusal shows under the switch.
+#[gpui::test]
+fn a_switch_pressed_under_the_question_takes_the_question_away(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    show(cx, Page::Permissions);
+    show_next_frame(cx);
+    let at = center(cx, YOLO);
+    let dialog = dialog(cx);
+    let weak = dialog.downgrade();
+    let asked = cx.update(|window, cx| {
+        HostSettingsDialog::close(&weak, window, cx);
+        let asked = dialog
+            .read(cx)
+            .discard_question
+            .is_some_and(|question| crate::layers::is_open(question, window, cx));
+        crate::test_support::click_before_redraw(at, window, cx);
+        asked
+    });
+    assert!(asked, "the premise: the question opened before the click");
+    settle(cx);
+    let (id, path, _) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/yolo-without-asking");
+    assert!(!drawn(cx, "prompt"), "the save took the question away");
+    helm.reply(id, 409, Some(json!("fixture refusal")));
+    settle(cx);
+    assert!(drawn(cx, "host-settings"), "the dialog stays");
+    assert_eq!(
+        label(cx, "host-yolo-without-asking-error").as_deref(),
+        Some("fixture refusal")
+    );
+}
+
 /// Why this matters: the window can deliver input on the frame it presented after a close opened the question and
 /// before the question is drawn, and typing there reaches the field that still has focus. The question's Discard was
 /// consent to drop what it listed; closing past a section it did not name would drop that section silently

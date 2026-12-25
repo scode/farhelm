@@ -5495,29 +5495,6 @@
   About 60 lines, tests included.
 - Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
-## host-switch-refusal-after-settings-close.md
-
-- Outcome: `fix spec+code`
-- Assessment: You flip a switch in a machine's settings and close the dialog right away. If Farhelm then refuses the
-  change, nothing tells you, and you go on believing the setting is changed. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings.rs:1172-1191 (`close_state`) leaves out
-  the switches, Tailscale and the icon, so closing does not wait for them. The stored failure is read only at
-  hosts.rs:606, for the settings dialog. A refusal can happen: crates/farhelm-helm/src/hosts.rs around :1268-1290 makes
-  a Tailscale change wait and then refuses it as busy. R-VJ0D4 says switches do not hold the dialog open, with no
-  mention of unseen refusals; R-0GZCQ requires errors to be shown; R-NR1D5 makes the main Settings dialog wait for its
-  switches. Not verified: Not run. I found no ordinary way for turning a permission off to be refused, but did not rule
-  every one out. Bucket: `other`. Would look like highest if turning off a permission could ordinarily be refused
-  unseen; I found no such route.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
-  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-VJ0D4.
-- Completion criteria: Either keep the dialog open until switches are saved, as the main Settings does, or show a notice
-  when a change is refused after closing. About 60 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/host-settings-keep-edits.md`
-
 ## commands-permission-help-untested.md
 
 - Outcome: `fix code`

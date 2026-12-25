@@ -1594,6 +1594,10 @@ retired: R-976QA
 - 2026-12-24 (R-NEN0F): the maintainer approved wording the choice about a changed identity by kind of host, because
   only an ordinary SSH host has a destination to fix. When Farhelm asks, and that it never merges silently, stayed as
   they were. Source: plan `host-settings-keep-edits` (triage outcome `sandbox-identity-advice-names-ssh-settings.md`).
+- 2026-12-24 (R-48RSY): the maintainer approved that an open Destination or Alias field keeps its text when Host
+  settings change the section themselves, to show why a switch or icon choice was refused after a close. Only the user's
+  own switch away from Connection cancels an idle field. Source: triage outcome
+  `host-switch-refusal-after-settings-close.md`.
 - 2026-12-24 (R-8NGCK): the maintainer decided that a Tailscale node name is the unique one Tailscale assigned ("Prefer
   Tailscale's own unique name"), accepting that hosts added under the other name need their address edited. Until then a
   short name also matched the hostname a machine reports for itself; source: triage outcome

@@ -1297,7 +1297,9 @@ fn host_settings_scene(
             }
         }
         if invalid_tailscale_address {
-            crate::hosts::enable_tailscale_for_golden(cx);
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::hosts::enable_tailscale_for_golden(window, cx)
+            });
             let save = helm
                 .commands()
                 .into_iter()
