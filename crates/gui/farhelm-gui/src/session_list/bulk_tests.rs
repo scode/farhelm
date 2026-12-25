@@ -15,7 +15,7 @@ use farhelm_proto::ProviderKind;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, HostView, Preferences, SessionRow,
 };
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
@@ -1488,6 +1488,48 @@ fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppC
         owned(&lifecycle(fake.commands()).0),
         [delete("/api/sessions/b?only_if_nothing_alive=true")]
     );
+}
+
+/// Why this matters: a listing can change a target while the user is pressing Confirm, and the click runs only when the
+/// button comes up. It used to stop what the new words named, which the user had not read (R-45WFZ). Specified, with a
+/// (no tabs) and b (two tabs) asked about: b dropping to one tab while Confirm is held rewords b's row; letting go once
+/// that is on screen sends nothing and leaves the question open; the next click sends a's Stop, the batch's first.
+#[gpui::test]
+fn a_click_held_while_a_target_changes_stops_nothing(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(session("a"), 0), (session("b"), 2)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b"], "the premise");
+    show_next_frame(cx);
+
+    let at = test_support::center(cx, "prompt-confirm");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    push(&mut fake, &["a", "b"], &[(session("b"), 1)], cx);
+    show_next_frame(cx);
+    let shown = texts(cx);
+    assert!(
+        shown
+            .iter()
+            .any(|text| text == "Stop the agent and close 1 terminal tab?"),
+        "the premise: b's row was reworded: {shown:?}"
+    );
+    assert!(
+        test_support::bounds(cx, "prompt-confirm").contains(&at),
+        "the premise: Confirm is still under the pointer"
+    );
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    let (sent, others) = lifecycle(fake.commands());
+    assert!(sent.is_empty(), "the held click sent {:?}", paths(&sent));
+    assert!(drawn(cx, "prompt"), "and left the question open");
+    answer(&mut fake, &others);
+
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(owned(&lifecycle(fake.commands()).0), [stop("a")]);
 }
 
 /// Why this matters: a press on the bar's Stop or Delete must count its targets from what the frame drew, and only

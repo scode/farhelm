@@ -35,8 +35,8 @@ use crate::focus::{self, Mark};
 use crate::main_view::MainView;
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
-    self, any_open, bounds, click, focused, focused_id, frame, keys, label, meta, one_command,
-    settle, started,
+    self, any_open, bounds, click, focused, focused_id, frame, keys, label, meta,
+    nudge_held_pointer, one_command, settle, started,
 };
 use crate::{layers, root, session, theme};
 use farhelm_input_mapping::Platform;
@@ -1228,23 +1228,6 @@ fn check_reserved_registration(
         Some("this ID is reserved by Farhelm")
     );
     assert_eq!(sent(&mut helm), []);
-}
-
-/// Move a held pointer one pixel and present the frame, returning where it now rests.
-///
-/// The held-press tests switch pages with the keyboard, and GPUI counts no hitbox as hovered while the last input was
-/// a key, until the pointer moves or presses again. A release straight after the switch therefore finishes no click
-/// on any button, whatever its id, and the tests would pass without the page-named ids they exist to guard. A person
-/// holding the button rarely keeps the pointer perfectly still, so the nudge is the realistic case as well as the one
-/// that lets a shared id complete the click on the next page's button.
-fn nudge_held_pointer(
-    cx: &mut VisualTestContext,
-    at: gpui::Point<gpui::Pixels>,
-) -> gpui::Point<gpui::Pixels> {
-    let nudged = at + gpui::point(px(1.), px(0.));
-    cx.simulate_mouse_move(nudged, gpui::MouseButton::Left, gpui::Modifiers::none());
-    test_support::show_next_frame(cx);
-    nudged
 }
 
 /// R-G9KB0 and R-2JC9M: a control acts only on what it showed. The footer's Save sits in the same place on

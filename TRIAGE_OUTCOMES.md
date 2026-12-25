@@ -92,25 +92,6 @@
   bring it back.
 - Execution: planned in `plans/queue/menus-act-on-what-you-chose.md`
 
-## trailing-reworded-question-held-press-confirms.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press the button on “stop these sessions”. Before you let go, the question changes to say it also
-  closes terminal tabs. Letting go agrees to the new version. Confirmed. Very unlikely. You agreed with the council on
-  2026-12-23 that a settings switch in the same situation should ignore the click. Checked on main (`c755f4a1f`) by
-  source inspection, not reproduced.
-- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
-  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
-  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
-  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
-  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
-  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
-  complexity to actually make it completely correct." Rules to change: R-45WFZ.
-- Completion criteria: Ignore the click if the wording changed since the press; about 75 lines. Covered by a test. The
-  rule states the behavior. If this turns out to need a lot of complexity for a tiny consequence, block and bring it
-  back.
-- Execution: planned in `plans/queue/questions-need-a-fresh-click.md`
-
 ## row-menu-shift-puts-delete-under-stop-click.md
 
 - Outcome: `fix spec+code`

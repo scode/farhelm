@@ -47,9 +47,9 @@ use farhelm_proto::ui_channel::{
 };
 use gpui::{
     AnyElement, App, AppContext as _, Background, Bounds, Context, Edges, Entity, FocusHandle,
-    HeadlessAppContext, Hsla, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
-    Pixels, Point, Render, ScaledPixels, Styled as _, TestAppContext, VisualTestContext, Window,
-    div, px,
+    HeadlessAppContext, Hsla, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+    ParentElement as _, Pixels, Point, Render, ScaledPixels, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, px,
 };
 use gpui_component::Root;
 
@@ -375,6 +375,19 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let at = center(cx, selector);
     cx.simulate_click(at, Modifiers::none());
     check(cx);
+}
+
+/// Move a held pointer one pixel and present the frame, returning where it now rests.
+///
+/// GPUI counts no hitbox as hovered while the last input was a key, until the pointer moves or presses again, so a
+/// release straight after a key finishes no click on any button, and a test of a held press would pass without the
+/// guard it exists for. A person holding the button rarely keeps the pointer perfectly still, so the nudge is the
+/// realistic case as well.
+pub(crate) fn nudge_held_pointer(cx: &mut VisualTestContext, at: Point<Pixels>) -> Point<Pixels> {
+    let nudged = at + gpui::point(px(1.), px(0.));
+    cx.simulate_mouse_move(nudged, MouseButton::Left, Modifiers::none());
+    show_next_frame(cx);
+    nudged
 }
 
 /// The second click of a double-click at `at`, against the presented UI, and check. A real one comes back to the same
@@ -960,7 +973,7 @@ fn counted_click_at(
     pressed: usize,
     released: usize,
 ) -> [gpui::PlatformInput; 2] {
-    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    use gpui::{MouseDownEvent, MouseUpEvent, PlatformInput};
 
     [
         PlatformInput::MouseDown(MouseDownEvent {

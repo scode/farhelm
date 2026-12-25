@@ -31,8 +31,8 @@ use crate::layers::{self, Anchor, Dialog, LayerId, Subject};
 use crate::prompt::{self, Answer, Presentation, Question};
 use crate::test_support::{
     Thing, advance, any_open, bounds, button, center, check, click, click_again, focused,
-    focused_id, frame, handle, is_open, keys, label, open, question, redraw, settle,
-    show_next_frame,
+    focused_id, frame, handle, is_open, keys, label, nudge_held_pointer, open, question, redraw,
+    settle, show_next_frame,
 };
 
 // ---- The prompt ------------------------------------------------------------------------------------------------------
@@ -3634,6 +3634,96 @@ fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut Test
         "Enter after the new words were shown confirmed once, on the reworded value"
     );
     assert!(!is_open(cx, open.layer()), "Confirm closed the question");
+}
+
+/// What the user does between pressing an answer and letting go of it, while the question rewords.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhileHeld {
+    Nothing,
+    /// Another key goes down, so the latest press is newer than the reworded frame although the click isn't.
+    Key,
+    /// The other mouse button clicks. GPUI completes the held click on that button's release.
+    RightClick,
+}
+
+/// Why this matters: the bulk question can reword itself while the user is pressing its button. A click runs when the
+/// button comes up, so it used to stop or delete what the new words named, which the user had not read when they
+/// pressed (R-45WFZ). The check must follow the click's own press rather than the latest input, or a key or the other
+/// button pressed meanwhile would let the held click through. It must also be forgotten by the next press, or the
+/// question would look stuck.
+///
+/// Specified, on a question about two sessions that is on screen: a press on Confirm, held through a reword to one
+/// session and the frame that shows it, then released, runs nothing and leaves the question open, also when a key or
+/// the right button was pressed meanwhile. Then a whole click, or Enter, confirms once, on the one session. A press on
+/// Cancel held the same way still cancels.
+#[gpui::test]
+fn a_click_held_through_a_reword_answers_nothing_but_cancel(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    let hold_through_a_reword = |cx: &mut VisualTestContext, target, confirmed: &Ran| {
+        let built = Built::default();
+        let open = ask_rewordable(cx, bulk(&["alpha", "beta"], 1, &built), confirmed);
+        show_next_frame(cx);
+        let at = center(cx, target);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        assert!(
+            reword(cx, &open, bulk(&["alpha"], 1, &built)),
+            "the premise: the question was reworded"
+        );
+        show_next_frame(cx);
+        assert!(
+            bounds(cx, target).contains(&at),
+            "the premise: {target} is still under the pointer"
+        );
+        (open, at)
+    };
+
+    for meanwhile in [WhileHeld::Nothing, WhileHeld::Key, WhileHeld::RightClick] {
+        for enter in [false, true] {
+            let confirmed = Ran::default();
+            let (open, mut at) = hold_through_a_reword(cx, "prompt-confirm", &confirmed);
+            match meanwhile {
+                WhileHeld::Nothing => {}
+                WhileHeld::Key => {
+                    keys(cx, "x");
+                    at = nudge_held_pointer(cx, at);
+                }
+                WhileHeld::RightClick => {
+                    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+                    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+                }
+            }
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            check(cx);
+            assert!(
+                confirmed.borrow().is_empty(),
+                "{meanwhile:?}: the held click confirmed {:?}",
+                confirmed.borrow()
+            );
+            assert!(
+                is_open(cx, open.layer()),
+                "{meanwhile:?}: and closed the question"
+            );
+
+            if enter {
+                keys(cx, "enter");
+            } else {
+                click(cx, "prompt-confirm");
+            }
+            assert_eq!(
+                *confirmed.borrow(),
+                ["alpha"],
+                "{meanwhile:?}, enter {enter}: a fresh press confirms once, on the reworded value"
+            );
+            assert!(!is_open(cx, open.layer()), "{meanwhile:?}: and closes it");
+        }
+    }
+
+    let confirmed = Ran::default();
+    let (open, at) = hold_through_a_reword(cx, "prompt-cancel", &confirmed);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    check(cx);
+    assert!(!is_open(cx, open.layer()), "a held press on Cancel cancels");
+    assert!(confirmed.borrow().is_empty(), "and confirms nothing");
 }
 
 /// Why this matters: the bulk question's asker rewords from a listing change that can arrive after the user closed the

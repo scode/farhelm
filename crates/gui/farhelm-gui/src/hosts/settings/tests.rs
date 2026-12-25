@@ -39,8 +39,8 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::settings::Refused;
 use crate::test_support::{
-    any_open, bounds, click, focused_id, frame, keys, press, select_all_text, settle,
-    show_next_frame,
+    any_open, bounds, click, focused_id, frame, keys, nudge_held_pointer, press, select_all_text,
+    settle, show_next_frame,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -2749,18 +2749,6 @@ fn reach(cx: &mut VisualTestContext, id: &str) {
         keys(cx, "tab");
     }
     panic!("Tab never reached {id}");
-}
-
-/// Move a held pointer one pixel and present a frame, so the release that follows is a real drag's end over what is
-/// drawn now rather than a click at the pressed point.
-fn nudge_held_pointer(
-    cx: &mut VisualTestContext,
-    at: gpui::Point<gpui::Pixels>,
-) -> gpui::Point<gpui::Pixels> {
-    let nudged = at + gpui::point(px(1.), px(0.));
-    cx.simulate_mouse_move(nudged, gpui::MouseButton::Left, gpui::Modifiers::none());
-    crate::test_support::show_next_frame(cx);
-    nudged
 }
 
 /// Why this matters: the redesign shows one section at a time beside a sidebar, Settings' way, and keeps the old

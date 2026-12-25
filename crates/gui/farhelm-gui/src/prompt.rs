@@ -20,7 +20,8 @@
 //! presentation and with no way to opt out: a press that arrives earlier was aimed at whatever was on screen before.
 //! The same count of wordings covers a question that just opened, one that was reworded and one that shows a refusal.
 //! Shown, not drawn: GPUI draws a dirty window before it handles a key, and shows that frame only at the next frame,
-//! so a key queued behind the change is handled with the new words drawn but not yet on screen.
+//! so a key queued behind the change is handled with the new words drawn but not yet on screen. A click also has to
+//! begin after that frame. It runs when the button comes up, and the words can change while it is held down.
 //!
 //! That wait is one frame long, so it does not stop a double-click: its second click comes when the question the first
 //! one raised is already on screen, often with an answer right under the pointer. The later clicks of a double-click
@@ -780,6 +781,10 @@ pub struct Prompt<T: 'static> {
     /// the other answers would act on (R-45WFZ).
     wording: u32,
     drawn_wording: u32,
+    /// The user's input as of the frame that showed `drawn_wording`. A click whose button went down before that frame
+    /// was aimed at the earlier words (R-45WFZ, [`focus::press_began_after`]). `None` until the question is first
+    /// shown.
+    words_shown: Option<Mark>,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
     alternative_focus: Vec<FocusHandle>,
@@ -836,9 +841,9 @@ impl<T: Clone + 'static> Prompt<T> {
     /// Run `which`, if no answer has run yet and no attempt is in flight: close the question (returning focus to its
     /// opener), then, for Confirm or an extra answer, hand the frozen value to its action. A fallible answer instead
     /// starts an attempt and leaves the question open, frozen, until the attempt settles. Every answer but Cancel does
-    /// nothing until the current wording, the first one and a refusal's reason included, has been shown (R-45WFZ).
-    /// That is judged when the press completes: a click runs on its release, so a mouse press that began before the
-    /// frame was shown and is released after it answers.
+    /// nothing until the current wording, the first one and a refusal's reason included, has been shown (R-45WFZ), and
+    /// a click must also have begun after that frame, since it runs on its release and may have been held through a
+    /// change of the words. A key needs no such check: it acts as it goes down.
     /// `clicked` is the mark of the click that pressed the answer, `None` for a key.
     fn answer(
         &mut self,
@@ -847,7 +852,11 @@ impl<T: Clone + 'static> Prompt<T> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let unseen = self.wording != self.drawn_wording;
+        let unseen = self.wording != self.drawn_wording
+            || clicked.is_some()
+                && self
+                    .words_shown
+                    .is_some_and(|shown| !focus::press_began_after(&shown, cx));
         let blocked = match which {
             Which::Confirm => {
                 !self.question.confirm_enabled
@@ -1049,8 +1058,11 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         if self.drawn_wording != self.wording {
             let (drawn, prompt) = (self.wording, cx.weak_entity());
             when_shown(window, move |_, cx| {
-                let _ = prompt.update(cx, |prompt, _| {
-                    prompt.drawn_wording = prompt.drawn_wording.max(drawn)
+                let _ = prompt.update(cx, |prompt, cx| {
+                    if prompt.drawn_wording < drawn {
+                        prompt.drawn_wording = drawn;
+                        prompt.words_shown = Some(Mark::take(cx));
+                    }
                 });
             });
         }
@@ -1560,8 +1572,8 @@ impl<T: Clone + 'static> Open<T> {
     /// or the stop that held focus still holds it, and nothing closes, opens, moves or animates. A control inside the
     /// old body is gone with it, so focus on one goes to the closest control left, as for any control that goes away
     /// inside a dialog; no question asked this way has one. The answers other than Cancel wait again until the new words
-    /// are on screen (R-45WFZ). A mouse press that began before the reword and is released after that frame answers the
-    /// new words, as the old app's did. A Confirm tooltip already waiting or showing keeps its old help until it goes,
+    /// are on screen (R-45WFZ), and a mouse press that began before that frame gives none of them when it is released,
+    /// since it was aimed at the old words. A Confirm tooltip already waiting or showing keeps its old help until it goes,
     /// as every tooltip keeps the words it began with.
     ///
     /// Nothing changes, and `false` comes back, once the question has closed (answered, cancelled, dismissed, its
@@ -1900,6 +1912,7 @@ fn build<T: Clone + 'static>(
         attempt_mark: None,
         wording: 1,
         drawn_wording: 0,
+        words_shown: None,
         confirm_focus,
         cancel_focus,
         alternative_focus,

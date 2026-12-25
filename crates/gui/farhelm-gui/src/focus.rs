@@ -125,9 +125,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Element, ElementId,
     Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, InteractiveElement,
-    IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, WeakEntity, WeakFocusHandle,
-    Window, WindowId, canvas, px,
+    IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
+    Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, WeakEntity,
+    WeakFocusHandle, Window, WindowId, canvas, px,
 };
 
 use crate::actions::{
@@ -202,7 +202,8 @@ fn default_rules() -> Rules {
 
 // ---- "The user moved on" ---------------------------------------------------------------------------------------------
 
-/// The app-wide input count, the recent presses used to guard layer handoffs, and whether the latest key is held.
+/// The app-wide input count, the recent presses used to guard layer handoffs, whether the latest key is held, and when
+/// the click being completed began.
 #[derive(Default)]
 struct MovedOn {
     count: u64,
@@ -220,6 +221,13 @@ struct MovedOn {
     /// [`focus_as_the_press_began`] and [`key_held_from_elsewhere`]. `None` when nothing held focus then. Weak, so a
     /// record nobody asks about keeps no control alive.
     press_began: Option<WeakFocusHandle>,
+    /// The count the latest press of the primary mouse button made, for [`press_began_after`]. Only that button's,
+    /// since it alone clicks a control, and another button can go down and up while it is held.
+    primary_press: u64,
+    /// Whether a mouse button came up since the latest press of any kind. A click runs on a release, and other input may
+    /// have come since its button went down, so the count alone can't say when the click began. Any button's release,
+    /// because GPUI completes a held primary press on the first one that comes up.
+    releasing: bool,
 }
 
 impl Global for MovedOn {}
@@ -355,6 +363,28 @@ pub fn has_moved_on(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx) != *mark
 }
 
+/// Whether the press being handled now began after `mark` was taken. For a control that must ignore a press aimed at
+/// what it showed before: take the mark when the frame with the current words or value is on screen, and ask here
+/// from the control's own handler.
+///
+/// It differs from [`has_moved_on`] only while a click is handled. A click runs when the button comes up, and the user
+/// may have pressed a key between the two halves. That key is newer than `mark`, but the click still began before it,
+/// so a release is judged by when the primary button went down. A key acts as it goes down, and GPUI sends a screen
+/// reader's press as a whole mouse click, so both count as beginning when they arrive.
+///
+/// Means nothing outside the handling of a press. True in an app without a coordinator, where nothing counts presses.
+pub(crate) fn press_began_after(mark: &Mark, cx: &App) -> bool {
+    let Some(moved) = installed::<MovedOn>(cx) else {
+        return true;
+    };
+    let began = if moved.releasing {
+        moved.primary_press
+    } else {
+        moved.count
+    };
+    began > mark.0
+}
+
 /// Record a key-down for "the user moved on" and as the keyboard in use ([`last_input_was_keyboard`]), and say whether
 /// it is swallowed by the closing guard ([`Closing`]). Return the event time even for a swallowed or held key
 /// so [`note_voice_escape`] can time a cancellation. Every key-down marks the keyboard in use. Each fresh press
@@ -379,6 +409,7 @@ pub(crate) fn note_press(
     // Recorded before the closing guard and before anything else can return early, so a swallowed repeat counts as
     // held too and no key-down leaves another's flag behind.
     moved.held = down.is_held;
+    moved.releasing = false;
     if moved
         .closing
         .as_ref()
@@ -399,12 +430,16 @@ pub(crate) fn note_press(
 }
 
 /// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press
-/// began, before any element handled it, kept for [`focus_as_the_press_began`].
-fn note_click(focused: Option<FocusHandle>, cx: &mut App) {
+/// began, before any element handled it, kept for [`focus_as_the_press_began`]. `button` is the one that went down.
+fn note_click(button: MouseButton, focused: Option<FocusHandle>, cx: &mut App) {
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return;
     };
     moved.count += 1;
+    moved.releasing = false;
+    if button == MouseButton::Left {
+        moved.primary_press = moved.count;
+    }
     moved.press_began = focused.map(|handle| handle.downgrade());
     // A layer the click closes has no closing key to guard.
     moved.last_press = None;
@@ -422,6 +457,14 @@ fn note_ime_press(window: &Window, cx: &mut App) {
     if let Some(moved) = installed_mut::<MovedOn>(cx) {
         moved.closing = None;
         moved.press_began = focused.map(|handle| handle.downgrade());
+    }
+}
+
+/// A mouse button came up, noted before any control handles the click this completes ([`press_began_after`]). A release
+/// is no new input: it neither advances the count nor ends the keyboard handoff guard.
+fn note_release(cx: &mut App) {
+    if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        moved.releasing = true;
     }
 }
 
@@ -1061,8 +1104,9 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
 
 /// Wire a root view's outermost element: Farhelm's key context, the root's focus handle, the focus actions, and the
 /// clicks the moved-on counter and [`last_input_was_keyboard`] watch (key presses they see through the keystroke
-/// interceptor). Clicks are seen through a window-wide listener, because a dialog's veil occludes the root from the
-/// pointer.
+/// interceptor). Clicks are seen through window-wide listeners, because a dialog's veil occludes the root from the
+/// pointer: one for the press, and one for the release, without which [`press_began_after`] would let a held click
+/// through once the user had also touched a key.
 pub fn root(element: Div, attachment: &Attachment) -> Div {
     track_raw(element.key_context(actions::CONTEXT), &attachment.root)
         // A menu can take focus between pressing and releasing the trigger.
@@ -1110,14 +1154,20 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                     arm_preferred(window, cx);
                 },
                 |_, _, window, _| {
-                    window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                    window.on_mouse_event(|event: &MouseDownEvent, phase, window, cx| {
                         if phase == gpui::DispatchPhase::Capture {
                             // Every press, a double click's second one too: the ring goes with any click.
                             note_input(false, window, cx);
                             let focused = window.focused(cx);
-                            note_click(focused, cx);
+                            note_click(event.button, focused, cx);
                         }
-                    })
+                    });
+                    // Capture, because a control's click runs in the bubble phase of the same release.
+                    window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            note_release(cx);
+                        }
+                    });
                 },
             )
             .absolute()
