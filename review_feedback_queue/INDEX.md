@@ -1765,10 +1765,6 @@ consequences.
   `R-792JG` says the installer opens `~/Applications` without following links, but `lock_installation`
   (`installation/mod.rs:197`) opens it by path without `NOFOLLOW` (no harm found).
 
-- [`uninstall-stops-supervisor-before-noticing-app.md`](uninstall-stops-supervisor-before-noticing-app.md) —
-  `lock_and_recheck` (`farhelm/src/uninstall.rs:430`) checks for an open app in two state folders only, so with another
-  folder it stops the supervisor before `hold_versions` refuses (`R-VXAVN`).
-
 - [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
   can even call the operating system unsupported (`provisioning/backend.rs`).

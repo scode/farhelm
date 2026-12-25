@@ -2787,30 +2787,6 @@
   following links. The other shape, refusing the link, would lock out people who use one. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## uninstall-stops-supervisor-before-noticing-app.md
-
-- Outcome: `fix spec`
-- Assessment: Someone opened Farhelm on a Mac from a terminal with a special data folder, then runs uninstall from
-  another terminal. Uninstall stops the background service of the usual data folder, then notices the app is open and
-  gives up. Sessions there keep running without that service until Farhelm is opened normally again, and the message
-  says so. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. lock_and_recheck
-  (uninstall.rs:356-446) takes only the helm locks of the shell-selected and default folders (runtime_state_dirs,
-  455-462), stops the planned supervisors at 430, and tests version locks only later in hold_versions. desktop_state_dir
-  (crates/farhelm-desktop/src/bundle.rs:6-11) honors FARHELM_DESKTOP_STATE_DIR and XDG_STATE_HOME, so an open app can
-  hold another folder's lock while holding its version lock (bundle.rs:313, 425). Route 1 needs an installed app started
-  with one of those variables and a still-running supervisor recorded in a folder uninstall does check. Route 2 (an app
-  just starting) is a short window: the app drops its lock before its embedded helm retakes it
-  (crates/farhelm-desktop/src/lib.rs:629, 699). after_stop does disclose the stop. Bucket: `other`. other is right:
-  disclosed, no session ends, and opening Farhelm recovers.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-VXAVN, R-VNP95.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Narrow the
-  two rules to what is checked: an open app is recognized by the lock of the two data folders that uninstall knows. No
-  code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## agent-open-url-request-unbounded.md
 
 - Outcome: `fix code`

@@ -1,7 +1,7 @@
 +++
 summary = "farhelm uninstall: ownership evidence, locks, removal order, never ending sessions."
 depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor"]
-wire_depends = ["packaging/installer","crates/farhelm-helm/src/provisioning"]
+wire_depends = ["packaging/installer","crates/farhelm-desktop","crates/farhelm-helm/src/provisioning"]
 implements = ["install-local","durability-and-upgrades"]
 implements_rules = ["R-VH2PB"]
 
@@ -73,8 +73,8 @@ part; the rules here add how this command keeps them.
 
 **The desktop app's supervisor (macOS)**
 
-- R-VNP95: macOS uninstall first takes the helm locks of both state directories, before the re-check, so an open app
-  refuses it with nothing stopped.
+- R-VNP95: macOS uninstall first takes the helm locks of the two state directories it knows, before the re-check, so an
+  app open on either refuses it with nothing stopped.
 - R-4K52Y: The supervisor record is re-read and must equal the planned one before any stop.
 - R-PNM5T: The supervisor stop is SIGTERM with a grace longer than its shutdown budget, never a kill; a stop that cannot
   be confirmed refuses with nothing removed.
@@ -232,7 +232,11 @@ enforced_by: review
 
 Beyond R-KRH2Q (macOS uninstall reads the state-directory locks): the runtime locks are taken in two steps because a
 supervisor the desktop app started can outlive the app, and uninstall stops it. The two state directories are the one
-the shell selects and the default one, which the app uses whatever the shell says; an open app holds its helm's lock.
+the shell selects and the default one, which an app opened from Finder or the Dock uses whatever the shell says; an open
+app holds its helm's lock.
+
+An app that holds neither lock, but does hold its version's lock, is R-VXAVN's accepted gap: uninstall tests that lock
+only after the supervisor stop (R-TN1R7). An app that holds none of these locks is not part of that gap.
 
 enforced_by: test:crates/farhelm/src/uninstall.rs::an_open_app_refuses_before_its_supervisor_is_stopped,
 test:crates/farhelm/src/uninstall.rs::a_lock_held_in_the_default_state_dir_refuses_despite_xdg

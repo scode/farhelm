@@ -27,16 +27,17 @@
 //!   kernel lock, so no run ever leaves it behind.
 //! - [`RuntimeLocks`] (macOS): the supervisor's and helm's state-directory
 //!   flocks. The desktop app's embedded helm holds its lock while the app is
-//!   open, so an open app refuses the uninstall, and an app started during
-//!   it cannot serve, which also rules out creating a session. The app's
-//!   supervisor can outlive the app; uninstall stops that one itself
-//!   between taking the helm locks and the supervisor locks (see
-//!   `RuntimeLocks`). A starting supervisor waits a while for a held lock
-//!   (a Farhelm that was just quit may still be shutting down), so it can
-//!   outlast the removal; it then refuses because its own program is gone,
-//!   and the app still does not open. On Linux uninstall takes none of
-//!   these: stopping whatever still runs from the installation is the
-//!   operator's job there (R-3A4GF).
+//!   open, so an app open on one of the locked data folders refuses the
+//!   uninstall, and one started on such a folder during it cannot serve,
+//!   which also rules out creating a session there. An app on another data folder holds
+//!   neither lock (R-VXAVN). The app's supervisor can outlive the app;
+//!   uninstall stops that one itself between taking the helm locks and the
+//!   supervisor locks (see `RuntimeLocks`). A starting supervisor waits a
+//!   while for a held lock (a Farhelm that was just quit may still be
+//!   shutting down), so it can outlast the removal; it then refuses because
+//!   its own program is gone, and the app still does not open. On Linux
+//!   uninstall takes none of these: stopping whatever still runs from the
+//!   installation is the operator's job there (R-3A4GF).
 //!
 //! A refusal names the lock and what holding it usually means, never as
 //! proof that a process is running: a lock directory can be left by a
@@ -208,10 +209,10 @@ impl InstallationLocks {
 /// private 0700 rule for the same reason; uninstall otherwise retains it.
 ///
 /// Taken in two steps because the desktop app's supervisor outlives the app:
-/// first the helm locks ([`Self::acquire_helm`]), which an open app holds, so
-/// uninstall refuses before it stops anything; then, after uninstall has
-/// stopped the app's own supervisor, the supervisor locks
-/// ([`Self::lock_supervisors`]).
+/// first the helm locks ([`Self::acquire_helm`]), which an app open on one of
+/// these data folders holds, so uninstall refuses before it stops anything
+/// (R-VXAVN has the apps this misses); then, after uninstall has stopped the
+/// app's own supervisor, the supervisor locks ([`Self::lock_supervisors`]).
 pub(super) struct RuntimeLocks {
     /// The resolved state directories, each listed once.
     resolved: Vec<PathBuf>,

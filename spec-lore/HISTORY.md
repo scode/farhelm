@@ -1888,6 +1888,11 @@ retired: R-976QA
   principle that the desktop installer primarily targets single-user systems: that never allows leaving a
   security-critical property out, but an edge case like this one is acceptable; preferred over a notice for a lock busy
   for long, or a second lock only the user can take; source: maintainer decision 2026-12-08
+- 2026-12-24 (R-VXAVN, R-VNP95): the maintainer accepted that uninstall on a Mac recognizes an open app before it stops
+  the supervisor only by the locks of the two data folders it knows. An app that uses neither is noticed after the stop
+  at the earliest, and only if it holds its version's lock. The decision does not cover an app that holds no such lock.
+  The rules had promised that an open app always refuses the uninstall with nothing stopped; source: triage outcome
+  `uninstall-stops-supervisor-before-noticing-app.md`, plan `rules-hosts-and-app`.
 
 ## Managed checkouts
 
