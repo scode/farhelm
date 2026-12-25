@@ -67265,3 +67265,77 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wtxqxrymmwzy`, bookmark
   `plan/always-ask-before-hidden-loss/05-close-shortcut-after-return`,
   [#6257](https://github.com/scode/farhelm/pull/6257/changes).
+
+## conversation-report-dropped-on-unreadable-process.md
+
+- Outcome: `fix code`
+- Assessment: An agent switches to another conversation just as Farhelm briefly cannot read the agent's process details.
+  Farhelm drops the update, so a later restart may offer the previous conversation. Both conversations still exist.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The Codex handler turns an error while
+  checking the reporting process into a final refusal (service/core/vendor/codex.rs around 151); positional.rs does
+  similarly. The report reader keeps a report for retry only on an internal or relaunch error (report_files.rs:285-310),
+  so this one is deleted. Neighboring store and pin read failures use the retryable kind. The process read can fail at
+  procs.rs:1029. Not verified: How often this read fails while the process is alive. Not run. Bucket: `other`. `other`
+  fits: the wrong conversation may be offered, but none is destroyed.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
+  require extreme complexity, that would be a reason to decide otherwise."
+- Completion criteria: Classify a failed process read as retryable, so the report is kept and tried again, in both
+  handlers. Add a test. About 30 lines, tests included. Fix these together. (With
+  `codex-report-dropped-on-transcript-read-error.md`.)
+- Execution: Fixed as decided. Change `pktuqoss`, bookmark
+  `plan/restart-finds-the-conversation/01-retry-reads`,
+  [#6185](https://github.com/scode/farhelm/pull/6185/changes).
+
+## codex-report-dropped-on-transcript-read-error.md
+
+- Outcome: `fix code`
+- Assessment: Codex starts a new conversation just as Farhelm briefly cannot read its saved file, for example when the
+  machine has too many files open. A later restart may offer the wrong conversation. Both conversations still exist.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. All verification errors become a final
+  refusal at service/core/vendor/codex.rs:216-221, and the report reader deletes such reports (report_files.rs:285-310).
+  Restart's check of the same file separates brief read errors using `record_read_is_transient` (codex.rs:25-38;
+  core.rs:6105). A later end-of-turn report is ignored and does not repair it. Not verified: How often the read fails in
+  practice. Not run. Bucket: `other`. `other` fits: the wrong conversation may be offered, but none is destroyed.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
+  require extreme complexity, that would be a reason to decide otherwise."
+- Completion criteria: Treat errors the restart check already calls transient as retryable, with a limit so a
+  permanently unreadable file does not retry forever. About 40 lines, tests included. Fix these together. (With
+  `conversation-report-dropped-on-unreadable-process.md`.)
+- Execution: Fixed as decided. Change `pktuqoss`, bookmark
+  `plan/restart-finds-the-conversation/01-retry-reads`,
+  [#6185](https://github.com/scode/farhelm/pull/6185/changes).
+
+## codex-large-header-blocks-capture.md
+
+- Outcome: `fix code`
+- Assessment: You configure Codex with your own long base instructions file, roughly 60 KB or more. Codex copies it into
+  the start of every saved conversation, which is then too long for Farhelm to read. Farhelm therefore can't offer
+  Restart for those sessions, or still offers a conversation the session has already left. Partly correct. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. The header is read up to 64 KiB
+  (crates/farhelm-supervisor/src/agent_kind/records.rs:99-123; RECORD_PREFIX_BYTES at agent_kind/mod.rs:486), and a
+  longer first line fails with 'Codex metadata exceeds the record prefix bound' (agent_kind/codex.rs:207-211). Admission
+  turns that into a refusal before anything is stored (service/core/vendor/codex.rs:216-221), so the earlier link stays.
+  lore/2026-10-08-supervisor-idle-cpu.md records a real header of about 23 KB with default instructions. The mechanism
+  is confirmed. The finding's 'every conversation' holds only for users whose own instructions file is that large. Not
+  verified: That Codex releases copy a custom instructions file into the header; the finding read it in Codex's public
+  source, and I did not check it. Bucket: `high`. other fits better today, since it needs an unusually large custom
+  file; high if default headers approach the limit.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
+  require extreme complexity, that would be a reason to decide otherwise."
+- Completion criteria: Give Codex's header its own larger bound, such as 1 MiB; it is still read once per report. A
+  streaming parse that skips the instructions would also work but is more code. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `pktuqoss`, bookmark
+  `plan/restart-finds-the-conversation/01-retry-reads`,
+  [#6185](https://github.com/scode/farhelm/pull/6185/changes).

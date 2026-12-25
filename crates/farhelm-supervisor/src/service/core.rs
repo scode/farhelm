@@ -834,9 +834,10 @@ fault_hooks! {
     /// promote the previous record before the report reads its binding.
     /// `None` in production.
     codex_report_gate: CaptureGate,
-    /// Fail Claude's pin liveness read without relying on host permissions or
+    /// Fail the read that tells whether a pinned reporting process still runs,
+    /// for every vendor with a pin, without relying on host permissions or
     /// changing process-wide state. Unavailable evidence must retain authority.
-    claude_pin_process_fault: Arc<dyn Fn(u32) -> Option<String> + Send + Sync>,
+    pin_process_fault: Arc<dyn Fn(u32) -> Option<String> + Send + Sync>,
     /// See [`AgentAuthGate`]. `None` in production.
     agent_auth_gate: AgentAuthGate,
     /// See [`TabOpenFault`]. `None` in production.
@@ -5987,12 +5988,12 @@ pub struct Supervisor {
     /// the last supervisor reference disappears, even with no filesystem events.
     /// The watcher keeps only a receiver and a Weak, so it cannot prolong ownership.
     pub(super) report_watch_lifetime: tokio::sync::watch::Sender<()>,
-    /// Sessions whose waiting report has already been warned about as being
-    /// retried. A retry repeats every pass for as long as its cause lasts (a
-    /// store or terminal that cannot be read), so it warns once per session and
-    /// logs at debug after that; the session leaves this set when one of its
-    /// reports settles.
-    pub(super) report_retry_warned: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Sessions with a report that was put back for another try, by ID. An
+    /// entry limits both the warnings and how long failed reads are retried
+    /// (`super::report_files::ReportRetry`), and goes when one of the
+    /// session's reports settles.
+    pub(super) report_retries:
+        std::sync::Mutex<std::collections::HashMap<String, super::report_files::ReportRetry>>,
 }
 
 /// Whether an entry with no recorded terminal may still have a live agent,
@@ -7047,7 +7048,7 @@ impl Supervisor {
             capture_locks: Arc::new(KeyedLocks::default()),
             report_drain: tokio::sync::Mutex::new(()),
             report_watch_lifetime: tokio::sync::watch::channel(()).0,
-            report_retry_warned: std::sync::Mutex::new(std::collections::HashSet::new()),
+            report_retries: std::sync::Mutex::new(std::collections::HashMap::new()),
         });
         // Reconcile reports and exact-file readiness before serving the
         // reloaded sessions. This needs the completed supervisor and its claims.
@@ -18608,6 +18609,7 @@ pub(crate) mod tests {
     mod failed_creates;
     pub(crate) mod host_terminals;
     mod persistent_hooks;
+    mod report_retry;
     // As for `failed_creates`: real hosts, and `/proc`.
     #[cfg(target_os = "linux")]
     mod user_manager;

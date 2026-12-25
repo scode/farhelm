@@ -44,6 +44,13 @@
 //! unless a newer one has refilled the slot. A retry ends that session's
 //! pass, so Grok's enrichment is never judged before its selection.
 //!
+//! Admission also answers `Internal` when it could not read the pinned
+//! process or a Codex report's conversation file, but only for
+//! [`READ_RETRY_WINDOW`] (R-ARERC; `Supervisor::retry_failed_report_read`).
+//! Those reads can fail for good, for example on a file with the wrong
+//! permissions, and a report that waited forever would keep bulk Replace
+//! refusing the session and repeat the read on every pass.
+//!
 //! # Tying a report to its launch
 //!
 //! Every report, whatever its vendor, must carry the hook's recorded process
@@ -61,7 +68,7 @@ use crate::hook_report::{self, HookReport, ReportAdmission, Slot};
 use farhelm_proto::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 /// Byte cap on a report's `conversation`, checked before anything else reads
@@ -94,6 +101,37 @@ const MAX_ENDED_BYTES: usize = 256;
 /// writes and renames its report within milliseconds; anything this old
 /// belongs to a hook that died between the two.
 const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// How long a session's reports are kept when a process or conversation file
+/// they need cannot be read. Long enough for a passing shortage, such as of
+/// file descriptors, and short enough that a read which never works does not
+/// hold the report back for good.
+const READ_RETRY_WINDOW: Duration = Duration::from_secs(60);
+
+/// What the supervisor remembers about a session whose waiting report was put
+/// back, from the first retry until one of its reports settles.
+///
+/// In memory only: a supervisor restart warns again and starts a new window,
+/// which only allows more retries.
+#[derive(Debug, Default)]
+pub(super) struct ReportRetry {
+    /// Whether the retry was already logged at warn. A retry repeats on every
+    /// pass while its cause lasts, so later ones log at debug.
+    warned: bool,
+    /// When a process or conversation file read first failed. Only those
+    /// reads set it. A store or terminal host that cannot be read retries for
+    /// as long as it lasts and must not use up the window.
+    first_failed_read: Option<Instant>,
+}
+
+impl ReportRetry {
+    /// Whether a read that failed at `now` is worth trying again, counting
+    /// from the first such failure. Takes the time so tests need not wait.
+    fn retry_failed_read(&mut self, now: Instant) -> bool {
+        let first = *self.first_failed_read.get_or_insert(now);
+        now.saturating_duration_since(first) < READ_RETRY_WINDOW
+    }
+}
 
 /// What a pass does with a report it took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +234,9 @@ impl Supervisor {
     /// A store that cannot be read and a row a relaunch has already moved
     /// past the published entry are both retries: the first may pass next
     /// time, and the second resolves when the relaunched entry is published.
+    /// So is a pinned process or a Codex conversation file that cannot be read,
+    /// for a limited time ([`Self::retry_failed_report_read`]). Settling a report ends that
+    /// time and lets the session warn about its next retry.
     /// Every refusal is logged with its reason, since the hook that wrote the
     /// report is long gone and cannot see one.
     async fn admit_report_file(
@@ -205,9 +246,9 @@ impl Supervisor {
     ) -> Disposition {
         let disposition = self.judge_report_file(entry, report).await;
         if disposition == Disposition::Settled {
-            self.report_retry_warned
+            self.report_retries
                 .lock()
-                .expect("retry-warning set poisoned")
+                .expect("report retry map poisoned")
                 .remove(&entry.info.id);
         }
         disposition
@@ -218,16 +259,64 @@ impl Supervisor {
     /// keeps it waiting, so a long outage of the store or a terminal does not log a
     /// line every two seconds.
     fn note_retry(&self, id: &str, reason: &str, what: &str) {
-        let first = self
-            .report_retry_warned
-            .lock()
-            .expect("retry-warning set poisoned")
-            .insert(id.to_string());
-        if first {
-            warn!(session = %id, %reason, "{what}");
-        } else {
+        let warned = std::mem::replace(
+            &mut self
+                .report_retries
+                .lock()
+                .expect("report retry map poisoned")
+                .entry(id.to_string())
+                .or_default()
+                .warned,
+            true,
+        );
+        if warned {
             tracing::debug!(session = %id, %reason, "{what}");
+        } else {
+            warn!(session = %id, %reason, "{what}");
         }
+    }
+
+    /// Whether admission should keep a report because a process or
+    /// conversation file it needs could not be read just now.
+    ///
+    /// While this answers true, the caller refuses with
+    /// [`ErrorKind::Internal`], the one kind [`Self::judge_report_file`] puts
+    /// back. That is a deliberate translation, not a pass-through of the OS
+    /// error (R-R73TB): the failed read says something about this host at
+    /// this moment and nothing about the report, which is what `Internal`
+    /// means to the pickup. Once it answers false, the caller gives the
+    /// verdict it has for evidence that is not there.
+    ///
+    /// Call it only for a failure a later read may not meet. A missing or
+    /// malformed record is a verdict on the report and must not wait.
+    pub(super) fn retry_failed_report_read(&self, id: &str) -> bool {
+        self.report_retries
+            .lock()
+            .expect("report retry map poisoned")
+            .entry(id.to_string())
+            .or_default()
+            .retry_failed_read(Instant::now())
+    }
+
+    /// Make a session's failed reads look a whole window old, so a test can
+    /// observe the final verdict without waiting for it.
+    #[cfg(test)]
+    pub(super) fn expire_report_read_retries(&self, id: &str) {
+        let expired = Instant::now()
+            .checked_sub(READ_RETRY_WINDOW)
+            .expect("the host has been up for longer than the retry window");
+        let mut retries = self
+            .report_retries
+            .lock()
+            .expect("report retry map poisoned");
+        let retry = retries
+            .get_mut(id)
+            .expect("the session has a report waiting for a retry");
+        assert!(
+            retry.first_failed_read.is_some(),
+            "the retry was not caused by a failed read"
+        );
+        retry.first_failed_read = Some(expired);
     }
 
     /// The decision behind [`Supervisor::admit_report_file`].
@@ -713,6 +802,52 @@ mod tests {
             wide.chars().count(),
             MAX_SOURCE_BYTES / 4,
             "truncation lands on a character boundary rather than splitting one"
+        );
+    }
+
+    /// The time a session's unreadable reports are kept starts at the first
+    /// failed read and nothing else (R-ARERC). A store that could not be read
+    /// for a while before it, which retries without a limit, must not leave
+    /// the later read with no tries.
+    ///
+    /// Specified: a retry noted for another cause does not start the window;
+    /// a failed read starts it and is worth repeating until a minute later;
+    /// repeated failures do not move its end.
+    #[test]
+    fn only_failed_reads_use_up_the_retry_window() {
+        let mut retry = ReportRetry {
+            warned: true,
+            first_failed_read: None,
+        };
+        let start = Instant::now();
+        assert!(retry.retry_failed_read(start));
+        for (seconds, again) in [(1, true), (59, true), (60, false), (600, false)] {
+            assert_eq!(
+                retry.retry_failed_read(start + Duration::from_secs(seconds)),
+                again,
+                "{seconds} seconds after the first failure"
+            );
+        }
+    }
+
+    /// Noting a retry for a cause other than a failed read leaves the window
+    /// unstarted, through the map both share.
+    #[farhelm_testtrace::test]
+    async fn a_store_failure_does_not_start_the_read_window() {
+        let state = super::super::core::tests::StateDir::new();
+        let sup = Supervisor::new(state.path()).await.expect("supervisor");
+        sup.note_retry("session-1", "the store is locked", "will retry");
+        {
+            let retries = sup.report_retries.lock().unwrap();
+            let retry = &retries["session-1"];
+            assert!(retry.warned, "the premise: the retry was noted");
+            assert_eq!(retry.first_failed_read, None);
+        }
+        assert!(sup.retry_failed_report_read("session-1"));
+        assert!(
+            sup.report_retries.lock().unwrap()["session-1"]
+                .first_failed_read
+                .is_some()
         );
     }
 

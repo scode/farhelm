@@ -43,7 +43,8 @@ Claude's positional attribution (R-4425D) and pin rules (R-9V221 points at them)
 - R-9V221: Muse uses Claude's process pin, ancestor correction, dead-pin release and relaunch rules, with a Muse
   correction notification once per launch.
 - R-SQ07F: Muse `SessionStart` and `Stop` both select the current UUID; a rival `Stop` is acknowledged without mutation
-  or warning, even when pin liveness is unavailable.
+  or warning. When pin liveness is unavailable, a `Stop` is tried again for a limited time (R-ARERC), then acknowledged
+  the same way.
 - R-5QE7A: Muse reports carrying `agent_id`, `subagent_id` or `child_session_id` child markers are refused, malformed
   markers included (known gap in detail).
 - R-YQAYC: Muse needs no transcript check or versioned ownership proof; its pinned captures use ownership version 0.

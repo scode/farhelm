@@ -195,8 +195,17 @@ impl Supervisor {
                     "the Grok reporting-process pin is invalid",
                 )
             })?;
-        let decision = super::judge_report_pin(pin.as_ref(), attribution.emitter, &chain, |_| None)
-            .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
+        let decision = self
+            .judge_report_pin(pin.as_ref(), attribution.emitter, &chain)
+            .map_err(|reason| {
+                // An unreadable process is not a refusal yet (R-ARERC).
+                let kind = if self.retry_failed_report_read(id) {
+                    ErrorKind::Internal
+                } else {
+                    ErrorKind::Conflict
+                };
+                RequestError::new(kind, reason)
+            })?;
         let correction = decision == PinDecision::Correct;
         if event != "SessionStart" && decision != PinDecision::Accept {
             // A turn callback cannot select a different conversation, even from a recorded ancestor.

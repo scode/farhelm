@@ -449,9 +449,12 @@ async fn pin_releases_dead_authority_only_outside_its_chain(case: PinCase) {
 }
 
 /// Unavailable process evidence and failed adoption never publish authority.
-/// The liveness and write seams distinguish those failures from a normal rival
-/// refusal; ancestor correction reaches adoption while process reads are
-/// unavailable because recorded ancestor authority precedes pin liveness.
+/// While the report is worth another try, unavailable evidence answers
+/// `Internal`, which is what makes the pickup keep it (R-ARERC); once that time
+/// is over, the report is refused as it is for a live rival. The liveness and
+/// write seams distinguish those failures from a normal rival refusal; ancestor
+/// correction reaches adoption while process reads are unavailable because
+/// recorded ancestor authority precedes pin liveness.
 async fn pin_preserves_all_state_on_evidence_validation_and_write_failures(case: PinCase) {
     let claude_pin_report = |conversation: &str, processes: &[ProcessIdentity]| {
         positional_pin_report(case, conversation, processes)
@@ -466,7 +469,7 @@ async fn pin_preserves_all_state_on_evidence_validation_and_write_failures(case:
         SupervisorTimeouts::default(),
         SupervisorSeams {
             faults: FaultHooks {
-                claude_pin_process_fault: Some(Arc::new({
+                pin_process_fault: Some(Arc::new({
                     let fail = fail_process.clone();
                     let reads = process_reads.clone();
                     move |_| {
@@ -513,23 +516,28 @@ async fn pin_preserves_all_state_on_evidence_validation_and_write_failures(case:
         "initial admission needs no liveness read"
     );
     let before = assert_claude_pin(&sup, id, "child", child, &[parent]).await;
-    let error = sup
-        .report_conversation(id, claude_pin_report("rival", &[rival]))
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Conflict);
-    assert!(
-        error
-            .message
-            .contains("controlled process evidence unavailable"),
-        "{error:?}"
-    );
-    assert_eq!(process_reads.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        observe_claude_pin(&sup, id).await,
-        before,
-        "unavailable evidence released the pin"
-    );
+    for (kind, reads) in [(ErrorKind::Internal, 1), (ErrorKind::Conflict, 2)] {
+        if kind == ErrorKind::Conflict {
+            sup.expire_report_read_retries(id);
+        }
+        let error = sup
+            .report_conversation(id, claude_pin_report("rival", &[rival]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, kind);
+        assert!(
+            error
+                .message
+                .contains("controlled process evidence unavailable"),
+            "{error:?}"
+        );
+        assert_eq!(process_reads.load(Ordering::SeqCst), reads);
+        assert_eq!(
+            observe_claude_pin(&sup, id).await,
+            before,
+            "unavailable evidence released the pin"
+        );
+    }
 
     let mut invalid = claude_pin_report("bad\nid", &[parent]);
     let error = sup.report_conversation(id, invalid).await.unwrap_err();
@@ -556,7 +564,7 @@ async fn pin_preserves_all_state_on_evidence_validation_and_write_failures(case:
     assert_eq!(error.kind, ErrorKind::Internal);
     assert_eq!(
         process_reads.load(Ordering::SeqCst),
-        1,
+        2,
         "correction must precede liveness reads"
     );
     assert_eq!(
@@ -570,7 +578,7 @@ async fn pin_preserves_all_state_on_evidence_validation_and_write_failures(case:
         .await
         .unwrap();
     let corrected = assert_claude_pin(&sup, id, "parent", parent, &[]).await;
-    assert_eq!(process_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(process_reads.load(Ordering::SeqCst), 2);
     assert_eq!(corrected.notifications.len(), 1);
     assert_eq!(corrected.notifications[0].kind, case.notice_kind);
     assert!(!corrected.notifications[0].notification.resolved);
@@ -679,8 +687,10 @@ async fn stop_corrects_child_first_capture_and_notifies_once(case: PinCase) {
 }
 
 /// Routine rival Stops acknowledge without warnings or partial capture changes.
-/// Unknown liveness evidence has the same silent no-effect outcome, while a
-/// malformed report or failed authoritative write remains an actual error.
+/// A Stop whose pin cannot be read is first kept for another try, since it can be
+/// the only report left of a new conversation; once that time is over it has the
+/// same silent no-effect outcome (R-SQ07F for Muse). A malformed report or failed
+/// authoritative write remains an actual error.
 /// The existing per-test trace capture measures WARN events only after setup,
 /// so hook silence cannot pass merely because every hook already hides errors.
 /// A failed authoritative write supplies a positive warning control, proving the
@@ -702,7 +712,7 @@ async fn stop_silences_rivals_but_preserves_validation_and_write_errors(case: Pi
         SupervisorTimeouts::default(),
         SupervisorSeams {
             faults: FaultHooks {
-                claude_pin_process_fault: Some(Arc::new({
+                pin_process_fault: Some(Arc::new({
                     let fail = fail_process.clone();
                     let reads = process_reads.clone();
                     move |_| {
@@ -744,6 +754,15 @@ async fn stop_silences_rivals_but_preserves_validation_and_write_errors(case: Pi
 
     for (unavailable, processes) in [(false, vec![rival, parent]), (true, vec![rival])] {
         fail_process.store(unavailable, Ordering::SeqCst);
+        if unavailable {
+            let error = sup
+                .report_conversation(id, claude_stop_report("rival", &processes))
+                .await
+                .expect_err("a Stop whose pin cannot be read waits for another try");
+            assert_eq!(error.kind, ErrorKind::Internal);
+            assert_eq!(observe_claude_pin(&sup, id).await, before);
+            sup.expire_report_read_retries(id);
+        }
         let baseline = capture.snapshot().expect("complete warning baseline");
         let warnings_before = baseline
             .events()
@@ -828,7 +847,7 @@ async fn stop_silences_rivals_but_preserves_validation_and_write_errors(case: Pi
     );
     assert_eq!(
         process_reads.load(Ordering::SeqCst),
-        2,
+        3,
         "same-emitter Stop needs no liveness read even when that read would fail"
     );
 }

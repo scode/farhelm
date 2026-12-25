@@ -72,7 +72,7 @@ pub(crate) async fn verifies_main_conversation(transcript: Option<&serde_json::V
     else {
         return false;
     };
-    let Ok(Some(line)) = read_record_header(path).await else {
+    let Ok(Some(line)) = read_record_header(path, RECORD_PREFIX_BYTES).await else {
         return false;
     };
     // A valid JSON prefix followed by padding can also hit the read cap.

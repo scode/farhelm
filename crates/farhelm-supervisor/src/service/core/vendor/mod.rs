@@ -19,6 +19,7 @@
 //! decision until it states its answer. A kind with no entry here (Goose,
 //! Pi, Generic) has no stateful supervisor behavior of its own.
 
+use super::Supervisor;
 use crate::agent_kind::report_pin::{PinDecision, ReportPin};
 use crate::procs::{self, ChainLink, ProcessIdentity, ProcessState};
 
@@ -27,30 +28,41 @@ mod grok;
 mod omp;
 pub(super) mod positional;
 
-/// Resolve process authority under the report's capture claim.
-///
-/// Stable identity and recorded ancestors can settle a report without a
-/// process lookup. Only a reliable liveness read can release a pin that
-/// would otherwise refuse the report. The caller interprets unavailable
-/// evidence according to the vendor's event policy.
-fn judge_report_pin(
-    pin: Option<&ReportPin>,
-    emitter: ProcessIdentity,
-    chain: &[ChainLink],
-    process_fault: impl FnOnce(u32) -> Option<String>,
-) -> Result<PinDecision, String> {
-    let Some(pin) = pin else {
-        return Ok(PinDecision::Accept);
-    };
-    let initial = pin.judge(emitter, true, chain);
-    if initial != PinDecision::Refuse {
-        return Ok(initial);
+impl Supervisor {
+    /// Resolve process authority under the report's capture claim.
+    ///
+    /// Stable identity and recorded ancestors can settle a report without a
+    /// process lookup. Only a reliable liveness read can release a pin that
+    /// would otherwise refuse the report.
+    ///
+    /// An error always means that the pinned process could not be read, never
+    /// a verdict on the report. The pin stays, and the caller keeps the report
+    /// for another try while `Supervisor::retry_failed_report_read` allows it,
+    /// then settles it by the vendor's event policy (R-ARERC).
+    fn judge_report_pin(
+        &self,
+        pin: Option<&ReportPin>,
+        emitter: ProcessIdentity,
+        chain: &[ChainLink],
+    ) -> Result<PinDecision, String> {
+        let Some(pin) = pin else {
+            return Ok(PinDecision::Accept);
+        };
+        let initial = pin.judge(emitter, true, chain);
+        if initial != PinDecision::Refuse {
+            return Ok(initial);
+        }
+        if let Some(reason) = self
+            .seams
+            .faults
+            .pin_process_fault()
+            .and_then(|fault| fault(pin.process.pid))
+        {
+            return Err(reason);
+        }
+        let alive = procs::read_process(pin.process.pid)?.is_some_and(|(_, start, state)| {
+            start == pin.process.start && state == ProcessState::Running
+        });
+        Ok(pin.judge(emitter, alive, chain))
     }
-    if let Some(reason) = process_fault(pin.process.pid) {
-        return Err(reason);
-    }
-    let alive = procs::read_process(pin.process.pid)?.is_some_and(|(_, start, state)| {
-        start == pin.process.start && state == ProcessState::Running
-    });
-    Ok(pin.judge(emitter, alive, chain))
 }

@@ -95,7 +95,9 @@ impl Supervisor {
     /// a plain ID with ownership version 0, except that Claude's carries the
     /// transcript path its report named, as a `claude:` locator. Stop is a selecting report, but
     /// acknowledgments of rival or unverified Stops leave capture untouched.
-    /// Validation and storage failures remain errors.
+    /// Validation and storage failures remain errors, and so does a pinned
+    /// process that cannot be read, for as long as the report is worth another
+    /// try (R-ARERC); after that a Stop counts as unverified.
     pub(in crate::service::core) async fn report_positional_conversation(
         &self,
         id: &str,
@@ -177,20 +179,19 @@ impl Supervisor {
                     format!("the {name} reporting-process pin is invalid"),
                 )
             })?;
-        let decision =
-            match super::judge_report_pin(pin.as_ref(), attribution.emitter, &chain, |pid| {
-                // The historical Claude seam covers liveness for this entire admission path.
-                self.seams
-                    .faults
-                    .claude_pin_process_fault()
-                    .and_then(|fault| fault(pid))
-            }) {
-                Ok(decision) => decision,
-                // A nested agent can report at every turn. Unknown liveness
-                // retains the pin, and a quiet Stop need not warn on every turn.
-                Err(_) if stop => return Ok(ReportAdmission::Ignored),
-                Err(reason) => return Err(RequestError::new(ErrorKind::Conflict, reason)),
-            };
+        let decision = match self.judge_report_pin(pin.as_ref(), attribution.emitter, &chain) {
+            Ok(decision) => decision,
+            // The pin stays while its liveness is unknown (R-SHFRY). The
+            // report waits for another try first, a quiet Stop included: it can
+            // be the only report left of a conversation started since the pin.
+            Err(reason) if self.retry_failed_report_read(id) => {
+                return Err(RequestError::new(ErrorKind::Internal, reason));
+            }
+            // A nested agent can report at every turn, so a Stop that stays
+            // unproven need not warn on every one of them.
+            Err(_) if stop => return Ok(ReportAdmission::Ignored),
+            Err(reason) => return Err(RequestError::new(ErrorKind::Conflict, reason)),
+        };
         if decision == PinDecision::Refuse {
             // Returning before the writer and finish helper keeps the report
             // acknowledged without changing capture or logging a refusal.

@@ -738,10 +738,6 @@ consequences.
   (`tensorlake/build.rs:1237`) lists snapshots without waiting for termination, so a suspend snapshot still being
   written is missed, forgotten and billed out of sight.
 
-- [`codex-large-header-blocks-capture.md`](codex-large-header-blocks-capture.md) — `CodexLocator::verify` caps the
-  transcript's first record at 64 KiB (`agent_kind/codex.rs:211`), and Codex writes a custom `model_instructions_file`
-  into it, so a large one refuses every report and Restart is unavailable or stale.
-
 - [`claude-moved-transcript-restarts-fresh.md`](claude-moved-transcript-restarts-fresh.md) — `claude::transcript`
   (`agent_kind/claude.rs:73`) treats a missing reported file as never saved, so a Restart after Claude's `/cd` moved the
   transcript can start fresh and forget the conversation (whether `/cd` sends a report is open).
@@ -3898,11 +3894,6 @@ consequences.
   `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
   version 0, where every OMP token is refused, so three assertions are vacuous.
 
-- [`conversation-report-dropped-on-unreadable-process.md`](conversation-report-dropped-on-unreadable-process.md) — When
-  `judge_report_pin` cannot read whether the old agent process lives, callers answer `Conflict`
-  (`service/core/vendor/codex.rs:151`), so the report is deleted instead of retried and Restart may resume the old
-  conversation.
-
 - [`narrow-claude-question-reads-idle.md`](narrow-claude-question-reads-idle.md) — `ClaudeReader::read` looks for 'esc
   to cancel' in each footer row separately (`screen_reader.rs:950`), so at about 39 to 48 columns a wrapped or clipped
   question footer reads idle and no waiting alert comes.
@@ -3950,10 +3941,6 @@ consequences.
 - [`create-fingerprint-test-pins-one-form.md`](create-fingerprint-test-pins-one-form.md) — Test gap:
   `the_persisted_fingerprint_encoding_is_pinned` (`service/core.rs`) checks literals for the plain and named-start forms
   but not for the prompt form, so changing that encoding, which `R-W1XCE` freezes, could pass.
-
-- [`codex-report-dropped-on-transcript-read-error.md`](codex-report-dropped-on-transcript-read-error.md) — A passing
-  read error on a Codex transcript while its conversation report is applied (`vendor/codex.rs:216`) deletes the report,
-  so Restart stays missing or reopens the conversation the user left.
 
 - [`restart-races-conversation-switch.md`](restart-races-conversation-switch.md) — A conversation switch while Restart
   stops a terminal agent (`service/core.rs:13302`) can leave the agent stopped, the Restart refused and, for an unsaved
