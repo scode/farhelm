@@ -35,7 +35,7 @@ use serde_json::json;
 use super::answers::ARM_DELAY;
 use super::card::BOX_MIN_HEIGHT;
 use super::card_tests::{assert_fact_label, texts_within};
-use super::model::OWN_HOST_HELP;
+use super::model::{OWN_HOST_HELP, TunnelOffer};
 use super::region::{self, Place, place};
 use crate::host_text::tests::paints_isolated;
 use crate::layers::{self, Anchor};
@@ -210,6 +210,15 @@ fn open<'a>(
     cx: &'a mut TestAppContext,
     approvals: &[PendingApproval],
 ) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
+    open_with(cx, approvals, region::install)
+}
+
+/// [`open`], with the region installed by `install`.
+fn open_with<'a>(
+    cx: &'a mut TestAppContext,
+    approvals: &[PendingApproval],
+    install: fn(&mut Window, &mut gpui::App),
+) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
     let (mut helm, _connection) = started(cx);
     helm.connect(vec![waiting(approvals)]);
     cx.run_until_parked();
@@ -217,7 +226,7 @@ fn open<'a>(
     let held = terminal.clone();
     let (_, window) = test_support::open_view(cx, move |window, cx| {
         let root = root::attach(window, cx);
-        region::install(window, cx);
+        install(window, cx);
         Shell {
             root,
             terminal: held,
@@ -1606,6 +1615,111 @@ fn a_moving_card_pauses_the_add_host_dialog_too(cx: &mut TestAppContext) {
     click(cx, "add-host-submit");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/add-1");
     assert_eq!(body["answer"], json!("allow"));
+}
+
+// ---- Why a press or an answer came to nothing -----------------------------------------------------------------------
+
+/// The words on the refusal line of request `id`'s card, without the invisible marks that isolate host text, or `None`
+/// when the card draws none.
+fn refusal(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    refusal_in(&frame(cx), id)
+}
+
+/// [`refusal`] as the user sees it now: in the frame the app drew last by itself, where [`frame`] asks for a new one. For
+/// what has to change on screen without anyone asking for a frame. Needs the driver record on, which [`frame`] does.
+fn refusal_on_screen(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    settle(cx);
+    let nodes = cx.update(|window, _| window.driver_nodes().to_vec());
+    assert!(
+        bounds_of(&nodes, &format!("approval-{id}-card")).is_some(),
+        "premise: the record holds the drawn card"
+    );
+    refusal_in(&nodes, id)
+}
+
+/// The refusal line in `nodes`, for [`refusal`] and [`refusal_on_screen`].
+fn refusal_in(nodes: &[DriverNode], id: &str) -> Option<String> {
+    let line = format!("approval-{id}-refusal");
+    bounds_of(nodes, &line)?;
+    Some(
+        texts_within(nodes, &line)
+            .iter()
+            .map(|text| text.text.replace(['\u{2068}', '\u{2069}'], ""))
+            .collect(),
+    )
+}
+
+/// "Another tunnel action is already in progress" is about an open tunnel warning and has to go away with it. The line
+/// used to stay until the next press on the card: false after Cancel, and after Allow it hid the helm's reason for
+/// refusing the answer, so the user saw neither the page nor why it did not open.
+///
+/// Specified, on a link card that offers Tunnel and open, through its button: a second press while the warning is up
+/// draws the line; Cancel in the warning removes it, and Settings' warning opening afterwards does not bring it back.
+/// With the line drawn again, Allow in the warning removes it, and when the helm then refuses the answer, the helm's
+/// words are on the card. The line has to go in the frame that closing the warning draws, since nothing else would
+/// draw one.
+#[gpui::test]
+fn the_tunnel_line_goes_with_its_warning_and_hides_no_refusal(cx: &mut TestAppContext) {
+    const BUSY: &str = "Another tunnel action is already in progress";
+    let mut link = stop("a", "box");
+    link.action = ApprovalAction::OpenUrl {
+        url: "http://127.0.0.1:8080/".into(),
+        local_network: true,
+        preapproved: false,
+        tunnel_available: true,
+    };
+    let (mut helm, cx, _terminal) = open_with(cx, &[link], |window, cx| {
+        region::install_offering(TunnelOffer::Offered, window, cx)
+    });
+    let press_twice = |cx: &mut VisualTestContext| {
+        click(cx, "approval-a-answer-tunnel-and-open");
+        assert!(any_open(cx), "premise: the first press asks the warning");
+        assert_eq!(refusal(cx, "a"), None);
+        click(cx, "approval-a-answer-tunnel-and-open");
+        assert_eq!(refusal(cx, "a").as_deref(), Some(BUSY));
+    };
+
+    press_twice(cx);
+    click(cx, "prompt-cancel");
+    assert!(!any_open(cx), "premise: Cancel closed the warning");
+    assert_eq!(
+        refusal_on_screen(cx, "a"),
+        None,
+        "the line went with the warning"
+    );
+    let settings = cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        crate::terminal::tunnels::ask_consent(&mark, window, cx)
+    });
+    settle(cx);
+    assert!(settings.is_some(), "premise: Settings' warning is up");
+    assert_eq!(
+        refusal(cx, "a"),
+        None,
+        "another warning does not bring it back"
+    );
+    click(cx, "prompt-cancel");
+    // The card moved while the line was on it, which paused its answers.
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+
+    press_twice(cx);
+    click(cx, "prompt-confirm");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
+    helm.reply(save, 204, None);
+    assert_eq!(
+        refusal_on_screen(cx, "a"),
+        None,
+        "the line went with the warning"
+    );
+    let (answer, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
+    helm.reply(answer, 409, Some(json!("the tunnel could not be opened")));
+    settle(cx);
+    assert_eq!(
+        refusal(cx, "a").as_deref(),
+        Some("the tunnel could not be opened")
+    );
 }
 
 // ---- What is out of view --------------------------------------------------------------------------------------------

@@ -1580,7 +1580,8 @@ fn host_cards_offer_allow_or_deny_only_and_say_why() {
         vec![ApprovalAnswer::Allow, ApprovalAnswer::Deny]
     );
     assert_eq!(remove.notes.len(), 2);
-    assert!(remove.notes[0].starts_with("Farhelm will forget this host."));
+    // R-H5QRN: word for word what the app's own Remove question says.
+    assert_eq!(remove.notes[0], crate::hosts::remove::EXPLANATION);
 }
 
 // ---- Link cards -----------------------------------------------------------------------------------------------------
@@ -2333,14 +2334,13 @@ fn every_kind_shows_exactly_the_old_cards_content() {
 /// The notes the old app drew after any refusal on a card of `kind`, in order.
 fn old_notes(kind: &str) -> Vec<&'static str> {
     const WRAPPER: &str = "The agent supplied this wrapper. Farhelm can't inspect what it runs, so you need to allow it explicitly.";
-    const FORGET: &str = "Farhelm will forget this host. Its supervisor and sessions keep running, and adding the \
-                          host again reconnects to them.";
     const HOST_CHANGE: &str = "Each host change needs your approval, even when the requesting host can run Farhelm \
                                commands without asking.";
     match kind {
         "launch_with_agent_wrapper" => vec![WRAPPER],
         "host_add" | "host_edit" => vec![HOST_CHANGE],
-        "host_remove" => vec![FORGET, HOST_CHANGE],
+        // Not the old app's words: the card repeats today's Remove question (R-H5QRN).
+        "host_remove" => vec![crate::hosts::remove::EXPLANATION, HOST_CHANGE],
         _ => vec![],
     }
 }

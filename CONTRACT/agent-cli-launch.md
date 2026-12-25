@@ -654,7 +654,7 @@ review
 
 ### R-H5QRN: The remove card
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::host_cards_offer_allow_or_deny_only_and_say_why
 
 ### R-H806G: Hosts an agent may not remove
 

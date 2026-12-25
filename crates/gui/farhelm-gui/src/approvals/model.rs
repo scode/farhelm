@@ -1240,10 +1240,7 @@ fn notes(action: &ApprovalAction) -> Vec<&'static str> {
         );
     }
     if let ApprovalAction::HostRemove { .. } = action {
-        notes.push(
-            "Farhelm will forget this host. Its supervisor and sessions keep running, and adding \
-             the host again reconnects to them.",
-        );
+        notes.push(crate::hosts::remove::EXPLANATION);
     }
     if let ApprovalAction::HostAdd { .. }
     | ApprovalAction::HostEdit { .. }
