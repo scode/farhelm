@@ -376,6 +376,8 @@ async fn check_custom_restart(
         .as_deref()
         .expect("accepted capture has resume argv");
     require_resume_words(env.harness, argv, mode.words)?;
+    // The capture is accepted while the agent may still be ending its turn, and a Stop then would interrupt it.
+    wait_until_settled(first, env.client, id, INTERRUPTIBLE).await?;
     env.client.stop_session(id).await?;
     env.client.restart_session(id, false).await?;
     let resumed = env

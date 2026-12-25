@@ -98,6 +98,9 @@ async fn check_fresh(
         .ready(profile, TrustPolicy::AutoAnswer, true)
         .await?;
     println!("fresh interactive launch prompt confirmed");
+    // What follows ends this process, with Restart's Stop or the untracked session's Delete, and reopens the
+    // conversation. Neither may land in the turn that just showed its reply.
+    wait_until_settled(&mut terminal, env.client, id, INTERRUPTIBLE).await?;
     let Some(snapshot) = snapshot else {
         return untracked_selector(env, profile).await;
     };

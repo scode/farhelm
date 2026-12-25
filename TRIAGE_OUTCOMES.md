@@ -2482,26 +2482,6 @@
   clearing code can remove the old message. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-installer-and-app.md`
 
-## drift-stops-agent-mid-turn.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. Four checks stop the agent as soon
-  as its answer appears, while it may still be finishing. The restarted agent can then look broken, and the maintainer
-  chases a fault that does not exist. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  check_tracked_restart waits for rest before Stop and says why: Codex 0.175.0 resumed an interrupted turn without the
-  footer the checks wait for (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:1432-1441, added by acad64cd8,
-  #5793). The same wait is missing before Stop in conversation_rotation.rs:1209 (seed and wait_for_capture return
-  first), named_conversation.rs seed_capture and check_without_capture, initial_prompt.rs check_restart and
-  permission_modes.rs check_custom_restart. A search for wait_until_settled finds callers only in mod.rs, the rotation
-  command step and subagent_rejection.rs. Not verified: Whether current agent versions still end the turn noticeably
-  after the reply. Nothing was run. Bucket: `other`. `other` is right: the harm stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Call the existing wait before Stop in those four files. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## goose-permission-drift-unverified.md
 
 - Outcome: `fix code`

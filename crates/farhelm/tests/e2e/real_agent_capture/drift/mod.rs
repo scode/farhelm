@@ -894,6 +894,10 @@ async fn pace() {
 /// where Farhelm's status reads at rest before the vendor will take input, and the hint the prompt-delivery category's
 /// strict idle requires gone. Muse 1.4.25 kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on
 /// 2026-11-27 and refused a command typed then, after the session's status had already read at rest.
+///
+/// The checks that press Stop after a turn also pass it for every agent, except the rotation category, which keeps its
+/// own markers per agent, and Goose's hooks-off Restart, which has its own wait. An agent that never draws the hint is
+/// judged by its status alone.
 const INTERRUPTIBLE: &[&str] = &["esc to interrupt"];
 
 /// Whether the agent will take the next input: Farhelm's own status detection reads it at rest (idle, or waiting on
@@ -1467,10 +1471,9 @@ async fn check_tracked_restart(
     .await?;
     // The reply and its report can arrive before the vendor's turn ends. Stopping then interrupts the turn, and
     // Codex 0.175.0 resumed such a conversation as "Conversation interrupted" with no context segment in its footer,
-    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09). The session's
-    // status is the only rest signal this case has needed: it types nothing into the session after this turn, so it
-    // names none of the per-vendor busy markers the rotation category waits out before its slash command.
-    wait_until_settled(&mut first, client, id, &[]).await?;
+    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09). The status alone
+    // is not enough: Muse reads at rest while it still shows its running-turn hint ([`INTERRUPTIBLE`]).
+    wait_until_settled(&mut first, client, id, INTERRUPTIBLE).await?;
 
     // Listing observes the stopped row but does not apply reports. Drain them before taking the baseline
     // so Restart cannot acknowledge a pending Turn-1 callback and count it as a new-generation witness.
