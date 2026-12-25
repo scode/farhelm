@@ -24,7 +24,7 @@ rejects clashing config keys".
 Both files have a guard that leaves Farhelm's flags out when the user's clash, but it is used only for sessions saved by
 old versions; the Muse comment says so. The helm's check of Custom flags, `validate_custom_options`
 (`crates/farhelm-helm/src/launches.rs:782-850`), refuses clashing flags for Codex and some others and has no case for
-these two.
+these two flags.
 
 Verify: start OMP with Custom flags `--trusted-extension` and a path, and Muse with a hooks override, and read the pane.
 
@@ -33,8 +33,9 @@ half itself, as is done for Codex's `--profile`.
 
 Possible cover: R-QTED7 has Farhelm refuse flags it passes itself. These flags are not the same as Farhelm's but cannot
 stand beside them, so the rule neither covers nor accepts this. R-ESR6G accepts such clashes in commands the user
-writes, not in Custom flags. `omp-custom-system-prompt-overridden.md` covers OMP's `--append-system-prompt`;
-`codex-custom-flags-repeat-farhelm-flags.md` is the same kind of defect for Codex.
+writes, not in Custom flags. Two findings of the same kind are settled: triage outcomes
+`omp-custom-system-prompt-overridden.md` (OMP's `--append-system-prompt`) and
+`codex-custom-flags-repeat-farhelm-flags.md`.
 
 Confidence: confirmed from source that the flags are accepted and combined. That the agents refuse the combination is
 the repository's statement and was not observed.

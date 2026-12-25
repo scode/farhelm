@@ -66,7 +66,7 @@ parts = ["harness-muse","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/omp.md"
-parts = ["harness-omp"]
+parts = ["harness-omp","launch-agent-options"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/opencode.md"

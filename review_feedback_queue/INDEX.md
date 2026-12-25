@@ -3383,14 +3383,6 @@ consequences.
   `grok_restart_with_permission_uses_replacement_resume_template` (`agent_kind/mod.rs:4730`) builds both snapshots by
   hand and never runs the Restart with path, so it cannot catch a kept permission.
 
-- [`omp-custom-system-prompt-overridden.md`](omp-custom-system-prompt-overridden.md) — New OMP launches append Farhelm's
-  `--append-system-prompt` after a user's in Custom flags (`agent_kind/mod.rs:1753`); OMP keeps only the last, so the
-  user's instructions vanish. The legacy path avoids this.
-
-- [`codex-custom-flags-repeat-farhelm-flags.md`](codex-custom-flags-repeat-farhelm-flags.md) — `validate_custom_options`
-  (`launches.rs:800`) reserves only `-p`/`--profile` for Codex, though Farhelm also passes `--no-daemon` and
-  `--dangerously-bypass-hook-trust`; a user's copy likely fails the launch (Codex's handling unverified).
-
 - [`omp-offer-test-passes-on-version-gate.md`](omp-offer-test-passes-on-version-gate.md) — Test gap:
   `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
   version 0, where every OMP token is refused, so three assertions are vacuous.

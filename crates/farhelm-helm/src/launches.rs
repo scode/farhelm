@@ -775,9 +775,33 @@ fn program_arguments(harness: LaunchHarness) -> &'static [&'static str] {
     }
 }
 
-/// Reject Custom options that conflict with the program's fixed arguments.
-/// Only the user's option words can collide. A wrapper has its own options
-/// and words after a bare `--` are operands.
+/// The user's option words: everything before a bare `--`. What follows it
+/// are operands, which can't collide with an option of Farhelm's.
+fn option_words(words: &[String]) -> impl Iterator<Item = &str> {
+    words
+        .iter()
+        .map(String::as_str)
+        .take_while(|word| *word != "--")
+}
+
+/// Whether the user's option words name one of the `names`, with its value
+/// separate or joined (`NAME=VALUE`). Only the whole name counts, so an option
+/// that merely starts with one of them is another option.
+fn has_option(words: &[String], names: &[&str]) -> bool {
+    option_words(words).any(|word| {
+        word.split('=')
+            .next()
+            .is_some_and(|name| names.contains(&name))
+    })
+}
+
+/// Reject Custom options that conflict with arguments Farhelm passes itself
+/// (R-QTED7 lists them). Only the user's option words can collide; a wrapper
+/// has its own options.
+///
+/// This decides from the words alone, without looking at whether this launch
+/// would carry Farhelm's own argument: some depend on settings that are read
+/// again at every start, so a launch accepted today could conflict tomorrow.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(), String> {
     match harness {
@@ -785,11 +809,7 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
             // Backend ownership needs exactly one standalone --no-leader.
             // A duplicate (even a joined spelling) or --leader would make
             // every hook report fail that check.
-            if words
-                .iter()
-                .take_while(|word| word.as_str() != "--")
-                .any(|word| matches!(word.split('=').next(), Some("--leader" | "--no-leader")))
-            {
+            if has_option(words, &["--leader", "--no-leader"]) {
                 return Err(
                     "Remove any --leader or --no-leader option from Custom permission flags. \
                      Farhelm supplies --no-leader for Grok Build 2.x."
@@ -803,19 +823,31 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
             // ("cannot be used multiple times"), so a user's would fail every
             // launch that carries Farhelm's. Codex's parser accepts `-p NAME`,
             // `-pNAME`, `-p=NAME`, `--profile NAME` and `--profile=NAME`;
-            // these two prefixes cover all of them. Words after `--` are
-            // operands, as for Grok Build above.
-            if words
-                .iter()
-                .take_while(|word| word.as_str() != "--")
-                .any(|word| {
-                    word.split('=').next() == Some("--profile")
-                        || (word.starts_with("-p") && !word.starts_with("--"))
-                })
+            // these two cover all of them.
+            if has_option(words, &["--profile"])
+                || option_words(words).any(|word| word.starts_with("-p"))
             {
                 return Err(
                     "Remove any -p or --profile option from Custom permission flags. \
                      Farhelm uses --profile itself to pass Codex its per-session settings."
+                        .into(),
+                );
+            }
+            // Farhelm passes both of these as well (R-ZW5KV, R-46AQ9), so the
+            // user's would be a second one. What Codex does with a repeated
+            // flag of this kind was not checked, so the messages claim nothing
+            // about it.
+            if has_option(words, &["--no-daemon"]) {
+                return Err(
+                    "Remove the --no-daemon option from Custom permission flags. \
+                     Farhelm already passes it to Codex."
+                        .into(),
+                );
+            }
+            if has_option(words, &["--dangerously-bypass-hook-trust"]) {
+                return Err(
+                    "Remove the --dangerously-bypass-hook-trust option from Custom permission \
+                     flags. Farhelm passes it to Codex when it follows the conversation."
                         .into(),
                 );
             }
@@ -825,17 +857,24 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
             // `--settings`, so a user's own would make two, and either the
             // user's rules or Farhelm's hooks could be lost without a word.
             // This refuses the flag whichever of the two Claude would honor.
-            // Only the exact name counts: `--setting-sources` is another
-            // option, and words after `--` are operands, as above.
-            if words
-                .iter()
-                .take_while(|word| word.as_str() != "--")
-                .any(|word| word.split('=').next() == Some("--settings"))
-            {
+            if has_option(words, &["--settings"]) {
                 return Err(
                     "Remove the --settings option from Custom permission flags. \
                      Farhelm uses --settings itself to follow the conversation. \
                      Put your settings in Claude's own settings files instead."
+                        .into(),
+                );
+            }
+        }
+        LaunchHarness::Omp => {
+            // OMP keeps only the last --append-system-prompt it is given, and
+            // the supervisor's comes after the user's, so the user's text
+            // would be dropped without a word.
+            if has_option(words, &["--append-system-prompt"]) {
+                return Err(
+                    "Remove the --append-system-prompt option from Custom permission flags. \
+                     Farhelm uses it for its own instructions, and OMP keeps only the last one. \
+                     Put your instructions in the first message instead."
                         .into(),
                 );
             }
@@ -845,7 +884,6 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
         | LaunchHarness::OpenCode
         | LaunchHarness::Goose
         | LaunchHarness::Pi
-        | LaunchHarness::Omp
         | LaunchHarness::Grok
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
@@ -4833,6 +4871,93 @@ mod tests {
             choice.permission_flags =
                 Some(harmless.iter().map(|word| (*word).to_string()).collect());
             super::compile(choice).expect("other options are the user's");
+        }
+    }
+
+    /// Why: Farhelm passes Codex `--no-daemon` and, while it follows the
+    /// conversation, `--dangerously-bypass-hook-trust`, and it passes OMP its
+    /// own instructions with `--append-system-prompt`. A user's own in Custom
+    /// flags started beside it. For OMP, which keeps only the last one, that
+    /// dropped the user's instructions with nothing said.
+    ///
+    /// Spec (R-QTED7, R-DHX8N): each of these options, with a value separate
+    /// or joined, before a bare `--` is refused on its own harness with a
+    /// message that names the option and says that Farhelm passes it. The
+    /// message about hook trust says when, since a launch without hooks does
+    /// not carry it. The same words are accepted after `--`, in a wrapper
+    /// prefix, and on another harness, and so are options with similar names
+    /// and the other ones Farhelm passes (Codex's `--enable`, OMP's `-e`).
+    #[test]
+    fn custom_flags_refuse_the_other_options_farhelm_passes() {
+        let custom = |harness, words: &[&str]| {
+            let mut choice = selection(harness);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(words.iter().map(|word| (*word).into()).collect());
+            choice
+        };
+        const CODEX: LaunchHarness = LaunchHarness::Codex;
+        const OMP: LaunchHarness = LaunchHarness::Omp;
+        let refused: [(LaunchHarness, LaunchHarness, &[&str], &str); 7] = [
+            (
+                CODEX,
+                OMP,
+                &["--no-daemon"],
+                "Remove the --no-daemon option from Custom permission flags. Farhelm already \
+                 passes it to Codex.",
+            ),
+            (CODEX, OMP, &["--no-daemon=true"], "--no-daemon option"),
+            (
+                CODEX,
+                OMP,
+                &["--search", "--dangerously-bypass-hook-trust"],
+                "Farhelm passes it to Codex when it follows the conversation.",
+            ),
+            (
+                CODEX,
+                OMP,
+                &["--dangerously-bypass-hook-trust=true"],
+                "--dangerously-bypass-hook-trust option",
+            ),
+            (
+                OMP,
+                CODEX,
+                &["--append-system-prompt", "Never touch prod."],
+                "Farhelm uses it for its own instructions, and OMP keeps only the last one. Put \
+                 your instructions in the first message instead.",
+            ),
+            (
+                OMP,
+                CODEX,
+                &["--append-system-prompt=Never touch prod."],
+                "--append-system-prompt option",
+            ),
+            (
+                OMP,
+                CODEX,
+                &["--mode", "ask", "--append-system-prompt", "x"],
+                "--append-system-prompt option",
+            ),
+        ];
+        for (harness, other, words, message) in refused {
+            let error = super::compile(custom(harness, words)).unwrap_err();
+            assert!(error.contains(message), "{words:?}: {error}");
+
+            super::compile(custom(other, words)).expect("reserved only on its own harness");
+
+            let mut delimited = vec!["--"];
+            delimited.extend(words);
+            let mut choice = custom(harness, &delimited);
+            choice.wrapper_prefix = Some(words.iter().map(|word| (*word).into()).collect());
+            super::compile(choice).expect("operands and wrapper words are not scanned");
+        }
+        let accepted: [(LaunchHarness, &[&str]); 4] = [
+            (CODEX, &["--enable", "hooks"]),
+            (CODEX, &["--no-daemonize"]),
+            (OMP, &["-e", "mine.ts"]),
+            (OMP, &["--append-system-prompt-file", "mine.md"]),
+        ];
+        for (harness, words) in accepted {
+            super::compile(custom(harness, words)).expect("other options are the user's");
         }
     }
 }

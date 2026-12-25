@@ -15,16 +15,15 @@ Bucket: `other`. It needs a rare flag, the launch fails visibly, and removing th
 Found while planning the triage outcomes and recorded at the maintainer's request on 2026-12-24. Source and contract
 reading only; nothing was executed, and OMP was not run.
 
-Coverage check when recorded: not covered. `omp-custom-system-prompt-overridden.md` (`fix spec+code`) and its plan
-`agents-start-behind-wrappers` add a check for OMP's Custom flags, but for `--append-system-prompt` only. No accepted
-gap, TODO.md entry or BUGS.md entry covers it.
+Coverage check when recorded: not covered. Triage outcome `omp-custom-system-prompt-overridden.md` added a check for
+OMP's Custom flags, but for `--append-system-prompt` only. No accepted gap, TODO.md entry or BUGS.md entry covers it.
 
 Location: `crates/farhelm-helm/src/launches.rs:782` (`validate_custom_options`) and
 `crates/farhelm-supervisor/src/agent_kind/mod.rs:915` (`reporter_extension_args`)
 
 The helm composes an OMP launch with the user's Custom words first and `{farhelm_args}` after them.
-`validate_custom_options` refuses conflicting flags for Codex, Claude and Grok Build with an explanation, and accepts
-anything for OMP. The supervisor then fills `{farhelm_args}` through `OmpIntegration::farhelm_args` and
+`validate_custom_options` refuses conflicting flags for Codex, Claude and Grok Build with an explanation, and for OMP
+only `--append-system-prompt`. The supervisor then fills `{farhelm_args}` through `OmpIntegration::farhelm_args` and
 `reporter_extension_args`, which adds `-e` and Farhelm's extension without seeing the user's words.
 
 The code for older sessions knows about the conflict. `omp_injection_decision` (`agent_kind/omp.rs`) adds nothing when
@@ -42,7 +41,7 @@ this one isn't. Refusing it with an explanation would need the rule widened to f
 Verify: launch OMP with Custom flags `--trusted-extension <path>` and read its terminal. A unit test can already show
 that the composed command holds both flags.
 
-Fix: refuse the flag for OMP in `validate_custom_options` with an explanation, in the same change as
+Fix: refuse the flag for OMP in `validate_custom_options` with an explanation, beside the check for
 `--append-system-prompt`. The alternative is to leave out Farhelm's extension for such a launch, as the older code did,
 which costs the session its conversation tracking and Restart.
 
