@@ -372,11 +372,6 @@ consequences.
   other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active
   permissions (`R-4WE27`/`R-532BN`; borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-transfer-export-frame-not-cleared.md`](trailing-transfer-export-frame-not-cleared.md) —
-  `Transfer::export_frame` (`settings/transfer.rs:1197`) is never cleared when leaving Export & import or entering
-  Settings search, bypassing the `ActionFrame` presentation gate on return (borderline `high`/`other`, elevated from
-  reviewer's `other`).
-
 - [`trailing-single-stop-suspend-moved-on-silent-drop.md`](trailing-single-stop-suspend-moved-on-silent-drop.md) —
   Single-session Stop and suspend / Suspend (`session_list/environment.rs:502`) silently drops without recording any row
   or header notice when the user moves on during `read_activity`, leaving a billed sandbox running (`R-V4P1S`;

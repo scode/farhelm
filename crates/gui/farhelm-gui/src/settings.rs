@@ -2174,6 +2174,12 @@ impl Render for SettingsDialog {
         if searching || self.custom_editor().is_none() {
             self.custom_frame.clear();
         }
+        // The same for Export's snapshot, which its page keeps.
+        if (searching || self.shown != Section::Transfer)
+            && let Some(page) = &self.transfer
+        {
+            page.update(cx, |page, _| page.undrawn());
+        }
         let pending = if !searching && editor_footer.is_none() {
             self.page_answers(window, cx)
         } else {

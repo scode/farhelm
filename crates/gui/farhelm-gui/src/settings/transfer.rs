@@ -180,6 +180,8 @@ pub(super) struct Transfer {
     window: AnyWindowHandle,
     /// Both opt-ins live only for this opening of Settings.
     options: ExportConfigRequest,
+    /// The choices Export was last drawn with, and whether the window has shown them. Only this page's own render
+    /// replaces it, so the dialog clears it on a frame that draws something else ([`Self::undrawn`]).
     export_frame: prompt::ActionFrame<ExportConfigRequest, bool>,
     credentials_focus: FocusHandle,
     tunnels_focus: FocusHandle,
@@ -242,6 +244,13 @@ impl Transfer {
             Phase::Exporting | Phase::Inspecting | Phase::Importing => true,
             Phase::Idle | Phase::Choosing => false,
         }
+    }
+
+    /// This frame doesn't draw the page (search results or another section are up). Forget what Export last showed: a
+    /// return with the same choices would otherwise reuse it, and Export would act before the page is on screen again
+    /// (R-DT3YT, R-TS3VJ).
+    pub(super) fn undrawn(&mut self) {
+        self.export_frame.clear();
     }
 
     fn busy(&self) -> bool {
