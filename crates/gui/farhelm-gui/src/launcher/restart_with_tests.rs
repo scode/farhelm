@@ -1492,6 +1492,40 @@ fn the_guarded_answer_restarts_guarded(cx: &mut TestAppContext) {
     );
 }
 
+/// The guarded answer both edits the launch and sends it, so a template picked while the question is open must not be
+/// lost without a word, nor turn YOLO back on afterwards (R-4VP47).
+///
+/// Specified: with the question open and the model list being read again after a failure, the Low template is picked
+/// and the guarded answer given. Nothing is sent, the form is Guarded with its own Medium effort, and the launcher says
+/// that the template was not applied. The next press restarts with exactly that.
+#[gpui::test]
+fn the_guarded_answer_drops_a_waiting_template_and_sends_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restarting_with_low_effort_template(cx);
+    edit_effort(cx);
+    let first = pressed(&mut helm, cx);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    super::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    assert_eq!(
+        name_of(cx, "prompt-alternative-0").as_deref(),
+        Some("Start guarded session instead"),
+        "the premise: the question is still open"
+    );
+    test_support::click(cx, "prompt-alternative-0");
+    assert!(any_open(cx), "the launcher stays");
+    assert_eq!(
+        name_of(cx, "launcher-note").as_deref(),
+        Some("Template not applied because you changed the setup.")
+    );
+    assert!(restarts(&mut helm, cx).is_empty());
+    let restart = pressed(&mut helm, cx);
+    let body = restart.body.expect("a restart carries a body");
+    assert_eq!(
+        (&body["with"]["effort"], &body["with"]["permissions"]),
+        (&json!("medium"), &json!("guarded"))
+    );
+}
+
 /// A command restart asserted YOLO gets the question worded for an assertion, and its one-time answer resends the
 /// edited command launch whole (restart-with.spec's "a YOLO command restart-with asks inside the dialog, worded for an
 /// assertion"). Specified: e's YOLO answer changed to yes, refused for YOLO: the question says the command was asserted

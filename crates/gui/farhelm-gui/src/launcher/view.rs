@@ -317,7 +317,14 @@ pub enum Note {
     /// launched." or "Restart error."). One with a link goes away when Settings closes over this launcher
     /// ([`Launcher::settings_closed`]).
     WakeRefusal(Refusal),
+    /// An edit dropped the templates still waiting for the model list ([`Launcher::drop_waiting_templates`]). Drawn on
+    /// [`Note::Refusal`]'s line. Unlike the others it stays through further edits, since the next typed character would
+    /// otherwise take it away unread: only a press of Launch or another template does (R-4VP47).
+    TemplateDropped,
 }
+
+/// [`Note::TemplateDropped`]'s words.
+pub(crate) const TEMPLATE_DROPPED: &str = "Template not applied because you changed the setup.";
 
 /// How long a quick launch's banner stays once its templates applied, unless an edit takes it away first: the old
 /// launcher's six seconds, which R-S53ZM gives as "about six seconds".
@@ -519,9 +526,9 @@ fn prepared(
 /// Once it answers, either way, model text left waiting for it in the launcher's `window` is tried again, then the
 /// template batches that waited are applied in the order they arrived, and then the launcher's
 /// [`Launcher::after_reads`] runs (a quick launch's preparation), if the account has answered too ([`after_reads`]).
-/// The text goes first, as if it had been left there before the templates were picked. For text typed after the pick
-/// that is the wrong way round, a known gap: a template that names a model then replaces it. The callback holds
-/// the launcher weakly, as `operations::send` asks. Returns whether the read was sent; it is not without a UI
+/// The text goes first because it is always the older choice: typing after a pick drops the waiting templates
+/// ([`Launcher::model_typed`]). The queue is taken before either, so applying the text drops none of it. The callback
+/// holds the launcher weakly, as `operations::send` asks. Returns whether the read was sent; it is not without a UI
 /// session, or if the constant path ever failed to build.
 fn read_catalog(launcher: WeakEntity<Launcher>, window: AnyWindowHandle, cx: &mut App) -> bool {
     read_model_catalog(cx, move |answer, cx| {
@@ -688,6 +695,9 @@ pub(crate) struct Launcher {
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
     default_folder_frame: ActionFrame<DefaultFolderTarget>,
+    /// Whether [`Note::TemplateDropped`]'s line has been on screen. One Enter can both edit the draft and launch it, and
+    /// launching hides the launcher, so without this the user would never see that their template is gone.
+    template_dropped_frame: ActionFrame<()>,
     /// The store, read while drawing for the hosts, the source session and the preferences.
     store: Entity<HelmStore>,
     /// The model catalog once read; `None` until then, or after a failed read.
@@ -808,8 +818,12 @@ pub(crate) struct Launcher {
     /// taken as it was pressed, applied in order once it answers ([`Launcher::apply_batch`]). A plain queue, with no
     /// fence: the read answers once, and a reset drops the launcher with it. While it holds anything, Launch and Save
     /// as template are refused ([`Launcher::refusal`], R-4VP47), so nothing is sent or saved without a template the
-    /// user picked, and a launch that is out never has a batch waiting to edit its draft.
+    /// user picked, and a launch that is out never has a batch waiting to edit its draft. The user's own edit empties it
+    /// ([`Launcher::drop_waiting_templates`]).
     waiting_batches: Vec<(AnyWindowHandle, Batch, Mark)>,
+    /// The draft as it stood when the last waiting batch was picked. [`Launcher::changed`] also runs for a press on the
+    /// choice already shown, and only by comparing can it tell that nothing changed and the templates may stay.
+    draft_at_pick: Option<Box<LaunchDraft>>,
     /// A quick launch's second half, set by [`prepare_unseen`] and run once both reads have answered ([`after_reads`],
     /// `prepared`): kept here rather than in a callback so the launch slot stays the hidden launcher's only owner.
     pub(super) after_reads: Option<AfterReads>,
@@ -1062,6 +1076,7 @@ impl Launcher {
             source_frame: ActionFrame::default(),
             template_revision: 0,
             default_folder_frame: ActionFrame::default(),
+            template_dropped_frame: ActionFrame::default(),
             custom_chips_frame: ActionFrame::default(),
             refused: None,
             launched_folder: None,
@@ -1106,6 +1121,7 @@ impl Launcher {
             note: None,
             banner_expiry: None,
             waiting_batches: Vec::new(),
+            draft_at_pick: None,
             after_reads: None,
             account: Account::Reading,
             recipe_builds: recipe_build::RecipeBuilds::new(window, cx),
@@ -1157,12 +1173,48 @@ impl Launcher {
         self.sandbox = None;
         self.retire_hook_answer(cx);
         self.hook_setup_saved = None;
+        if self.draft_at_pick.as_deref() != Some(&self.draft) {
+            self.drop_waiting_templates();
+        }
         // A quick launch's banner or refusal speaks of the draft as it opened, a shortcut's refusal of the press before.
-        self.note = None;
+        // That a template was dropped is news of this edit or a recent one, and has to be read.
+        if self.note != Some(Note::TemplateDropped) {
+            self.note = None;
+        }
         self.save_refusal = None;
         // The guarded answer's launch waiting for a checkout preview would launch something else than was answered.
         self.disarm_checkout_launch();
         cx.notify();
+    }
+
+    /// The user changed the setup, so drop every template still waiting for the model list, and say so. Applied later,
+    /// they would overwrite the user's newer choice. All of them go: a later template was picked on top of the earlier
+    /// ones, so keeping some would apply a combination nobody asked for.
+    ///
+    /// Only for what the user did. The catalog's answer takes the queue before it touches the draft ([`read_catalog`]),
+    /// so what follows from it, kept model text applied included, never drops the templates it is about to apply.
+    fn drop_waiting_templates(&mut self) {
+        if self.waiting_batches.is_empty() {
+            return;
+        }
+        self.waiting_batches.clear();
+        self.save_wait_over();
+        // Typed model text comes here without `changed`. A launch still waiting for its checkout folder would go out
+        // when the folder arrives, or be refused, and either would take the line away.
+        self.disarm_checkout_launch();
+        self.note = Some(Note::TemplateDropped);
+        // An earlier drop's line may have been read. This one has not.
+        self.template_dropped_frame.clear();
+    }
+
+    /// Whether the launcher still has to show that a template was dropped, so a press now would launch without the user
+    /// knowing (R-4VP47).
+    fn template_drop_unread(&self) -> bool {
+        self.note == Some(Note::TemplateDropped)
+            && self
+                .template_dropped_frame
+                .current()
+                .is_none_or(|line| line.shown().is_none())
     }
 
     /// Take a quick launch's banner away [`BANNER_SHOWS_FOR`] from now, unless an edit has already (R-S53ZM: "the
@@ -1201,7 +1253,9 @@ impl Launcher {
     /// already retired does not hold a batch back (`yolo_question`, "The hold outlives the question").
     ///
     /// While the catalog read is out the batch waits for it, behind any batch already waiting, since the template rules
-    /// need the catalog (the old app held shortcut batches while its catalog loaded, too).
+    /// need the catalog (the old app held shortcut batches while its catalog loaded, too). An edit made meanwhile drops
+    /// it ([`Launcher::drop_waiting_templates`]). The model text applied here is no such edit, not even for the batches
+    /// already waiting: picking one template after another keeps them all.
     pub(crate) fn apply_batch(
         &mut self,
         edit: impl FnOnce(&mut LaunchDraft, Catalog<'_>, &App) -> BatchResult + 'static,
@@ -1214,10 +1268,17 @@ impl Launcher {
         // Taken as the user acts, before any wait: a key or click while the batch waits for the catalog is the user
         // moving on, which a mark taken when the batch finally applies would not see.
         let chosen = Mark::take(cx);
+        let waiting = std::mem::take(&mut self.waiting_batches);
         self.settle_typed_model(window, cx);
+        self.waiting_batches = waiting;
         if self.catalog.is_none() && self.catalog_error.is_none() {
             self.waiting_batches
                 .push((window.window_handle(), Box::new(edit), chosen));
+            self.draft_at_pick = Some(Box::new(self.draft.clone()));
+            // The user has moved on to another template, so the last one's loss is no longer the news.
+            if self.note == Some(Note::TemplateDropped) {
+                self.note = None;
+            }
             // Launch is refused from here on (`refusal`), and nothing else redraws for a shortcut.
             cx.notify();
             return;
@@ -1660,6 +1721,10 @@ impl Launcher {
 
     /// A button, shortcut or hook answer carries the permission it was shown. Without it a press can
     /// still explain a refusal. The input mark stays with the press through any setting write.
+    ///
+    /// Every press of Launch comes here after the edit it made, if it made one (Enter on a choice button or a recent
+    /// setup), so this is where a press that dropped a waiting template stops. The YOLO question's guarded answer
+    /// also edits and launches. It does not come here, and stops by itself ([`Launcher::ask_pending_yolo`]).
     fn press_at(
         &mut self,
         answered_source: Option<SourceConsent>,
@@ -1667,7 +1732,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.custom_chips_changed(window, cx) {
+        if self.custom_chips_changed(window, cx) || self.template_drop_unread() {
             return;
         }
         self.refresh_custom_capabilities(cx);
@@ -2757,6 +2822,12 @@ impl Render for Launcher {
         if self.settle_folder_default(cx) {
             self.sync_fields(window, cx);
         }
+        // Farhelm itself may have changed the draft since the pick (the folder default, a checkout's next numbered name,
+        // a custom agent's registration). That is no edit of the user's, and an edit has already emptied the queue, so
+        // the comparison in `changed` starts again from here (R-4VP47).
+        if !self.waiting_batches.is_empty() {
+            self.draft_at_pick = Some(Box::new(self.draft.clone()));
+        }
         let folder_action = self
             .default_folder_target(cx)
             .map(|target| self.default_folder_frame.capture(target, (), window));
@@ -3474,7 +3545,7 @@ impl Launcher {
     /// the words in bold). A template refusal note sits below the command field (`view::search`).
     fn note_element(&self, palette: &theme::Palette) -> Option<AnyElement> {
         let sentence = match self.note.as_ref()? {
-            Note::Refusal(_) | Note::WakeRefusal(_) => return None,
+            Note::Refusal(_) | Note::WakeRefusal(_) | Note::TemplateDropped => return None,
             Note::Banner(sentence) => sentence,
         };
         Some(

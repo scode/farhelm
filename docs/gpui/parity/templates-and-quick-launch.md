@@ -876,10 +876,10 @@ orchestrator.
   app opened Replace with over the preparation, leaving Launch to the user; the GPUI app refuses it, as it refuses New.
 
 - **A switcher template pick shows no loading state.** R-5Q8F9 once had New show a cancellable loading state until the
-  template inputs were ready; it now records the missing loading state as an accepted gap. The GPUI launcher has no
-  loading state: a pick opens New on its prefill at once, as the old switcher did, and applies the template once New's
-  catalog read answers, helm-local and usually a frame or two. In that frame or two New takes edits, which the template
-  then applies over; a press of Launch is refused with a reason until the template has applied (R-4VP47).
+  template inputs were ready; it no longer asks for one. The GPUI launcher has no loading state: a pick opens New on its
+  prefill at once, as the old switcher did, and applies the template once New's catalog read answers, helm-local and
+  usually a frame or two. In that frame or two an edit in New drops the template and says so, and a press of Launch is
+  refused with a reason until the template has applied (R-4VP47).
 
 - **A switcher pick shows the needs-more-choices banner.** The templates goal asks for the banner on an incomplete pick,
   so the GPUI app shows it once the template applies. The old app cleared it for the switcher's New (its `open_new` set

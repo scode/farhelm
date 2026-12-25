@@ -1869,6 +1869,322 @@ fn launch_without_says_that_a_template_still_waits(cx: &mut TestAppContext) {
     assert!(sent.is_empty(), "nothing was launched: {sent:?}");
 }
 
+/// What the launcher says once an edit dropped a waiting template.
+const DROPPED: &str = "Template not applied because you changed the setup.";
+
+/// `draft` open with `history` read and the launcher's catalog read out. The fake answers in order, so nothing sent
+/// after the first read could be answered while it waited: that one fails instead, and Retry sends the one left out.
+fn open_with_the_catalog_out(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    draft: launcher::draft::LaunchDraft,
+    history: &serde_json::Value,
+) {
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        launcher::view::open(draft, &mark, window, cx)
+    })
+    .expect("the premise: New opened");
+    settle(cx);
+    for command in helm.commands() {
+        if command.path.ends_with("launch-catalog") {
+            helm.reply(command.id, 500, None);
+        } else if command.path.starts_with("/api/launch-history") {
+            helm.reply(command.id, 200, Some(history.clone()));
+        } else {
+            helm.reply(command.id, 200, None);
+        }
+    }
+    settle(cx);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    settle(cx);
+}
+
+/// New on host1 in `/tmp`, on Codex.
+fn codex_draft() -> launcher::draft::LaunchDraft {
+    let mut draft = launcher::draft::LaunchDraft::new(Some(1), "/tmp".into(), None);
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft
+}
+
+/// The user's latest choice wins: a template applied over an edit made after it was picked could undo that edit, YOLO
+/// over a deliberate Guarded included. What went must be said, and stay said while the user types on (R-4VP47).
+///
+/// Specified, in New with the catalog read out: `partial` picked, then two characters typed in the name field one at a
+/// time. The line shows after each. Picking `partial` again takes it away, and typing once more brings it back. When
+/// the read answers, the name is what was typed and the template's folder is not in the draft. The same pick then
+/// applies and the line goes.
+#[gpui::test]
+fn an_edit_drops_a_waiting_template_and_says_so(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_complete_draft(cx);
+    launcher::view_tests::click_in_body(cx, "launcher-name");
+    chord(cx);
+    assert_eq!(note(cx), None, "the premise: the template waits");
+    for typed in ["m", "i"] {
+        cx.simulate_input(typed);
+        settle(cx);
+        assert_eq!(note(cx).as_deref(), Some(DROPPED), "after {typed:?}");
+        assert_eq!(refusal(cx), None);
+    }
+    chord(cx);
+    assert_eq!(note(cx), None, "another pick is the news now");
+    cx.simulate_input("ne");
+    settle(cx);
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(launcher::view_tests::draft(cx).name.value(), "mine");
+    assert!(!text(cx).contains("/srv/partial"), "nothing was applied");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED), "the line stays");
+    chord(cx);
+    assert!(text(cx).contains("/srv/partial"), "a later pick applies");
+    assert_eq!(note(cx), None);
+}
+
+/// Templates build on each other, so a second pick is no reason to drop the first (R-TZDNA). Specified, in New on Codex
+/// with the catalog read out: `partial` and then `model-only` picked, and once the read answers the draft has the first
+/// one's folder and the second one's model, with nothing said about a dropped template.
+#[gpui::test]
+fn templates_picked_one_after_the_other_both_apply(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    push(
+        &mut helm,
+        cx,
+        bound(Some("partial"), &[("1", "model-only")]),
+    );
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
+    chord(cx);
+    number_key(cx, 1);
+    assert_eq!(launcher::view_tests::draft(cx).agent.model, None);
+    assert!(creates(&mut helm, cx).is_empty());
+    let draft = launcher::view_tests::draft(cx);
+    assert_eq!(draft.folder.value(), "/srv/partial");
+    assert_eq!(draft.agent.model.as_deref(), Some("gpt-x"));
+    assert_eq!(note(cx), None);
+}
+
+/// Picking a template first applies the model text left in the field, which must not cost the user the templates they
+/// picked before (R-4VP47). Specified, in New on Codex and `gpt-old` with the catalog read out: `opus`, which has to
+/// wait for the list, typed in the model field; `partial` picked; Down, which highlights the default model; `nowhere`
+/// picked. That changes the model to the default, nothing is said, and once the read answers `partial`'s folder is in
+/// the draft beside `nowhere`'s own refusal. The draft must start with a model: with the default already chosen,
+/// applying the highlighted row changes nothing and would not put the first template at risk.
+#[gpui::test]
+fn a_second_pick_that_settles_the_model_keeps_the_first(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    push(&mut helm, cx, bound(Some("partial"), &[("1", "nowhere")]));
+    let mut draft = codex_draft();
+    draft.agent.model = Some("gpt-old".into());
+    open_with_the_catalog_out(&mut helm, cx, draft, &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-model");
+    cx.simulate_input("opus");
+    settle(cx);
+    chord(cx);
+    keys(cx, "down");
+    number_key(cx, 1);
+    assert_eq!(
+        launcher::view_tests::draft(cx).agent.model,
+        None,
+        "the premise: the second pick applied the highlighted default"
+    );
+    assert_eq!(note(cx), None, "nothing was dropped");
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(
+        note(cx).is_some_and(|shown| shown.contains("nowhere")),
+        "the premise: the second pick was refused by itself"
+    );
+    assert!(
+        text(cx).contains("/srv/partial"),
+        "the first pick was applied"
+    );
+}
+
+/// A choice button reports every press, one on the value already shown included. That changes nothing, so it must not
+/// cost the user the template, nor say that they changed the setup (R-4VP47). Specified, in New on Codex with the
+/// catalog read out and focus on the Codex chip: `partial` picked, and Enter there sends nothing, says to wait for the
+/// model list, and leaves the template to apply once the read answers.
+#[gpui::test]
+fn enter_on_the_choice_already_made_keeps_a_waiting_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
+    keys(cx, "shift-tab space");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
+    assert_eq!(
+        launcher::view_tests::draft(cx).agent.harness,
+        Some(LaunchHarness::Codex),
+        "the premise: the key is for the choice already made"
+    );
+    chord(cx);
+    keys(cx, "enter");
+    assert_eq!(note(cx), None, "nothing was dropped");
+    assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(text(cx).contains("/srv/partial"), "the template applied");
+}
+
+/// Farhelm changes the draft too while a template waits: New's folder is filled in when the host's launch history
+/// answers. That is no edit of the user's, so it must not make their next press on a choice already made look like one
+/// (R-4VP47). Specified, in New on Codex with its folder and the model list still being read and focus on the Codex
+/// chip: `partial` picked, the history then fills the folder in, and Enter on the chip drops nothing, says to wait for
+/// the model list, and leaves the template to apply once the list is read.
+#[gpui::test]
+fn a_folder_filled_in_during_the_wait_keeps_a_waiting_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    let mut draft = codex_draft();
+    draft.folder_default = launcher::draft::FolderDefault::Pending;
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        launcher::view::open(draft, &mark, window, cx)
+    })
+    .expect("the premise: New opened");
+    settle(cx);
+    // The fake answers in order, so the first read of the model list fails and Retry sends the one that stays out.
+    let mut history = None;
+    for command in helm.commands() {
+        if command.path.ends_with("launch-catalog") {
+            helm.reply(command.id, 500, None);
+        } else if command.path.starts_with("/api/launch-history") {
+            history = Some(command.id);
+            break;
+        } else {
+            helm.reply(command.id, 200, None);
+        }
+    }
+    let history = history.expect("the premise: New reads the host's history");
+    settle(cx);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
+    keys(cx, "shift-tab space");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
+    chord(cx);
+    helm.reply(
+        history,
+        200,
+        Some(json!({
+            "launches": [{
+                "host": 1, "github_repo": null, "canonical_cwd": "/srv/last-work", "cwd": "/srv/last-work",
+                "selection": { "harness": "codex" }, "created_at": 1, "creation_seq": null,
+            }],
+            "folders": [],
+            "checkout_config_revision": 1,
+        })),
+    );
+    settle(cx);
+    assert_eq!(
+        launcher::view_tests::draft(cx).folder.value(),
+        "/srv/last-work",
+        "the premise: Farhelm filled the folder in after the pick"
+    );
+    keys(cx, "enter");
+    assert_eq!(note(cx), None, "nothing was dropped");
+    assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(text(cx).contains("/srv/partial"), "the template applied");
+}
+
+/// Text in the model field changes the draft only once it is applied, so a template applied first would replace the
+/// newer model (R-4VP47). Specified, in New on Codex with the catalog read out: `model-only` picked, then `my-model`
+/// typed. The line shows at once, and when the read answers and the user leaves the field, `my-model` is chosen.
+#[gpui::test]
+fn typing_a_model_drops_a_waiting_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("model-only"));
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-model");
+    chord(cx);
+    cx.simulate_input("my-model");
+    settle(cx);
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    keys(cx, "tab");
+    assert_eq!(
+        launcher::view_tests::draft(cx).agent.model.as_deref(),
+        Some("my-model")
+    );
+}
+
+/// Press Enter on what holds focus, an edit that also launches, with a template waiting. Launching would hide the
+/// launcher and with it the news that the template is gone (R-4VP47). So that Enter only edits. Neither does a second
+/// one sent before the line's frame is on screen launch: GPUI may draw a frame just to dispatch a key, so drawn is not
+/// shown (R-TS3VJ). The next press launches. After a recent setup the search box also holds that second Enter back by a
+/// guard of its own, so only the choice button's test shows that the line does.
+fn enter_edits_first_and_launches_once_the_line_was_shown(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+) -> FakeCommand {
+    keys(cx, "enter");
+    assert!(any_open(cx), "the launcher stays");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    let (_, sent) = held_catalog_read(helm, cx);
+    assert!(
+        sent.iter().all(|command| command.path != "/api/sessions"),
+        "nothing was launched: {sent:?}"
+    );
+    assert!(any_open(cx), "the launcher still stays");
+    keys(cx, "enter");
+    let sent = helm.commands();
+    let [create] = &sent
+        .iter()
+        .filter(|command| command.path == "/api/sessions")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the next press sent one create, not {sent:?}");
+    };
+    (*create).clone()
+}
+
+/// R-YPHS5's exception. Specified, in New on Codex with the catalog read out and focus on the Guarded button: `partial`
+/// picked, and Enter chooses Guarded, says that the template was not applied and sends nothing
+/// ([`enter_edits_first_and_launches_once_the_line_was_shown`]). The launch then sent is Guarded in the form's folder.
+#[gpui::test]
+fn enter_on_a_choice_that_drops_a_template_launches_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-permissions-YOLO");
+    keys(cx, "shift-tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("launcher-permissions-Guarded"),
+        "the premise: the key is for Guarded"
+    );
+    chord(cx);
+    let create = enter_edits_first_and_launches_once_the_line_was_shown(&mut helm, cx);
+    let body = create.body.unwrap_or_default();
+    assert_eq!(body["launch"]["permissions"], json!("guarded"), "{body}");
+    assert_eq!(body["cwd"], json!("/tmp"));
+}
+
+/// R-Q6GC6's exception. Specified, in New with the catalog read out and the first recent setup highlighted in the empty
+/// command field: `partial` picked, and Enter fills the form from the setup, says that the template was not applied and
+/// sends nothing ([`enter_edits_first_and_launches_once_the_line_was_shown`]). The launch then sent is the setup's.
+#[gpui::test]
+fn enter_on_a_recent_setup_that_drops_a_template_launches_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_with_the_catalog_out(
+        &mut helm,
+        cx,
+        codex_draft(),
+        &launcher::recents_view_tests::two_setups(),
+    );
+    test_support::click(cx, "launcher-search-box");
+    keys(cx, "down");
+    assert!(
+        frame(cx).iter().any(
+            |node| node.element_id.as_deref() == Some("launcher-recent-0")
+                && node.selected == Some(true)
+        ),
+        "the premise: the key is for the setup"
+    );
+    chord(cx);
+    let create = enter_edits_first_and_launches_once_the_line_was_shown(&mut helm, cx);
+    let body = create.body.unwrap_or_default();
+    assert_eq!(body["launch"]["model"], json!("enter-model"), "{body}");
+    assert_eq!(body["cwd"], json!("/tmp"));
+}
+
 // ---- Number keys ----
 
 /// R-Q0EMW: a key "starts its template through the same direct launch path as quick

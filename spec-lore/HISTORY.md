@@ -48,6 +48,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-4VP47, R-5Q8F9, R-YPHS5, R-Q6GC6, R-F8ZQN): the maintainer decided that what the user chose last always
+  wins, so an edit made while a template waits for the model list drops the template, and the launcher says so. For
+  R-5Q8F9 this closes the rest of the gap accepted on 2026-12-13, by which the template was applied over such an edit.
+  That a press which both edits and launches then launches nothing was the plan's choice for Enter (R-YPHS5, R-Q6GC6),
+  since launching would hide the message; the same was applied to the guarded answer to the YOLO question (R-F8ZQN)
+  while the plan was carried out. The maintainer was not asked about either separately. Source: triage outcome
+  `waiting-template-overwrites-later-choices.md`, plan `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-4VP47, R-5Q8F9): the maintainer decided that what the user chose last always wins, so a template picked
   before the model list is read is no longer dropped by Launch or Save as template. For R-5Q8F9 this replaces part of
   the wording approved on 2026-12-13, whose accepted gap let Launch start the plain prefill and drop the pick. Refusing

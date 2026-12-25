@@ -40,7 +40,8 @@ template commands are in the agent CLI parts.
 - R-94924: A template with an inapplicable field, or one changing a field the launcher mode holds, is refused naming the
   field and applies nothing.
 - R-4VP47: A template picked in the launcher before the model list is read waits for it; while it waits, Launch and Save
-  as template are refused with a reason.
+  as template are refused with a reason. An edit the user makes meanwhile drops every waiting template and says so, and
+  a press that makes such an edit launches nothing.
 - R-N5PTQ: A template names an ordinary host by recorded install identity; a retargeted registry row makes the host
   field inapplicable, and a folder the same template sets in the launcher stays bound to that installation (R-EJQPF).
 - R-82KPV: An environment target in a template uses a separate immutable recipe name and place and never reinterprets a
@@ -218,13 +219,28 @@ This covers every way of picking one in the open launcher: search, the side list
 switcher. Waiting templates are applied in the order they were picked. The wait ends when the list arrives or its read
 fails, also for a template that is then refused (R-94924).
 
+An edit made before the pick, typed model text included, does not drop it. Neither does choosing again what is already
+chosen, unless that makes a prefilled value the user's own choice, as picking the host already shown does. The guarded
+answer to the YOLO question (R-F8ZQN) counts as a press that makes an edit: when it drops a template, it launches
+nothing. The line saying that a template was dropped stays through further edits, until the next Launch press or
+template. A Launch press made before that line has been shown does nothing (R-G9KB0). Why: the user's latest choice
+wins, and nothing the user chose goes away without a word.
+
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::launch_waits_for_a_picked_template,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_for_a_picked_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::picking_a_template_shows_the_wait_at_once,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_waiting_template_that_is_refused_frees_launch,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_model_typed_before_a_waiting_pick_keeps_the_template,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_second_pick_that_settles_the_model_keeps_the_first,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_the_choice_already_made_keeps_a_waiting_template,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_folder_filled_in_during_the_wait_keeps_a_waiting_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::launch_without_says_that_a_template_still_waits,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::save_as_template_waits_for_a_picked_template,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_edit_drops_a_waiting_template_and_says_so,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::typing_a_model_drops_a_waiting_template,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_a_choice_that_drops_a_template_launches_nothing,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_a_recent_setup_that_drops_a_template_launches_nothing,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::the_guarded_answer_drops_a_waiting_template_and_sends_nothing,
 test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick
 
 ### R-N5PTQ: Templates name hosts by install identity

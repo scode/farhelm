@@ -490,10 +490,6 @@ consequences.
   notice's Dismiss (main_view.rs) withdraws only the banner; a failed New form stays held, so quick-launch chords and
   Cmd+J do nothing without a word until New brings it back.
 
-- [`waiting-template-overwrites-later-choices.md`](waiting-template-overwrites-later-choices.md) — Templates waiting for
-  the model catalog (launcher/view.rs:1172) are applied to the draft as it stands when the read answers, over any edits
-  made since, so a later Guarded choice can turn back into YOLO (R-DSP39).
-
 - [`fractional-scaling-refuses-links-at-edge.md`](fractional-scaling-refuses-links-at-edge.md) — On Linux at 125% or
   150% scaling, a link preview pushed against the right edge rounds a pixel past it, so the click is refused every time
   as 'preview isn't visible' (`layers.rs:2990`; not observed running).

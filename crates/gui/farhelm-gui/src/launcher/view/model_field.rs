@@ -352,6 +352,9 @@ impl Launcher {
     /// The user typed in the field.
     ///
     /// An edit that ends at the chosen model already on show typed nothing ([`Launcher::keep_chosen_model`]).
+    ///
+    /// Typing here is an edit like any other for a template still waiting for the model list, though the draft changes
+    /// only once the text is applied: applied over it, the template could replace the newer model.
     pub(super) fn model_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.model_field.typed
             && !self.model_list_open(window, cx)
@@ -359,6 +362,7 @@ impl Launcher {
         {
             return;
         }
+        self.drop_waiting_templates();
         self.model_field.typed = !self.model_input.text(cx).is_empty();
         self.model_field.error = None;
         self.model_field.highlighted = None;

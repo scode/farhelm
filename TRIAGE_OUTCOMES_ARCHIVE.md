@@ -71161,3 +71161,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rnlttrtzxuxt`, bookmark
   `plan/launch-answers-tell-the-truth/02-launch-waits-template`,
   [#6323](https://github.com/scode/farhelm/pull/6323/changes).
+
+## waiting-template-overwrites-later-choices.md
+
+- Outcome: `fix spec+code`
+- Assessment: In the launcher you pick a template while the list of models is still loading, so nothing seems to happen.
+  You then choose something else, such as Guarded. When the list arrives, the template is applied over your newer choice
+  and can switch the session back to YOLO, where the agent works without asking. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. launcher/view.rs:1167-1185 (apply_batch) queues a template while
+  the catalog is out, and read_catalog (505-532) applies every queued one to the draft as it then stands.
+  waiting_batches is cleared only at 1759 (Launch), 3513 (a host wake) and view/save.rs:90, not by an edit. The stored
+  mark only decides focus. R-TZDNA specifies the wait and its order among templates and says nothing of edits in
+  between. R-DSP39 has a template act "exactly as hand edits would". The catalog read waits for the window's other
+  ordered commands (R-17MA0), so the wait can be seconds. Not verified: Read from source, not run. How long the list
+  usually takes was not measured; on an idle local app it should be too short to notice. Bucket: `high`. `high` is
+  right. The switch back to YOLO is the point to flag: it would be `highest` if a visible but unnoticed permission
+  change counts as a security problem.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix spec+code`. Rules
+  to change: R-TZDNA.
+- Completion criteria: Drop a waiting template when the user edits the form after picking it, with a short note saying
+  so. Alternative: say "Applying … when models load" and hold the form's fields until then, which also settles the
+  queued waiting-template-dropped-by-launch.md. About 80 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `kkmmqzsstums`, bookmark
+  `plan/launch-answers-tell-the-truth/03-edit-drops-template`,
+  [#6324](https://github.com/scode/farhelm/pull/6324/changes).

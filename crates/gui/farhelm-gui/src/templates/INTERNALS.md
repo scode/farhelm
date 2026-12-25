@@ -83,7 +83,8 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-0QTCA: While the session launcher holds the keyboard, a template press or completed sequence applies to its draft
   and leaves Launch to the user; who holds the keyboard is decided by a weak slot, never a downcast.
 - R-TZDNA: Each press or sequence in the launcher is its own batch against the catalog it read; a batch arriving during
-  the catalog read waits in order, and Launch and Save as template are refused with a reason while it waits.
+  the catalog read waits in order, and Launch and Save as template are refused with a reason while it waits. The user's
+  own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
   focus goes to the launcher's search unless the user moved on (R-8E0C9).
@@ -424,10 +425,14 @@ test:launcher_modes_tests.rs::a_number_key_does_nothing_while_a_dialog_is_open_o
 Beyond R-Y78T9: Each press or completed sequence is its own batch through the template application path, applied against
 the catalog the launcher has read; afterwards the launcher puts its text fields back in step with the draft. A batch
 that arrives while the launcher's catalog read is out waits in a plain ordered list and is applied when the read
-answers. Until then Launch and Save as template are refused with a reason (R-4VP47).
+answers. Until then Launch and Save as template are refused with a reason (R-4VP47). An edit the user makes meanwhile
+drops every waiting batch, and the launcher says that the template was not applied. A press whose own edit dropped them
+launches nothing. Model text typed before the pick is resolved before the batch waits, so it is not such an edit.
 
 enforced_by: test:dispatch_tests.rs::a_press_waits_for_the_open_launchers_catalog,
-test:dispatch_tests.rs::launch_waits_for_a_picked_template
+test:dispatch_tests.rs::launch_waits_for_a_picked_template,
+test:dispatch_tests.rs::an_edit_drops_a_waiting_template_and_says_so,
+test:dispatch_tests.rs::templates_picked_one_after_the_other_both_apply
 
 ### R-QWG1W: A taken `tl:` row is one batch
 
