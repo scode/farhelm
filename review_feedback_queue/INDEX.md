@@ -357,12 +357,6 @@ consequences.
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; the tab-switch and park half is fixed).
 
-- [`trailing-stale-report-file-terminal-less-spin-loop.md`](trailing-stale-report-file-terminal-less-spin-loop.md) —
-  Removing `TerminalKind::Tmux => Conflict` in `owned_terminal_anchor` (`core.rs:17454-17471`) returns
-  `ErrorKind::Internal` on terminal-less `Interrupted`/`Exited` `Host` rows (including schema-42 migrated tmux rows),
-  causing `report_watch` to enter a permanent ~10 Hz rename/read/SQLite/relink spin loop and permanently blocking bulk
-  Replace for that session (borderline `high`/`other`).
-
 - [`trailing-host-own-sessions-help-contradicts-commands.md`](trailing-host-own-sessions-help-contradicts-commands.md) —
   `Permission::OwnSessions` help (`hosts/settings.rs:567-581`) unconditionally says agents must ask for same-host,
   other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active

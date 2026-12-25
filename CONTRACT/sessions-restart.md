@@ -16,8 +16,8 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3, R-6BT3F, and R-Q6EV7's older launches with a bare `--` in Custom flags;
-  evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, and R-Q6EV7's older launches with a bare `--` in Custom
+  flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4 and R-Q6EV7's older launches).
@@ -70,14 +70,15 @@ part.
 **Conversation tracking and its accepted gaps**
 
 - R-6HGQG: Conversation reports made while a host's supervisor is down wait on the host and are applied when it returns,
-  so a later Restart uses the recorded conversation.
+  so a later Restart uses the recorded conversation (accepted gap in detail: some reports whose session's terminal is
+  gone).
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
   window, and Farhelm may then keep following it (accepted). For a directly integrated agent, Restart can keep the
   matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
   already visible at the decision.
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
-  accepted gap names it (R-WB6GW, R-T7RS3, R-6BT3F's OMP agents, and older launches with a bare `--` in Custom flags, in
-  detail).
+  accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
+  and older launches with a bare `--` in Custom flags, in detail).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -165,9 +166,9 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 without a recorded finished turn whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build
 2.x itself can open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart
-may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3, R-6BT3F and R-Q6EV7's older
-launches with a bare `--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded
-by R-0ASFV.
+may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F and
+R-Q6EV7's older launches with a bare `--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot
+resume, bounded by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
@@ -178,8 +179,8 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
-R-WB6GW, R-T7RS3 and R-6BT3F name, and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a
-fresh command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
+R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26
+runs a fresh command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -369,7 +370,13 @@ review
 A report is, for example, a new session or a `/clear`. This is subject to the tracking limits R-BPTZ2, R-J0AV3 and
 R-GC9N8 and to the harness parts' own limits.
 
+Accepted gap: once a session's terminal is gone, a report that can't be tied to its launch is discarded. That is a
+report of a session with no recorded terminal, such as one from the time of tmux (R-4XKDA), whether it was waiting or
+comes later from an agent still running in an old tmux server (R-GYJQN); and a report whose recorded process chain was
+cut short before the terminal's host (R-T2GB1). Restart can then only resume the conversation recorded before it.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_report_waiting_across_a_reload_is_what_restart_resumes,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_supervisor_runs_is_applied_when_one_starts
 
 ### R-BPTZ2: A brief window after a replaced conversation
@@ -414,6 +421,9 @@ and the conversation selector there as plain text. So Farhelm never learns a con
 Restart doesn't resume one captured before Restart with saved the launch. An Antigravity (TUI) launch saved while
 Farhelm still put its conversation selector after the `--` is an accepted exception to resuming too: its conversation
 can be learned, but Restart doesn't resume it.
+
+A report discarded because it can't be tied to its launch once the terminal is gone (R-6HGQG) is an accepted exception
+as well.
 
 enforced_by: review
 

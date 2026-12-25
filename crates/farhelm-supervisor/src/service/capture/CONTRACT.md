@@ -41,7 +41,7 @@ reason = "about 62 rules for reconciliation, attribution, admission, provenance 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "62 rule summaries come to 10.0 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "63 rule summaries come to 10.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Conversation capture
@@ -158,11 +158,13 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_correct
 
 ### R-D1NGW: Pickup lag and mid-update misses
 
-macOS backend batching can add latency; pickup on Linux is normally well below a second. A report made while no
+macOS backend batching can add latency; pickup on Linux is normally well below a second. While a report that has to wait
+is being tried again (R-ARERC), pickup of other reports can take up to the ticker's two seconds. A report made while no
 supervisor runs waits on disk for the next one. A supervisor older than the hook binary (mid-update) may miss reports
 briefly.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/report_watch.rs::the_pause_grows_while_reports_are_put_back_and_then_starts_over,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_supervisor_runs_is_applied_when_one_starts,
 review
 

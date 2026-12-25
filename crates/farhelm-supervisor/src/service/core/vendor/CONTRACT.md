@@ -6,13 +6,8 @@ implements_rules = ["R-H13YT","R-VFKDN","R-EZETZ"]
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "size"
-reason = "when a failed read keeps or withdraws Grok's Restart offer (R-WAVPT), with its enforcing tests, took the file past 20.0 KB, to about 20.6 KB; splitting it needs a submodule per harness, left for spec maintenance"
-
-[[allowance]]
-file = "INTERNALS.md"
 kind = "summary"
-reason = "34 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
+reason = "33 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
 +++
 
 # Vendor report admission: contract

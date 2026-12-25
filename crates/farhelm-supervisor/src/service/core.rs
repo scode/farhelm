@@ -18195,14 +18195,17 @@ impl Supervisor {
 
     /// The anchor a session's reports' recorded chains must reach (see
     /// `procs::TerminalAnchor`): its agent host's child
-    /// ([`Self::host_agent_anchor`]). No lifecycle lock: a reporting hook may
-    /// be running inside the launch whose publication that lock protects.
+    /// ([`Self::host_agent_anchor`]). `ancestry` is the chain of the report
+    /// being judged, which only a session without a terminal needs. No
+    /// lifecycle lock: a reporting hook may be running inside the launch whose
+    /// publication that lock protects.
     pub(crate) async fn owned_terminal_anchor(
         &self,
         row: &StoredSession,
+        ancestry: &crate::procs::Ancestry,
     ) -> Result<crate::procs::TerminalAnchor, RequestError> {
         match row.terminal_kind {
-            crate::store::TerminalKind::Host => self.host_agent_anchor(row).await,
+            crate::store::TerminalKind::Host => self.host_agent_anchor(row, ancestry).await,
             // A direct agent reports over its protocol; no hook runs in it.
             crate::store::TerminalKind::AgentHost => Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -18226,9 +18229,21 @@ impl Supervisor {
     /// `Internal`, which the report drain retries on a later pass, once the
     /// entry this report belongs to is published. A host that cannot be
     /// read gives no anchor, and is `Internal` the same way.
+    ///
+    /// An entry published without a terminal is not about to get one, for
+    /// example because a reload or a re-adoption found its host gone, or
+    /// because a failed create was kept. (Its host may even still run.)
+    /// Waiting for a terminal would keep the report, and everything that needs
+    /// the reports settled, waiting for good. The host is then looked up in the
+    /// report's own `ancestry`, by the
+    /// socket the launch recorded (`procs::anchor_below_host`). A chain
+    /// without that host is a `Conflict`, and so is a launch that recorded no
+    /// socket, since nothing ties the report to it. Only a launch record that
+    /// can't be read is `Internal`: it may be readable on a later pass.
     async fn host_agent_anchor(
         &self,
         row: &StoredSession,
+        ancestry: &crate::procs::Ancestry,
     ) -> Result<crate::procs::TerminalAnchor, RequestError> {
         let entry = self.sessions.lock().await.get(&row.id).cloned();
         let not_yet = || {
@@ -18240,9 +18255,27 @@ impl Supervisor {
         let Some(entry) = entry.filter(|entry| entry.generation == row.generation) else {
             return Err(not_yet());
         };
-        match &entry.terminal {
-            Some(host) => host.anchor().ok_or_else(not_yet),
-            None => Err(not_yet()),
+        if let Some(host) = &entry.terminal {
+            return host.anchor().ok_or_else(not_yet);
+        }
+        match host_handover::named_socket(&self.state_dir, row).await {
+            host_handover::NamedSocket::Name(name) => crate::procs::anchor_below_host(
+                &ancestry.links,
+                ancestry.ended.as_deref(),
+                std::ffi::OsStr::new(&name),
+            )
+            .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason)),
+            host_handover::NamedSocket::NoHostStarted => Err(RequestError::new(
+                ErrorKind::Conflict,
+                "the session has no terminal, and its current launch recorded no terminal host \
+                 to tie the report to",
+            )),
+            host_handover::NamedSocket::Unknown(why) => Err(RequestError::new(
+                ErrorKind::Internal,
+                format!(
+                    "the launch record of the session's terminal host could not be read: {why}"
+                ),
+            )),
         }
     }
 
@@ -22177,11 +22210,11 @@ pub(crate) mod tests {
         reporter: crate::procs::ProcessIdentity,
     ) -> Vec<crate::procs::ChainLink> {
         let row = sup.store.session(id).await.unwrap().unwrap();
+        let ancestry = crate::procs::collect_ancestry(reporter).expect("collect");
         let anchor = sup
-            .owned_terminal_anchor(&row)
+            .owned_terminal_anchor(&row, &ancestry)
             .await
             .expect("the session's terminal anchors");
-        let ancestry = crate::procs::collect_ancestry(reporter).expect("collect");
         crate::procs::anchor_chain(&ancestry.links, ancestry.ended.as_deref(), anchor)
             .expect("the reporter descends from the session's terminal")
             .to_vec()

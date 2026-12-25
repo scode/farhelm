@@ -295,33 +295,6 @@
   connection, as the queued plan does for the clear command. About 70 lines, tests included.
 - Execution: planned in `plans/queue/stop-first-then-clear.md`
 
-## trailing-stale-report-file-terminal-less-spin-loop.md
-
-- Outcome: `fix spec+code`
-- Assessment: An agent reports its conversation while Farhelm's background service is down, and its terminal is gone
-  when the service returns. Farhelm then retries that report about ten times a second without end, refuses to replace
-  the session in bulk, and can restart it into an older conversation. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm-supervisor/src/service/core.rs:17941-17959 (host_agent_anchor)
-  returns an internal error when the session has no terminal. service/report_files.rs:285-294 treats that as retry, and
-  put_back (601-611) links the file back. service/report_watch.rs:20 waits only 100 ms, and each put-back triggers
-  another event. Bulk Replace refuses while a report waits (report_files.rs:114-135). Corrected: the finding first
-  proposes discarding the report, which would lose the newer conversation; its later part says so too. R-6HGQG requires
-  reports made while the supervisor was down to be applied when it returns, and R-ARERC describes a retryable result
-  without saying it can be permanent. Not verified: The loop rate and its cost were not measured. That Restart says
-  nothing about a waiting report is the finding's claim; I read only that Restart waits for a report pass first
-  (service/core.rs:13480-13487). Bucket: `high`. `high` is right: endless work and a possible restart into an older
-  conversation. The conversation itself is not deleted, so not `highest`.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix spec+code`. In their feedback on the
-  council's opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare
-  cases here require extreme complexity, that would be a reason to decide otherwise." Rules to change: R-ARERC.
-- Completion criteria: (a) Save the launched program's identity and accept the report against it when the terminal is
-  gone. (b) Have Restart refuse or say so when a report is left waiting. In either case, slow down retries that the pass
-  itself triggers. About 130 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## trailing-host-own-sessions-help-contradicts-commands.md
 
 - Outcome: `fix code`

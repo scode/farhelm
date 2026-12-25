@@ -11,6 +11,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Attribution
 
+- 2026-12-24 (R-ARERC, R-T2GB1): the maintainer decided that Restart resumes a conversation it once saw ("Fix all"). A
+  report of a session published without a terminal used to be put back on every pass, about ten times a second, because
+  only a terminal the supervisor holds could name the agent's process. The plan ties such a report to its launch by the
+  socket name the launch had recorded. The outcome had suggested saving the launched program's identity; the socket name
+  needs no new saved state, and sessions already running have one. Source: triage outcome
+  `trailing-stale-report-file-terminal-less-spin-loop.md`, plan `agents-start-behind-wrappers`.
 - undated (R-GXVKN, R-4425D): a closed attempt, PR #830, tried recognizing Claude by its image or by the injected
   `--settings` hook, and shows where following either leads: Claude's native binary is named after its version and npm
   installs run under `node`, and the injected hook is a vendor detail that may change on its own; source: I0444.5

@@ -3,9 +3,12 @@
 //! The backend only marks work owed. One independent task runs the existing
 //! whole-directory drain, waiting for its serialization lock rather than losing
 //! a wake to a drain already in flight. Notify's stored permit keeps the trailing
-//! edge of a burst; the pause bounds retry-generated filesystem events too.
+//! edge of a burst; the pause bounds retry-generated filesystem events too, and
+//! grows while passes keep putting reports back ([`next_pause`]).
 
 use super::core::Supervisor;
+use super::report_files::Disposition;
+use super::ticker::TICKER_INTERVAL;
 use crate::hook_report::REPORTS_DIR;
 use notify::{EventKind, RecursiveMode, Watcher};
 use std::os::unix::fs::DirBuilderExt as _;
@@ -15,9 +18,29 @@ use std::time::Duration;
 use tokio::sync::{Notify, oneshot};
 use tracing::warn;
 
-/// Retried reports are linked back into place, producing another event. This
-/// floor prevents an unavailable store or terminal from creating a tight retry loop.
+/// The pause after a pass that put nothing back, which gathers a burst of
+/// events into one pass. A pass that did put a report back is followed by a
+/// longer one ([`next_pause`]).
 const DRAIN_GAP: Duration = Duration::from_millis(100);
+
+/// The pause after a pass, given the pause before it and whether that pass put
+/// a report back.
+///
+/// Putting a report back links it into its slot again, which is an event and
+/// wakes this task for another pass. A report that has to wait for a while (an
+/// unreadable store, terminal host or launch record) would therefore be tried
+/// again after every pause, for as long as the cause lasts. The pause doubles
+/// while that goes on, up to the interval at which the ticker tries the same
+/// reports anyway, and starts over once a pass puts nothing back.
+///
+/// There is one pause for all sessions, so meanwhile a new report of another
+/// session can wait up to that long too. Its event is kept, never dropped.
+fn next_pause(pause: Duration, pass: Disposition) -> Duration {
+    match pass {
+        Disposition::Retry => (pause * 2).min(TICKER_INTERVAL),
+        Disposition::Settled => DRAIN_GAP,
+    }
+}
 
 /// Owns the cooperative stop for the report task and its backend.
 ///
@@ -159,6 +182,7 @@ pub(super) fn start_report_watch(sup: &Arc<Supervisor>) -> ReportWatchHandle {
         let _watcher = watcher;
         #[cfg(target_os = "linux")]
         let mut vanished_retries = 0_u32;
+        let mut pause = DRAIN_GAP;
         loop {
             tokio::select! {
                 biased;
@@ -235,7 +259,7 @@ pub(super) fn start_report_watch(sup: &Arc<Supervisor>) -> ReportWatchHandle {
                 .values()
                 .cloned()
                 .collect::<Vec<_>>();
-            sup.apply_report_files(&entries, true).await;
+            pause = next_pause(pause, sup.apply_report_files(&entries, true).await);
             drop(sup);
             // Stop remains responsive during the recovery gap. Do not consume
             // pending here: events during admission or the pause owe a pass.
@@ -243,7 +267,7 @@ pub(super) fn start_report_watch(sup: &Arc<Supervisor>) -> ReportWatchHandle {
                 biased;
                 _ = &mut stop_rx => break,
                 _ = lifetime.changed() => break,
-                _ = tokio::time::sleep(DRAIN_GAP) => {}
+                _ = tokio::time::sleep(pause) => {}
             }
         }
     });
@@ -257,7 +281,8 @@ pub(super) fn start_report_watch(sup: &Arc<Supervisor>) -> ReportWatchHandle {
 
 /// How many re-registrations in a row may fail on a vanished folder before
 /// the watch gives up. Each retry follows a drain and its pause, so this
-/// bounds the retries at a few seconds of churn, not a tight loop.
+/// bounds the retries at a few seconds of churn, not a tight loop (longer
+/// while a waiting report stretches the pause, [`next_pause`]).
 #[cfg(target_os = "linux")]
 const MAX_VANISHED_RETRIES: u32 = 20;
 
@@ -278,6 +303,28 @@ fn vanished_during_walk(error: &notify::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec: after passes that put a report back, the pause doubles from the
+    /// usual one up to the ticker's two seconds and stays there; the first
+    /// pass that puts nothing back brings it to the usual one again.
+    ///
+    /// Why: a report that cannot be judged yet wakes the watch task again by
+    /// being put back. With a fixed pause that was ten passes a second for as
+    /// long as the cause lasted, once for a whole supervisor's lifetime. A
+    /// pause that never started over would leave every later report slow.
+    #[test]
+    fn the_pause_grows_while_reports_are_put_back_and_then_starts_over() {
+        let mut pause = DRAIN_GAP;
+        let mut waited = Vec::new();
+        for _ in 0..7 {
+            pause = next_pause(pause, Disposition::Retry);
+            waited.push(pause.as_millis());
+        }
+        assert_eq!(waited, [200, 400, 800, 1600, 2000, 2000, 2000]);
+        pause = next_pause(pause, Disposition::Settled);
+        assert_eq!(pause.as_millis(), 100);
+        assert_eq!(next_pause(pause, Disposition::Retry).as_millis(), 200);
+    }
 
     /// Spec: only a path that vanished mid-walk counts as a retryable
     /// registration failure; running out of watches or any other error
