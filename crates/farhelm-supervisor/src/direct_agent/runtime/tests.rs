@@ -9828,7 +9828,8 @@ pub(crate) struct StandInAgentHost {
     pub(crate) mute: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// What a [`StandInAgentHost`] does when a client asks for its output.
+/// What a [`StandInAgentHost`] does beyond answering the first `Info`, which
+/// for most is what it does when a client asks for its output.
 #[derive(Clone)]
 enum OnRead {
     /// End the connection and go on serving new ones.
@@ -9840,6 +9841,9 @@ enum OnRead {
     /// runtime follows. Each connection's first `Info` gets the first of
     /// these answers, and every later one the second.
     Follow(Vec<u8>, [Info; 2]),
+    /// Go for good at a connection's second `Info`: a host that dies after
+    /// its tag was read and before its child is pinned.
+    DieAtSecondInfo,
 }
 
 impl StandInAgentHost {
@@ -9857,6 +9861,16 @@ impl StandInAgentHost {
     /// directory to exist.
     pub(crate) fn serve(socket: &std::path::Path, tag: Vec<u8>, child_pid: u32) -> Self {
         Self::answering(socket, tag, child_pid, OnRead::HangUp)
+    }
+
+    /// [`Self::serve`], but a host that names its running child once and is
+    /// gone, socket included, when the same client asks again.
+    pub(crate) fn dying_before_its_child_is_read(
+        socket: &std::path::Path,
+        tag: Vec<u8>,
+        child_pid: u32,
+    ) -> Self {
+        Self::answering(socket, tag, child_pid, OnRead::DieAtSecondInfo)
     }
 
     /// [`Self::serve`], but a host that dies as a client reads its output,
@@ -9888,7 +9902,7 @@ impl StandInAgentHost {
         let muted = Arc::clone(&mute);
         let path = socket.to_path_buf();
         let end = match on_read {
-            OnRead::HangUp | OnRead::Follow(..) => 0,
+            OnRead::HangUp | OnRead::Follow(..) | OnRead::DieAtSecondInfo => 0,
             OnRead::SendCheckpointAndDie(_) => 1,
         };
         let task = tokio::spawn(async move {
@@ -9907,10 +9921,16 @@ impl StandInAgentHost {
                         if message.is_some() && muted.load(std::sync::atomic::Ordering::SeqCst) {
                             continue;
                         }
+                        if matches!(message, Some(ClientMessage::Info)) {
+                            asked += 1;
+                        }
                         let reply = match (message, &on_read) {
                             (Some(ClientMessage::Info), OnRead::Follow(_, infos)) => {
-                                asked += 1;
                                 HostMessage::InfoReply(infos[usize::from(asked > 1)].clone())
+                            }
+                            (Some(ClientMessage::Info), OnRead::DieAtSecondInfo) if asked > 1 => {
+                                std::fs::remove_file(&path).expect("take the socket away");
+                                return;
                             }
                             (Some(ClientMessage::Read(offset)), OnRead::Follow(blob, _)) => {
                                 let blob = blob.clone();

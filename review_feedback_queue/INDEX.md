@@ -3889,11 +3889,6 @@ consequences.
   clock steps back, `GrokLocator::merge_report` (`agent_kind/grok.rs:235`) refuses a new Grok conversation until the
   clock catches up, so Restart silently resumes the old one (wall-clock stamps unverified).
 
-- [`failed-direct-create-skips-pinning-agent.md`](failed-direct-create-skips-pinning-agent.md) — `start_direct_create`
-  (`core/direct_agents.rs:1755`) ends a leftover agent host without pinning its child, as a failed Restart does, so on a
-  launch without a scope an unmarked agent could outlive the rollback; a terminal agent's create does the same (route
-  not shown).
-
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.

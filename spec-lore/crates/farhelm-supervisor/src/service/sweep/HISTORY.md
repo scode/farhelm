@@ -89,6 +89,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 retired: R-PEZB3
 
+- 2026-12-25 (R-E9QT5): the child of a session that a directly integrated agent's failed create kept came only from that
+  create's runtime. A create whose agent host was never adopted now pins the child too, over the connection it ends the
+  host over (R-KQHJK); source: triage of `failed-direct-create-skips-pinning-agent`, plan
+  direct-history-survives-restart, PR 4.
+
 ## Handles that kept their adopted process
 
 - 2026-12-22 (R-MARCS, R-JTD92, R-EEMBV, R-1P2ZG, R-FECXS): the rules said nothing about a handle whose runtime ended
