@@ -1788,6 +1788,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::AlreadyAdded(_)
             | store::HostStoreError::LocalHostImmutable
             | store::HostStoreError::DestinationManaged
+            | store::HostStoreError::AddressNotConfirmed(_)
             | store::HostStoreError::SshModeChanged(_)
             | store::HostStoreError::SshModeManaged
             | store::HostStoreError::CredentialsManaged

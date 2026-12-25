@@ -729,6 +729,15 @@ retired: R-CVE73
   before it does anything, with the same refusal Remove gives. Before, that was found only at the last step, after
   Farhelm was gone from the host. The maintainer approved the wording the same day; source: triage outcome
   `uninstall-ignores-containers-until-last-step.md`, "Fix all, and let a container host's address change".
+- 2026-12-24 (R-S6JK2, R-KWVGX, R-ZXKT0, R-G12EN, R-RKE1Q, R-17698, R-48RSY): the maintainer decided that the address of
+  a host with containers or recipe images can change once Farhelm has confirmed that the new one reaches the same
+  machine and account. Before, the address could not change at all, so a machine with a new name could only be used
+  after deleting everything on it, which Farhelm could no longer reach. Asking for a needed sign-in in the app instead
+  of sending the user to a terminal was the planner's choice. The maintainer approved the wording the same day; source:
+  triage outcome `gone-container-host-cannot-be-removed.md`, "Fix all, and let a container host's address change".
+- 2026-12-24 (R-9AFPY): the maintainer extended the approval of 2026-12-19 to the sign-in for that new address: SSH's
+  own error text shows in the app after a question, and stays out of logs, saved data and replies to agents; source:
+  maintainer decision 2026-12-24.
 
 ## Cleanup on quit
 
@@ -1358,7 +1367,8 @@ retired: R-976QA
   Tailscale host that holds containers or recipe images can't have its address edited, so one saved under another name
   than Tailscale's is reachable again only once its machine is renamed there. The refusal names that way out. Allowing
   the address change when the saved name finds no machine was the rejected alternative, because a mistyped address could
-  point the host at another machine; source: the answered question of the `trust-stays-with-its-machine` plan
+  point the host at another machine; source: the answered question of the `trust-stays-with-its-machine` plan. The
+  confirmed address change (R-ZXKT0) then narrowed the gap to hosts with no recorded machine and account.
 
 ## Host setup and provisioning
 

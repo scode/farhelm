@@ -382,6 +382,12 @@ pub(crate) fn provisioning_error(error: anyhow::Error) -> Response {
     http_error(error)
 }
 
+/// Whether `error` asks the user to sign in rather than refusing. A caller that explains its refusals must pass this
+/// one on as it is, or the question behind it never opens.
+pub(crate) fn is_pending_sign_in(error: &anyhow::Error) -> bool {
+    error.is::<super::setup_sign_in::Pending>()
+}
+
 /// A pending reply names the check that owns the question and the eventual completion.
 fn pending_sign_in(attempt: String) -> Response {
     (
@@ -407,7 +413,10 @@ where
 }
 
 /// The captured response won the command deadline. Start or join its check before serializing the final id.
-pub(super) fn activate_pending_sign_in(
+///
+/// Every route that can answer with a pending sign-in passes its reply through here: the plans, and the address change
+/// of a host that containers need.
+pub(crate) fn activate_pending_sign_in(
     service: &Arc<ProvisioningService>,
     mut reply: Response,
 ) -> Response {

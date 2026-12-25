@@ -35,13 +35,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
-- **Revisit leaving a container host stuck when its Tailscale name differs from the saved one.** Farhelm will find a
-  Tailscale host only by the name Tailscale gave it. A host saved under another name then stops connecting, and while it
-  still holds containers or recipe images its address can't be changed. The landing monitor decided on your behalf
-  (2026-12-25) that renaming the machine in Tailscale to the saved name is an acceptable way out, and that Farhelm's
-  refusal to change the address says so. Someone who can't rename the machine stays stuck. The alternatives were to say
-  it only in the changelog, or to allow the address change when no machine has the saved name, which would loosen the
-  rule that keeps such a host's containers possible to clean up. From plan `trust-stays-with-its-machine`.
 - **Revisit drawing the Farhelm prompt's green block with an undocumented function.** Where a long line wraps exactly at
   the insertion point, the editor component (GPUI Component 1.1.0) has no documented way to say which of the two rows it
   is on. The landing monitor decided on your behalf (2026-12-24) that Farhelm calls a function the component hides from

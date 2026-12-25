@@ -1,4 +1,4 @@
-//! One SSH question's form, shared by the attention popover and Add host.
+//! One SSH question's form, shared by the attention popover, Add host and the Destination field in Host settings.
 
 use std::rc::Rc;
 

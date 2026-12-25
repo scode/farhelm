@@ -2,7 +2,7 @@
 //! switch, the destination and alias editors, the appearance picker, the checkout folder and an SSH host's Credentials
 //! and Tunnels sections send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can
 //! go while a save is out, and when a close is held or asks first (a save out, an open field, unsaved credential
-//! choices or tunnels).
+//! choices or tunnels). [`new_address`] tests the SSH sign-in a container host's new address can need.
 //!
 //! The dialog is opened the way the user opens it: a click on a Hosts panel row's toggle, then on the menu's Settings.
 //! The hosts are the reference screens' three (the local host as 1, `build-box` at `dev@build-box` as 2, `gpu-1` as
@@ -14,6 +14,8 @@
 //! reads (an empty catalog) before a test sends anything else; the Checkouts tests answer them themselves
 //! ([`open_with_folder`]) when the folder matters to them, and the Credentials tests ([`open_with_catalog`]) when the
 //! catalog does.
+
+mod new_address;
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -14,6 +14,7 @@ use crate::provisioning::{
     CommandResult, ENABLE_LINGER_SCRIPT, linger_admin_command, linger_failure_reason,
     linger_log_stderr,
 };
+use crate::ssh::SharedConnection;
 use crate::store::{DialedAs, HelmStore, HostId, HostRow, PlaceClaim, PodmanPlaceIdentity};
 use crate::units::{MANAGER_ENVIRONMENT_BUSCTL_ARGS, ManagerEnvironment, ManagerValue};
 use anyhow::Context as _;
@@ -66,7 +67,7 @@ printf '%s\n' "${proof%% *}" || exit 125
 shift 2
 exec "$@"
 "#;
-pub(super) const CONTAINER_PLACE_UNVERIFIED: &str = "Farhelm could not verify this container host's machine and account. Its SSH destination may have changed outside Farhelm. Restore the original destination, then try again.";
+pub(super) const CONTAINER_PLACE_UNVERIFIED: &str = "Farhelm could not verify this container host's machine and account. Its SSH destination may have changed outside Farhelm. Enter or restore an address that reaches the original machine and account, then try again.";
 /// A single place's identity for command fakes that model one Podman store.
 #[cfg(test)]
 pub(crate) const TEST_PLACE_IDENTITY: &str = "fe001122aabbccddeeff001122aabbcc\n1000\n";
@@ -485,6 +486,28 @@ pub(crate) trait PlaceCommands: Send + Sync {
         )
     }
 
+    /// [`Self::run_bounded`] over the setup connection instead of the
+    /// supervisor's, for an address the user typed and Farhelm has not saved.
+    /// Signing in to such an address opens only the setup connection, so a
+    /// command sent over the other one could need a sign-in nobody can give.
+    /// Scripted places have one endpoint and no connections to tell apart.
+    async fn run_on_setup_connection(
+        &self,
+        route: &BaseRoute,
+        argv: &[String],
+        timeout: Duration,
+        proof: &str,
+    ) -> anyhow::Result<CommandResult> {
+        self.run_bounded(route, argv, timeout, Some(proof)).await
+    }
+
+    /// Why Farhelm cannot ask SSH's questions on `route`'s setup connection, or
+    /// `None` when it can. Without the reason, a host that needs a password looks
+    /// like one that refuses the user (R-Q7XMP).
+    fn setup_sign_in_unavailable(&self, _route: &BaseRoute) -> Option<String> {
+        None
+    }
+
     /// Sensitive input shares ordinary argv lowering and bounded capture, but
     /// never becomes an argument at any shell or SSH layer. Fakes must opt in
     /// rather than silently dropping credential-bearing input. Apply the
@@ -499,6 +522,21 @@ pub(crate) trait PlaceCommands: Send + Sync {
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         anyhow::bail!("this place backend cannot send private command input")
     }
+}
+
+/// What checking a container host's recorded machine and account found, for a
+/// caller that decides what to do about each answer ([`PodmanPlaces::identify`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PlaceAnswer {
+    /// The recorded machine and account answered.
+    Confirmed,
+    /// Something answered without proving that. It can be another machine,
+    /// another account, or a machine that lacks what the check needs; the check
+    /// cannot tell these apart, so nothing built on it may claim to know which.
+    Unconfirmed,
+    /// Nothing answered: SSH could not connect or log in, or time ran out. The
+    /// reason is host text, for the user and not for a decision.
+    NoAnswer(String),
 }
 
 /// Which of `VERIFY_PLACE_AND_EXEC`'s two digests to compute.
@@ -633,6 +671,7 @@ impl PlaceCommands for SystemPlaceCommands {
     ) -> anyhow::Result<Observation<CommandResult>> {
         self.execute(
             route,
+            SharedConnection::Supervisor,
             argv,
             None,
             timeout,
@@ -652,6 +691,7 @@ impl PlaceCommands for SystemPlaceCommands {
         Ok(self
             .execute(
                 route,
+                SharedConnection::Supervisor,
                 argv,
                 None,
                 timeout,
@@ -660,6 +700,37 @@ impl PlaceCommands for SystemPlaceCommands {
             )
             .await?
             .value)
+    }
+
+    async fn run_on_setup_connection(
+        &self,
+        route: &BaseRoute,
+        argv: &[String],
+        timeout: Duration,
+        proof: &str,
+    ) -> anyhow::Result<CommandResult> {
+        Ok(self
+            .execute(
+                route,
+                SharedConnection::Provisioning,
+                argv,
+                None,
+                timeout,
+                None,
+                challenge_mask(argv, Some(proof)),
+            )
+            .await?
+            .value)
+    }
+
+    fn setup_sign_in_unavailable(&self, route: &BaseRoute) -> Option<String> {
+        // Only the user's own SSH settings put the socket in the helm's state
+        // directory, so only there can its path be the obstacle.
+        let BaseRoute::Ssh { access, .. } = route else {
+            return None;
+        };
+        access.is_user_config().then_some(())?;
+        crate::ssh::sign_in_unavailable(&self.control_dir, SharedConnection::Provisioning)
     }
 
     async fn run_with_input(
@@ -671,7 +742,15 @@ impl PlaceCommands for SystemPlaceCommands {
         mask_error: &(dyn for<'a> Fn(&'a str) -> String + Sync),
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         Ok(self
-            .execute(route, argv, Some(input), timeout, None, Some(mask_error))
+            .execute(
+                route,
+                SharedConnection::Supervisor,
+                argv,
+                Some(input),
+                timeout,
+                None,
+                Some(mask_error),
+            )
             .await?
             .value)
     }
@@ -684,6 +763,7 @@ impl SystemPlaceCommands {
     async fn process(
         &self,
         route: &BaseRoute,
+        connection: SharedConnection,
         argv: &[String],
     ) -> anyhow::Result<crate::access::ProcessCommand> {
         // The remote login has its own environment too. Only validated variable
@@ -696,7 +776,7 @@ impl SystemPlaceCommands {
         ];
         clean.extend_from_slice(argv);
         let mut process = route
-            .command(&self.control_dir, RemoteCommand::Argv(&clean))
+            .command(&self.control_dir, connection, RemoteCommand::Argv(&clean))
             .await?;
         if let BaseRoute::Ssh { .. } = route {
             // Quiet user config must not erase the mux refusal before a
@@ -711,16 +791,21 @@ impl SystemPlaceCommands {
     /// Feed private bytes while the existing capture drains both output pipes.
     /// A bounded/cancelled command must also drop its feeder; a full stdin pipe
     /// cannot retain the secret or keep the operation alive after capture ends.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one runner for every mix of connection, private input, evidence and masking"
+    )]
     async fn execute(
         &self,
         route: &BaseRoute,
+        connection: SharedConnection,
         argv: &[String],
         input: Option<&[u8]>,
         timeout: Duration,
         check: Option<(Check, Option<&str>)>,
         mask_error: Option<impl FnOnce(&str) -> String>,
     ) -> anyhow::Result<Observation<CommandResult>> {
-        let process = self.process(route, argv).await?;
+        let process = self.process(route, connection, argv).await?;
         let ssh = matches!(route, BaseRoute::Ssh { .. });
         let failed =
             |public: String, reason: String, captured: Option<CommandResult>| -> anyhow::Error {
@@ -862,14 +947,14 @@ pub(super) async fn lowered_command_for_test(
     SystemPlaceCommands {
         control_dir: control_dir.into(),
     }
-    .process(route, argv)
+    .process(route, SharedConnection::Supervisor, argv)
     .await
 }
 
 /// Model the shell's admission before passing argv to a scripted engine.
 /// The production method still checks and removes the returned proof.
 #[cfg(test)]
-pub(super) async fn simulate_verified_place<'a, F, Fut>(
+pub(crate) async fn simulate_verified_place<'a, F, Fut>(
     argv: &'a [String],
     observed: &str,
     execute: F,
@@ -1016,6 +1101,86 @@ impl PodmanPlaces {
             self.invalidate_check(host);
         }
         Ok(())
+    }
+
+    /// [`Self::retarget`] for a host that containers or recipe images need,
+    /// to an address confirmed to reach `identity` ([`Self::identify`]). The
+    /// claim stays, since it names a machine that has not changed; the cached
+    /// check goes, because it was made over the address being replaced.
+    pub(crate) async fn retarget_confirmed(
+        &self,
+        store: &HelmStore,
+        row: &HostRow,
+        destination: &str,
+        identity: &PodmanPlaceIdentity,
+    ) -> anyhow::Result<()> {
+        let _published = self.claim_publication.lock().await;
+        store
+            .update_confirmed_ssh_destination(row, destination, identity)
+            .await?;
+        self.invalidate_check(row.id);
+        Ok(())
+    }
+
+    /// Ask whatever answers on `route` whether it is the machine and account
+    /// `identity`, over `connection`, by `deadline`.
+    ///
+    /// Runs the guard every container command runs behind, around a command
+    /// that does nothing, and never asks the user anything. The answer is about
+    /// this route at this moment. It is not cached and does not count as a check
+    /// of the place (R-A7PQ3), because the route may never be saved.
+    pub(crate) async fn identify(
+        &self,
+        route: &BaseRoute,
+        connection: SharedConnection,
+        identity: &PodmanPlaceIdentity,
+        deadline: tokio::time::Instant,
+    ) -> PlaceAnswer {
+        let (wrapped, proof) = verified_argv(&["true".to_owned()], identity);
+        let timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let run = async {
+            match connection {
+                SharedConnection::Supervisor => {
+                    self.commands
+                        .run_bounded(route, &wrapped, timeout, Some(&proof))
+                        .await
+                }
+                SharedConnection::Provisioning => {
+                    self.commands
+                        .run_on_setup_connection(route, &wrapped, timeout, &proof)
+                        .await
+                }
+            }
+        };
+        // The command has a bound of its own, but preparing a Tailscale route
+        // before it does not.
+        let reason = match tokio::time::timeout_at(deadline, run).await {
+            Err(_) => "timed out".to_owned(),
+            Ok(Err(error)) => shown_failure(&format!("{error:#}")),
+            Ok(Ok(result)) if result.stdout.starts_with(proof.as_bytes()) => {
+                return PlaceAnswer::Confirmed;
+            }
+            // SSH's own failure, or a client that was killed. Any other status
+            // came from the machine at the other end.
+            Ok(Ok(result)) if matches!(result.code, None | Some(255)) => {
+                let stderr = shown(&scrub_challenge(&result.stderr, &wrapped, &proof));
+                let status = result.failure_status();
+                if stderr.is_empty() {
+                    status
+                } else {
+                    format!("{status}: {}", stderr.replace('\n', " "))
+                }
+            }
+            Ok(Ok(_)) => return PlaceAnswer::Unconfirmed,
+        };
+        let cannot_ask = (connection == SharedConnection::Provisioning)
+            .then(|| self.commands.setup_sign_in_unavailable(route))
+            .flatten();
+        PlaceAnswer::NoAnswer(match cannot_ask {
+            // SSH's own message may already end in a period.
+            Some(cannot_ask) => format!("{}. {cannot_ask}", reason.trim_end_matches('.')),
+            None => reason,
+        })
     }
 
     /// Serializes with probe publication just like a destination edit. Both can change the endpoint.
@@ -2308,6 +2473,34 @@ mod tests {
         );
     }
 
+    /// Only the user's own SSH settings keep the shared socket in the helm's
+    /// state directory. The length of that directory is therefore no reason to
+    /// give for Tailscale SSH, and a short one is no reason at all.
+    #[test]
+    fn only_a_long_state_directory_with_ordinary_ssh_rules_out_questions() {
+        let ssh = |access| BaseRoute::Ssh {
+            destination: "containers.example".into(),
+            access,
+        };
+        let commands = |control_dir: String| SystemPlaceCommands {
+            control_dir: control_dir.into(),
+        };
+        let long = commands(format!("/{}", "d".repeat(120)));
+        let reason = long
+            .setup_sign_in_unavailable(&ssh(crate::ssh::SshAccessKind::UserConfig))
+            .expect("the socket path is too long");
+        assert!(reason.contains("the helm's state directory"), "{reason}");
+        assert_eq!(
+            long.setup_sign_in_unavailable(&ssh(crate::ssh::SshAccessKind::Tailscale)),
+            None
+        );
+        assert_eq!(
+            commands("/d".into())
+                .setup_sign_in_unavailable(&ssh(crate::ssh::SshAccessKind::UserConfig)),
+            None
+        );
+    }
+
     /// A rejected argument fails before a child can run. An unanswered
     /// existence check must keep that diagnosis beside the original exit
     /// status without copying the private invocation into the build error.
@@ -2320,7 +2513,7 @@ mod tests {
         // or process limits. Use the local runtime's own error wording.
         let argv = ["private-argument\0".to_owned()];
         let cause = commands
-            .process(&BaseRoute::Local, &argv)
+            .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
             .await
             .unwrap()
             .command()
@@ -2582,7 +2775,10 @@ mod tests {
             control_dir: PathBuf::new(),
         };
         let argv = ["podman".into(), "info".into(), "--format=json".into()];
-        let process = commands.process(&BaseRoute::Local, &argv).await.unwrap();
+        let process = commands
+            .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
+            .await
+            .unwrap();
         let output = CommandResult {
             code: Some(0),
             signal: None,
@@ -2659,7 +2855,10 @@ mod tests {
         let commands = SystemPlaceCommands {
             control_dir: PathBuf::new(),
         };
-        let process = commands.process(&BaseRoute::Local, &argv).await.unwrap();
+        let process = commands
+            .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
+            .await
+            .unwrap();
         let output = CommandResult {
             code: Some(125),
             signal: None,
@@ -2702,7 +2901,10 @@ mod tests {
             "--user".into(),
             "show-environment".into(),
         ];
-        let process = commands.process(&BaseRoute::Local, &argv).await.unwrap();
+        let process = commands
+            .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
+            .await
+            .unwrap();
         let output = CommandResult {
             code: Some(0),
             signal: None,

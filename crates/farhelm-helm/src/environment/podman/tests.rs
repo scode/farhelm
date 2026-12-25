@@ -1726,61 +1726,35 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
 }
 
 /// A place's saved images are ownership even with no session rows. Removing
-/// or retargeting that endpoint would make confirmed cleanup impossible.
-///
-/// The place is a Tailscale host, so the refused address change also says that
-/// renaming the machine there makes it reachable (R-S6JK2), as it does for a
-/// host that holds containers. The images have a refusal text of their own, so
-/// the sentence could go missing here alone.
+/// that endpoint, or moving its entry to an address nobody confirmed, would
+/// make confirmed cleanup impossible. Removal names the recipe to clean up; the
+/// address refusal asks for another save, which checks the new address.
 #[farhelm_testtrace::test]
 async fn recipe_artifacts_keep_their_place_reachable_until_cleanup() {
     let (_directory, provider, _commands, place) = fixture().await;
-    let row = provider
-        .0
-        .store
-        .list_hosts()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|row| row.id == place)
-        .unwrap();
-    assert!(
-        provider
-            .0
-            .store
-            .set_ssh_tailscale(&row, true)
-            .await
-            .unwrap()
-    );
     provider
         .edit("dev", place, |state| state.retired_images.push(ID.into()))
         .await
         .unwrap();
-    for (attempt, names_the_rename) in [
-        (provider.0.store.remove_ssh_host(place).await, false),
-        (
-            provider
-                .0
-                .store
-                .update_ssh_destination(place, "replacement.example")
-                .await,
-            true,
-        ),
-    ] {
-        let reason = attempt.unwrap_err().to_string();
-        assert!(
-            reason.starts_with(
-                "This host still has recipe images or build containers for dev. Clean them up on \
-                 this host first."
-            ),
-            "{reason}"
-        );
-        assert_eq!(
-            reason.contains("renaming it there to \"place\" makes it reachable again"),
-            names_the_rename,
-            "{reason}"
-        );
-    }
+    assert_eq!(
+        provider
+            .0
+            .store
+            .remove_ssh_host(place)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "This host still has recipe images or build containers for dev. Clean them up on this host \
+         first."
+    );
+    let refusal = provider
+        .0
+        .store
+        .update_ssh_destination(place, "replacement.example")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("confirm the new address"), "{refusal}");
     assert_eq!(
         provider
             .0

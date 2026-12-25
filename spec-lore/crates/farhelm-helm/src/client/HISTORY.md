@@ -40,3 +40,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-23 (R-8GDN4, R-ES0QW): the maintainer found 64 connections very low and asked for the same limit, at least
   256, on localhost tunnels, which had none; source: the `localhost-tunnel-cap` plan. Counting the two kinds separately
   was the planner's choice.
+- 2026-12-24 (R-9242Z): the maintainer extended the two 2026-12-19 decisions on SSH's error after a question to the
+  sign-in for a container host's new address; source: maintainer decision 2026-12-24.

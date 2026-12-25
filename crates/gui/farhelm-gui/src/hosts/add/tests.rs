@@ -504,6 +504,7 @@ fn inline_question(attempt: &str) -> SshQuestion {
         },
         purpose: SshConnectionPurpose::Setup,
         startup: false,
+        new_address: None,
         prompt: "Verification code:".into(),
         notice: false,
         expires_at: i64::MAX,

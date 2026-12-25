@@ -123,9 +123,9 @@ requests, the store and so on) has its own contract.
 
 - R-MBRDM: A host timeout is an ordinary reply ("the host timed out"); supervisor links stay fallible and visible to the
   user, but never leak into the UI channel transport.
-- R-JC44E: Only provisioning, host update, recipe builds, environment session creates and Podman probe refreshes use the
-  accepted form; every other command bounds its host wait, including environment lifecycle and Delete (R-BN33Z,
-  R-6EA17), which carry on after a bounded reply.
+- R-JC44E: Only provisioning, host update and uninstall runs (R-SX9JE), recipe builds, environment session creates,
+  Podman probe refreshes and a pending setup sign-in (R-V13MW) use the accepted form; every other command bounds its
+  host wait, including environment lifecycle and Delete (R-BN33Z, R-6EA17), which carry on after a bounded reply.
 - R-FECK4: An ordered command waits only for preceding ordered commands' bounded replies.
 - R-2SENP: "Accepted" settles the transport watchdog; it does not mean the work succeeded.
 
@@ -166,8 +166,7 @@ requests, the store and so on) has its own contract.
 
 ### R-T9M0P: One HTTP client
 
-Only the GUI calls the HTTP API, plus terminal streams and file transfers. The command line and agents reach the helm
-through the supervisor relay and the shared `do_*` handler functions, with their own credentials and approvals.
+The command line and agents come with their own credentials and approvals.
 
 enforced_by: review
 
@@ -260,12 +259,12 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow
 
 ### R-JC44E: Which commands answer "accepted"
 
-The accepted form is for commands that admit background work or whose normal duration can exceed the host-wait bound:
-provisioning, host update, recipe builds, sandbox and container (environment) session creates, and Podman probe
-refreshes (`POST /api/hosts/{id}/podman-probe`, R-EKE6Y), a request that only schedules a background check. Environment
-Suspend, Resume and Stop and suspend (R-BN33Z), environment Delete and its retry (R-6EA17), leftover cleanup and Delete
-(R-7XK88, R-A7P8K) and recipe Delete (R-4PAYJ) also carry on in the background, but answer with a bounded reply, which
-the maintainer prefers (R-6EA17).
+The accepted form is for commands that admit background work or whose normal duration can exceed the host-wait bound. A
+Podman probe refresh (`POST /api/hosts/{id}/podman-probe`, R-EKE6Y) only schedules a background check. A pending
+sign-in's 202 only hands the sign-in over; nothing has been planned or saved, and the repeated request gets a bounded
+reply. Environment Suspend, Resume and Stop and suspend (R-BN33Z), environment Delete and its retry (R-6EA17), leftover
+cleanup and Delete (R-7XK88, R-A7P8K) and recipe Delete (R-4PAYJ) also carry on in the background, but answer with a
+bounded reply, which the maintainer prefers (R-6EA17).
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,

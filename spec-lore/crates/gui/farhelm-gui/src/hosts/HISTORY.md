@@ -30,3 +30,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `trailing-add-host-skip-ignores-displayed-size.md` (Q10)
 - 2026-12-22 (R-A4B89): the maintainer's decision on R-YNKQ8 moved this question's initial focus from Create to Cancel,
   replacing that part of the 2026-12-21 decision; source: the `act-on-shown-frame` plan.
+- 2026-12-24 (R-VJ0D4): a new address that waits for its sign-in counts as unsaved rather than as a save that is out,
+  because the wait lasts until the user answers and would otherwise hold Host settings open for minutes. This was the
+  planner's choice; the maintainer approved the wording. Source: the `containers-leave-nothing-behind` plan.

@@ -70,10 +70,14 @@ pub(crate) enum BaseRoute {
 
 impl BaseRoute {
     /// Run on an ordinary place using the same argv and SSH lowering as
-    /// supervisor access. A place borrows its supervisor's existing master.
+    /// supervisor access. `connection` is the shared SSH connection the command
+    /// goes over. A place borrows its supervisor's existing master; only the
+    /// check of an address that is not saved yet uses the setup connection,
+    /// because that is the one its sign-in left signed in.
     pub(crate) async fn command(
         &self,
         control_dir: &Path,
+        connection: SharedConnection,
         payload: RemoteCommand<'_>,
     ) -> anyhow::Result<ProcessCommand> {
         match self {
@@ -94,11 +98,7 @@ impl BaseRoute {
                     destination: destination.clone(),
                     access: *access,
                 }
-                .command(
-                    control_dir,
-                    ConnectionPolicy::Shared(SharedConnection::Supervisor),
-                    payload,
-                )
+                .command(control_dir, ConnectionPolicy::Shared(connection), payload)
                 .await
             }
         }
@@ -521,8 +521,8 @@ mod tests {
     }
 
     /// Container access must resolve the current place row on every attempt.
-    /// A raw endpoint edit models externally changed registry input and catches
-    /// accidental caching even though the ordinary UI refuses such a retarget.
+    /// A raw endpoint edit stands in for a confirmed address change (R-S6JK2)
+    /// and catches accidental caching.
     #[farhelm_testtrace::test]
     async fn container_access_joins_the_current_place_destination() {
         let directory = tempfile::tempdir().unwrap();

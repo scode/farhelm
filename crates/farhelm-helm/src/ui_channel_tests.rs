@@ -2831,6 +2831,7 @@ async fn ssh_answers_reach_only_the_waiting_attempt() {
         target: farhelm_proto::ui_channel::SshQuestionTarget::Host { host: 42 },
         purpose: SshConnectionPurpose::Sessions,
         startup: false,
+        new_address: None,
         prompt: "Verification code:".into(),
         notice: false,
         expires_at: crate::manager::unix_millis() + 120_000,

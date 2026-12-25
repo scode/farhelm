@@ -387,8 +387,9 @@ enforced_by: review
 
 ### R-JXQ38: How a reply settles
 
-Accepted (202) is long work the helm carries on with. For host setup, Update, Uninstall and an environment session
-create, the result arrives in the hosts' pushed progress.
+Accepted (202) is long work the helm carries on with, except a pending setup sign-in (R-V13MW): nothing has been planned
+or saved, the feature repeats the request once the sign-in succeeds (R-X5NMP), and giving up on it cancels it (R-RF83A).
+For host setup, Update, Uninstall and an environment session create, the result arrives in the hosts' pushed progress.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::an_accepted_reply_ends_the_work_without_claiming_success_or_failure

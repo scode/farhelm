@@ -48,6 +48,9 @@ pub(crate) struct Attempt {
     target: SshQuestionTarget,
     connection: SharedConnection,
     startup: bool,
+    /// The address this attempt signs in to when it is not the host's stored
+    /// one, so the question can say which address it is about.
+    new_address: Option<String>,
 }
 
 impl Attempt {
@@ -65,6 +68,18 @@ impl Attempt {
             target: SshQuestionTarget::Host { host },
             connection,
             startup: false,
+            new_address: None,
+        }
+    }
+
+    /// A sign-in to an address typed for a registered host but not saved. The
+    /// question belongs to the host's row like any other on its setup
+    /// connection, and names the address, because an answer meant for the
+    /// stored one must not go to another machine by mistake.
+    pub(crate) fn for_new_address(host: i64, address: &str) -> Self {
+        Self {
+            new_address: Some(address.to_owned()),
+            ..Self::for_host(host, SharedConnection::Provisioning)
         }
     }
 
@@ -76,6 +91,7 @@ impl Attempt {
             connection: SharedConnection::Provisioning,
             id,
             startup: false,
+            new_address: None,
         }
     }
 }
@@ -732,6 +748,7 @@ impl InteractiveChild {
                         SharedConnection::Provisioning => SshConnectionPurpose::Setup,
                     },
                     startup: attempt.startup,
+                    new_address: attempt.new_address.clone(),
                     prompt,
                     notice,
                     expires_at: crate::manager::unix_millis()

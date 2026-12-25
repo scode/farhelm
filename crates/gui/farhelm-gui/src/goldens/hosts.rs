@@ -71,6 +71,7 @@ pub(super) fn host_add_sign_in_setup(state: &SceneState, window: &mut Window, cx
             },
             purpose: SshConnectionPurpose::Setup,
             startup: false,
+            new_address: None,
             prompt: "Verification code:".into(),
             notice: false,
             expires_at: i64::MAX,

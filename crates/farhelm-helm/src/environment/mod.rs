@@ -153,7 +153,8 @@ impl PlacePin {
 
     /// Allow belongs to the observed endpoint and supervisor connection.
     /// The registration transaction checks endpoint ownership again before
-    /// inserting the durable reference that prevents further retargeting.
+    /// inserting the durable reference. From then on the host's address can
+    /// change only to one confirmed to reach the same machine and account.
     pub(crate) async fn recheck(&self, state: &crate::AppState) -> anyhow::Result<()> {
         let identity = state.store.podman_place_identity(self.host).await?;
         let incarnation = state

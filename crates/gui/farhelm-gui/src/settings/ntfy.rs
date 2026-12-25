@@ -857,7 +857,7 @@ impl NtfyAlerts {
     /// The fixture supplies the helm's validation refusal for the invalid topic it staged.
     #[cfg(test)]
     pub(super) fn refuse_topic_for_golden(&mut self, cx: &mut Context<Self>) {
-        self.form.refuse_for_golden(HostText::from_host(
+        self.form.refuse(HostText::from_host(
             "topic must contain at most 64 letters, numbers, underscores or dashes",
         ));
         cx.notify();

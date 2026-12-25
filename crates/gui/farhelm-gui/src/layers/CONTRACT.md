@@ -300,7 +300,8 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_as
 A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel, so the dialog stays open.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_questions_link_opens_without_answering_and_escape_on_it_cancels
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_questions_link_opens_without_answering_and_escape_on_it_cancels,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::escape_in_the_question_cancels_only_the_question
 
 ### R-KB711: Close goes through the hook
 

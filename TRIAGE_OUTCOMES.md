@@ -2591,25 +2591,6 @@
   merged reasons and pinned rules. Add one follow-up test. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tools-spec-lookup.md`
 
-## trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md
-
-- Outcome: `fix spec`
-- Assessment: Nobody using Farhelm would notice. The written rules say only certain actions may answer 'started' and
-  finish later, and the list leaves out sign-in and arguably uninstall. A developer who follows it could wrongly make
-  those wait or remove the behavior. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  Code answers 202 at provisioning/http.rs:231, 267, 310 (uninstall) and 388 (sign-in pending), hosts.rs:1979,
-  tensorlake/build.rs:2136 and sessions/sandbox.rs:122 (all under crates/farhelm-helm/src). Correction: R-JC44E's
-  "provisioning" can be read as including uninstall, though it lists host update separately. The pending sign-in is
-  clearly missing from its "Only …" list, while R-V13MW and R-MQHGT specify it. Bucket: `other`. `other` is right: text
-  only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-JC44E.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name
-  uninstall and the pending sign-in in the rule, with pointers to the rules that define them. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## trailing-service-core-manifest-omits-agent-credentials.md
 
 - Outcome: `fix spec`

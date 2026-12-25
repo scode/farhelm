@@ -258,15 +258,18 @@ rule here that starts "Beyond R-..." adds to that product rule.
 **Signing in before provisioning**
 
 - R-V13MW: Provisioning runs the same sign-in preflight against its separate setup master; Add's discovery, setup
-  planning and manual Update or Uninstall planning can answer with a pending attempt (HTTP 202).
+  planning, manual Update or Uninstall planning and a container host's address change (R-S6JK2) can answer with a
+  pending attempt (HTTP 202).
 - R-MQHGT: The interactive sign-in task starts only if the 202 pending reply wins the route's reply deadline, so
   detached work after a 504 never opens a question.
-- R-X5NMP: The GUI matches a setup attempt to its host or Add draft and repeats the same planning request once after a
-  successful socket check; the result grants no authority to provision.
+- R-X5NMP: The GUI matches a setup attempt to its host or Add draft and repeats the same request once after a successful
+  socket check: planning, or a container host's address change (R-S6JK2). The result grants no authority to provision or
+  to change the address.
 - R-B4PFN: Setup sign-in checks on the same registered entry and SSH route share one attempt, even when both callers
   prepared first; the 202 names it so the manual caller can focus its question.
-- R-RF83A: Closing Add before a question appears cancels its setup check by attempt id; removing a host cancels its
-  detached setup, Update and Uninstall checks after the row deletion commits.
+- R-RF83A: Closing Add before a question appears cancels its setup check by attempt id, and so does giving up a
+  container host's address change (R-S6JK2) while its sign-in waits; removing a host cancels its detached setup, Update,
+  Uninstall and address-change checks after the row deletion commits.
 - R-SWJ9D: A sessions sign-in question open during provisioning's Attach keeps its own deadline: Attach waits for it,
   then gives the supervisor its ordinary 30 seconds; a cancelled or expired question ends the run with Sign-in needed.
 - R-XERNH: A confirmed manual run signs in again before revalidating or changing its host; automatic Update revalidates
@@ -526,10 +529,11 @@ test:/crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before
 ### R-V13MW: The setup master's sign-in preflight
 
 Provisioning uses the same sign-in preflight as the sessions connection, against its separate setup (provisioning)
-master. After the local admission checks, Add's discovery, setup planning and manual Update or Uninstall planning can
-return a pending attempt with HTTP 202.
+master. After the local admission checks, Add's discovery, setup planning, manual Update or Uninstall planning and a
+container host's address change (R-S6JK2) can return a pending attempt with HTTP 202.
 
-enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::ssh_setup_preflight_returns_pending_then_allows_the_probe
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::ssh_setup_preflight_returns_pending_then_allows_the_probe,
+test:tests/new_address.rs::a_new_address_of_the_same_machine_is_saved_after_its_question
 
 ### R-MQHGT: Only a reply that won its deadline asks
 
@@ -538,26 +542,31 @@ answer while planning holds no slot.
 
 enforced_by: review
 
-### R-X5NMP: The GUI repeats planning once after sign-in
+### R-X5NMP: The GUI repeats the request once after sign-in
 
-The GUI matches the setup attempt to the initiating host or Add draft and repeats the same planning request once the
-helm publishes a successful socket check. The result stays in memory for a short time and grants no authority to
-provision.
+The GUI matches the setup attempt to the initiating host or Add draft and repeats the same request, planning or a
+container host's address change (R-S6JK2), once the helm publishes a successful socket check. The result stays in memory
+for a short time and grants no authority to provision or to change the address. A repeated address change goes through
+every check again, the machine and account included.
 
-enforced_by: review
+enforced_by: test:tests/new_address.rs::a_new_address_of_the_same_machine_is_saved_after_its_question,
+test:/crates/gui/farhelm-gui/src/hosts/settings/tests/new_address.rs::a_new_address_asks_under_its_field_and_is_saved_after_the_answer,
+review
 
 ### R-B4PFN: One attempt per entry and route
 
-enforced_by: test:tests/automatic_sign_in.rs::racing_preparations_return_the_single_winning_setup_attempt
+enforced_by: test:tests/automatic_sign_in.rs::racing_preparations_return_the_single_winning_setup_attempt,
+test:tests/new_address.rs::only_the_same_address_change_shares_the_question
 
-### R-RF83A: Closing Add or removing a host cancels its checks
+### R-RF83A: Closing Add, giving up an address change or removing a host cancels its checks
 
 The removal task publishes its cancel sender before looking up the row, so a check starting later sees the missing host.
-Both paths drop the same interactive wait, ending its SSH process and closing its question.
+All three paths drop the same interactive wait, ending its SSH process and closing its question.
 
 enforced_by:
 test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
-review
+test:tests/new_address.rs::giving_up_the_sign_in_leaves_the_address_as_it_was,
+test:tests/new_address.rs::removing_the_host_ends_the_sign_in_and_saves_nothing, review
 
 ### R-SWJ9D: Attach and an open sessions question
 

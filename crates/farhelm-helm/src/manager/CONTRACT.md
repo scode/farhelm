@@ -280,7 +280,9 @@ its late outcome shows:
 - an Update's plan: nothing changed, so the user asks again;
 - an uninstall's plan: nothing changed, so the user chooses uninstall again;
 - a destination or alias change: it waits for any setup or update running on that host (the host-operation-waits part)
-  and lands when the run ends;
+  and lands when the run ends. Only a new address for a container host that containers or recipe images refer to answers
+  busy instead of waiting, because it must first be confirmed (R-S6JK2); if the reply still runs out of time after that
+  check, it says that the hosts list will show whether the address changed, and a late refusal is logged;
 - an ordinary SSH host's credentials save (`PUT /api/hosts/{id}/credentials`): the save has already landed. The reply's
   `delivery` says delivery is still in progress. A late failure shows as the host's credential warning, and the host
   converges at its next connection in any case (R-HK5RP).
@@ -290,6 +292,9 @@ is never given for a change that cannot land as things stand.
 
 enforced_by:
 test:crates/farhelm-helm/src/hosts.rs::registry_edits_behind_a_running_setup_answer_within_the_bound_and_land_after,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_host_that_is_busy_refuses_the_change_at_once,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_check_that_stalls_is_refused_within_its_limit,
+test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_confirmed_address_that_saves_slowly_says_where_the_result_shows,
 review
 
 ### R-VW8VG: Registry first, then actors

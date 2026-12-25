@@ -311,6 +311,7 @@ impl SignIn {
         let host = question.target.host();
         let notice = question.notice;
         let purpose = question.purpose;
+        let new_address = question.new_address.as_deref().map(HostText::from_host);
         let container = cx.focus_handle();
         let sent_id = id.clone();
         let sent_attempt = attempt.clone();
@@ -374,6 +375,7 @@ impl SignIn {
         let view = cx.new(|_| QuestionPopover {
             name,
             purpose,
+            new_address,
             form,
         });
         self.open = layers::open_popover(
@@ -565,15 +567,20 @@ impl RenderOnce for Action {
 struct QuestionPopover {
     name: HostText,
     purpose: SshConnectionPurpose,
+    /// The address a container host is being moved to (R-17698). The question then concerns that address, not the one
+    /// the host's name stands for, so the popover says which.
+    new_address: Option<HostText>,
     form: Entity<SignInForm>,
 }
 
 impl Render for QuestionPopover {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let purpose = match self.purpose {
-            SshConnectionPurpose::Sessions => "For sessions",
-            SshConnectionPurpose::Setup => "For setup and updates",
+        let purpose = HostSentence::new("ssh-sign-in-purpose");
+        let purpose = match (&self.new_address, self.purpose) {
+            (Some(address), _) => purpose.text("To check the new address ").mono(address),
+            (None, SshConnectionPurpose::Sessions) => purpose.text("For sessions"),
+            (None, SshConnectionPurpose::Setup) => purpose.text("For setup and updates"),
         };
         layers::surface(cx)
             .id("ssh-sign-in-popover")
