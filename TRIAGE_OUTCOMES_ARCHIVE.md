@@ -75447,3 +75447,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   80 lines, tests included.
 - Execution: Fixed as decided. Change `lvoruttoyppp`, bookmark `plan/tests-agent-requests/05-origin-recheck`,
   [#6487](https://github.com/scode/farhelm/pull/6487/changes).
+
+## agent-environment-launch-success-untested.md
+
+- Outcome: `fix code`
+- Assessment: Nothing goes wrong for you today. An agent can ask for a session in a new sandbox or container, and you
+  approve it. Tests cover the approval and the failures, but none lets it succeed and checks that the agent gets the new
+  session back, so a break in the normal case could ship. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. an_allowed_environment_launch_runs_the_launch_task (crates/farhelm-helm/src/agent_requests.rs:17199)
+  ends in the stand-in's build refusal. The changed-place test and the clone recheck (18137) end in refusals too. A
+  search for AgentAllowed, LaunchEnvironment, CreateEnvironment and --recipe finds no successful agent launch, in the
+  end-to-end tests or elsewhere. The success projection and the 'still being set up' answer (from about 4960) are
+  therefore uncovered. R-4K56R cites only 17199. Not verified: The absence elsewhere rests on searches. Bucket: `other`.
+  other is right: no wrong behavior found.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Either a stand-in provider that succeeds with a scripted supervisor, asserting the new session's
+  id, or one agent launch added to the existing container end-to-end test. A Tensorlake launch with automatic creation
+  off would be a second case. About 180 lines, tests included.
+- Execution: Fixed as decided. Change `xtnwkwutnnkt`, bookmark `plan/tests-agent-requests/06-environment-launch`,
+  [#6488](https://github.com/scode/farhelm/pull/6488/changes).

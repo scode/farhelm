@@ -334,7 +334,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_allow_refuses_a_changed_si
 The setting is **Create Tensorlake sandboxes without asking**.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing,
-test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task
+test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task,
+test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_tensorlake_launch_needs_no_second_confirmation
 
 ### R-YKJJ5: Older UIs cannot show the card
 
@@ -364,4 +365,5 @@ approval and thirty minutes for the launch. If either wait (the helm's or the co
 running, as the helm's does when the user deletes or replaces the asking session, the command reports an unknown
 outcome; the task carries on and the session appears in listings once it exists.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task, review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task,
+test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_container_launch_answers_with_the_new_session, review

@@ -17793,6 +17793,118 @@ mod tests {
         );
     }
 
+    /// Spec: when the user allows an agent's launch in a new container and the launch succeeds, the agent is answered
+    /// with the ID of the new session, under the host entry the launch made for that container (R-J2P84, R-4K56R).
+    ///
+    /// Why: the ID tells the agent which session is the one it asked for. The stand-in provider of the other launch
+    /// tests here refuses every build, so this one runs the real container provider over the provisioning fixture's
+    /// scripted Podman commands.
+    #[farhelm_testtrace::test]
+    async fn an_allowed_container_launch_answers_with_the_new_session() {
+        let fixture = crate::provisioning::session_launch_failure_tests::Fixture::new().await;
+        let h = &fixture.harness;
+        let _gui = h.manager.ui_seat().hold();
+        // The container's supervisor can only be scripted once the launch has registered the container's host, so its
+        // start waits for that.
+        fixture.commands.gate_session();
+        let origin = origin_of(h, fixture.place);
+        let place = listed_name(h, fixture.place).await;
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let task = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "asker",
+                    AgentVerb::CreateEnvironment {
+                        recipe: "dev".into(),
+                        container_host: Some(place),
+                        templates: Vec::new(),
+                        edits: environment_edits(),
+                    },
+                )
+                .await
+        });
+        let card = await_card(h, &task).await;
+        assert!(matches!(
+            card.action,
+            ApprovalAction::LaunchEnvironment { .. }
+        ));
+        assert_eq!(
+            answer_card(h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let container = fixture.at_session_run().await;
+        let supervisor = fixture.peer(container, false, false);
+        fixture.commands.release_session();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), task)
+            .await
+            .expect("the launch ends once its container may start")
+            .unwrap();
+        let AgentOutcome::Ok {
+            reply: AgentReply::Created { session },
+        } = outcome
+        else {
+            panic!("the allowed launch succeeds, got {outcome:?}")
+        };
+        assert_eq!(session.id, h.session_ref(container, "initial"));
+        supervisor
+            .await
+            .expect("the scripted supervisor saw the create it expects");
+    }
+
+    /// Spec: for a Tensorlake sandbox the user's Allow is enough to start the launch, also when automatic creation is
+    /// off (R-VC2HW).
+    ///
+    /// Why: with that setting off, the launcher refuses a launch until the user has confirmed the charges. The card
+    /// already asked, so an agent that got that refusal after an Allow would have no way on. The account here is
+    /// offline, so the launch fails once it has started. Its own "Not launched." is what shows that it did.
+    #[farhelm_testtrace::test]
+    async fn an_allowed_tensorlake_launch_needs_no_second_confirmation() {
+        let (h, local, _, _) = container_fleet().await;
+        built_agent_recipe(&h, false).await;
+        h.state.tensorlake.ensure_host_key().await.unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let task = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "local-live",
+                    AgentVerb::CreateEnvironment {
+                        recipe: "dev".into(),
+                        container_host: None,
+                        templates: Vec::new(),
+                        edits: environment_edits(),
+                    },
+                )
+                .await
+        });
+        let card = await_card(&h, &task).await;
+        assert!(matches!(
+            card.action,
+            ApprovalAction::LaunchEnvironment { .. }
+        ));
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), task)
+            .await
+            .expect("the offline account ends the launch")
+            .unwrap();
+        let (_, message) = refused(outcome);
+        assert!(
+            message.starts_with("Not launched."),
+            "the launch started: {message}"
+        );
+        assert!(
+            message.contains("this helm cannot make outbound connections"),
+            "the offline Tensorlake account ended it, not the stand-in container provider: {message}"
+        );
+        assert!(!message.contains("Confirm the charges"), "{message}");
+    }
+
     /// An environment launch held while it is being set up, for the tests of
     /// what ends the helm's wait for one.
     struct HeldLaunch {
