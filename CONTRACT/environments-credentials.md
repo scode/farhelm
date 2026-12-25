@@ -73,9 +73,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-JEW0T: Existing processes keep their environment when the GitHub token changes; older supervisors ignore the token
   file, or pass it on only as `GH_TOKEN` without R-AJ5AV's Git settings, and need setup or Update.
 - R-KD6JX: Farhelm-built snapshots include Ubuntu's gh package.
-- R-2DMB9: On an environment recipe host with gh installed, the first GitHub-token delivery also configures gh's global
-  Git credential helper for github.com without passing the token to that command; an ordinary SSH host gets only the
-  token file, and Farhelm never runs that gh setup there.
+- R-2DMB9: On an environment recipe host with gh installed, a GitHub-token delivery also configures gh's global Git
+  credential helper for github.com, unless Farhelm's record shows a token already delivered there, without passing the
+  token to that command; an ordinary SSH host gets only the token file, and Farhelm never runs that gh setup there.
 - R-3241S: Environment recipe hosts without gh (older images or snapshots) get the token file, and private clones work
   there without gh once the host is updated (R-AJ5AV); a missing gh is not a warning.
 
@@ -343,11 +343,12 @@ enforced_by: review
 
 ### R-2DMB9: gh as Git's credential helper
 
-The first GitHub-token delivery to an environment recipe host that has gh configures gh's own global Git credential
-helper for github.com, without supplying a token to that configuring command. This is in addition to R-AJ5AV, for
-programs that read only Git's configuration files. An ordinary SSH host receives only the token file (R-865TB): Farhelm
-never runs `gh auth setup-git` there, so the user's own Git configuration files stay as they are, and Git uses the token
-through R-AJ5AV alone.
+A GitHub-token delivery to an environment recipe host that has gh, and where Farhelm has no record of a delivered token,
+configures gh's own global Git credential helper for github.com, without supplying a token to that configuring command.
+So it can run once more on such a host whenever Farhelm no longer knows that it completed, for example after an
+interrupted delivery or a take-over. This is in addition to R-AJ5AV, for programs that read only Git's configuration
+files. An ordinary SSH host receives only the token file (R-865TB): Farhelm never runs `gh auth setup-git` there, so the
+user's own Git configuration files stay as they are, and Git uses the token through R-AJ5AV alone.
 
 enforced_by: review
 

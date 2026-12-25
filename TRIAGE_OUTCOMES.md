@@ -526,20 +526,6 @@
   turns out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/failed-restart-keeps-conversation.md`
 
-## withdrawn-github-token-stays-after-failed-gh-setup.md
-
-- Outcome: `fix spec+code`
-- Assessment: A sandbox or container gets your GitHub token, but setting up GitHub's tool there fails. You switch back
-  to no token. Farhelm thinks none was installed, and agents keep getting it. Confirmed. Unlikely, but needs no unlucky
-  timing. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-  Rules to change: R-GEKT5 and R-0FYHC.
-- Completion criteria: Mark the token's state unknown before every send; about 60–100 lines, shared with the next one.
-  Covered by a test. The rule states the behavior.
-- Execution: planned in `plans/queue/removed-credentials-stay-removed.md`
-
 ## lost-delivery-reply-keeps-withdrawn-credential.md
 
 - Outcome: `fix spec+code`

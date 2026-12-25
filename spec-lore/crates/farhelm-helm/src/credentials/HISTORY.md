@@ -18,6 +18,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   can't be written after a failed legacy cleanup. Source is the second planning page of the clear-withheld-credentials
   plan.
 
+- 2026-12-24 (R-GEKT5, R-0FYHC): the maintainer decided to close the rare gaps that leave a secret in place ("Close them
+  all"), here by marking the GitHub token's state unknown before every send. Until then an environment host kept its
+  earlier stamp until gh's setup had succeeded, so a token whose setup failed stayed on the host after None was chosen
+  again. Source: triage outcome `withdrawn-github-token-stays-after-failed-gh-setup.md`.
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

@@ -1555,7 +1555,8 @@ async fn recreated_github_names_do_not_match_a_previous_delivery() {
 /// gh can refuse to configure its Git helper, for example when the host's Git
 /// configuration can't be written. The token still reaches new children, the
 /// host stays usable with a warning, and only the unsuccessful GitHub slot
-/// retries at the next connection; successful endpoint writes remain durable.
+/// retries at the next connection, sending the token file again before the
+/// setup (R-GEKT5); successful endpoint writes remain durable.
 #[farhelm_testtrace::test]
 async fn a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot() {
     let f = Fixture::new(false).await;
@@ -1591,12 +1592,62 @@ async fn a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot()
         )),
         "no completed endpoint delivery repeats: {retried:?}"
     );
+    assert!(
+        retried.ends_with(&["write-unit".into(), "configure-github-helper".into()]),
+        "the token file is sent again, then the setup runs once: {retried:?}"
+    );
+    assert!(matches!(
+        f.delivery.read_record(&f.row).await.unwrap().github,
+        Some(GithubStamp::Token { .. })
+    ));
+}
+
+/// A user who chooses None must not leave a working token behind because gh's
+/// setup failed after the token file had arrived. The record said "no token"
+/// from before, and a matching record is what lets a delivery skip the host.
+///
+/// Specified: starting from a delivered None, a token whose gh setup fails
+/// leaves the GitHub slot unknown with the file installed; choosing None again
+/// removes the file at the next connection and records that.
+#[farhelm_testtrace::test]
+async fn none_removes_a_token_whose_gh_setup_failed() {
+    let f = Fixture::new(false).await;
+    f.github_credential().await;
+    let lease = f.connected().await;
     assert_eq!(
-        retried
-            .iter()
-            .filter(|op| *op == "configure-github-helper")
-            .count(),
-        1
+        f.delivery.read_record(&f.row).await.unwrap().github,
+        Some(GithubStamp::Absent),
+        "premise: None was delivered and recorded first"
+    );
+    drop(lease);
+
+    f.select_github(Some("git-work")).await;
+    f.backend.github_setup_fails.store(true, Ordering::SeqCst);
+    let lease = f.delivery.enter(&f.row);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some("planted gh setup failure")
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.github_path()).unwrap(),
+        "fictional-github-first",
+        "premise: the token file arrived before the setup failed"
+    );
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+    drop(lease);
+
+    f.select_github(None).await;
+    let _lease = f.delivery.enter(&f.row);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert!(
+        !f.github_path().exists(),
+        "the withdrawn token must be gone"
+    );
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(
+        f.delivery.read_record(&f.row).await.unwrap().github,
+        Some(GithubStamp::Absent)
     );
 }
 
