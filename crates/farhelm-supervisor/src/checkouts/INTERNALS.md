@@ -53,7 +53,7 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-PE2MX: Spare recovery uses a `<name>.spare.json` record beside the cache, holding namespace locations and identities
   and the intended or retained ready spare's identity, and nothing else.
 - R-9D0NT: An old spare location stays recorded until this repository's ready slot and generated private names there are
-  positively absent.
+  positively absent, except that preparation records a replaced namespace at the current root afresh (detail).
 - R-BC1YA: The spare namespace's identity uses the working-copy registry's remount-tolerant rule.
 - R-X6FRP: Cleanup opens the canonical checkout root without following a final symlink, confines lookups below it and
   verifies the opened namespace.
@@ -67,13 +67,13 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-6CTF7: Cleanup renames its target to a fresh trash name, verifies it, then removes it with the archive's confined
   remover; never by pathname, across links or across mounts. Each removal emits one completion event (fields in detail).
 - R-VNXNX: The namespace is fsynced before the record forgets a removed ready identity or retires a location; a failed
-  cleanup or barrier keeps the evidence.
+  cleanup or barrier keeps the evidence, unless preparation then finds the namespace replaced (R-9D0NT).
 - R-X4J3N: Startup collects launch, preparation and terminal evidence before the cache sweep, and keeps any claim that
   may still be live.
 - R-RAZEW: Spare cleanup runs under the sweep's nonblocking repository lock, skips held locks, and evicts ready spares
   on the caches' 30-day observation.
-- R-MYDGV: Missing ready content alone never lets the record forget a location that still has a claim; failures keep the
-  record.
+- R-MYDGV: Missing ready content alone never lets the record forget a location that still has a claim; a cleanup failure
+  keeps the record (exception: R-9D0NT) and does not by itself end the background attempt.
 - R-RX9VA: Record reads stop at 16 MiB and namespace scans at 100,000 iterator calls; exhausting either refuses cleanup
   and keeps the evidence.
 
@@ -279,9 +279,16 @@ enforced_by: review
 
 ### R-9D0NT: Old spare locations
 
-This holds even after a create selects another checkout root.
+This holds even after a create selects another checkout root, and while an old root can't be opened, for example because
+it was removed.
 
-enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
+When the owner directory at the current root was removed and created again, preparation records the new one's identity
+in place of the old and forgets the old ready checkout (R-AT4SS). An occupied ready slot there is still refused, and the
+record is then left as it was.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::a_replaced_namespace_at_the_current_root_is_recorded_afresh,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
 
 ### R-BC1YA: The namespace's identity
 
@@ -333,9 +340,11 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::discard_logs_original_spa
 ### R-VNXNX: The namespace barrier
 
 A failed cleanup or barrier keeps the original identity and location, even when the removal itself completed. An
-absence-only retry still needs the namespace barrier before it retires the evidence.
+absence-only retry still needs the namespace barrier before it retires the evidence. The one exception is a namespace
+replaced at the current root, which preparation records afresh (R-9D0NT).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::a_replaced_namespace_at_the_current_root_is_recorded_afresh,
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::namespace_sync_failure_retains_original_evidence_until_durable_retry
 
 ### R-X4J3N: Startup keeps possibly live claims
@@ -357,9 +366,11 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_
 
 ### R-MYDGV: A surviving claim keeps its location
 
-A cleanup failure is logged.
+A cleanup failure is logged, at the current checkout root as well as at an old one, and the attempt goes on. Preparation
+makes its own checks of the current root; when it refuses, the attempt ends without consolidating the cache.
 
-enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
+enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
 
 ### R-RX9VA: Cleanup bounds
 

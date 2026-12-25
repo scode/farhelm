@@ -336,20 +336,7 @@ async fn attempt(
     let root_identity = desired.root_identity;
     let prepared = disk(sup, move || {
         let _lock = lock;
-        crate::spare_checkouts::discard_except(
-            &cache_for_prepare,
-            &trigger.repo,
-            trigger.enabled.then_some(trigger.root.as_path()),
-        )?;
-        if !trigger.enabled {
-            return Ok(None);
-        }
-        crate::spare_checkouts::prepare(
-            &cache_for_prepare,
-            &trigger.repo,
-            &trigger.root,
-            root_identity.context("accepted checkout root identity unavailable")?,
-        )
+        clean_up_and_prepare(&cache_for_prepare, &trigger, root_identity)
     })
     .await?;
     let result = async {
@@ -420,9 +407,45 @@ async fn attempt(
     })
     .await;
     if let Err(error) = &cleanup {
-        warn!(error = %format!("{error:#}"), "spare cleanup retained ownership evidence for startup");
+        warn!(repository = %key(&desired.trigger.repo), error = %format!("{error:#}"),
+            "spare cleanup retained ownership evidence for startup");
     }
-    result.map(|_| ()).and(cleanup)
+    // The cleanup's failure is already logged. Returning it too would report an
+    // attempt that did its work as a failed one.
+    result.map(|_| ())
+}
+
+/// Discard what this policy no longer wants, then prepare the next building
+/// folder, under the cache lock the caller holds. `None` leaves only the cache
+/// to consolidate: spares are off, or the ready slot is already filled.
+///
+/// A failed cleanup is logged and doesn't end the attempt (R-MYDGV). What it
+/// couldn't remove stays recorded, and it says nothing about whether the current
+/// root can be used: an old checkout folder may be gone for good, or its drive
+/// unplugged. `prepare` checks the current root strictly by itself before it
+/// creates anything there, so nothing is classified here by location.
+fn clean_up_and_prepare(
+    cache: &std::path::Path,
+    trigger: &Trigger,
+    root_identity: Option<crate::working_copies::DirectoryEvidence>,
+) -> anyhow::Result<Option<crate::spare_checkouts::PreparedBuild>> {
+    if let Err(error) = crate::spare_checkouts::discard_except(
+        cache,
+        &trigger.repo,
+        trigger.enabled.then_some(trigger.root.as_path()),
+    ) {
+        warn!(repository = %key(&trigger.repo), error = %format!("{error:#}"),
+            "spare cleanup failed; its folders stay recorded and the attempt goes on");
+    }
+    if !trigger.enabled {
+        return Ok(None);
+    }
+    crate::spare_checkouts::prepare(
+        cache,
+        &trigger.repo,
+        &trigger.root,
+        root_identity.context("accepted checkout root identity unavailable")?,
+    )
 }
 
 /// Cleanup is one nonblocking attempt under the same cache inode as Git. A busy
@@ -817,6 +840,86 @@ mod tests {
         discard_if_cache_free(&fixture.cache, &fixture.trigger.repo, None).unwrap();
         assert!(!fixture.prepared.target.path().exists());
         assert!(!fixture.cache.with_extension("spare.json").exists());
+    }
+
+    /// A user who moves the checkout folder and removes the old one, or unplugs
+    /// its drive, still gets ready checkouts in the new folder, and turning them
+    /// off still leaves the cache to consolidate (R-MYDGV, R-9D6XX). Before, the
+    /// cleanup of the missing folder failed every time and ended each attempt.
+    ///
+    /// Specified: with a record that names a root which no longer exists, the
+    /// cleanup itself fails, yet a building folder is prepared at the current
+    /// root and the record keeps the missing location beside the new one. With
+    /// spares off the same record yields no building and no error. Each failed
+    /// cleanup is logged with its repository, which is its only trace.
+    #[farhelm_testtrace::test]
+    fn a_missing_old_root_does_not_stop_the_attempt() {
+        let fixture = Fixture::new();
+        let old_root = fixture.trigger.root.clone();
+        let parent = tempfile::tempdir().unwrap();
+        // The fixture keeps its state inside the checkout root, so the record is
+        // copied elsewhere before that root goes away.
+        let cache = crate::repo_cache::path(
+            &parent.path().canonicalize().unwrap().join("state"),
+            &fixture.trigger.repo,
+        );
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::copy(
+            fixture.cache.with_extension("spare.json"),
+            cache.with_extension("spare.json"),
+        )
+        .unwrap();
+        let root = parent.path().canonicalize().unwrap().join("checkouts");
+        fs::create_dir(&root).unwrap();
+        let identity = DirectoryEvidence::capture(&fs::File::open(&root).unwrap()).unwrap();
+        let mut trigger = fixture.trigger.clone();
+        trigger.root = root.clone();
+        drop(fixture);
+        assert!(!old_root.exists(), "premise: the recorded root is gone");
+        assert!(
+            crate::spare_checkouts::discard_except(&cache, &trigger.repo, Some(&root)).is_err(),
+            "premise: the cleanup of the missing root fails"
+        );
+        let recorded = || {
+            let record: serde_json::Value =
+                serde_json::from_slice(&fs::read(cache.with_extension("spare.json")).unwrap())
+                    .unwrap();
+            let locations = record["locations"].as_array().unwrap();
+            locations
+                .iter()
+                .map(|location| PathBuf::from(location["path"].as_str().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let namespace = |root: &std::path::Path| {
+            root.join(crate::working_copies::SPARE_DIR_NAME)
+                .join(&trigger.repo.owner)
+        };
+
+        let mut off = trigger.clone();
+        off.enabled = false;
+        assert!(
+            clean_up_and_prepare(&cache, &off, None).unwrap().is_none(),
+            "only the cache is left to consolidate"
+        );
+        assert_eq!(recorded(), [namespace(&old_root)]);
+
+        let prepared = clean_up_and_prepare(&cache, &trigger, Some(identity))
+            .unwrap()
+            .expect("a building folder at the current root");
+        assert!(prepared.target.path().starts_with(namespace(&root)));
+        assert!(prepared.target.path().is_dir());
+        assert_eq!(recorded(), [namespace(&old_root), namespace(&root)]);
+        let lines = farhelm_testtrace::current_capture()
+            .unwrap()
+            .matching("spare cleanup failed")
+            .unwrap();
+        assert_eq!(lines.len(), 2, "one for each of the two attempts");
+        for line in &lines {
+            assert_eq!(
+                line.fields.get("repository").map(String::as_str),
+                Some("example/repo")
+            );
+        }
     }
 
     /// Off during record fsync must refuse the still-unpublished old token,

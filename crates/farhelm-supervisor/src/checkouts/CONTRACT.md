@@ -1,6 +1,6 @@
 +++
 summary = "Managed checkouts and spares: registry and admission (intent lock then directory), plan before mkdir, archive on Delete that never fails Delete, membership for browse, the host-local repo cache; spare recovery records, guarded background builds, publication on a promoted receipt, take by no-replace renames with fallback to clone."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/store"]
 exports = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["checkouts","sessions-delete","checkouts-trash","host-operation-waits"]
 implements_rules = ["R-AJ5AV"]

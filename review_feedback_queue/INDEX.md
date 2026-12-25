@@ -430,10 +430,6 @@ consequences.
   recorded checkout roots with no time limit before the supervisor accepts connections (`service/core.rs:8906`), so a
   hung network mount keeps the whole host offline (`R-DCCV6` may accept it).
 
-- [`old-checkout-folder-gone-stops-spares.md`](old-checkout-folder-gone-stops-spares.md) — After the old checkout folder
-  is deleted or its drive is gone, `attempt()` (`service/spare_builder.rs:337`) fails on every launch before it prepares
-  a spare or tidies the cache, with only a log line.
-
 - [`unrecorded-supervisor-blocks-updated-app.md`](unrecorded-supervisor-blocks-updated-app.md) — If the app dies between
   starting its supervisor and recording it (`farhelm-desktop/src/lib.rs:1444`), a later update with a new protocol
   refuses every launch and tells the user to stop a supervisor they never started.

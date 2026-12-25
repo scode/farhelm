@@ -195,7 +195,8 @@ checkouts-trash part.
   automatic retry after failure.
 - R-BWWFN: A spare becomes available only as a complete clone, and concurrent launches can take it only once.
 - R-9D6XX: Turning spares off affects future creates: each repository's spare is discarded after its next clone stage on
-  that host; a create at another root discards the old root's spare first.
+  that host; a create at another root discards the old root's spare first. When such a cleanup fails, the spare stays
+  recorded for a later one.
 - R-DGW4M: Accepted creates and their retries keep their frozen spare and root choices.
 - R-348NA: Startup removes leftover building and claimed spare directories except claims in a live clone stage; spares
   are evicted with their caches after more than 30 days unused.
@@ -895,7 +896,7 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::producer_records_before_p
 The switch is the global Keep-a-checkout-ready switch. The background attempt discards the spare instead of building
 one.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup
 
 ### R-DGW4M: Frozen choices survive setting changes
