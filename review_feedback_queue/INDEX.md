@@ -1628,16 +1628,6 @@ consequences.
   — Maintainer tooling: `releasing/mac-vm-test/skydive.py:136-140` skips `track_desktop` for all non-`COMMON` actions
   (including P2 announcement relaunches and bonus reopen/window frames), letting contradictory PIDs pass host import.
 
-- [`trailing-skydive-validate-addendum-raw-read-text.md`](trailing-skydive-validate-addendum-raw-read-text.md) —
-  Maintainer tooling: `releasing/mac-vm-test/skydive_commands.py:422-424` reads `addendum.md` directly via
-  `.read_text()` instead of `artifact()`, raising unhandled `OSError` that escapes `reconcile` and bypassing symlink/32
-  KiB bounds.
-
-- [`trailing-skydive-before-remove-omits-captured-check.md`](trailing-skydive-before-remove-omits-captured-check.md) —
-  Maintainer tooling: `releasing/mac-vm-test/skydive_commands.py:187-188` (`before-remove`) does not verify
-  `captured_conversation` on both remote sessions while `require_readded` (`skydive_commands.py:322-327`) does, causing
-  a late failure after Remove/re-add.
-
 - [`trailing-voice-host-text-drops-bidi-isolation.md`](trailing-voice-host-text-drops-bidi-isolation.md) —
   `voice/controller.rs:177,661-664` and `voice/overlay.rs:331-344,363-375,454,475-483` flatten `HostText` via
   `HostSentence::accessible_name()` into plain strings concatenated with app prose, dropping LRI/PDI BiDi isolation in

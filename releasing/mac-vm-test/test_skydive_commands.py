@@ -1,5 +1,6 @@
 """Exercise the commands independently of release verdicts and any real guest."""
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -33,6 +34,46 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conversations'):
             sky.require_readded(dict(original=[old, peer], sessions=[new, peer],
                                       before={'session_ids': ['old', 'peer']}))
+
+    def test_uncaptured_conversation_stops_before_remove(self):
+        """Stop while both sessions still exist. After Remove, a missing conversation would look like a lost one.
+
+        It's the fixture that isn't ready, so this must not count as a product failure either.
+        """
+        rows = [dict(id='old', generation=1, captured_conversation='one'),
+                dict(id='new', generation=1, captured_conversation=None)]
+        with tempfile.TemporaryDirectory() as directory:
+            task = dict(pass_id=INSTALLER, context=dict(pass_directory=directory))
+            with (patch.object(Operations, 'perform', return_value=dict(session_ids=['old', 'new'])),
+                  patch.object(Operations, 'sample_sessions', return_value=rows)):
+                proof = {}
+                with self.assertRaisesRegex(RuntimeError, 'no captured conversation') as caught:
+                    sky.menu(commands.operations(task, 'before-remove'), 'before-remove', proof)
+                self.assertNotIn('product_failure', proof)
+                self.assertEqual(proof['original'], rows)
+                self.assertIn('no captured conversation before Remove',
+                              commands.failure('before-remove', caught.exception))
+                rows[1]['captured_conversation'] = 'two'
+                sky.menu(commands.operations(task, 'before-remove'), 'before-remove', {})
+
+    def test_addendum_is_checked_against_the_assignment(self):
+        """The guest answers for the text it was given. Later edits to the host's file prove nothing about it."""
+        version = '1.0.0'
+        live = dict(installed=version, bundle=version, cli={'stdout': 'farhelm ' + version}, desktop_pids=[1],
+                    running_versions=[version])
+        facts = dict(versions=live, desktop=dict(pid=1, start='first'))
+        with tempfile.TemporaryDirectory() as directory:
+            entry = dict(previous='v0.9.0', pending_task=dict(checks=['addendum'], addendum='Check the new dialog.'))
+            run = Mock(directory=Path(directory), data=dict(plan=dict(candidate='v1.0.0')))
+            run.selected.return_value = entry
+            file = run.directory / 'addendum.md'
+            for change in (lambda: file.write_text('Something else.'), lambda: file.write_bytes(b'\xff'), file.unlink):
+                change()
+                given = hashlib.sha256(b'Check the new dialog.').hexdigest()
+                sky.validate(run, 'fresh', 'extra', dict(facts, addendum=given))
+                with self.assertRaisesRegex(ValueError, 'addendum changed'):
+                    other = hashlib.sha256(b'Something else.').hexdigest()
+                    sky.validate(run, 'fresh', 'extra', dict(facts, addendum=other))
 
     def test_partial_seed_timeout(self):
         """A remote read timeout leaves the local sample intact and the next P0 command eligible."""

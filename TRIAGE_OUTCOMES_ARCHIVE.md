@@ -73154,3 +73154,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ponkkoyv`, bookmark
   `plan/tools-release-checks/06-lesser-tool-errors`,
   [#6402](https://github.com/scode/farhelm/pull/6402/changes).
+
+## trailing-skydive-validate-addendum-raw-read-text.md
+
+- Outcome: `fix code`
+- Assessment: If a run's extra instructions file disappears during a release test, collecting results ends in a raw
+  crash instead of a clear message. The maintainer has to work out what is missing and try again. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. releasing/mac-vm-test/skydive_commands.py validate reads
+  addendum.md directly, and reconcile does not catch file errors (only KeyError, TypeError, RuntimeError, ValueError and
+  OverflowError). Corrected: completed checks are not lost, because the pending task and reply are kept and collection
+  can be retried once the file is back. Bucket: `other`. The bucket fits, very rare and recoverable.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Read the file through the existing guarded helper, or compare with the copy kept in the pending
+  task, and add a test. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `nuxuzupu`, bookmark
+  `plan/tools-release-checks/07-skydive-evidence`,
+  [#6403](https://github.com/scode/farhelm/pull/6403/changes).
+
+## trailing-skydive-before-remove-omits-captured-check.md
+
+- Outcome: `fix code`
+- Assessment: In a release test, an agent's conversation was never recorded before its machine is removed. The test
+  notices only after adding the machine back, so the failure points at the wrong step. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. releasing/mac-vm-test/skydive_commands.py: the before-remove step
+  checks only the session count, while require_readded requires a captured conversation for every session. The host's
+  require_remote_host_start does not check it either. The test fails in both cases; only the explanation misleads.
+  Bucket: `other`. The bucket fits, a misleading message only.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Require captured conversations in the before-remove step too, with one test case. About 12 lines,
+  tests included.
+- Execution: Fixed as decided. Change `nuxuzupu`, bookmark
+  `plan/tools-release-checks/07-skydive-evidence`,
+  [#6403](https://github.com/scode/farhelm/pull/6403/changes).
