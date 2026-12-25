@@ -69399,3 +69399,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yqomrqot`, bookmark
   `plan/direct-transcript-reads-right/05-refused-input`,
   [#6271](https://github.com/scode/farhelm/pull/6271/changes).
+
+## thought-fold-moves-after-reattach.md
+
+- Outcome: `fix code`
+- Assessment: You open one of the agent's thoughts to read it. After Farhelm reconnects, a different thought may be open
+  instead, if a message was refused during a thought or the oldest history was dropped. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript.rs: a live
+  refusal or warning notice ends the thought (`add`, about 1105-1125 and 1322), so the live view counts one more thought
+  than the rebuilt history, which joins the halves. `rebuild` (800) keeps `folds` but recounts `thoughts`. For a turn
+  whose start was cut, the count starts at the cut. `identity()` (626) refuses such keys for groups, but the thought's
+  own fold does not. R-W4Y0S says a rebuild carries the choice over and defaults never undo it. Refusals arise at
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:1552 and acp.rs:5229. Not verified: Read from source, not run.
+  Bucket: `other`. other is right: one click undoes it.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Shapes: (a) a live-only refusal no longer ends the thought (shared with
+  refused-input-splits-streaming-reply.md), and choices for a turn whose start was cut are dropped; (b) identify
+  thoughts by where their text begins. Suggested: (a). About 90 lines, tests included.
+- Execution: Fixed as decided. Change `psskxsyk`, bookmark
+  `plan/direct-transcript-reads-right/06-thought-folds`,
+  [#6275](https://github.com/scode/farhelm/pull/6275/changes).

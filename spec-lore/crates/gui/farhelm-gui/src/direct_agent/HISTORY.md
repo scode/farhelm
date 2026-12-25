@@ -687,5 +687,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   when the host refused this viewer's input, with the refusal below it. Moving it anywhere else was left out. A trim
   therefore also keeps the item above a refusal. Source: triage outcome `refused-input-splits-streaming-reply.md`, plan
   `direct-transcript-reads-right`.
+- 2026-12-24 (R-W4Y0S): the maintainer decided that a rebuild drops the choices on thoughts whose number may have moved.
+  Naming a thought by where its text begins would have kept them, and was not taken. A plain Restart loads the same
+  conversation, but the desktop can't tell it from another one, so the choices go there too. That a `/clear` drops them
+  as well was added while the plan was built, since it leaves the run and the phase as they are. Source: triage outcome
+  `thought-fold-moves-after-reattach.md`, plan `direct-transcript-reads-right`.
 
 retired: R-89Q4W

@@ -529,6 +529,10 @@ mod tests {
             viewer.t.items = self.t.items.clone();
             viewer.t.occurrences = self.t.occurrences.clone();
             viewer.t.next_occurrence = self.t.next_occurrence;
+            viewer.t.earlier_omitted = self.t.earlier_omitted;
+            viewer.t.phase = self.t.phase;
+            viewer.t.run = self.t.run;
+            viewer.t.startless = self.t.startless;
             viewer.t.groups = SlotFolds(self.t.groups.0.clone());
             viewer.t.work_folds = SlotFolds(self.t.work_folds.0.clone());
             viewer.t.inspected = SlotFolds(self.t.inspected.0.clone());
@@ -1190,6 +1194,46 @@ mod tests {
         );
     }
 
+    /// Why: while a turn runs whose start a snapshot lacked, its thoughts are numbered from the cut. A later snapshot that
+    /// has the start gives their numbers to others, so a choice about work must not follow them there (R-W4Y0S).
+    ///
+    /// Spec: work of such a turn that the user opened starts folded after that snapshot if it holds only thoughts. Work
+    /// that also holds a call is known by the call and stays open.
+    #[test]
+    fn a_choice_does_not_follow_thoughts_numbered_from_a_cut() {
+        let running = ActiveTurn {
+            turn: 1,
+            started_at_ms: 100_000,
+            uncertain: false,
+        };
+        let events = [
+            begin(1),
+            think("before the cut"),
+            prompt("p"),
+            think("a"),
+            reply(),
+            think("b"),
+            start("c", ToolKind::Read),
+        ];
+        let mut viewer = Viewer::default();
+        viewer.apply(replay(&events[..3], 2, Some(running)));
+        for event in &events[3..] {
+            viewer.apply(event.clone());
+        }
+        viewer.choose(1, true);
+        viewer.choose(3, true);
+        assert_eq!(viewer.headings().len(), 2);
+        assert!(
+            viewer.headings().iter().all(|head| head.starts_with('+')),
+            "the premise: both are open"
+        );
+        let whole = viewer.reattached(replay(&events, 0, Some(running)));
+        assert_eq!(
+            whole.headings(),
+            ["Thinking details", "Thinking details", "+1 read"]
+        );
+    }
+
     /// Why: calls saved by an older supervisor can share an ID, and a cut takes the oldest of them.
     ///
     /// Spec: matched from the newest end, each group keeps its own choice after the cut.
@@ -1272,7 +1316,9 @@ mod tests {
         for seed in 1..=300u64 {
             let mut dice = Dice::new(seed);
             let mut events = Vec::new();
-            let mut viewer = Viewer::default();
+            // As a real viewer does, begin with a snapshot. It names the run, without which choices on thoughts outside
+            // any turn don't outlast a replay (R-W4Y0S).
+            let mut viewer = Viewer::live([replay(&[], 0, None)]);
             let mut known: Vec<Known> = Vec::new();
             let mut rejected = HashSet::<(usize, String)>::new();
             let (mut run, mut turns, mut ends) = (0, 0, 0);
@@ -1370,14 +1416,10 @@ mod tests {
                 let groups = viewer.work().groups;
                 if !groups.is_empty() && dice.roll(4) == 0 {
                     let group = &groups[dice.roll(groups.len())];
-                    // A choice about nothing but a thought of no known turn doesn't outlast a replay.
-                    let named = |item| super::super::identity(item).is_some();
-                    if viewer.t.items[group.items.clone()].iter().any(named) {
-                        let (item, open) = (group.items.start, dice.roll(2) == 0);
-                        viewer.choose(item, open);
-                        if let Some(earlier) = &mut earlier {
-                            earlier.choose(item, open);
-                        }
+                    let (item, open) = (group.items.start, dice.roll(2) == 0);
+                    viewer.choose(item, open);
+                    if let Some(earlier) = &mut earlier {
+                        earlier.choose(item, open);
                     }
                 }
                 let at = format!("seed {seed}, step {step}: {events:?}");
@@ -1434,9 +1476,9 @@ mod tests {
 
     /// Why: how one item reads must not depend on which key its choice is kept under.
     ///
-    /// Spec: only a call and a thought of a known turn have an identity that outlives a replay.
+    /// Spec: only calls and thoughts have an identity that can outlive a replay, a thought outside any turn included.
     #[test]
-    fn only_calls_and_thoughts_of_a_known_turn_can_be_matched_again() {
+    fn only_calls_and_thoughts_can_be_matched_again() {
         let viewer = Viewer::live([
             think("no turn"),
             begin(1),
@@ -1450,9 +1492,10 @@ mod tests {
             .iter()
             .filter_map(super::super::identity)
             .collect();
-        assert_eq!(named.len(), 2);
-        assert!(matches!(named[0], FoldKey::Thought { turn: Some(_), .. }));
-        assert_eq!(named[1], FoldKey::Tool("a".into()));
+        assert_eq!(named.len(), 3);
+        assert!(matches!(named[0], FoldKey::Thought { turn: None, .. }));
+        assert!(matches!(named[1], FoldKey::Thought { turn: Some(_), .. }));
+        assert_eq!(named[2], FoldKey::Tool("a".into()));
     }
 
     // ---- Rows -------------------------------------------------------------------------------------------------------
@@ -1815,17 +1858,17 @@ mod tests {
     fn clicks_at_both_levels_never_count_as_output() {
         for seed in 1..=100u64 {
             let mut dice = Dice::new(seed);
-            let mut viewer = Viewer::default();
-            // A choice about nothing but a thought of no known turn doesn't outlast a replay, so begin with a turn.
+            // As a real viewer does, begin with a snapshot. It names the run, without which choices on thoughts outside
+            // any turn don't outlast a replay (R-W4Y0S).
+            let mut viewer = Viewer::live([replay(&[], 0, None)]);
             let turn = |turn| ActiveTurn {
                 turn,
                 started_at_ms: turn * 100_000,
                 uncertain: false,
             };
-            let mut events = vec![begin(1)];
-            viewer.apply(begin(1));
-            let mut turns = 1;
-            let mut active = Some(turn(1));
+            let mut events = Vec::new();
+            let mut turns = 0;
+            let mut active: Option<ActiveTurn> = None;
             // Few enough to come back, so that one key has drawers in several groups.
             let mut ids = Dice::new(seed + 1_000);
             let mut id = || ["a", "b", "c", "d", "e", "f"][ids.roll(6)];
