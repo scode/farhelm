@@ -859,7 +859,7 @@
 - Completion criteria: Either show the Export & import page again when the import question opens, or remake the visible
   page after an import. Both are small; the first also puts the result line in view. Also ask nothing if another
   question is open once the file is chosen. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## trailing-direct-agent-scroller-missing-hover-modality.md
 
@@ -881,7 +881,7 @@
   the pointer rests on a link. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
   tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
   brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## trailing-failed-retired-yolo-write-silently-dropped.md
 
@@ -995,7 +995,7 @@
 - Completion criteria: (a) Save the launched program's identity and accept the report against it when the terminal is
   gone. (b) Have Restart refuse or say so when a report is left waiting. In either case, slow down retries that the pass
   itself triggers. About 130 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-host-own-sessions-help-contradicts-commands.md
 
@@ -1018,7 +1018,7 @@
 - Completion criteria: When the broader switch is on, replace the text with one sentence, for example: "Run farhelm
   commands without asking" is on, so agents on this host already manage sessions on any host without asking. This switch
   keeps its own value for when that is off. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## trailing-adoption-discards-pin-child-info.md
 
@@ -1066,7 +1066,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Clear the export page's snapshot whenever that page is not the one drawn, as the neighboring two
   are cleared, with a test. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## trailing-single-stop-suspend-moved-on-silent-drop.md
 
@@ -1485,7 +1485,7 @@
   `fix code`.
 - Completion criteria: Log and keep failures at locations other than the current checkout root, and carry on preparing
   at the current root. About 75 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## downloads-need-hard-link-support.md
 
@@ -1533,7 +1533,7 @@
 - Completion criteria: Smallest: reword the refusal so that it says Farhelm may have started the process itself, and how
   to end it (for example by restarting the computer). Larger: write a record of intent before starting the service, so
   the next launch can claim it. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## owned-elsewhere-blocks-desktop-startup.md
 
@@ -1565,7 +1565,7 @@
   `import-before-takeover-keeps-remote-entry-trust.md`.) Size gate: if the diff goes over about 100 lines (code, tests
   and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
   the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## cjk-punctuation-joins-printed-links.md
 
@@ -1771,7 +1771,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Treat a line as an opening fence only if no backtick follows its marker, remember the fence's
   length, and close only on a bare fence at least as long. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## exact-command-name-loses-to-longer-one.md
 
@@ -2005,7 +2005,7 @@
   with hidden characters shown as codes; lock only a loaded value nobody has touched. Smallest shape: only the
   line-ending conversion. Decide with trailing-template-editor-paste-leaves-hidden-chars-unescaped.md. About 130 lines,
   tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## typed-model-dropped-by-launch-press.md
 
@@ -2268,7 +2268,7 @@
 - Completion criteria: Give list queries their own order: run each as soon as the previous query is answered, beside
   other commands. The app and its helm match replies by position, so both sides change together. The cheaper shape keeps
   the order and shows that the list is loading. About 150 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## early-modifier-release-clears-marks.md
 
@@ -2405,7 +2405,7 @@
 - Completion criteria: Either post a notice when the save window is answered after its page has gone, or keep the
   pending export alive outside Settings so it finishes and reports. Holding Settings open while the panel is up fixes
   only the first route. About 80 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## connection-screens-silent-to-screen-readers.md
 
@@ -2504,7 +2504,7 @@
   the form's own control does. Add a test with a repository chosen first. About 40 lines, tests included. Size gate: if
   the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
   changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## session-click-redirects-pending-quick-launch.md
 
@@ -2551,7 +2551,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Judge the batch even when it ends on the agent it began with, and word the banner for that case.
   Alternatively keep a permission the final agent supports, so nothing changes. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## completed-name-launches-longer-named-template.md
 
@@ -2570,7 +2570,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Make a name completed with Tab match exactly at Enter and refuse when it is gone. That overturns
   a deliberate, tested choice. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## session-switch-cancels-download-silently.md
 
@@ -2619,7 +2619,7 @@
 - Completion criteria: Don't depend on the search path: pass the helper's absolute path as ssh's own name when that path
   needs no quoting, and fall back to plain `ssh` otherwise. Add a test with a shell that resets PATH. About 70 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## tailscale-ssh-browser-check-link-hidden.md
 
@@ -2645,7 +2645,7 @@
 - Completion criteria: Recognize Tailscale's link while ssh waits, show it as a notice like the existing security-key
   one, and allow the longer question time. Smaller: say in the timeout message that Tailscale wants a browser check, and
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## slow-link-never-opens-long-direct-transcript.md
 
@@ -2700,7 +2700,7 @@
   with a clear message until Take over is settled. Do it in the same change as the startup fix, or right after it. About
   70 lines, tests included. The rule states the behavior. Fix these together: letting the app open while another Farhelm
   manages this computer is what makes the second one reachable. (With `owned-elsewhere-blocks-desktop-startup.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## container-start-failure-reason-discarded.md
 
@@ -2838,7 +2838,7 @@
 - Completion criteria: On a Mac, give sessions a UTF-8 default when none of the language variables is set, before the
   user's startup files run so that those still win. Test the composed environment. Check first on a Mac. About 45 lines,
   tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## tailscale-setup-reresolves-peer-each-step.md
 
@@ -2860,7 +2860,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Resolve the machine once at confirmation and use it for every step, reusing what Uninstall does.
   About 130 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## uninstall-ignores-containers-until-last-step.md
 
@@ -2908,7 +2908,7 @@
 - Completion criteria: Never update automatically a host that this Farhelm has never connected to, and remember on the
   host entry that another Farhelm manages it. Also reporting the owner across protocol versions, which only helps with
   later releases, is part of the estimate. About 140 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## automatic-update-reverses-failed-uninstall.md
 
@@ -3027,7 +3027,7 @@
 - Completion criteria: Send host planning requests outside the shared order, keeping order per host and for the settings
   they depend on. Alternatives: answer at once and push the plan later, or order by host in the helm. The finding lists
   four ordering hazards to handle. Narrow the TODO entry in the same change. About 280 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## late-delete-replace-failure-only-logged.md
 
@@ -3423,7 +3423,7 @@
 - Completion criteria: Reduce the diff to its changed region before cutting it, as approvals already do. If the change
   itself is too big, cut it so that the missing part is marked as cut and not drawn as a change. About 70 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## echoed-prompt-lost-at-supervisor-stop.md
 
@@ -3473,7 +3473,7 @@
 - Completion criteria: Settle the records at once, then remove their sockets together under one hold of the lock, as the
   orphan scan already does. The alternative is a cleanup budget shorter than the app's wait. About 70 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## wide-keycap-past-cap-breaks-terminal-view.md
 
@@ -3523,7 +3523,7 @@
   update the rule and the test that pins the arguments. Falling back to an ordinary clone is the alternative. About 35
   lines, tests included. The rule states the behavior. One fallback to an ordinary clone covers all three. (With
   `spare-checkout-dirty-file-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## unscoped-stop-misses-sudo-processes.md
 
@@ -3548,7 +3548,7 @@
 - Completion criteria: Narrow: after each listing, look again at accepted roots that are missing from it and report them
   as not confirmed stopped. Wide: keep other users' processes in the listing, both to follow their children and as
   evidence. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## torn-pi-omp-extension-never-repaired.md
 
@@ -3572,7 +3572,7 @@
   require extreme complexity, that would be a reason to decide otherwise."
 - Completion criteria: Sync the file to disk before publishing it, or replace an existing file that is empty or a
   cut-off copy of the expected one. The second also repairs hosts already affected. About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## codex-wrapper-prompt-blocks-launch.md
 
@@ -3597,7 +3597,7 @@
 - Completion criteria: State in the wrapper rule and in the error's advice that a Codex wrapper must not ask for input,
   and point to a command launch instead. Giving the check the terminal would allow prompts but needs careful terminal
   handling, and the user would be asked twice. About 30 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## refused-create-retry-deletes-used-session.md
 
@@ -3620,7 +3620,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Require the same signs of an unused session before removal as the sibling check does. Otherwise
   keep the session. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## app-started-in-session-dies-with-it.md
 
@@ -3648,7 +3648,7 @@
 - Completion criteria: Remove the session's marker, token and socket variables when the app starts its background
   service, as the other two start routes do, with a test of the composed environment. Name the app's route in R-FF6BP.
   About 30 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## output-after-gap-swallowed-by-cut-sequence.md
 
@@ -3671,7 +3671,7 @@
 - Completion criteria: At a gap, drop an unfinished control sequence without acting on it, and test with a title
   sequence cut by the gap. Sending CAN is not enough, because it acts on the partial title. If this needs a change in
   the vendored parser, its patch file changes too. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## trailing-r-pryfd-summary-omits-warning-fields.md
 
@@ -3732,7 +3732,7 @@
 - Completion criteria: Give the shared refusal neutral words ("choose Grok Build 2.x instead") and add the option only
   where a command line or agent asked. Alternatively, pass the kind of surface to one function. About 45 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-grok-build-ended-never-captured-wording.md
 
@@ -3754,7 +3754,7 @@
   that means `fix spec+code`. Rules to change: R-1DHJ0, R-C34JG.
 - Completion criteria: Add a Grok Build 2.x case for ended sessions in both places, reusing the words Restart with…
   already shows, and name the exception in R-1DHJ0. About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-grok-restart-version-4k-rc-stdout-cap.md
 
@@ -3878,7 +3878,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Switch the field to its escaped form as soon as hidden characters arrive. The other shape does so
   only for pastes, or when leaving the field. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## trailing-r-1p2zg-contradicts-ended-direct-error-delete.md
 
@@ -3921,7 +3921,7 @@
   that means `fix code`.
 - Completion criteria: When a refresh is discarded, keep the health that was published before it instead of reporting
   success. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md
 
@@ -4369,7 +4369,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Kill the process group right after the leader is reaped in that case too; R-AZJV7 accepts the
   short window. Add a test with a background child. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-config-export-wrong-read-error-msg.md
 
@@ -4389,7 +4389,7 @@
   that means `fix code`.
 - Completion criteria: Add a separate error for a destination that could not be written, and give the path refusal
   neutral words. Pin the Settings line's text in a test. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## trailing-config-replaced-stale-refusals.md
 
@@ -4476,7 +4476,7 @@
   tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## trailing-drift-codex-home-login-shell-escape.md
 
@@ -4844,7 +4844,7 @@
 - Completion criteria: Don't put a paste that finishes after the view has closed into the hidden draft. The text stays
   on the clipboard, and Farhelm says that it wasn't pasted. One test. (Two council members wanted this fixed: one would
   leave the text on the clipboard, the other would keep it available and tell the user.) About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## trailing-screenshot-scenes-stale-5669-waits.md
 
@@ -4918,7 +4918,7 @@
   that means `fix code`.
 - Completion criteria: Put the sentence back in the key's help, or drop uniqueness from R-MMHY4 for keys, since the menu
   names each key's holder. Wording needs the user-facing text review. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## trailing-yolo-refusal-hardcodes-press-launch-again.md
 
@@ -4956,7 +4956,7 @@
   makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
   that means `fix code`.
 - Completion criteria: Build both sentences from the field's existing per-agent name. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-updater-warnings-claim-only-automatic-paused.md
 
@@ -4975,7 +4975,7 @@
   that means `fix code`.
 - Completion criteria: Say that updates are paused, or that Farhelm can't update itself, without `automatic`, and adjust
   the strings in the tests. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## trailing-feedback-close-tooltip-after-sent.md
 
@@ -5143,7 +5143,7 @@
   that means `fix code`.
 - Completion criteria: Word first contact separately from replacement on the credentials and tunnels pages, for example
   that the host connected for the first time and the settings must be reopened. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## trailing-host-credentials-save-frame-omits-discard-offer.md
 
@@ -5163,7 +5163,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Include whether Discard is offered in the captured offer, as the tunnels page does, and add the
   matching test. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## trailing-host-settings-connection-sidebar-omits-unsaved-dot.md
 
@@ -5182,7 +5182,7 @@
 - Completion criteria: Mark Connection from the state the close question already uses, and name it in the rule's
   summary. Alternative: keep the exception and state it in the rule's detail. About 25 lines, tests included. The rule
   states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## trailing-overview-pillar-svg-advertises-retired-cursor.md
 
@@ -5447,7 +5447,7 @@
   which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
   versus extreme complexity tradeoff."
 - Completion criteria: Remove the two session-only conditions and extend the setup test. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## trailing-cleanup-temporary-failure-drops-safe-refusal.md
 
@@ -5468,7 +5468,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Keep the recognized refusal when the cleanup note is added to the original failure. About 25
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## trailing-recovery-card-omits-suspend-button.md
 
@@ -5543,7 +5543,7 @@
   that means `fix code`.
 - Completion criteria: Use the deletion's own reason when there is one, else the busy reason, and add a test with a
   failed deletion. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## trailing-skydive-p1-p2-error-latches-automation-failure.md
 
@@ -5845,7 +5845,7 @@
   `fix code`.
 - Completion criteria: Strip a carriage return plus line feed as well as a line feed, with one test line. About 8 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## trailing-inline-markdown-unclosed-link-whitespace-break.md
 
@@ -5862,7 +5862,7 @@
   `fix code`.
 - Completion criteria: Continue after the whitespace instead of leaving the loop, and remember that no closing bracket
   follows so a crafted line cannot cause repeated scans. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## trailing-links-linked-adjacent-label-touching-skips-path.md
 
@@ -5882,7 +5882,7 @@
   About 15 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## trailing-ensure-snapshot-passes-build-intent-always.md
 
@@ -6181,7 +6181,7 @@
   changes, with a test that widens the pane over a scrolled table. About 45 lines, tests included. Size gate: if the
   diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
   changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## trailing-sideways-swipe-test-cannot-scroll.md
 
@@ -6368,7 +6368,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Either save the refusal so that it survives a restart, or mark a session whose agent process
   hasn't been read yet so that Uninstall waits or refuses. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## delete-notice-points-to-trash-when-nothing-moved.md
 
@@ -6431,7 +6431,7 @@
   `fix code`.
 - Completion criteria: Go on past a child that can't be discarded, report it, and don't let it stop the preparation.
   Raising the depth limit alone would only move the problem. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## spare-record-limit-test-uses-invalid-json.md
 
@@ -6630,7 +6630,7 @@
 - Completion criteria: Make the forwarder quiet for agent hooks as well, including the empty answer Antigravity expects,
   with a forwarder test and matching rule text. Alternative: state in the rules that the forwarder may print during an
   uninstall. About 40 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## uninstall-leaves-grok-and-antigravity-hooks.md
 
@@ -6652,7 +6652,7 @@
 - Completion criteria: Smallest: when the files exist, have both uninstall paths name them and say how to delete them.
   Larger: delete them when they are exactly what Farhelm wrote, about 150 lines. About 60 lines, tests included. The
   rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## mac-test-sweep-misses-private-tmp-hosts.md
 
@@ -6732,7 +6732,7 @@
 - Completion criteria: Keep polling after a probe error until the overall deadline, bound each probe by the time left,
   and report the last error when the wait runs out. Test it with a probe that fails first. About 45 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## supervisor-exit-reason-only-in-log.md
 
@@ -6752,7 +6752,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Either name the log file in the message, or also include the last error line this start wrote,
   shortened and cleaned for display. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## update-installs-after-automatic-updates-off.md
 
@@ -6772,7 +6772,7 @@
   the installer, and end quietly when it says no. About 70 lines, tests included. Size gate: if the diff goes over about
   100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment),
   execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## update-check-silent-after-app-moved.md
 
@@ -6793,7 +6793,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Give this case its own result: a check the user asked for says that this copy was moved and can't
   be updated, an automatic one stays quiet, and neither clears an earlier failure. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## reinstall-warning-survives-automatic-check.md
 
@@ -6811,7 +6811,7 @@
   exists. Add a test. About 30 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
   docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
   item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## unfitting-frame-reopens-maximized.md
 
@@ -6851,7 +6851,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: On a busy result, keep the retry schedule whoever started the check, and add a test. About 25
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## busy-installer-retry-not-tested.md
 
@@ -8334,7 +8334,7 @@
 - Completion criteria: Label each line with the words it shows, and test one in each place. About 40 lines, tests
   included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
 
 ## reconnect-card-details-silent.md
 
@@ -8420,7 +8420,7 @@
   tests of both keys. About 40 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
   docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
   item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## recipe-tunnel-access-warning-silent.md
 
@@ -8455,7 +8455,7 @@
 - Completion criteria: Act only when the key pressed was Ctrl+C, as on the Mac, or bind Ctrl+Insert in text fields to an
   action that only copies. The Edit menu's Copy goes through the same Copy action and would be worth checking with it.
   About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## permission-warning-ending-moves-focus.md
 
@@ -8586,7 +8586,7 @@
 - Completion criteria: Shapes: (a) a live-only refusal no longer ends the thought (shared with
   refused-input-splits-streaming-reply.md), and choices for a turn whose start was cut are dropped; (b) identify
   thoughts by where their text begins. Suggested: (a). About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## refused-input-splits-streaming-reply.md
 
@@ -8604,7 +8604,7 @@
   `fix code`.
 - Completion criteria: Let later text continue the reply or thought that was streaming when a notice only this viewer
   sees arrived, and draw the notice after it. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## between-turns-call-runs-after-agent-end.md
 
@@ -8639,7 +8639,7 @@
   `fix code`.
 - Completion criteria: Match an opening run of backticks with a closing run of the same length, in both places, and drop
   one padding space at each end as standard Markdown does; add tests. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## overtaken-prompt-shows-turn-complete.md
 
@@ -8659,7 +8659,7 @@
 - Completion criteria: Shapes: (a) leave the line out when the next item is another prompt; this also hides a truly
   empty turn followed by a message; (b) mark a replaced turn in the stream, which needs a protocol bump. Suggested: (a),
   stated in the rule. About 40 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## narrow-heading-test-skips-unfinished-count.md
 
@@ -8695,7 +8695,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Ignore trailing ordinary notices when deciding whether the thought is still the newest activity,
   with one test. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## indented-reply-table-stays-raw.md
 
@@ -8714,7 +8714,7 @@
 - Completion criteria: Shapes: (a) accept a table whose heading, delimiter and rows share an indentation, drawn at that
   indentation; (b) only state the limit in R-PW8TS. Suggested: (a). About 60 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## table-pan-wiring-untested.md
 
@@ -8847,7 +8847,7 @@
   that means `fix code`.
 - Completion criteria: Word the advice and the Adopt help by kind of host, keeping the two in step. About 60 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## duplicate-host-advice-removes-local-host.md
 
@@ -8865,7 +8865,7 @@
   that means `fix spec+code`. Rules to change: R-JWFRY.
 - Completion criteria: When the other entry is this computer, advise removing this entry or changing its destination,
   and say so in the rule. About 25 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## host-menu-items-move-under-click.md
 
@@ -8906,7 +8906,7 @@
 - Completion criteria: On this answer, close the question and let the host's row show the deletion's progress; do the
   same for Retry on a failed deletion. Alternative: keep the question open but say that the deletion is still running.
   About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## host-switch-refusal-after-settings-close.md
 
@@ -8929,7 +8929,7 @@
   rarity/consequence versus extreme complexity tradeoff." Rules to change: R-VJ0D4.
 - Completion criteria: Either keep the dialog open until switches are saved, as the main Settings does, or show a notice
   when a change is refused after closing. About 60 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## commands-permission-help-untested.md
 
@@ -8990,7 +8990,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Either ask with the fallible question that Remove uses, so the refusal appears in it, or open a
   refusal dialog when the late check fails. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## add-host-hides-take-over-remedy.md
 
@@ -9024,7 +9024,7 @@
   that means `fix code`.
 - Completion criteria: Show no count while the list is unavailable and nothing was ever read, and assert that in the
   existing test. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## cancelled-add-host-install-untested.md
 
@@ -9435,7 +9435,7 @@
   that means `fix code`.
 - Completion criteria: Show the advice the Hosts panel gives for the state, or say that the host needs attention and
   point to Hosts. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## enter-on-hook-agent-chip-never-launches.md
 
@@ -9751,7 +9751,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Always attach the hover listener and let the help be empty while a link is under the pointer; a
   test for lines and one for table arrows. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## recovery-preference-moved-on-test-cannot-fail.md
 
@@ -10187,7 +10187,7 @@
 - Completion criteria: Remember a manual unread mark across restarts and reconnects, until the user leaves the session
   and returns or new output arrives. Make the rules agree on that, and change the two tests that pin the reset. About 80
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## host-state-cause-test-skips-sign-in-states.md
 
@@ -10306,7 +10306,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Have the row start the template it names, through the same by-name path the Cmd+J list uses. That
   is a few lines and needs a sentence in R-TD05W. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## switcher-hint-says-enter-starts-session.md
 
@@ -10558,7 +10558,7 @@
   `fix code`.
 - Completion criteria: Either record each session's first live status silently, or treat a stale status as unknown,
   which also silences every later reconnect. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## notification-time-called-last-activity.md
 
@@ -10577,7 +10577,7 @@
   that means `fix code`.
 - Completion criteria: Give notifications their own wording, such as "Sent {time}", or show the bare time. About 15
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## notifications-panel-not-keyboard-scrollable.md
 
@@ -10773,7 +10773,7 @@
 - Completion criteria: Draw the reason in the dialog's pinned notice area, or scroll it into view when it arrives.
   approval-refusal-reason-below-fold.md is a similar queued finding and may share the fix. About 50 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## restart-with-keeps-recovery-card.md
 
@@ -10814,7 +10814,7 @@
 - Completion criteria: Say the session was running when last seen only if its last status was live, and otherwise say
   just that the host isn't responding. Give a running deletion its own sentence, and lift the missing-sandbox advice
   into the explanation if that is cheap. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## deletion-failed-card-names-missing-retry.md
 
@@ -10876,7 +10876,7 @@
 - Completion criteria: Name the host by its display name in the version-mismatch sentence and in the container-host
   sentences. Decide separately whether to accept SSH's own words or to carry a second, address-free text as sign-in
   does. About 70 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## parked-session-waits-out-reconnect.md
 
@@ -10897,7 +10897,7 @@
   `fix code`.
 - Completion criteria: Nudge a kept view when it is shown again on a reachable host. The fuller shape also watches each
   hidden session's host, so the message goes out without a return. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## unavailable-card-tests-skip-host-states.md
 
@@ -10980,7 +10980,7 @@
   that means `fix code`.
 - Completion criteria: Reword to: each repository's cached clone is discarded after you next check it out on that host,
   or after 30 days unused. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## switch-save-test-covers-six-of-eighteen.md
 
@@ -11455,7 +11455,7 @@
   that means `fix code`.
 - Completion criteria: Give this case its own title and text, for example that Farhelm stopped unexpectedly, that
   sessions are still running, and to open it again. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## notices-window-not-keyboard-scrollable.md
 
@@ -11504,7 +11504,7 @@
   parity note. About 95 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
   not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
   back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## version-hover-tests-check-unused-function.md
 
@@ -11567,7 +11567,7 @@
   `fix code`.
 - Completion criteria: Add the marks' MIT notices to the text of the notices window, with a test that they are there and
   a step in the marks guide. Optionally widen R-973H7 to artwork. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/app-starts-and-explains.md`
 
 ## whats-new-over-typing-untested.md
 
@@ -11643,7 +11643,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Swallow a held repeat with nothing selected in both arms, as the neighboring keys already do.
   About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
 
 ## second-base-name-inherits-number.md
 
@@ -11662,7 +11662,7 @@
   templates in turn. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
   docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
   item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## refused-template-undo-hidden-by-old-message.md
 
@@ -11680,7 +11680,7 @@
 - Completion criteria: Clear the editor's status when Undo starts, and test that order. About 30 lines, tests included.
   Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
   removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## refused-shortcut-tests-check-wrong-field.md
 
@@ -11751,7 +11751,7 @@
   lines, tests included. One check before saving covers all four. (With
   `template-editor-saves-folder-with-new-environment.md`, `template-editor-saves-missing-recipe.md`,
   `template-editor-saves-model-grok-build-refuses.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
 
 ## template-editor-saves-model-grok-build-refuses.md
 
@@ -11771,7 +11771,7 @@
   model's text is unrestricted. About 30 lines, tests included. The rule states the behavior. One check before saving
   covers all four. (With `template-editor-saves-folder-with-new-environment.md`,
   `template-editor-saves-invalid-repository.md`, `template-editor-saves-missing-recipe.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
 
 ## template-editor-saves-missing-recipe.md
 
@@ -11850,7 +11850,7 @@
 - Completion criteria: Refuse `/` and `\` in new and renamed template names with a sentence about the name. For stored
   ones, either let the app delete them by another route or point to the agent's own template delete. About 60 lines,
   tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
 
 ## cloned-checkout-saves-numbered-base-name.md
 
@@ -11890,7 +11890,7 @@
   extreme complexity, we should just fix them."
 - Completion criteria: Drop the new name's stale key when moving the old name's key, and let Save continue a rename
   whose new name it already stored instead of refusing it as taken. About 110 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## cloned-command-preselects-template-approvals.md
 
@@ -11927,7 +11927,7 @@
   that means `fix code`.
 - Completion criteria: Add a marked-but-incomplete case to both help texts, saying it opens New to be completed. Best
   done together with the queued trailing-template-shortcut-help-drops-uniqueness.md. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## held-enter-shows-template-name-error.md
 
@@ -11943,7 +11943,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Ignore held repeats of Enter in this field, as the other forms do. About 15 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## tab-switch-sends-no-focus-report.md
 
@@ -12232,7 +12232,7 @@
   `fix code`.
 - Completion criteria: Put a time limit on the opener wait, or reply once the tunnel is listening and report an opener
   failure separately. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## reset-upload-report-rules-conflict.md
 
@@ -12361,7 +12361,7 @@
 - Completion criteria: Shapes: (a) record the stopped session and the changed tab list before answering (~120 lines);
   (b) wait for one refresh before answering; (c) narrow the rules and only stop the closed tab's button from being
   pressed again (~25 lines). About 120 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## unconfirmed-tab-close-error-dropped.md
 
@@ -12659,7 +12659,7 @@
 - Completion criteria: Limit the receiver's queue by bytes, as tunnels do, or merge small pieces into the last queued
   one, and add a test with a held write and many short pieces. Fixing the receiving side also covers older helms. About
   130 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## open-url-lost-answer-says-retry-free.md
 
@@ -12699,7 +12699,7 @@
   part. For this finding that means `fix spec+code`. Rules to change: R-07TAA, R-VBQB6.
 - Completion criteria: Raise the stated minimum in both rules to match the supported systems and add the three
   overrides. About 30 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## late-ssh-answer-cut-off-by-question-deadline.md
 
@@ -12720,7 +12720,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: After an answer is sent, extend the deadline to at least the ordinary connection timeout from
   that moment. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## tailscale-mode-skips-match-host-blocks.md
 
@@ -12766,7 +12766,7 @@
 - Completion criteria: Carry the last refusal's text in the reconnect status and show it as an extra line on the card,
   keeping the retries. The text already reaches the app, so no protocol change is needed. About 120 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## upload-starves-session-attach-on-slow-uplink.md
 
@@ -12791,7 +12791,7 @@
 - Completion criteria: Give the wait for an attachment's first message its own, longer bound (up to the 30 s watchdog),
   and keep 5 s between later messages. The fuller shape is a helm message saying the attach was answered, which starts
   the short bound. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## transfer-redirect-test-lacks-location.md
 
@@ -12849,7 +12849,7 @@
   that means `fix code`.
 - Completion criteria: Add one helper that strips the address and joins the underlying causes, use it in both places,
   and assert in the transfer tests that no address appears and the cause does. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## real-helm-tests-skip-collections-and-config.md
 
@@ -12914,7 +12914,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Remember the temporary file while it exists and remove it on the quit path, as downloads do. No
   start-up sweep (R-7NVTN). About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## config-schema-check-folds-unicode-spaces.md
 
@@ -12934,7 +12934,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Split only on the ASCII whitespace SQLite recognizes, and test a no-break space. About 20 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## export-vacuum-spills-to-shared-temp-dir.md
 
@@ -12958,7 +12958,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Set PRAGMA temp_store=MEMORY on the copy's connection, or VACUUM INTO a second file in the
   private directory. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/config-transfer-is-safe.md`
 
 ## import-column-order-untested.md
 
@@ -13170,7 +13170,7 @@
   part. For this finding that means `fix spec+code`. Rules to change: R-G409B.
 - Completion criteria: Treat saving an untouched destination as Cancel, as for the alias, and extend the rule to it.
   About 25 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
 ## agent-host-remove-rename-rules-disagree.md
 
@@ -13431,7 +13431,7 @@
   `fix code`.
 - Completion criteria: Take one due alert per turn of the loop, so that settings and withdrawals apply before each send.
   About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## abandoned-download-sweep-test-misses-part-files.md
 
@@ -13549,7 +13549,7 @@
   that means `fix code`.
 - Completion criteria: Say that another sign-in question for this computer is open and must be answered or cancelled
   first. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## mac-supervisor-plist-test-omits-settings.md
 
@@ -13611,7 +13611,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Have the inspection report the unit's main process and compare it with the connected supervisor,
   and refuse on a mismatch. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## timeout-kill-test-asserts-only-text.md
 
@@ -13652,7 +13652,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Close the host's tunnels in the shared step that forgets a host, so Remove and uninstall behave
   alike. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## release-download-outlasts-ssh-sign-in.md
 
@@ -14024,7 +14024,7 @@
   that means `fix code`.
 - Completion criteria: Choose the words from the scope, for example 'disables the hook for hosts without their own
   command' for all machines, with a test. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## late-mute-expiry-marks-later-output-seen.md
 
@@ -14044,7 +14044,7 @@
   `fix spec+code`. Rules to change: R-5PHKR.
 - Completion criteria: For a mute that ends by its timer, limit the recorded activity time to the deadline, and say so
   in the rule. About 25 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## custom-permission-clears-default-untested.md
 
@@ -14140,7 +14140,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: Run the check only when the new host has no name of its own, and run it up front for unnamed
   ones. The smaller shape changes only the condition at registration. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
 ## record-before-delete-tests-miss-order.md
 
@@ -14403,7 +14403,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Set ManagedOOMPreference=avoid in the service file and update its exact-text test. A much larger
   alternative gives each terminal host its own group. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## typing-test-passes-on-terminal-echo.md
 
@@ -14652,7 +14652,7 @@
   failure is reported as incomplete), and print the 'incomplete' text only once it had. Best done together with
   failed-uninstall-advises-opening-deleted-app.md, which needs the same boundary. About 40 lines, tests included. Fix
   these together. (With `failed-uninstall-advises-opening-deleted-app.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## uninstall-lsof-command-escapes-accents.md
 
@@ -14677,7 +14677,7 @@
   control characters, as the stale-lock advice does, and give the test a path with an accent. About 45 lines, tests
   included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## linux-uninstall-ownership-tests-too-loose.md
 
@@ -14746,7 +14746,7 @@
   After that, say the background service was stopped and that finishing the uninstall or reinstalling is the way on.
   Same boundary as uninstall-refusal-says-incomplete.md. About 25 lines, tests included. Fix these together. (With
   `uninstall-refusal-says-incomplete.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## uninstall-omits-retained-data-locations.md
 
@@ -14767,7 +14767,7 @@
 - Completion criteria: Name each kept data folder that exists, in both the plan and the final message, and check it in
   the uninstall tests. Whether to also mention checkout folders is a small choice; the plan already says other custom
   locations are untouched. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## uninstall-refusal-hides-stopped-supervisor.md
 
@@ -14788,7 +14788,7 @@
   stopped, with a test in which the second one ignores the stop. About 45 lines, tests included. Size gate: if the diff
   goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## linux-uninstall-advises-refused-installer.md
 
@@ -14812,7 +14812,7 @@
 - Completion criteria: On Linux, say instead that a host the app set up is uninstalled from that host's menu in the app,
   and otherwise give the by-hand steps: stop Farhelm, then delete the program and its record. Adjust the two tests that
   require 'rerun the installer' and the matching sentence in the install guide. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## host-setup-probe-hides-hello-error.md
 
@@ -14897,7 +14897,7 @@
   `fix code`.
 - Completion criteria: Check the frame's size before registering any request and return an ordinary 'too large' refusal,
   which covers every request type. Or apply the shared 64 KiB check to every create. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
 ## upward-message-rule-omits-tunnels.md
 
@@ -15161,7 +15161,7 @@
   the user's text and Farhelm's into one value. About 30 lines, tests included. The rule states the behavior. Follow the
   maintainer's decision of 2026-12-24, "Refuse that flag with an explanation", in the same way for both. (With
   `codex-custom-flags-repeat-farhelm-flags.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## codex-custom-flags-repeat-farhelm-flags.md
 
@@ -15183,7 +15183,7 @@
 - Completion criteria: Refuse both options for Codex with an explanation, and add them to the rule's list. About 30
   lines, tests included. The rule states the behavior. Follow the maintainer's decision of 2026-12-24, "Refuse that flag
   with an explanation", in the same way for both. (With `omp-custom-system-prompt-overridden.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## omp-offer-test-passes-on-version-gate.md
 
@@ -15244,7 +15244,7 @@
   `fix code`.
 - Completion criteria: Join the last rows before looking for the phrase, as the trust question's reader already does for
   its other text, and add a test with a split line. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## agent-command-hangs-on-dead-link.md
 
@@ -15268,7 +15268,7 @@
 - Completion criteria: Give ordinary SSH connections the same heartbeat and silence deadline that hosts with tunnels
   already have, within R-6E396's version limits. Simply retiring older links is not safe, as the finding explains. About
   90 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## attachment-orphan-test-has-no-orphan.md
 
@@ -15756,7 +15756,7 @@
   `fix code`.
 - Completion criteria: Reset the delay to its first value once a connection was adopted, or only after it stayed up for
   some seconds, so that a host failing right after adoption still backs off. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## long-stderr-line-dropped-from-error.md
 
@@ -15780,7 +15780,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Use the beginning of a dropped stderr line, which the line splitter already returns (512 bytes,
   as much as is kept anyway), as the line, with a mark that it was cut. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## shell-tab-upload-during-restart-says-no-session.md
 
@@ -15798,7 +15798,7 @@
   that means `fix code`.
 - Completion criteria: When the session is in the restarting list, wait for the restart or answer that the session is
   restarting. Add a test. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## checkout-dispatch-test-wrong-refusal.md
 
@@ -15877,7 +15877,7 @@
   this finding that means `fix spec+code`. Rules to change: R-M37BD.
 - Completion criteria: Have a new viewer wait, up to a limit, until the terminal has caught up before it is shown as
   live; state that in the attach rule. About 60 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## resize-drag-test-skips-settle-rule.md
 
@@ -15962,7 +15962,7 @@
   back to a normal clone when they overlap. Simpler: decline any dirty checkout that isn't already up to date. About 75
   lines, tests included. The rule states the behavior. One fallback to an ordinary clone covers all three. (With
   `spare-checkout-moved-tag-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## spare-checkout-signature-setting-fails-launch.md
 
@@ -15984,7 +15984,7 @@
   back to a normal clone before the move would work too. About 25 lines, tests included. The rule states the behavior.
   One fallback to an ordinary clone covers all three. (With `spare-checkout-dirty-file-fails-launch.md`,
   `spare-checkout-moved-tag-fails-launch.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
 ## process-reader-tests-cannot-fail.md
 
@@ -16055,7 +16055,7 @@
 - Completion criteria: Two shapes. Small: count a line as activity only during a turn or when a question is asked, which
   settles the idle half. Full: also keep the saved time for replayed output, and decide how work finished during the
   downtime still becomes unread. About 90 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## viewer-resize-counts-as-agent-activity.md
 
@@ -16079,7 +16079,7 @@
   `fix code`.
 - Completion criteria: Remember the terminal's size along with the compared text, and treat the first sample or two
   after a size change as a new starting point, not as output. About 65 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## oversized-report-test-ignores-size-limit.md
 
@@ -16139,7 +16139,7 @@
 - Completion criteria: Start the clock when the agent is first seen working after an Enter, and skip launches that have
   exited. A cheaper alternative is to ignore lines that start with a slash; the cheapest is softer wording. About 70
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/status-follows-the-agent.md`
 
 ## older-supervisor-says-database-needs-upgrade.md
 
@@ -16158,7 +16158,7 @@
   that means `fix code`.
 - Completion criteria: Say that upgrading is needed only when the data is older, so that the existing message for newer
   data is used otherwise. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
 ## session-outcome-policy-test-not-exhaustive.md
 

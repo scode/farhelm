@@ -728,6 +728,11 @@ consequences.
   and other places (`host_text.rs`); on approval cards it is visible, with its wrapped lines in reverse order
   (`R-V21EK`).
 
+- [`hung-exited-chat-session-undeletable.md`](hung-exited-chat-session-undeletable.md) — after a supervisor restart, a
+  direct agent's session that shows as exited but whose agent host hangs refuses every Delete the app offers
+  (`service/core.rs:15081`); only an unconditional Delete ends the host, and no client sends one for such a row (R-1P2ZG
+  accepts a close neighbor; borderline `high`/`other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -3359,3 +3364,47 @@ consequences.
 - [`session-switch-drops-contents-copy-silently.md`](session-switch-drops-contents-copy-silently.md) — `FileLinks::copy`
   (`terminal/files/copy.rs:225`) keeps its read in the terminal, so a session switch drops a running contents copy with
   no notice and the clipboard keeps its old contents (R-97RYH).
+
+- [`template-editor-status-lines-silent.md`](template-editor-status-lines-silent.md) — The template editor's "Unsaved
+  changes" and quick-launch lines (`templates/editor.rs:1194`, 1226) are plain text without a role or name, so a screen
+  reader finds neither (`R-R6TZG`).
+
+- [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `attempt`
+  (`service/spare_builder.rs:347`) returns `prepare`'s error before the helper that consolidates the repository cache,
+  so where preparing always fails (Linux without `openat2`) the cache keeps growing (`R-3FFNQ`).
+
+- [`goose-conversations-call-uninstalled-farhelm.md`](goose-conversations-call-uninstalled-farhelm.md) — Goose saves
+  Farhelm's reporter command with the conversation (`agent_kind/goose.rs:161`), so a manual resume after an uninstall
+  still tries to run `farhelm`, and uninstall doesn't say so (`R-4XC14`; what Goose shows is unverified).
+
+- [`update-check-unanswered-as-run-stops.md`](update-check-unanswered-as-run-stops.md) — A user's update check that
+  joins a background run just as it stops because automatic updates were turned off (`updater.rs:1192`) ends with no
+  answer and starts no new run (`R-BYZY5`, `R-A2W40`).
+
+- [`reinstall-warning-outlives-withdrawn-update.md`](reinstall-warning-outlives-withdrawn-update.md) — With a withdrawn
+  update waiting, `check_and_install` returns (`updater.rs:1174`) before the branch that clears the reinstall warning,
+  so it stays after a check finds nothing newer (`R-VJ0SC`, `R-B4A43`).
+
+- [`spec-for-keeps-only-last-part.md`](spec-for-keeps-only-last-part.md) — Maintainer tooling: `scripts/spec-for:5525`
+  takes one `--part`, so a command naming several lists only the last part's rules, says nothing and exits 0.
+
+- [`bundle-read-spills-to-shared-temp-dir.md`](bundle-read-spills-to-shared-temp-dir.md) — `open_untrusted`
+  (`store/config_bundle.rs:1768`) doesn't set `temp_store`, so migrating an older configuration file could write parts
+  of it to the shared temporary folder; no current route established (R-JVDBW, R-XQSR9).
+
+- [`omp-trusted-extension-flag-breaks-launch.md`](omp-trusted-extension-flag-breaks-launch.md) —
+  `validate_custom_options` (`launches.rs:782`) accepts `--trusted-extension` for OMP, then new launches add `-e`
+  (`agent_kind/mod.rs:915`), which OMP refuses beside it according to the repository's docs (R-QTED7; R-QXYF0 may accept
+  it).
+
+- [`restart-with-says-wait-for-host-needing-user.md`](restart-with-says-wait-for-host-needing-user.md) — `host_refusal`
+  (`launcher/request.rs:546`) tells Restart with… to wait for the host to reconnect also when it needs a sign-in, a
+  decision about its ID or a take-over (R-0GZCQ, R-7H7DZ).
+
+- [`helm-refusal-names-destination-of-environments.md`](helm-refusal-names-destination-of-environments.md) —
+  `refusal_text` (`farhelm-helm/src/sessions.rs:884`) tells every kind of host to fix or change its destination, which
+  sandboxes and containers don't have (R-0GZCQ, R-NEN0F).
+
+- [`terminal-second-click-refused-file-silent.md`](terminal-second-click-refused-file-silent.md) — `link_released`
+  (`terminal/attached.rs:2890`) doesn't mark a refused file link as held back, so a second click without moving the
+  pointer clears the explanation and shows nothing (R-FAJVX; R-M5XPE read strictly allows it).

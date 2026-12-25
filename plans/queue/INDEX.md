@@ -28,3 +28,18 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `folders-stay-with-their-machine.md` — Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
 - [pending] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
 - [pending] `files-arrive-whole.md` — Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
+- [pending] `config-transfer-is-safe.md` — Make settings export and import report every outcome, leave no secrets behind, and refuse an import that would keep old trust.
+- [pending] `templates-apply-what-they-show.md` — Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
+- [pending] `template-editor-refuses-bad-values.md` — Refuse saving templates that can never launch, and let templates with a slash in their name be changed and deleted. (after `folders-stay-with-their-machine.md`)
+- [pending] `direct-composer-keys.md` — Keep pasted text editable, make copying only copy in an agent's message box, and bring back lost hover help. (after `folders-stay-with-their-machine.md`)
+- [pending] `direct-transcript-reads-right.md` — Show replies, tables, links and long edits in the Farhelm interface as the agent wrote them, with no false line about a turn.
+- [pending] `agents-start-behind-wrappers.md` — Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages. (after `restart-finds-the-conversation.md`)
+- [pending] `status-follows-the-agent.md` — Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
+- [pending] `checkout-spares-never-block.md` — Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
+- [pending] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
+- [pending] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
+- [pending] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
+- [pending] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
+- [pending] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
+- [pending] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
+- [pending] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.

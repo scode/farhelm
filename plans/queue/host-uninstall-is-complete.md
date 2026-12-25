@@ -1,0 +1,836 @@
+# Uninstalling tells the truth and says what stays
+
+Uninstalling Farhelm, from this computer or from a remote host, tells you truthfully what happened and names the data
+folders and agent hook files it finds and leaves behind. Uninstalling a host also closes its tunnels and refuses to stop
+a Farhelm service that is not the one Farhelm is talking to.
+
+## Goal
+
+- When `farhelm uninstall` refuses before it starts removing, it does not say "Uninstall is incomplete". That sentence
+  appears only once removal has begun.
+- When uninstall stopped the background service and then failed partway through the removal, the message says the
+  service was stopped and that finishing the uninstall or reinstalling Farhelm is the way on. It no longer advises
+  opening an app that may be half gone. A refusal before removal still says that opening Farhelm starts the service
+  again.
+- When uninstall stopped one background service and the next one does not stop, the refusal says that one had already
+  stopped.
+- The `lsof` commands uninstall prints work when pasted, also for a path with accents or spaces. A path that cannot be
+  printed faithfully gets no command.
+- The preview and the final message of `farhelm uninstall` name every kept data folder that uninstall knows and that
+  exists.
+- On Linux, `farhelm uninstall` no longer tells you to rerun an installer that refuses Linux. It says to uninstall a
+  host the app set up from that host's menu in the app, and otherwise gives the steps to remove Farhelm by hand.
+- Both uninstalls name the hook files Farhelm set up for Grok and Antigravity when those files exist, and say how to
+  delete them.
+- An agent hook that runs while a Mac installation is being removed or replaced prints no error in the agent's terminal
+  and does not fail. Antigravity still gets the empty JSON answer it expects.
+- Uninstalling a remote host refuses when the service it would stop runs a different supervisor from the one Farhelm is
+  connected to.
+- Uninstalling a remote host closes that host's localhost tunnels, as removing it from the list does.
+
+## Outcomes
+
+- `uninstall-refusal-says-incomplete.md` (`fix code`, PR 1). Have the removal say whether it had started, or take the
+  version locks before the block whose failure is reported as incomplete, and print the "incomplete" text only once it
+  had. Fix together with `failed-uninstall-advises-opening-deleted-app.md`. About 40 lines, tests included.
+- `failed-uninstall-advises-opening-deleted-app.md` (`fix code`, PR 1). Keep the "opening Farhelm starts it again" half
+  only for errors raised before removal began. After that, say the background service was stopped and that finishing the
+  uninstall or reinstalling is the way on. About 25 lines, tests included.
+- `uninstall-refusal-hides-stopped-supervisor.md` (`fix code`, PR 1). Apply the existing "had already stopped" sentence
+  to errors in the stop loop once one service was stopped, with a test in which the second one ignores the stop. About
+  45 lines, tests included. Size gate: more than about 100 lines for this outcome (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or a changelog fragment) is a block.
+- `uninstall-lsof-command-escapes-accents.md` (`fix code`, PR 2). Print both commands with the existing shell quoting
+  helper, give no command when the path holds control characters, as the stale-lock advice does, and give the test a
+  path with an accent. About 45 lines, tests included. Size gate: more than about 100 lines for this outcome (counted
+  the same way) is a block.
+- `uninstall-omits-retained-data-locations.md` (`fix code`, PR 2). Name each kept data folder that exists, in both the
+  plan and the final message, and check it in the uninstall tests. Whether to also mention checkout folders is left as a
+  small choice. About 35 lines, tests included.
+- `linux-uninstall-advises-refused-installer.md` (`fix code`, PR 2). On Linux, say that a host the app set up is
+  uninstalled from that host's menu in the app, and otherwise give the by-hand steps: stop Farhelm, then delete the
+  program and its record. Adjust the two tests that require "rerun the installer" and the matching sentence in the
+  install guide. About 45 lines, tests included.
+- `uninstall-leaves-grok-and-antigravity-hooks.md` (`fix spec+code`, PR 3). Smallest: when the files exist, have both
+  uninstall paths name them and say how to delete them. Larger: delete them when they are exactly what Farhelm wrote,
+  about 150 lines. The rule states the behavior. About 60 lines, tests included.
+- `mac-hook-prints-error-during-uninstall.md` (`fix spec+code`, PR 4). Make the forwarder quiet for agent hooks as well,
+  including the empty answer Antigravity expects, with a forwarder test and matching rule text. The alternative was to
+  state in the rules that the forwarder may print during an uninstall. About 40 lines, tests included.
+- `uninstall-stops-unmatched-supervisor.md` (`fix code`, PR 5). Have the inspection report the unit's main process and
+  compare it with the connected supervisor, and refuse on a mismatch. About 50 lines, tests included.
+- `uninstall-leaves-host-tunnels-listening.md` (`fix code`, PR 6). Close the host's tunnels in the shared step that
+  forgets a host, so Remove and uninstall behave alike. About 45 lines, tests included.
+
+The entries in `TRIAGE_OUTCOMES.md` under these headings hold the decisions in full and are binding.
+
+## Decisions already made
+
+The maintainer's, on 2026-12-24:
+
+- "Fix them all" for messages that say something untrue or give advice that cannot work: "Each gets the smallest
+  correction that makes it true. Most change only words. A few need Farhelm to find out what really happened first."
+  This covers the findings of PRs 1 to 4, except the two recorded without asking.
+- `uninstall-lsof-command-escapes-accents.md` and `uninstall-refusal-hides-stopped-supervisor.md` were recorded without
+  asking, because existing rules already require the behavior. They carry the size gates named above.
+- "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" covers
+  `uninstall-stops-unmatched-supervisor.md`.
+- "Close them all, and remember which key each sandbox belongs to" covers `uninstall-leaves-host-tunnels-listening.md`.
+- Question `custom-grok-folder`: "If Farhelm's service was started with a custom Grok folder, may uninstall leave Grok's
+  hook file there without mentioning it?" The maintainer chose "Yes, accept that".
+
+The planner's:
+
+- Uninstall names leftover hook files and does not delete them. That is the smallest variant the outcome offers, and a
+  hook file may have been written by another Farhelm on the same account.
+- "Removal has begun" means that the first removal step was tried. A first step that fails counts, because the app's
+  record already says that it is being removed, and updates stay blocked until the uninstall is finished.
+- A service that ended but whose last threads are still exiting counts as stopped. It no longer serves any session, so
+  the refusal must say so.
+- Checkout folders are not listed. The preview already says that other custom data locations are untouched, and finding
+  them would mean reading the app's settings.
+- The connected supervisor and the service's process are compared by data folder, which needs no protocol change.
+  Different folders always mean different supervisors. Equal folders mean the same one, except for the moment a service
+  fails to start on a folder that is taken; the rule names that gap.
+- The mismatch is refused, not repaired, and the message points to Remove. The outcome asks for a refusal, and R-HNJRC
+  says a clear one is enough for such setups.
+- The local uninstall also looks for Grok's file under the `GROK_HOME` of the shell it runs in. A file the supervisor
+  put under a different `GROK_HOME` is not found by either uninstall, which the maintainer accepted (above).
+- On 2026-12-24 the maintainer approved the new wording of these rules as quoted under "Spec compliance": R-S2GM6,
+  R-D9RM5, R-Y1A56, R-790N1.
+
+## Implementation outline
+
+### PR 1: uninstall says what really happened
+
+Code: `crates/farhelm/src/uninstall.rs`. Rules: R-TN1R7, R-JXXEX, R-1782V, R-697Z8, R-0SAFR, R-NNPAG.
+
+- Split `remove_app_locked`. Its first half (taking the held folder, `hold_versions`, opening `Contents/`,
+  `mark_removing`) runs before the block whose error prints "Uninstall is incomplete". Its errors leave
+  `run_with_inputs` wrapped in the existing `after_stop`. Its second half is the call to `removal::remove_app_held`.
+- Errors from `remove_app_held` keep the "Uninstall is incomplete" text. When `held.stopped_supervisor` is set they get
+  a different context from `after_stop`: "uninstall had already stopped the desktop app's supervisor; finish the
+  uninstall, or reinstall Farhelm and open it to start the supervisor again". Reinstalling alone starts nothing
+  (R-QG9WJ).
+- The locks keep their order, and `held` is still dropped before the report is written. The Linux removal keeps its
+  text.
+- The errors for opening `Contents/` and for `mark_removing` lose the "rerun" advice that the "incomplete" text gave
+  them. End both with "nothing was removed; fix the problem, then run uninstall again" (R-1782V). If only the final
+  flush of `mark_removing` fails, the record can already say that removal is under way. A comment accepts that this
+  counts as before removal.
+- In `stop_app_supervisors`, wrap every error with `after_stop` once an earlier service was stopped. For `StillExiting`,
+  count this service as stopped too.
+- Not built: a new error type or a removal state machine.
+
+Tests that fail without the fix, in the same file:
+
+- `a_version_in_use_refuses_naming_it_and_removes_nothing` also captures the output and requires that "incomplete" is
+  absent.
+- A new test stops a stand-in supervisor, makes the removal fail partway (as
+  `an_interrupted_uninstall_records_removing_first_and_a_retry_finishes` does) and checks both texts: "incomplete"
+  present, "opening Farhelm" absent.
+- A new test uses two stand-ins, the second ignoring the stop signal, and requires the "already stopped" sentence.
+- A test makes recording the removal fail and requires "run uninstall again" without "incomplete".
+
+### PR 2: uninstall's commands, folders and Linux advice work
+
+Code: `crates/farhelm/src/uninstall.rs`, `uninstall/locks.rs`, `uninstall/ownership.rs`, `scripts/test-uninstall.py`,
+`docs/install_uninstall.md`. Rules: R-697Z8, R-5P1FX, R-S2GM6, R-P7V02, R-PN6JS, R-K6457, R-AGGYF, R-039HR, R-GD5AH,
+R-C7RX7.
+
+- `lsof`: one small helper beside `path_text` returns the command built with `farhelm_proto::text::shell_quote`, or
+  nothing when the path is not UTF-8 or holds a control character. That is the filter `InstallLock::acquire` already
+  uses, and both places share it. `hold_versions` and `RuntimeLocks::acquire_one` use the helper. Without a command the
+  sentence still names the path.
+- Kept folders: print one "retain data under" line per folder of `runtime_state_dirs` that exists, on both platforms. On
+  Linux this only names folders; no runtime lock is taken there (R-AGMA3). Work the list out once, before the locks are
+  taken, because taking them can create a folder. The final message names the same folders. When none exists, say that
+  no data folder was found.
+- Linux advice: `repair_refusal`, the digest mismatch in `verify_payload` and the context in `field_path` say "rerun the
+  installer". The last two serve only the Linux record, so their text simply changes. `repair_refusal` is also called
+  for the macOS record, directly from `uninstall/app.rs` and through `read_record`; there the advice is right and stays.
+  These two functions take the record kind from their caller. Do not decide by the record's file name, which is the same
+  on both, or by the build platform, since the tests run both layouts on one machine. The Linux text: "if the Farhelm
+  app set this computer up as a host, uninstall it from that host's menu in the app; otherwise stop Farhelm, then delete
+  <program> and <record> by hand". Name a record only when it exists.
+- The three branches of `InstallLock::acquire`, which runs only on Linux, drop "re-run the installer". For the journal
+  branch the way on is the same by-hand removal, with the lock folder added to what is deleted.
+- `docs/install_uninstall.md`: the refusals section says what to do on Linux, and the data section says that the output
+  names each known data folder that exists.
+- Not built: discovery of other data folders, listing of checkout folders, any change to what is removed.
+
+Tests that fail without the fix:
+
+- `a_version_in_use_refuses_naming_it_and_removes_nothing`, and in `locks.rs`
+  `runtime_locks_refuse_while_held_and_lock_a_missing_state_dir`, use a folder with an accent and a space and require
+  the pasted form. A control character gives no command.
+- A preview and completion test with both data folders present and with one missing, on the macOS and the Linux layout.
+  `scripts/test-uninstall.py::test_fresh_preview_and_remove` also requires the folder in the final message.
+- `missing_flat_record_names_the_installer_repair_path` (cited by R-1DBM1) and `mismatched_flat_digest_refuses` and
+  `receipt_paths_require_exact_physical_spelling` in `ownership.rs` require the new advice instead of "rerun the
+  installer". The macOS test in `uninstall/app.rs` keeps requiring it. If the first is renamed, its citation in R-1DBM1
+  follows in the same PR. The stale-lock tests in `locks.rs` follow the new wording.
+
+### PR 3: uninstall names the agent hooks it leaves
+
+Code: `crates/farhelm-proto/src/lib.rs`; `persistent_hooks.rs`, `grok.rs`, `antigravity.rs` and the map in `mod.rs`, all
+under `crates/farhelm-supervisor/src/agent_kind/`; `crates/farhelm/src/uninstall.rs`;
+`crates/farhelm-helm/src/provisioning/service.rs` and `plan.rs`; `docs/install_uninstall.md`. Rules: R-S2GM6, R-D9RM5,
+R-VH2PB, R-HR0F4, R-4RW2Y, R-48XTJ, R-8F135, R-E9EEE, R-H54G9, R-3ZEX9.
+
+- The helm may not link the supervisor crate (R-8F135), so the standard places move into `farhelm-proto`, as an
+  exhaustive method on `AgentKind` beside `offers_persistent_hooks`. It returns the place relative to the home folder
+  and whether it is a file or a folder: Grok the file `.grok/hooks/farhelm.json`, Antigravity the folder
+  `.gemini/config/plugins/farhelm`, nothing for the others. This is not a wire change. `grok.rs` and `antigravity.rs`
+  join that value instead of their own literals. The desktop app's setting text keeps spelling the paths out.
+- Both uninstalls go through every kind and build the sentence from that answer and the agent's display name. Neither
+  names an agent in shared code (R-48XTJ). The harness map names the new method, and the comment on `planned_files` that
+  says the paths are stated only in the vendor modules follows.
+- Local: a small public function in `persistent_hooks.rs` returns the places that exist under the home folder, plus
+  Grok's file under `GROK_HOME` when that is set; `grok.rs` answers that path. `Inputs` captures `GROK_HOME`, as it does
+  the other variables, so tests inject it. The preview names each one, and the final message repeats it and says to
+  delete it.
+- Remote: `uninstall_plan` adds the standard places under `reach.home` to the end of the paths it asks
+  `inspect_uninstall` about. The answer already says whether each exists, so the script does not change. Split these
+  answers off the end of `inspection.paths` by their count before the existing code reads the rest by position: a host
+  registered with a bare program name has no program answer, and the next one would be taken for it. The hook places
+  take no part in the resolution, containment or mount checks, so one that cannot be resolved does not block uninstall.
+- The places that exist travel in `UninstallFacts` to the plan, and `steps()` adds a sentence per place to the `kept`
+  note: "Hooks Farhelm set up for Grok stay in <path>; delete that file to remove them." The dialog already draws that
+  note.
+- A hook file that appears or goes between the plan and the confirmation changes the plan, and the user is asked to
+  choose uninstall again (R-3ZEX9). That is accepted.
+- The notice after a successful remote uninstall stays as it is (R-8E8F5).
+- `docs/install_uninstall.md`, the paragraph on what remains: the hook files Farhelm set up for Grok and Antigravity
+  stay, the output names the ones it finds, and they are deleted by hand.
+- Manifests: `crates/farhelm/src/uninstall` gains `crates/farhelm-supervisor/src/agent_kind` and
+  `crates/farhelm-supervisor` under `depends`; it and `crates/farhelm-helm/src/provisioning` gain R-VH2PB under
+  `implements_rules`; `crates/farhelm-proto` gains R-S2GM6 under `implements_rules`;
+  `crates/farhelm-supervisor/src/agent_kind` gains R-S2GM6 and R-D9RM5 there.
+- Not built: deleting the files, checking their contents, finding out the `GROK_HOME` of a running service.
+- Leave a short note in `website/docs-notes.d/` for the pages that list what stays.
+
+Tests that fail without the fix: a local preview and completion test with each file present and absent, with and without
+`GROK_HOME`; `uninstall_plans_the_removals_and_names_the_kept_data` in `crates/farhelm-helm/src/provisioning.rs` gains a
+case with the two places present and keeps the case without them word for word. A test retries the uninstall of an
+unconnected host registered with a bare program name, with the lib folder and a hook file present, and requires a plan.
+
+### PR 4: agent hooks stay quiet through the Mac forwarder
+
+Code: `write_forwarder` in `scripts/install.sh`, `crates/farhelm/tests/version_lock_forwarder.rs`,
+`crates/farhelm/src/main.rs` (a test), `scripts/test-install-sh.sh`. Rules: R-YMYVG, R-7340V, R-N2MA1, R-V7BFG, R-JGSPR,
+R-6XA7Y, R-F9NYV, R-3ZGTQ, R-Z9T8Q, R-EM332, R-48XTJ.
+
+- Recognize `internal hook` and `internal goose-hook` from the first two arguments, the same two commands that
+  `hold_own_version` in `crates/farhelm/src/main.rs` treats as hooks.
+- Do not redirect the streams for them, as the custom reporter's branch does: a hook that works answers the agent on
+  stdout. Instead, send the forwarder's four failure exits through one small function. For a hook it prints nothing, or
+  `{}` and a newline when the third and fourth arguments are `--vendor antigravity`, whatever follows, and exits 0. For
+  every other command it prints the line it prints today and exits 127.
+- The two `read` lines for `running-version` and `installed` can print the shell's own "cannot open" error when the
+  record goes after the `-f` test. Put `2>/dev/null` before their input redirection. This is safe for every command,
+  because a failed choice is still reported by the forwarder's own line.
+- Name the forwarder's Antigravity answer in the harness map in `crates/farhelm-supervisor/src/agent_kind/mod.rs`
+  (R-48XTJ): it repeats what `hook::write_response` prints without `--announce`.
+- Manifests: `packaging/installer` gains R-F9NYV, R-EM332 and R-Z9T8Q under `implements_rules`, and
+  `SHARED/mac-bundle-layout.md` gains `crates/farhelm/src/hook` as a participant, and `SHARED/running-sessions.md` gains
+  `harness-antigravity` under `parts`.
+- Update the comments in and above the heredoc that call the custom reporter the only exception.
+- An installation gets the new forwarder with its next install or update.
+- Not covered: the shell's own error if the final `exec` itself fails. That needs a version deleted right after it was
+  chosen without a claim, on a volume that cannot lock or for a version from before locks. The rule text promises
+  silence only when no version can be chosen or claimed.
+
+Tests that fail without the fix: in `version_lock_forwarder.rs`, with a version held exclusively, a Claude hook through
+the forwarder is silent with status 0, an Antigravity hook prints exactly `{}`, and an ordinary command still prints its
+line and exits 127. A unit test in `crates/farhelm/src/main.rs`, which an integration test could not replace because it
+needs private code, takes the forwarder's text from the installer as `version_lock_forwarder.rs` does. It runs the text
+without a Versions folder for every `HookVendor::value_variants()` and requires exactly the bytes `hook::write_response`
+writes for that vendor without `--announce`, empty stderr and status 0. `scripts/test-install-sh.sh` covers a hook with
+a missing Installed record and one that cannot be opened, and requires empty stderr and status 0.
+
+### PR 5: uninstall stops only the supervisor Farhelm is talking to
+
+Code: `crates/farhelm-helm/src/provisioning/backend.rs`, `macos.rs`, `service.rs`,
+`crates/farhelm-helm/src/provisioning.rs` (tests). Rules: R-Y1A56, R-ESM6M, R-G0382, R-3ZEX9, R-RZVT2, R-HNJRC, R-PTQC6,
+R-E3TW5.
+
+- Linux: `inspect_uninstall` also reads the unit's `MainPID` and, for a process other than 0, the argument after
+  `--state-dir` in `/proc/<pid>/cmdline`. It prints that folder through the script's existing `resolve`, as it does the
+  unit file. A process that is gone or cannot be read gives an empty answer, not a failed inspection.
+- Mac: read the line after `--state-dir` in the `arguments` block of the `launchctl print` output, and give an empty
+  answer when the job has no `pid` line. `inspect_job` itself keeps succeeding for a loaded job without a process or
+  without that argument: Update, the stop step and the wait after `bootout` run the same function (R-W7X1E, R-AVG5J,
+  R-KZKK4), and an idle job still counts as loaded (R-C8FF5, R-N565P). Only `uninstall_plan` refuses on an empty answer,
+  and only for a connected host.
+- `UninstallInspection` gets one optional field, the folder of the service's running supervisor. The parser and the test
+  fake follow.
+- In `uninstall_plan`, for a connected host and after the check that the service is running, compare that folder's
+  resolved path with the resolved state folder of the connected supervisor. Refuse when they differ, or when the
+  service's process or its folder could not be read or resolved. The text names both folders and points to Remove, for
+  example: "the supervisor running under <unit> uses <folder>, but Farhelm is connected to the one using <folder>;
+  uninstall would stop the wrong one. To stop using this host without uninstalling, remove it from the list instead". It
+  is a plain refusal: R-RZVT2 keeps the Remove button for hosts the list already shows as broken.
+- A host that is not connected gets no new check, since a running service already refuses there.
+- Not built: a process id in the protocol, stopping the unmatched supervisor, support for units that name no data
+  folder.
+- Uncertain: the exact layout of `launchctl print` (from knowledge of the tool, no captured sample in the repository). A
+  wrong reading would refuse every Mac uninstall, so the PR does not count as finished until the reading was checked
+  against real output from a throwaway job on a Mac. `provisioning/tests/macos_real_tests.rs` already runs
+  `job_inspection_script` against a real job; extend that test. Without a Mac to check on, keep the Linux half and block
+  for the Mac half, since leaving it out narrows the agreed behavior.
+- Every unit Farhelm has written names `--state-dir`, those of the old `farhelm helm setup` included. Only a
+  hand-written or edited one may not, and it may be refused (R-HNJRC, R-8PRTJ).
+
+Tests that fail without the fix: `uninstall_refuses_hosts_whose_removal_farhelm_does_not_own` gains a connected host
+whose service uses another folder and one whose folder is unknown; a parser test covers the new field; a script-level
+test covers the Mac `arguments` block, and that a loaded job without `pid` or `arguments` still inspects as active with
+its plist path and an empty folder. R-Y1A56's `enforced_by` gains the first and the last. Estimate: about 100 lines,
+twice the triage estimate, because it covers Macs.
+
+### PR 6: uninstalling a host closes its tunnels
+
+Code: `crates/farhelm-helm/src/provisioning/service.rs`, `crates/farhelm-helm/src/hosts.rs`,
+`crates/farhelm-helm/src/lib.rs`, and a comment in `config_routes.rs`. Rules: R-790N1, R-C5RDQ, R-DRTZS, R-09A25,
+R-9WKD8, R-05VEM, R-N6T5H.
+
+- Give `ProvisioningService` a shared handle to the `TunnelManager` that `AppState` uses, the way
+  `credential_delivery()` is shared now. The handle must not keep the helm alive at shutdown (R-05VEM).
+- `delete_registered_host` is the step both Remove and uninstall go through. As its last action, after the Tailscale
+  cleanup, it takes the tunnel gate and calls `close_removed_host_locked`. `forget_host_locked` drops its own copy of
+  that block. Remove closes tunnels at the same point today, and no other lock but the provisioning lock is held then.
+- `close_removed_host_locked` takes `&AppState`, which the provisioning service does not have. Change its parameters to
+  the tunnel manager and the connection manager. It stays callable by a caller that already holds the gate, and
+  `containers-leave-nothing-behind` calls it that way: if that plan landed first, adjust its call.
+- Do not take the gate in `forget_deleted_host_locked`: a configuration import calls that while holding it. A comment at
+  the new gate says that the cache-write lock is dropped by then and cites R-DRTZS.
+- Manifest: `crates/farhelm-helm/src/provisioning` gains R-C5RDQ under `implements_rules`, beside PR 3's entry. The
+  comments that say which step closes tunnels follow.
+- Not built: a second teardown path, or any change to `tunnels.rs`.
+
+Tests that fail without the fix: `a_confirmed_uninstall_runs_in_order_and_forgets_the_host`, or a neighbor built on the
+same fixture, opens a tunnel for an ended session on the host and requires that its port no longer accepts connections
+after the uninstall. The existing Remove tests keep passing.
+
+## PR stack
+
+| # | Bookmark              | Findings                                                                                                                                   | Rough size | Rule files edited                                                                                         |
+| - | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------- |
+| 1 | `01-truthful-outcome` | `uninstall-refusal-says-incomplete.md`, `failed-uninstall-advises-opening-deleted-app.md`, `uninstall-refusal-hides-stopped-supervisor.md` | 110 lines  | `crates/farhelm/src/uninstall/CONTRACT.md`                                                                |
+| 2 | `02-working-advice`   | `uninstall-lsof-command-escapes-accents.md`, `uninstall-omits-retained-data-locations.md`, `linux-uninstall-advises-refused-installer.md`  | 130 lines  | `CONTRACT/install-local.md`, `crates/farhelm/src/uninstall/CONTRACT.md`                                   |
+| 3 | `03-name-agent-hooks` | `uninstall-leaves-grok-and-antigravity-hooks.md`                                                                                           | 110 lines  | `CONTRACT/install-local.md`, `CONTRACT/hosts-provisioning.md`, `CONTRACT/agent-integration.md`, manifests |
+| 4 | `04-quiet-hooks`      | `mac-hook-prints-error-during-uninstall.md`                                                                                                | 80 lines   | `SHARED/mac-bundle-layout.md`, `SHARED/running-sessions.md`, a manifest                                   |
+| 5 | `05-match-supervisor` | `uninstall-stops-unmatched-supervisor.md`                                                                                                  | 100 lines  | `crates/farhelm-helm/src/provisioning/CONTRACT.md`                                                        |
+| 6 | `06-close-tunnels`    | `uninstall-leaves-host-tunnels-listening.md`                                                                                               | 60 lines   | `CONTRACT/hosts-connection.md`, `CONTRACT/open-url-and-tunnels.md`, a manifest                            |
+
+## Dependencies
+
+None.
+
+Shared text and code, in either order. Start from what is on main and keep the other plan's words:
+
+- `host-updates-land-safely` edits the manual fallback in `docs/install_uninstall.md` and code near `uninstall_plan`.
+- `containers-leave-nothing-behind` adds a container check to `uninstall_plan` and calls `forget_deleted_host_locked`
+  and `close_removed_host_locked` while holding the tunnel gate. PR 6 keeps both callable that way and changes the
+  parameters of the second.
+- `warnings-name-the-loss` has landed. Its warning about unchecked sessions sits in `plan.rs` beside the kept note PR 3
+  extends, and PR 3 leaves it as it is.
+
+## How to run this plan
+
+### Checkout and working log
+
+This plan runs in a checkout of the GitHub repository `scode/farhelm`: the nearest Git worktree or jj workspace that
+contains the session's working directory (a `.git` file counts as well as a directory). Confirm that one of its remotes
+points at that repository before anything else. When it does not, stop, write nothing, and say that the plan has to be
+started from a checkout of the project. Every project path here is relative to that checkout's root.
+
+The plan is picked, claimed, resumed, blocked, delivered and closed as `plans/.agents/executing.md`, "Executing one
+plan", describes, and that file wins over this section where they differ. The working log is `log.md` in the record
+`plan/host-uninstall-is-complete`: after claiming the plan, find its directory with
+`cargo xtask records path plan/host-uninstall-is-complete`, then invoke the `agent-resumeable` skill with that file's
+absolute path. If the log exists, read it and carry on from where it stops, checking it against GitHub and the
+version-control state first. If it does not exist, this is a fresh start.
+
+### Who does the work
+
+No part of the executing session's own work goes to a weaker model or a lower effort than its own. Never invoke, load or
+follow `scode-galaxy-brain` or `scode-model-routing`; if galaxy-brain is already active, this plan is the instruction to
+stop it. Sub-agents at the session's own model and effort are fine, and worth considering when independent
+investigations or fixes can run in parallel. Agents that could get in each other's way work in separate worktrees or jj
+workspaces, and the executing session merges their results and owns the stack and every PR.
+
+These are exempt from that rule because they exist to be independent of the author: the review gate below, the scope
+reassessment, and the sub-agents `plans/AGENTS.md`, "Sub-agents this file requires", names (the resume check, the cold
+reads, the spec-compliance review and the user-facing text review). A reviewer whose model the harness cannot start
+itself is launched through the `scode-harness-shellout` skill.
+
+### Pull requests
+
+Build one linear stack of draft PRs with the `jjstack` skill, based on `main@origin`, or on this plan's own open PRs
+when it resumes, never on another plan's PRs. Bookmarks are `plan/host-uninstall-is-complete/<nn>-<short-name>`. Never
+mark a PR ready and never merge one. Correct a PR by rewriting it, also when an earlier run built it, never by stacking
+a correction on top.
+
+Each fix is executed as `review_feedback_queue/.agents/execute-outcomes.md`, "Execute triage outcomes", describes. Its
+PR carries the agreed change with its tests and any rule text, moves the outcome's entry from `TRIAGE_OUTCOMES.md` to
+the end of `TRIAGE_OUTCOMES_ARCHIVE.md` with its final Execution field, and removes the finding's file and its line in
+`review_feedback_queue/INDEX.md`.
+
+NOTE: This plan has the maintainer's exception (2026-12-24) to that file's one PR per outcome. Up to about five small
+fixes, each about 40 lines or fewer with its tests, share one PR when they change the same code, and the PR's
+description lists the findings it settles. A larger fix keeps its own PR, and so does every fix that changes a rule
+about security or approvals. A fix and its rule text are never split across PRs. The PR stack above already applies
+this; regroup only when the code turns out to call for it, within the same limits, and log why.
+
+Commit messages, PR text, changelog fragments, tests and validation follow root `AGENTS.md`, `.agents/validation.md`,
+`.agents/test-evidence.md` and `.agents/test-authoring.md` as they stand when the plan runs. This plan never edits
+`plans/`, and it leaves docs pages to `website/AGENTS.md`, "Regular changes do not edit docs pages".
+
+### Review gate
+
+Before a PR counts as finished, a fresh general-purpose agent on `opus` at `high` effort reviews it with a fresh
+context. That model and effort are a demand, not a suggestion. Its prompt names the repository root, the commit range,
+the file its findings go to, and this charter:
+
+> Review this PR's changes for general correctness (bugs, unhandled cases, broken invariants, behavior that differs from
+> the plan's acceptance criteria), for design (whether the change fits the codebase and the goal, and whether a simpler
+> shape would do), and for idiomatic code in the languages involved. Apply `.agents/test-authoring.md` to any test it
+> adds or changes. Report findings to the named file, most severe first, each with the file, the quoted code, what is
+> wrong and the smallest fix. Edit nothing and touch no version-control state.
+
+Settle what it finds before moving on. The spec-compliance review comes after that, when `plans/.agents/executing.md`,
+"Executing one plan", steps 8 and 11, calls for it.
+
+### Changing the plan while it runs
+
+Log every consequential choice as it is made, with the label DECISION and the alternatives considered.
+
+Before building something the outline does not describe (a new subsystem, new saved state, a second copy of a mechanism
+the repository has, or a generalization nobody planned), have a fresh-context sub-agent at the session's own model and
+effort review the departure. Give it the outcomes, the decisions, the outline, the current diff, what changed, why it is
+needed and which simpler alternative was ruled out, with this charter:
+
+> Identify where this plan does more than the user needs, and where it duplicates a mechanism the repository already
+> has. For each substantial new mechanism, explain which requirement makes it necessary and whether an existing facility
+> or narrower supported behavior would suffice. Where the plan builds something that does substantially the same job as
+> an existing mechanism, say whether that mechanism could be reused as it stands or generalized to serve both uses, or
+> whether keeping them separate is better because sharing would blur two different contracts, and what generalizing
+> would cost; never propose generalizing beyond the uses the plan actually has. Weigh the two against each other: a plan
+> is not simpler for copying a mechanism, and not better for generalizing one nobody else needs. Propose the smallest
+> coherent design that avoids needless duplication. Challenge planner-authored requirements; identify any simplification
+> that would change an explicit user requirement or repository constraint, and mark any reuse-versus-duplication choice
+> that is a close judgment call rather than clear-cut. Report concrete findings and alternatives, or say no unnecessary
+> complexity or duplication was found. Do not manufacture objections, add safeguards to justify an unnecessary
+> subsystem, or add abstraction to justify a generalization. Write findings to the supplied private file; change no
+> product files or VCS state.
+
+Repeated corrective reviews of one component call for the same reassessment before another repair round.
+
+Line counts are estimates from triage, not limits, except where an outcome's entry states a size gate. Going over a gate
+is a block, counted for that outcome alone when fixes share a PR. Drop machinery the outline proposed when the agreed
+behavior holds without it.
+
+### When nobody can answer
+
+Nobody watches this run. Never ask the maintainer anything in conversation, not even an optional question or an offer of
+more work. A fork within the agreed scope is decided and logged. A wider scope, a weaker guarantee, an agreed behavior
+left out, a size gate an outcome's entry sets and the fix exceeds, a finding whose premise no longer holds, or a rule
+change that needs the maintainer and is not listed below is a block (`plans/.agents/executing.md`, "Executing one plan",
+step 10): finish and push the work that does not depend on the answer first. A review finding or a log entry never
+authorizes such a change. Things worth knowing and possible follow-ups go into the report, as statements.
+
+A finding that another change has already fixed is not a block: confirm it on `main`, then settle its outcome with the
+bookkeeping alone and say so in the PR.
+
+### Resource watchdog
+
+Right after the resume protocol and before the first delegation, start the watchdog of the `scode-build-goal` skill, as
+that skill's "Resource watchdog" section describes, including its verification, its fallback and what to do on an alert.
+The script is `scripts/watchdog` beside that skill's `SKILL.md`, with symlinks resolved. The status file is
+`farhelm-plan-host-uninstall-is-complete-watchdog.json` in the parent directory of the executing checkout, never in the
+record. Watch the checkout, the home directory, `/tmp`, the status file's directory, the session's scratch directory,
+and any build directory on another filesystem, every 60 seconds, at the script's default alert levels. Run its `check`
+before every new workload. Record the handles in the log, and stop the watchdog when the plan closes.
+
+### Done
+
+Every PR in the stack exists as a draft and has passed its review gate, every outcome listed above is settled in one of
+them, and the latest `## Decisions` entry, if there is one, is satisfied. Delivering the report is the executor's
+closing step, not part of the goal.
+
+## Spec compliance
+
+The review at execution (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) checks the work against
+these lists, and `.agents/spec-compliance-review.md`, "Repeating a review", decides when it runs again. A rule change
+that is not listed here and needs the maintainer is a block.
+
+### Must honor
+
+- R-JXXEX: a partial failure is nonzero, separates done from remaining work and explains the retry.
+- R-1782V, R-V27QE: failures name paths and errors and ask to fix and retry; a late macOS failure says what is left
+  holds no data.
+- R-K70VX, R-WHK6T, R-G5RC2: the retry command goes last, and a retry continues.
+- R-QZ6WA, R-YFVCG, R-82WNQ, R-D93D2: the record says `removing`, flushed, before anything is removed, and what that
+  means to the installer and updater.
+- R-VB57Y, R-CT0VR, R-VNP95, R-4MCFN, R-ZV7F9, R-EXSAF, R-EJ6ZB, R-J1PGA: locks after the confirmation, the preview
+  flushed first, the report buffered, and removal only through the held folder in its order.
+- R-NNPAG, R-PNM5T, R-4K52Y, R-A1T96, R-NJQCK, R-VXAVN, R-5CNBG: the stop is orderly, never a kill, and only of the
+  app's own supervisor.
+- R-QG9WJ: only opening the app starts its supervisor.
+- R-0SAFR, R-T36TS: never report a result that did not happen; every stopped state has a way on.
+- R-PN6JS, R-2MJM0, R-K6457, R-BEPD8, R-B3FPQ: refusals name the check, path and result; ownership comes first.
+- R-FTED3, R-P7V02: `--dry-run` changes nothing, and kept data is shown.
+- R-YRHPX, R-E9EEE, R-H54G9, R-7YS6V: no purge, agents' own files untouched, the local uninstall keeps its scope.
+- R-6G602, R-AGMA3, R-FTFT2: on Linux no process checks and no service changes.
+- R-CR8RW, R-TKN0C: uninstall ends no terminal, and its preview keeps saying so.
+- R-1DBM1, R-AGGYF: Linux ownership evidence and lock shape stay as they are.
+- R-039HR, R-EF0DR, R-0GZCQ, R-4MRGE: a path that cannot be printed faithfully is never respelled into another one, and
+  refusals are actionable.
+- R-GD5AH, R-C7RX7, R-8VVRD: `docs/install_uninstall.md` changes with the behavior.
+- R-HR0F4, R-4RW2Y, R-EDK1T, R-KPPX6, R-AHMF8: whose the hook files are, where they live and who writes them.
+- R-48XTJ, R-8F135: exhaustive decisions per agent, listed in the harness map; the helm does not link the supervisor.
+- R-3ZEX9, R-PTQC6, R-SX9JE, R-GR876: one planning path run twice, frozen paths, the numbered plan.
+- R-SJSYW, R-K8PV2, R-G0382, R-ESM6M, R-CKS3J, R-8QYT7, R-VJ59Q: remote uninstall's existing refusals.
+- R-C8FF5, R-8TA7N, R-P5MAK, R-7AFVB, R-HGJ51: offline and repeated uninstalls still finish, and an offline retry warns
+  about unchecked sessions.
+- R-W7X1E, R-AVG5J, R-KZKK4, R-69HF6, R-VFTYR, R-N565P, R-GP8GQ, R-6CS4N: the order of removal, and the Mac job
+  inspection that Update and the stop step share with PR 5; an idle job can still be started, updated and retried.
+- R-PRQAD: the plist's `--state-dir` argument, which PR 5 reads back.
+- R-8E8F5, R-RZVT2, R-X4H7J, R-GW9SV, R-KA1G1, R-JB59X, R-XFTKT: the notice, where refusals point, and the host's menu.
+- R-HNJRC, R-8PRTJ, R-E9WDY, R-88BF2: which setups may simply be refused, and which old units are removed.
+- R-E3TW5, R-JSKTR, R-M57EV, R-2JS9V, R-KKKEH, R-83Q3Z, R-ETZKV, R-YWXCQ, R-F8F56, R-GKP1N, R-TXR86: how inspection
+  reads each platform, compares paths and reports.
+- R-MAH6H: the `stop-terminal-hosts` command and its exit status stay.
+- R-S2AWK, R-AZJV7, R-7NVTN, R-MXNY1: one supervisor per user, process numbers used only briefly, no new sweep or lock,
+  no new identity check on a confirmed operation.
+- R-07RYQ: host text is drawn as host text.
+- R-JGSPR, R-5AK0E, R-DA984, R-ZD671, R-9GJ9F, R-KGEXY, R-A2BX8, R-P6AC4, R-4XC14, R-DZ94T: the forwarder stays in place
+  and forwards every older invocation and stored hook command the same way.
+- R-5B3DS, R-MHC7G, R-08269, R-XK559, R-4JG3T, R-ESFX7: how the forwarder chooses and claims a version, inside the hook
+  timeouts.
+- R-6XA7Y, R-Z9T8Q, R-EM332, R-F9NYV, R-3ZGTQ, R-6GZAH: hooks and the custom reporter fail silently, Antigravity's hook
+  always answers `{}` and a newline, and a lone `--help` to the reporter still prints.
+- R-KR3ZZ, R-79F3Y, R-DZRB6, R-AKDGJ: the installer's layout, its record and what running sessions hold.
+- R-09A25, R-RKE1Q, R-R1GH5, R-74XK6, R-GNCXH, R-9WKD8, R-KJ5VF: what forgetting a host does, alike in Remove and
+  uninstall.
+- R-DRTZS, R-N6T5H, R-05VEM, R-YMWAA, R-Z0J91: the lock order, the tunnel gate and the other ways tunnels close.
+- R-BHMV9, R-GHG95: no wire change.
+
+### Must change
+
+1. R-TN1R7, `crates/farhelm/src/uninstall/CONTRACT.md`, PR 1. Follows from the outcome.
+
+   Current summary: "A refusal after the supervisor stop says the supervisor was stopped and that opening Farhelm starts
+   it again." The detail is empty.
+
+   Proposed summary: "A refusal after a supervisor stop says it was stopped and that opening Farhelm starts it again;
+   once removal has begun, the failure says that finishing the uninstall or reinstalling is the way on instead."
+
+   Proposed detail: "This includes a refusal because a second supervisor did not stop. Removal has begun once its first
+   step was tried; only then does the report call the uninstall incomplete. Opening Farhelm is not offered then, since
+   the app may be partly gone."
+
+   `enforced_by` gains PR 1's new tests about the stop.
+
+2. R-697Z8, `CONTRACT/install-local.md`, PR 2. Follows from the outcome: "give no command when the path holds control
+   characters".
+
+   Current summary: "A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command;
+   a held lock is reported as such, not as proof of what runs."
+
+   Current detail: "A version in use refuses with nothing removed, naming the version and an `lsof` command on its
+   program that shows what holds it. A held lock is reported as such, not as proof of what is running.
+
+   Why: a lock says only that something holds it, not what, and it need not be Farhelm."
+
+   Proposed summary: "A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command
+   (only the path when it cannot be quoted safely); a held lock is reported as such, not as proof of what runs."
+
+   Proposed detail: "A version in use refuses with nothing removed, naming the version and an `lsof` command on its
+   program that shows what holds it. The command works when pasted. A path that is not UTF-8 or holds a control
+   character is named without a command. A held lock is reported as such, not as proof of what is running.
+
+   Why: a lock says only that something holds it, not what, and it need not be Farhelm."
+
+3. R-5P1FX, `crates/farhelm/src/uninstall/CONTRACT.md`, PR 2. Follows from the same outcome.
+
+   Current summary: "Only after the stop does uninstall take the supervisor locks; a holder then is reported as usually
+   a supervisor it did not stop, with an `lsof` command."
+
+   Current detail: "The `lsof` command shows which process holds the lock."
+
+   Proposed summary: "Only after the stop does uninstall take the supervisor locks; a holder then is reported as usually
+   a supervisor it did not stop, with an `lsof` command (or only the path: R-697Z8)."
+
+   Proposed detail: "The `lsof` command shows which process holds the lock. R-697Z8 says when only the path is given."
+
+4. R-S2GM6, `CONTRACT/install-local.md`, PR 2 for the data folders. Follows from the outcome: "Name each kept data
+   folder that exists, in both the plan and the final message". It narrows what completion names to the folders
+   uninstall knows; the outcome leaves checkout folders as a small choice.
+
+   Current summary: "Uninstall retains persistent user data (list in detail), names the retained locations on
+   completion, and never presents itself as erasing all traces."
+
+   Current detail: "Persistent user data is retained, including session history, attachments, credentials, the host
+   registry, preferences, logs, cached payloads, repository caches, and prepared checkouts inside the configured
+   checkout roots. Completion names the retained data locations; retaining data must not be presented as erasing all
+   traces of Farhelm."
+
+   Proposed summary after PR 2: "Uninstall retains persistent user data (list in detail), names the retained data
+   folders it knows on completion, and never presents itself as erasing all traces."
+
+   Proposed detail after PR 2: "Persistent user data is retained, including session history, attachments, credentials,
+   the host registry, preferences, logs, cached payloads, repository caches, and prepared checkouts inside the
+   configured checkout roots. Retaining data must not be presented as erasing all traces of Farhelm.
+
+   The preview and completion name the data folders uninstall knows, the one the shell selects and the default one, that
+   exist when it makes its plan. When neither exists, it says so. Checkout folders are not named, and the preview says
+   that other custom locations are untouched."
+
+   `enforced_by` gains PR 2's new test.
+
+5. R-S2GM6, `CONTRACT/install-local.md`, PR 3 for the hook files. Settled by the outcome: "when the files exist, have
+   both uninstall paths name them and say how to delete them" and "The rule states the behavior." The maintainer
+   accepted the gap on 2026-12-24 (question `custom-grok-folder`).
+
+   Current text: what item 4 leaves.
+
+   Proposed summary after PR 3: "Uninstall retains persistent user data and the hook files Farhelm set up for Grok and
+   Antigravity (list in detail), names the retained data folders it knows and the hook files it finds on completion (gap
+   in detail), and never presents itself as erasing all traces."
+
+   Proposed detail after PR 3: "Persistent user data is retained, including session history, attachments, credentials,
+   the host registry, preferences, logs, cached payloads, repository caches, and prepared checkouts inside the
+   configured checkout roots. Retaining data must not be presented as erasing all traces of Farhelm.
+
+   The preview and completion name the data folders uninstall knows, the one the shell selects and the default one, that
+   exist when it makes its plan. When neither exists, it says so. Checkout folders are not named, and the preview says
+   that other custom locations are untouched.
+
+   The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) also stay. When uninstall finds them, the preview
+   and completion name them and say how to delete them. It looks in their standard places and, for Grok, under the
+   `GROK_HOME` of the shell it runs in.
+
+   Accepted gap: a Grok hook file that the supervisor set up under a different `GROK_HOME` is not found or named."
+
+   `enforced_by` gains PR 3's new test. `spec-lore/HISTORY.md` records the decision for R-S2GM6 and R-D9RM5 to name the
+   files rather than delete them, and the answer to the question.
+
+6. R-D9RM5, `CONTRACT/hosts-provisioning.md`, PR 3. Settled by the same outcome; the maintainer's same answer covers the
+   accepted gap.
+
+   Current summary: "Uninstall shows its plan, naming each path, before touching the host, and changes nothing until
+   confirmed; the data directory stays (plan contents in detail)."
+
+   Current detail: "The helm plans the removal over SSH. The plan: the supervisor's user service and its unit file or
+   launchd plist go; any terminal hosts and agent hosts are ended; Farhelm's private lib directory with the binary is
+   removed, together with any tmux binary an earlier release left there. Each file or directory is named by its path on
+   the host, hosts without their socket paths. The host's Farhelm data directory stays, named by its path, with a note
+   that deleting it by hand removes the data too."
+
+   Proposed summary: "Uninstall shows its plan, naming each path, before touching the host, and changes nothing until
+   confirmed; the data directory and the hook files Farhelm set up for agents stay (plan contents in detail)."
+
+   Proposed detail: "The helm plans the removal over SSH. The plan: the supervisor's user service and its unit file or
+   launchd plist go; any terminal hosts and agent hosts are ended; Farhelm's private lib directory with the binary is
+   removed, together with any tmux binary an earlier release left there. Each file or directory is named by its path on
+   the host, hosts without their socket paths. The host's Farhelm data directory stays, named by its path, with a note
+   that deleting it by hand removes the data too. The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) stay
+   too; when they exist in their standard places, the plan names them and says how to delete them.
+
+   Accepted gap: a Grok hook file under a custom `GROK_HOME` is not found or named."
+
+7. R-VH2PB, `CONTRACT/agent-integration.md`, PR 3. Follows from the same outcome.
+
+   Current summary: "Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves
+   them and names the path; both agents launch without them."
+
+   Current detail: "The hook change persists on the machine, and the hooks run in sessions outside Farhelm too, where
+   they only answer the agent. Turning setup off leaves the files in place, and the setting names the path to remove."
+
+   Proposed summary: "Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off
+   leaves them and names the path, and uninstalling leaves them too (detail); both agents launch without them."
+
+   Proposed detail: "The hook change persists on the machine, and the hooks run in sessions outside Farhelm too, where
+   they only answer the agent. Turning setup off leaves the files in place, and the setting names the path to remove.
+   Uninstalling Farhelm leaves them too (R-S2GM6, R-D9RM5). The program they name is then gone, so they answer nothing
+   until the user deletes them or a Farhelm installed later provides that program or sets them up again (R-KPPX6)."
+
+8. R-YMYVG, `SHARED/mac-bundle-layout.md`, PR 4. Follows from the outcome: "Make the forwarder quiet for agent hooks as
+   well, including the empty answer Antigravity expects, with a forwarder test and matching rule text."
+
+   Current summary: "The forwarder execs `Contents/Versions/<version>/farhelm` with the caller's arguments and
+   environment unchanged (shell additions in detail) and, for every invocation but a custom agent's conversation
+   reporter, its standard streams unchanged; that reporter stays silent and exits 0 even when the forwarder fails."
+
+   Current detail: "The forwarder `exec`s `Contents/Versions/<version>/farhelm` with the arguments and the caller's
+   environment variables as they are (the shell itself may add `PWD`, `SHLVL` and `_`, and a claimed start adds
+   `FARHELM_VERSION_LOCK_FD`), and for every invocation other than a custom agent's conversation reporter it passes the
+   standard streams through as they are.
+
+   Exception: for `custom-agent report-conversation`, unless the only further argument is `--help` or `-h`, the
+   forwarder sends its output to /dev/null before choosing a version and exits 0 even when it fails itself (R-V7BFG's
+   exception).
+
+   Why: the custom agent contract promises that the reporter stays silent and exits successfully (R-6GZAH), and a
+   forwarder failure would otherwise print into the agent's terminal and fail the agent's script."
+
+   Proposed summary: "The forwarder execs `Contents/Versions/<version>/farhelm` with the caller's arguments and
+   environment unchanged (shell additions in detail) and, for every invocation but a custom agent's conversation
+   reporter, its standard streams unchanged; that reporter stays silent and exits 0 even when the forwarder fails, and
+   when the forwarder cannot choose or claim a version for an agent hook, it exits 0 without an error (Antigravity's
+   hook answers `{}`)."
+
+   Proposed detail: "The forwarder `exec`s `Contents/Versions/<version>/farhelm` with the arguments and the caller's
+   environment variables as they are (the shell itself may add `PWD`, `SHLVL` and `_`, and a claimed start adds
+   `FARHELM_VERSION_LOCK_FD`), and for every invocation other than a custom agent's conversation reporter it passes the
+   standard streams through as they are.
+
+   Exception: for `custom-agent report-conversation`, unless the only further argument is `--help` or `-h`, the
+   forwarder sends its output to /dev/null before choosing a version and exits 0 even when it fails itself (R-V7BFG's
+   exception).
+
+   Exception: for an agent hook (`internal hook` and `internal goose-hook`), when the forwarder cannot choose or claim a
+   version, it prints no error and exits 0. For `internal hook --vendor antigravity` it then prints `{}` and a newline,
+   the answer that agent expects from every hook. A hook that starts keeps its standard streams.
+
+   Why: the custom agent contract promises that the reporter stays silent and exits successfully (R-6GZAH), hooks
+   promise the same (R-Z9T8Q, R-6XA7Y), and a forwarder failure would otherwise print into the agent's terminal and fail
+   the agent's script or hook."
+
+   `enforced_by` gains the two new forwarder tests.
+
+9. R-7340V, `SHARED/mac-bundle-layout.md`, PR 4. Follows from the same outcome.
+
+   Current summary: "Claim status 2 or 69 starts the version unlocked; any other status (75) retries the choice up to
+   three times, then prints one line and exits 127."
+
+   Current detail: "Status 2 (a `farhelm` from before version locks rejecting the unknown command) and 69 (the
+   filesystem cannot lock) start the version without a lock, with descriptor 8 closed and no variable. Anything else
+   (75: the version is gone or still exclusively held) closes descriptor 8 and chooses again, up to three times, then
+   prints one line and exits 127."
+
+   Proposed summary: "Claim status 2 or 69 starts the version unlocked; any other status (75) retries the choice up to
+   three times, then prints one line and exits 127 (a custom reporter or agent hook exits 0 without an error: R-YMYVG)."
+
+   Proposed detail: "Status 2 (a `farhelm` from before version locks rejecting the unknown command) and 69 (the
+   filesystem cannot lock) start the version without a lock, with descriptor 8 closed and no variable. Anything else
+   (75: the version is gone or still exclusively held) closes descriptor 8 and chooses again, up to three times, then
+   prints one line and exits 127, except for a custom agent's conversation reporter and agent hooks (R-YMYVG)."
+
+10. R-N2MA1, `SHARED/mac-bundle-layout.md`, PR 4. Follows from the same outcome.
+
+Current detail, first paragraph: "The forwarder reads Installed again, within the same three tries, and prints one line
+and exits non-zero only when the version it read last is still missing."
+
+Proposed detail, first paragraph: "The forwarder reads Installed again, within the same three tries, and fails (one line
+and a non-zero exit, except as R-YMYVG says) only when the version it read last is still missing."
+
+The summary and the rest stay: "A missing Installed version counts as a failed choice: the forwarder re-reads Installed
+within the same three tries and fails only if the last-read version is still missing."
+
+11. R-V7BFG, `SHARED/running-sessions.md`, PR 4. Follows from the same outcome.
+
+Current summary: "Any wrapper between a session and its target binary `exec`s the binary directly with arguments,
+environment (apart from R-YMYVG), standard streams, and exit status unchanged (silent on success; custom conversation
+reporters stay silent and exit 0 even on launcher failure; detail)."
+
+Current exception paragraph: "Exception: a custom agent's conversation reporter promises to stay silent and exit
+successfully even when it cannot write a report (R-6GZAH), and a launcher in front of it keeps that promise for its own
+failures too. The Mac forwarder (R-YMYVG) discards the reporter's output and exits 0 even when the forwarder itself
+fails before reaching the binary."
+
+Proposed summary: "Any wrapper between a session and its target binary `exec`s the binary directly with arguments,
+environment (apart from R-YMYVG), standard streams, and exit status unchanged (silent on success; custom conversation
+reporters stay silent and exit 0 even on launcher failure, and an agent hook for which the launcher cannot choose or
+claim a version shows no error and exits 0; detail)."
+
+Proposed exception paragraph: "Exception: a custom agent's conversation reporter promises to stay silent and exit
+successfully even when it cannot write a report (R-6GZAH), and a launcher in front of it keeps that promise for its own
+failures too. The Mac forwarder (R-YMYVG) discards the reporter's output and exits 0 even when the forwarder itself
+fails before reaching the binary. Agent hooks promise the same (R-EM332, R-Z9T8Q): when the forwarder cannot choose or
+claim a version, it shows no error and exits 0, and gives Antigravity the empty answer it expects (R-F9NYV)."
+
+The other paragraphs stay. `spec-lore/HISTORY.md` records that the 2026-12-08 exception for R-V7BFG and R-YMYVG now
+covers agent hooks (R-7340V and R-N2MA1 follow), with this outcome as the source. `enforced_by` gains the new forwarder
+tests.
+
+12. R-Y1A56, `crates/farhelm-helm/src/provisioning/CONTRACT.md`, PR 5. It guards a destructive action and becomes
+    stricter. Settled by the outcome: "compare it with the connected supervisor, and refuse on a mismatch."
+
+    Current summary: "A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job); a
+    supervisor started some other way is refused."
+
+    Current detail: "A connected supervisor whose service is absent was started some other way, and removing its lib
+    directory would leave it running from deleted files."
+
+    Proposed summary: "A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job) on
+    the state directory of the supervisor the helm is connected to; any other case, an unreadable process or directory
+    included, is refused (narrow accepted gap in detail)."
+
+    Proposed detail: "A connected supervisor whose service is absent was started some other way, and removing its lib
+    directory would leave it running from deleted files. If the service runs on another state directory, it is a
+    different supervisor: uninstall would stop that one and end sessions it never checked. The service's directory is
+    the one its main process (on a Mac, the loaded job) was started with, and the two are compared as the host resolves
+    them, with the home normalization of R-F8F56. A service with no running process, or whose directory cannot be read
+    or resolved, is refused.
+
+    Accepted gap: a service that is just failing to start on the directory a hand-started supervisor already holds can
+    match for a moment."
+
+    `enforced_by` becomes
+    `test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_hosts_whose_removal_farhelm_does_not_own`, the new
+    script-level Mac test, and `review`. `spec-lore/crates/farhelm-helm/src/provisioning/HISTORY.md` records the
+    decision. The gap exists today and gets smaller; the outcome's Decision leaves "very narrow moments" as they are.
+
+13. R-790N1, `CONTRACT/hosts-connection.md`, PR 6. Follows from the outcome.
+
+Current summary: "The final step of a successful Uninstall forgets the host under the same rules as Remove."
+
+Current detail: "The rules are R-09A25, R-RKE1Q and R-R1GH5."
+
+Proposed detail: "The rules are R-09A25, R-RKE1Q and R-R1GH5. Like Remove, it closes the host's localhost tunnels
+(R-C5RDQ)." The summary stays. If the tunnel check is a new test, `enforced_by` gains it.
+
+14. R-C5RDQ, `CONTRACT/open-url-and-tunnels.md`, PR 6. Follows from the outcome; Remove already behaves this way.
+
+    Current summary: "A tunnel lives only in helm memory until the session is deleted, Farhelm quits or the user closes
+    it; agent stop and restart keep it, and reopening the same session and target reuses it."
+
+    Proposed summary: "A tunnel lives only in helm memory until the session is deleted, its host is removed or
+    uninstalled, Farhelm quits or the user closes it; agent stop and restart keep it, and reopening the same session and
+    target reuses it." The detail stays empty. `enforced_by` gains the test that opens a tunnel before the uninstall,
+    and `test:crates/farhelm-helm/src/tunnels.rs::identical_suffixes_keep_tunnel_reuse_lists_and_cleanup_entry_scoped`,
+    which already covers Remove. `spec-lore/HISTORY.md` records the decision for R-790N1 and R-C5RDQ.
+
+### Concerns
+
+- R-3BX7G (supervisor wire): no. PR 3 adds a method to a shared type, no message or field.
+- R-6D400 (terminal and agent host wire): no.
+- R-RDJKN (release site and web): no. The forwarder is part of `scripts/install.sh`, which is published as before.
+- R-ZM4W8 (persisted state): no. No stored format or default changes.
+- R-QMPWJ (running sessions): yes. PR 4 changes what an older session's hook sees through the forwarder: less output on
+  failure and nothing new to accept. `SHARED/running-sessions.md` is edited.
+- R-C5698 (installer and updater layout): yes. PR 4 changes the forwarder the installer writes; its place, name and
+  handling of successful starts stay. PRs 1 to 3 change what uninstall prints, not what it removes.
+- Does an older or newer component see something different? Only through the forwarder: a newer forwarder in front of an
+  older version behaves the same on success.
+- Does something change about what survives a restart, or what a running session needs? No.
+- Does the installer's or updater's layout, the Mac bundle or the release site change? Only the forwarder's text.
+- Does the command line agents are taught, or what an agent sees in its terminal, change? Yes, in PR 4: an agent no
+  longer sees the forwarder's error for a hook (R-EM332).
+- Is there a new outbound connection, credential flow, trust decision or destructive action? No. PR 5 makes an existing
+  destructive action refuse more. PR 6 closes listeners earlier.
+- Is there a branch per agent or provider outside the allowed places? Yes, in PR 4: the outcome asks the shell forwarder
+  for Antigravity's answer, and it cannot call the Rust code. The harness map lists it, and a test over every hook
+  vendor compares it with the exhaustive match. PR 3 adds an exhaustive method on `AgentKind`.
+
+### Approved sentences in full
+
+The entries above give these as edits. Once the named PR is in, the sentence reads as here, which is what the maintainer
+approved. Where another plan has changed the same sentence on `main` first, keep its change and make only this plan's.
+
+## Release note
+
+No release note needed.
