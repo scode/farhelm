@@ -38,7 +38,8 @@
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
 //! - **One request per session.** The shortcut and naming mode honor the same holds as the row menu
 //!   ([`menu::refused`]), including an inline confirmation and a change to the session's environment. The store
-//!   refuses a Save if other work started on the session while the editor was open.
+//!   refuses a Save if other work started on the session while the editor was open, and the editor says so where it
+//!   shows the helm's refusals, keeping the draft.
 //! - **A session the list does not show.** The editor reads the session from the store by key, never from the list,
 //!   and the helm keeps the open session in the store while a filter or the listing cap leaves it out of the list
 //!   (`super::filters`, "The query names the open session"). So the shortcut renames the open session "even if its row
@@ -80,7 +81,7 @@ use crate::drafts::DraftInput;
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, MainAction};
-use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::store::HelmStore;
 use crate::theme::{self, Palette, metrics};
 use crate::{local_state, session};
@@ -392,6 +393,9 @@ pub(crate) struct RenameEditor {
     title: DraftInput,
     /// Whether a complete listing has proved the session gone, which disables Save.
     unavailable: bool,
+    /// Whether the last Save was not even sent because other work held the subject, which the editor says until the next
+    /// Save (R-08Z5Q). Kept here and not in the shared draft, whose other editors have their own ways to say it.
+    busy: bool,
     /// Set right after the layer opens; taken when the editor closes itself, so it closes once.
     layer: Option<LayerId>,
     /// The store's pushes.
@@ -429,6 +433,7 @@ impl RenameEditor {
             current: HostText::from_host(title),
             title: title_field,
             unavailable: false,
+            busy: false,
             layer: None,
             _pushes: pushes,
         }
@@ -448,7 +453,8 @@ impl RenameEditor {
     }
 
     /// Save the draft as the session's title, exactly as it stands. Does nothing while Save is unavailable or a save is
-    /// in flight. A success closes the editor; a refusal is kept in the draft, which the editor draws. In naming mode a
+    /// in flight. A success closes the editor; a refusal is kept in the draft, which the editor draws. A save the store
+    /// refuses because the subject has other work in flight sends nothing and says so in the same place. In naming mode a
     /// draft that is the session's current title closes the editor with nothing sent.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.unavailable || self.title.draft().is_saving() {
@@ -460,6 +466,7 @@ impl RenameEditor {
         {
             return self.cancel(window, cx);
         }
+        self.busy = false;
         let subject = self.subject.clone();
         let handle = window.window_handle();
         let started = DraftInput::save(
@@ -486,7 +493,11 @@ impl RenameEditor {
                     let _ = list.update(cx, |list, cx| list.clear_marks(cx));
                 }
             }
-            Err(not_started) => tracing::debug!(?not_started, "name not sent"),
+            Err(not_started) => {
+                tracing::debug!(?not_started, "name not sent");
+                self.busy = matches!(not_started, NotStarted::Busy(_));
+                cx.notify();
+            }
         }
     }
 
@@ -594,7 +605,17 @@ impl Render for RenameEditor {
             ));
         // The notices remain in the frame's scrolling body, independently of the field at the top.
         let context = session_context(&self.subject, palette, cx);
-        let refusal = self.title.draft().refusal();
+        // A save that never went out is news about the draft on screen, so it goes before the last one's refusal. It
+        // says to try again, which it can't while Save is unavailable.
+        let busy_line = (self.busy && !self.unavailable).then(|| {
+            // Named after the button that was pressed (R-NFHE1).
+            let what = match self.subject {
+                Subject::NewGroup { .. } => "Not created",
+                Subject::Session { .. } | Subject::Group(_) => "Not saved",
+            };
+            HostText::from_host(format!("{what}: {}", NotStarted::BUSY_REASON))
+        });
+        let refusal = busy_line.as_ref().or(self.title.draft().refusal());
         // The field holds the raw title, since that is what the user edits and what Save sends, and the field draws
         // invisible and direction-changing characters as nothing (or reorders the text around them). So whenever
         // escaping changes the title it is also shown escaped here (R-HT9A2, R-07RYQ). The test is "escaping changes

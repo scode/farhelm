@@ -452,6 +452,67 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
     }
 }
 
+/// Why this matters: the menu and the header refuse a busy session before they ask, but other work can start while the
+/// question is open. Confirming then closed the question as if the action had worked (R-08Z5Q).
+///
+/// Specified for Stop and Replace from the row's menu and Restart from the header, with other work taking the session
+/// while the question is open: Confirm closes the question, sends nothing, and the row says the action wasn't started.
+#[gpui::test]
+fn an_action_confirmed_on_a_busy_session_says_it_was_not_started(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 1)], false));
+    pending(&mut fake);
+    for name in ["Stop", "Replace", "Restart"] {
+        match name {
+            "Stop" => choose(cx, "session-menu-a", "session-menu-stop"),
+            "Replace" => choose(cx, "session-menu-a", "session-menu-replace"),
+            _ => test_support::click(cx, "session-header-restart"),
+        }
+        assert!(drawn(cx, "prompt"), "the premise: {name} asks");
+        cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+            .expect("the premise: a was free");
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        assert!(!any_layer(cx), "{name}'s question closed");
+        assert_eq!(pending(&mut fake), [], "{name} sent nothing");
+        assert_eq!(
+            label_of(cx, "session-outcome-a"),
+            Some(format!(
+                "{name}: not started, another operation was in progress. Try again."
+            ))
+        );
+        cx.update(|_, cx| super::bulk::release("a", cx));
+        test_support::settle(cx);
+    }
+}
+
+/// Why this matters: Replace also waits for host changes, and that check used to swallow the answer without a word when
+/// the session was busy too (R-0GZCQ).
+///
+/// Specified: with Replace's question open, Add host's probe starts and other work takes the session. Confirm sends no
+/// Replace, and the row says it was not started because of the other work.
+#[gpui::test]
+fn a_busy_session_says_so_during_a_host_change_too(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{HostChange, start_host_change};
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], false));
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-replace");
+    start_host_change(cx, HostChange::Probe);
+    assert!(
+        cx.update(|_, cx| crate::hosts::host_change_in_flight(cx)),
+        "the premise: a host change runs"
+    );
+    assert!(drawn(cx, "prompt"), "the premise: the question stays open");
+    cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+        .expect("the premise: a was free");
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(pending(&mut fake), [], "Replace was not sent");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Replace: not started, another operation was in progress. Try again.")
+    );
+}
+
 // ---- While a Stop or a Replace runs --------------------------------------------------------------------------------
 
 /// R-2VNK1: "A Stop shows a spinner and "Stopping…" on the session's row", and R-DEXZZ: each session excludes its own

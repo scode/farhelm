@@ -761,6 +761,51 @@ fn an_unasked_answer_after_the_user_moved_on_stays_on_the_row(cx: &mut TestAppCo
     assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(UNASKED));
 }
 
+/// Why this matters: the question can be confirmed after other work took the session, or after its environment began to
+/// be deleted. Closing it without a word would look as if the Delete had been sent (R-08Z5Q).
+///
+/// Specified: confirmed while the session has other work in flight, Delete sends nothing and the row says it was not
+/// started. Confirmed once the environment is being deleted, it sends nothing and the row gives that reason, since
+/// trying again would not help.
+#[gpui::test]
+fn a_delete_confirmed_too_late_says_why_it_was_not_sent(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    assert!(drawn(cx, "prompt"), "the premise: Delete asks");
+    cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+        .expect("the premise: a was free");
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    assert!(deletes(&mut fake).is_empty());
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Delete: not started, another operation was in progress. Try again.")
+    );
+    cx.update(|_, cx| super::bulk::release("a", cx));
+    test_support::settle(cx);
+
+    choose_delete(cx, "session-menu-a");
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, deleting(None)),
+        cx,
+    );
+    assert!(drawn(cx, "prompt"), "the premise: the question stays open");
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(deletes(&mut fake).is_empty());
+    let reason = cx
+        .update(|_, cx| super::environment::deleting_reason("a", cx))
+        .expect("the premise: the sandbox is being deleted");
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Delete: {reason}"))
+    );
+}
+
 // ---- Other answers -------------------------------------------------------------------------------------------------
 
 /// The helm answers within 20 seconds and carries on past that (decided by the migration's orchestrator on

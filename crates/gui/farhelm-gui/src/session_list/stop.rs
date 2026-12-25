@@ -264,13 +264,13 @@ pub(crate) fn confirm(frozen: Frozen, _: &mut Window, cx: &mut App) {
 }
 
 /// Send `key`'s Stop with `guard` through the operation store, and keep what its reply says on the row. A session that
-/// already has a request in flight sends nothing.
+/// already has a request in flight sends nothing, and its row says so ([`super::bulk::not_sent`]).
 pub(crate) fn send(key: &str, guard: SessionStopRequest, cx: &mut App) {
     if !plain_allowed(key, cx) {
         return;
     }
     if let Err(refused) = start(key, guard, |_| {}, cx) {
-        tracing::debug!(?refused, "a Stop was not sent");
+        super::bulk::not_sent(key, Work::Stop, "Stop", refused, cx);
     }
 }
 

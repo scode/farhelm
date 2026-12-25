@@ -423,10 +423,11 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
 }
 
 /// Send `key`'s Delete with `guard` through the operation store. A session that already has a request in flight sends
-/// nothing: R-DEXZZ lets each session exclude its own competing actions.
+/// nothing, since R-DEXZZ lets each session exclude its own competing actions, and its row says so
+/// ([`super::bulk::not_sent`]).
 fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
     if let Err(refused) = start(key, guard, |_| {}, cx) {
-        tracing::debug!(?refused, "a Delete was not sent");
+        super::bulk::not_sent(key, Work::Delete(guard), "Delete", refused, cx);
     }
 }
 

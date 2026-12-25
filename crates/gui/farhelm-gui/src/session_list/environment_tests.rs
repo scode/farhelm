@@ -19,7 +19,7 @@ use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, HelmMarker, HostStateView, HostView,
     KeyedEntry, RefreshView, SessionRow,
 };
-use farhelm_proto::{EnvironmentHostView, LaunchTarget, Place, SessionStatus};
+use farhelm_proto::{EnvironmentHostView, LaunchTarget, Place, SessionStatus, SessionStopRequest};
 use gpui::{Role, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -1343,6 +1343,34 @@ fn suspend_recovery_explains_a_host_transition(cx: &mut TestAppContext) {
     assert!(pending(&mut fake).is_empty());
 }
 
+/// Why this matters: the question looks at its host, not at the session's own work, so a drag released while it is open
+/// can leave the session busy when it is confirmed. The question then closed as if the sandbox were suspended
+/// (R-08Z5Q).
+///
+/// Specified: with other work on the session at the answer, Confirm sends nothing and the row says Suspend was not
+/// started.
+#[gpui::test]
+fn a_suspend_confirmed_on_a_busy_session_says_it_was_not_started(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-suspend");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[session("a")], false)));
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt"), "the premise: Suspend asks");
+    cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+        .expect("the premise: a was free");
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(!any_layer(cx), "the question closed");
+    assert!(pending(&mut fake).is_empty(), "nothing was sent");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Suspend: not started, another operation was in progress. Try again.")
+    );
+}
+
 /// A launch on the same host must not be frozen by the new recovery control. Both entry points
 /// explain the wait and refuse even the activity read while the create is outstanding.
 #[gpui::test]
@@ -1381,6 +1409,36 @@ fn a_pending_launch_holds_suspend_recovery(cx: &mut TestAppContext) {
     for command in commands {
         fake.reply(command.id, 200, None);
     }
+}
+
+/// Why this matters: Suspend waits for this window's own launch to the same host (R-ETMN8). The question disables its
+/// answer while such a launch runs, and the send checks once more. That last check used to drop the answered action
+/// without a word (R-08Z5Q). No press can reach it in a test, since the question refuses even a stale click, so this
+/// sends the answer itself.
+///
+/// Specified: with a launch to the sandbox under way, an answered Stop and suspend sends nothing and the row says a
+/// session is still starting there.
+#[gpui::test]
+fn an_answered_stop_and_suspend_that_meets_a_launch_says_why_it_waits(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
+    cx.update(|_, cx| {
+        super::environment::stop_and_suspend("a", 2, SessionStopRequest::default(), cx);
+    });
+    test_support::settle(cx);
+    assert!(
+        fake.commands()
+            .iter()
+            .all(|command| !is_environment(&command.path))
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some(
+            "Stop and suspend: A session is still starting on this host. Try again once it finishes."
+        )
+    );
 }
 
 /// Recovery becomes obsolete even if the session is outside the current query. A later Resume
