@@ -54,6 +54,8 @@ use crate::session::Connection;
 use crate::terminal::attachments::STRIP_ID;
 use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
+use crate::voice::files::{Stopped, Undelivered};
+use crate::voice::recordings;
 use crate::{focus, root};
 
 mod bottom;
@@ -10478,15 +10480,22 @@ impl Harness<'_> {
     /// draft or the surface before the host replies.
     fn voice_upload(&mut self, preamble: &str) -> FakeAnswer<String> {
         let view = self.view.clone();
-        self.cx.update(|window, cx| {
+        let wav = self.cx.update(|window, cx| {
+            let (id, wav) = recordings::six_seconds("s1", preamble, cx);
             view.update(cx, |view, cx| {
                 assert!(view.voice_focused(window, cx));
                 assert_eq!(view.voice_ready(window, cx), Ok(()));
-                view.voice_attach(b"audio".to_vec(), preamble.into(), 6_000, window, cx);
-            })
+                view.voice_attach(id, cx);
+            });
+            wav
         });
         settle(self.cx);
-        self.upload(UploadSource::Bytes(b"audio".to_vec()))
+        self.upload(UploadSource::Bytes(wav))
+    }
+
+    /// The recording waiting or uploading at the session.
+    fn kept_recording(&mut self) -> Option<recordings::Kept> {
+        self.cx.update(|_, cx| recordings::kept("s1", cx))
     }
 }
 
@@ -10655,8 +10664,8 @@ fn a_roomy_pane_keeps_the_draft_in_place_during_approval() {
     });
 }
 
-/// A recording and its upload occupy different rows. The editor must stay put as each appears and
-/// disappears, with the upload named for a screen reader and a pre-existing draft left unsent.
+/// A recording's controls give way to the line about its upload. The editor must stay put as each appears and
+/// disappears, with the upload announced to a screen reader and a pre-existing draft left unsent.
 /// Stage only the recorder's side of the handoff so the test needs no microphone.
 #[test]
 fn voice_handoff_keeps_the_draft_visible_at_the_pane_floor() {
@@ -10687,19 +10696,19 @@ fn voice_handoff_keeps_the_draft_visible_at_the_pane_floor() {
             h.cx.update(|_, cx| crate::voice::controller::cancel(cx));
             let upload = h.voice_upload("Listen");
             h.present();
-            assert!(!h.has_element("voice-status"));
-            assert_eq!(
-                h.exposed(STRIP_ID),
-                Some((
-                    Some(gpui::Role::Status),
-                    Some("Attaching voice-1.wav…".into())
-                ))
-            );
-            assert_strip_in_its_slot(h.assert_prompt_area_fits(&[COMPOSER_ID]));
-            assert_eq!(node_bounds(&test_support::frame(h.cx), COMPOSER_ID), editor);
+            assert!(!h.has_element("voice-status") && !h.has_element(STRIP_ID));
+            let (role, words) = h.exposed("voice-kept-status").unwrap();
+            assert_eq!(role, Some(gpui::Role::Status));
+            assert!(words.unwrap().starts_with("Uploading the recording…"));
+            assert!(!h.has_element("voice-kept-send") && !h.has_element("voice-discard"));
+            let nodes = test_support::frame(h.cx);
+            let bar = node_bounds(&nodes, "voice-kept");
+            assert!(!bar.is_empty() && bar.bottom() <= editor.top());
+            assert!(bar.size.height <= px(crate::voice::overlay::kept_room(false)));
+            assert_eq!(node_bounds(&nodes, COMPOSER_ID), editor);
             upload.answer(Ok("/srv/voice-1.wav".into()));
             h.present();
-            assert!(!h.has_element(STRIP_ID));
+            assert!(!h.has_element("voice-kept-status"));
             assert!(h.sent().is_empty());
             assert_eq!(h.read(|view, _| view.chips()), ["/srv/voice-1.wav"]);
             assert!(h.read(|view, cx| view.draft(cx)).unwrap().contains("keep"));
@@ -11100,6 +11109,65 @@ fn voice_loses_auto_send_when_the_view_is_hidden(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// A chat's agent that ends during the upload leaves no editor for the instruction. The recording waits for the
+/// Restart with the path it already has, instead of turning into a bare file.
+#[gpui::test]
+fn a_recording_for_an_ended_chat_agent_waits_for_the_restart(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    let kept = h.kept_recording().unwrap();
+    assert_eq!(kept.reason, Some(Stopped::NotSent(Undelivered::AgentEnded)));
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::host_path(kept.id, cx))
+            .as_deref(),
+        Some("/srv/one.wav")
+    );
+}
+
+/// A failed upload leaves the draft as it was and frees the slot it held (R-1S9PD), so that the same recording can be
+/// sent again. The recording's own bar gives the reason, so the strip has nothing to add.
+#[gpui::test]
+fn a_failed_recording_returns_its_attachment_slot(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("", 31);
+    let upload = h.voice_upload("Listen");
+    assert!(h.read(|view, cx| view.voice_accepts_kept(cx)).is_err());
+    upload.answer(Err(farhelm_helm_client::TransferError::NotSent(
+        "offline".into(),
+    )));
+    h.present();
+    assert_eq!(h.read(|view, cx| view.voice_accepts_kept(cx)), Ok(()));
+    assert_eq!(h.read(|view, _| view.chips()).len(), 31);
+    assert!(!h.has_element(STRIP_ID));
+    // Not the technical detail, which would only add a second colon.
+    assert_eq!(
+        h.kept_recording().unwrap().reason,
+        Some(Stopped::UploadRefused(
+            "the request did not reach the helm".into()
+        ))
+    );
+
+    let kept = h.kept_recording().unwrap();
+    let wav = crate::voice::wav(&vec![0; 6 * crate::voice::SAMPLE_RATE as usize]);
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, cx)));
+    settle(h.cx);
+    h.upload(UploadSource::Bytes(wav))
+        .answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert_eq!(h.kept_recording(), None);
+    assert_eq!(h.read(|view, _| view.chips()).len(), 32);
 }
 
 /// The microphone preflight has to count pending transfers as well as chips. A full draft should refuse

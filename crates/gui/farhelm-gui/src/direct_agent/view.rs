@@ -492,7 +492,9 @@ use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
 use crate::terminal::{CellMetrics, TextSize, text_size};
-use crate::voice::files::Stopped;
+use crate::voice::files::{Stopped, Undelivered};
+use crate::voice::overlay::Refusal;
+use crate::voice::recordings::{self, RecordingId};
 use crate::{local_time, render_count, theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
@@ -957,6 +959,13 @@ pub(crate) fn more_unsent_text(lead: HandedBack, more: More, closed: bool) -> St
     let reason = more.why.filter(|why| *why != lead);
     let words = came_back_text(&format!("{} more", more.count), reason, more, closed);
     format!(" {words}")
+}
+
+/// Why a full prompt can't take a recording.
+pub(crate) fn slots_full() -> String {
+    format!(
+        "All {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots are in use. Remove an attachment first."
+    )
 }
 
 /// Count the other prompts that came back once the lead prompt or the editor itself is gone ([`Unsent::Others`]).
@@ -3815,6 +3824,10 @@ impl DirectAgentView {
         self.spinner = None;
         self.dots = None;
         self.live = false;
+        // As for a terminal: the pane can keep this view a while longer, and its queue must not start another upload
+        // for a connection that is gone.
+        self.attachments
+            .update(cx, |attachments, cx| attachments.hand_over(cx));
         cx.notify();
     }
 
@@ -5636,11 +5649,14 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Losing the surface stops recording immediately and keeps what was said, with the reason `why`. A WAV already
-    /// handed to Attachments can still land, but the resulting chip belongs to the draft even if the user gets back
-    /// before the upload finishes.
-    fn interrupt_voice(&mut self, why: Stopped, cx: &mut Context<Self>) {
+    /// Losing the surface stops recording immediately and keeps what was said, with the reason `why`. A recording
+    /// already in the upload queue can still land, but the resulting chip belongs to the draft even if the user gets
+    /// back before the upload finishes.
+    pub(crate) fn interrupt_voice(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_generation = self.voice_generation.wrapping_add(1);
+        let left = Undelivered::after_leaving(&why);
+        self.attachments
+            .update(cx, |attachments, _| attachments.leave(left));
         crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
@@ -5662,52 +5678,34 @@ impl DirectAgentView {
         if !self.is_live() || self.inert || self.composer.is_none() {
             return Err("Not connected to the agent. Try again once it reconnects.".into());
         }
-        self.voice_slot(cx)
+        self.voice_slot(cx).map_err(Refusal::help)
     }
 
     /// A recording needs an attachment slot. Say so before the user dictates into a full prompt, and on a kept
     /// recording's disabled Send.
-    fn voice_slot(&self, cx: &App) -> Result<(), String> {
+    fn voice_slot(&self, cx: &App) -> Result<(), Refusal> {
         if self.free_attachment_slots(cx) == 0 {
-            return Err(format!(
-                "All {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots are in use. Remove an attachment first."
-            ));
+            return Err(Refusal::Full);
         }
         Ok(())
     }
 
-    /// Whether a kept recording can be sent here or continued. The error is the help on its disabled buttons, so it says
-    /// what to do: nothing but a Restart brings an ended agent back, while a lost connection returns by itself.
-    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), String> {
+    /// Whether a kept recording can be sent here or continued.
+    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
         if self.closed().is_some() {
-            return Err(crate::voice::overlay::RESTART_FIRST.into());
+            return Err(Refusal::AgentEnded);
         }
         if !self.is_live() || self.inert || self.composer.is_none() {
-            return Err(crate::voice::overlay::RECONNECT_FIRST.into());
+            return Err(Refusal::Disconnected);
         }
         self.voice_slot(cx)
     }
 
-    /// Use the same queue as a paste, including its visible refusal if the surface changed during capture.
-    pub(crate) fn voice_attach(
-        &mut self,
-        bytes: Vec<u8>,
-        preamble: String,
-        duration_ms: u64,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.offer(
-            vec![Offered::VoiceWav {
-                bytes,
-                prompt: attachments::VoicePrompt {
-                    preamble,
-                    duration_ms,
-                    submit_guard: attachments::SubmitGuard::Direct(self.voice_generation),
-                },
-            }],
-            cx,
-        );
+    /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it, which rules out every refusal
+    /// `offer` has for a paste.
+    pub(crate) fn voice_attach(&mut self, id: RecordingId, cx: &mut Context<Self>) {
+        let guard = attachments::SubmitGuard::Direct(self.voice_generation);
+        self.offer(vec![Offered::Recording(id, guard)], cx);
     }
 
     /// Count each file once, from admission through chip removal or submission.
@@ -5721,7 +5719,21 @@ impl DirectAgentView {
     /// closed since the offer still gets the chip, drawn beside its closed line ([`Self::closed_chips`]). Keep this
     /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
     /// file is on the host, so a refusal must say that it was uploaded.
+    ///
+    /// A recording counts as delivered once the draft has it. A closed agent has no editor to take its instruction, so
+    /// that recording waits at its bar for the Restart instead.
     fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = uploaded.recording() {
+            if self.closed().is_some() || self.composer.is_none() {
+                recordings::not_sent(id, Undelivered::AgentEnded, cx);
+                return;
+            }
+            if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
+                recordings::not_sent(id, Undelivered::Full, cx);
+                return;
+            }
+            recordings::delivered(id, cx);
+        }
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
             self.refuse_attachment(
                 AttachmentRefusal::Limit(format!(
@@ -5830,8 +5842,8 @@ impl DirectAgentView {
         }
     }
 
-    /// Admit a whole drop or paste at once (R-1S9PD). Uploading only what fits could leave the user thinking all
-    /// the files went with the prompt. Check the path limit (R-MQ6EB) against the draft and queue as they stand
+    /// Admit a whole drop, paste or recording at once (R-1S9PD). Uploading only what fits could leave the user thinking
+    /// all the files went with the prompt. Check the path limit (R-MQ6EB) against the draft and queue as they stand
     /// when the files are known, since a clipboard read can take time.
     ///
     /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live, so a new

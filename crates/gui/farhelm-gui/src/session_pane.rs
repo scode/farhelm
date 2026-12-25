@@ -596,6 +596,9 @@ impl SessionPane {
                 cx,
             );
             mounted.set = if card || retired {
+                if let Some(set) = &mounted.set {
+                    set.update(cx, |set, cx| set.agent_ended(cx));
+                }
                 None
             } else {
                 match self.parked.current(cx).remove(&mounted.key) {

@@ -16,17 +16,19 @@ request. This applies to whichever single modifier you choose for dictation. mac
 on the key.
 
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
-**Waiting**, Farhelm shows the uploaded file's path and types nothing. If the status is unknown, Farhelm pastes the
-prompt and leaves Enter to you. It also leaves Enter to you if you type in the terminal or open a dialog after sending
-the recording, or if you were composing text with an input method when you sent it, when the upload started or when it
-finished. Farhelm can miss a permission question, in which case the automatic Enter can still approve an action you
-didn't intend to allow. For a directly integrated agent, a pending permission request leaves the prompt in your draft.
+**Waiting**, Farhelm types nothing and keeps the recording for you to send again. That needs no second upload. If the
+status is unknown, Farhelm pastes the prompt and leaves Enter to you. It also leaves Enter to you if you type in the
+terminal or open a dialog after sending the recording, or if you were composing text with an input method when you sent
+it, when the upload started or when it finished. Farhelm can miss a permission question, in which case the automatic
+Enter can still approve an action you didn't intend to allow. For a directly integrated agent, a pending permission
+request leaves the prompt in your draft.
 
 If something interrupts a recording, what you said is kept: the microphone fails, the agent exits, you switch to another
 session, the host disconnects or suspends, or Farhelm quits or crashes. It waits in its session with the reason. You can
-send it, record more or discard it, and Farhelm never sends it by itself. While you're looking at something else, a
-notice says where it is. If the session has been deleted, you can send the recording to the open one. Until then the
-recording is saved on your computer, readable only by you. A crash can cost about the last second.
+send it, record more or discard it, and Farhelm never sends it by itself. The same happens when the upload fails. If the
+upload may have arrived anyway, Farhelm warns that sending again may add a second copy. While you're looking at
+something else, a notice says where it is. If the session has been deleted, you can send the recording to the open one.
+Until then the recording is saved on your computer, readable only by you. A crash can cost about the last second.
 
 An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens. If the microphone
 takes 10 minutes to open, Farhelm stops, keeps what you had already recorded and shows a notice. A kept recording

@@ -54,10 +54,6 @@ consequences.
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
 
-- [`failed-voice-upload-loses-recording.md`](failed-voice-upload-loses-recording.md) — `finished()` and `hand_over()`
-  (`terminal/attachments.rs:1019`, `:1073`) keep no copy of a recording's bytes, so a failed upload or a session switch
-  loses up to ten minutes of speech (borderline `highest`/`high`).
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).

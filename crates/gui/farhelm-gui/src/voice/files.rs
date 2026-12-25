@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::MAX_SAMPLES;
+use crate::host_text::{HostSentence, HostText};
 
 /// Raise this only for a change that an older app would misread. A new optional field needs no new version. A start
 /// leaves files with any other version alone, since a newer app may still want them.
@@ -27,7 +28,7 @@ const VERSION: u32 = 1;
 
 /// Why a recording is waiting for the user. Stored, so a restart can still give the reason. Names are part of the file
 /// format.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "why", content = "detail", rename_all = "snake_case")]
 pub(crate) enum Stopped {
     /// The recorder's own message, which already says what to do about the microphone.
@@ -44,13 +45,105 @@ pub(crate) enum Stopped {
     Suspended,
     /// Farhelm quit or crashed. Nothing writes this at quit; a start infers it from a description without a reason.
     Closed,
+    /// This attempt uploaded nothing, though an earlier one still may have ([`Description::maybe_uploaded`]). The detail
+    /// can be the host's own words.
+    UploadRefused(String),
+    /// Nothing answered the upload, so its outcome is unknown. Sending again is still right, but the user has to hear
+    /// about the second copy it may make (R-632BV).
+    UploadUnknown,
+    /// The answer was an error that doesn't rule out a file on the host either. The detail says what to fix, and can be
+    /// the host's own words.
+    UploadUnclear(String),
+    /// The host may have the file, but nothing was typed. See [`Description::uploaded`].
+    NotSent(Undelivered),
+}
+
+/// Why a sent recording never got into the prompt.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Undelivered {
+    /// The user opened another session or tab (R-D30DP).
+    Switched,
+    /// The agent was waiting for an answer, which the prompt could have become.
+    Waiting,
+    AgentEnded,
+    Disconnected,
+    /// The chat's draft holds as many attachments as it can.
+    Full,
+}
+
+impl Undelivered {
+    /// What a surface that ended recordings for `why` means for one that was already on its way to it.
+    pub(crate) fn after_leaving(why: &Stopped) -> Self {
+        match why {
+            Stopped::AgentEnded => Self::AgentEnded,
+            Stopped::Disconnected | Stopped::Suspended => Self::Disconnected,
+            Stopped::Microphone(_)
+            | Stopped::NotReady
+            | Stopped::Switched
+            | Stopped::Left
+            | Stopped::Closed
+            | Stopped::UploadRefused(_)
+            | Stopped::UploadUnknown
+            | Stopped::UploadUnclear(_)
+            | Stopped::NotSent(_) => Self::Switched,
+        }
+    }
 }
 
 impl Stopped {
-    /// The bar's first line.
-    pub(crate) fn line(&self) -> &str {
-        match self {
-            Self::Microphone(reason) => reason,
+    /// The bar's first line. A host can have written part of it, so it stays a sentence until it is drawn: escaped
+    /// (R-07RYQ), and isolated from our own words, which right-to-left text would otherwise reorder (R-V21EK).
+    ///
+    /// With `maybe_uploaded` it ends in the warning about a second copy, whatever the reason. Every surface that shows
+    /// a reason goes through here, so none can leave the warning out.
+    pub(crate) fn sentence(&self, maybe_uploaded: bool) -> HostSentence {
+        let sentence = self.reason();
+        // The cut-off upload has a sentence of its own for it.
+        if maybe_uploaded && *self != Self::UploadUnknown {
+            return sentence.text(
+                " The recording may already be on the host, so sending again may add a second copy.",
+            );
+        }
+        sentence
+    }
+
+    fn reason(&self) -> HostSentence {
+        let sentence = HostSentence::new("voice-kept-reason");
+        // More words of ours always follow, so close a reason that doesn't end like a sentence. The full stop is ours
+        // and stays outside the isolated part.
+        let because = |failed: &'static str, reason: &str| {
+            let ended = reason.trim_end().ends_with(['.', '!', '?']);
+            sentence
+                .clone()
+                .text(failed)
+                .host(&HostText::from_host(reason))
+                .text(if ended { "" } else { "." })
+        };
+        let words = match self {
+            Self::Microphone(reason) => return sentence.text(reason.clone()),
+            Self::UploadRefused(reason) => {
+                return because("Couldn't upload the recording: ", reason);
+            }
+            Self::UploadUnclear(reason) => {
+                return because("Couldn't confirm the upload: ", reason);
+            }
+            Self::UploadUnknown => {
+                "The upload was cut off, so the recording may already be on the host. Sending again may add a second copy."
+            }
+            Self::NotSent(Undelivered::Switched) => {
+                "Not sent to the agent because you switched away."
+            }
+            Self::NotSent(Undelivered::Waiting) => {
+                "Not sent because the agent was waiting for an answer."
+            }
+            Self::NotSent(Undelivered::AgentEnded) => "Not sent because the agent ended.",
+            Self::NotSent(Undelivered::Disconnected) => {
+                "Not sent to the agent because the session disconnected."
+            }
+            Self::NotSent(Undelivered::Full) => {
+                "Not sent to the agent because all attachment slots are in use."
+            }
             Self::NotReady => "The microphone wasn't ready after 10 minutes.",
             Self::Switched => "Recording stopped when you switched away.",
             Self::Left => "Recording stopped when you left Farhelm.",
@@ -58,6 +151,26 @@ impl Stopped {
             Self::Disconnected => "Recording stopped because the session disconnected.",
             Self::Suspended => "Recording stopped because the host was suspended.",
             Self::Closed => "Farhelm closed while you were recording.",
+        };
+        sentence.text(words)
+    }
+
+    /// Whether the host may already have the file although its path never came back, so that a new Send can leave a
+    /// second copy there (R-632BV). This is about the latest attempt only. What earlier ones may have left is in
+    /// [`Description::maybe_uploaded`].
+    pub(crate) fn may_be_uploaded(&self) -> bool {
+        match self {
+            Self::UploadUnknown | Self::UploadUnclear(_) => true,
+            Self::Microphone(_)
+            | Self::NotReady
+            | Self::Switched
+            | Self::Left
+            | Self::AgentEnded
+            | Self::Disconnected
+            | Self::Suspended
+            | Self::Closed
+            | Self::UploadRefused(_)
+            | Self::NotSent(_) => false,
         }
     }
 
@@ -71,7 +184,11 @@ impl Stopped {
             | Self::AgentEnded
             | Self::Disconnected
             | Self::Suspended
-            | Self::Closed => false,
+            | Self::Closed
+            | Self::UploadRefused(_)
+            | Self::UploadUnknown
+            | Self::UploadUnclear(_)
+            | Self::NotSent(_) => false,
         }
     }
 }
@@ -88,8 +205,16 @@ pub(crate) struct Description {
     pub preamble: String,
     /// When the recording began, in Unix milliseconds. Orders a session's recordings.
     pub started_at: u64,
-    /// `None` while recording, which after a quit or crash is all that is left to say so.
+    /// `None` while recording, which after a quit or crash is all that is left to say so. During an upload it already
+    /// holds what a start would have to say if Farhelm went away right then.
     pub stopped: Option<Stopped>,
+    /// The copy on a host, if a finished upload has made one of exactly this audio.
+    #[serde(default)]
+    pub uploaded: Option<HostCopy>,
+    /// An earlier Send may have put exactly this audio on the session's host, but nothing confirmed it. The next attempt
+    /// replaces the reason that said so, and the warning about a second copy has to outlast it (R-MC1DX).
+    #[serde(default)]
+    pub maybe_uploaded: bool,
     /// The session list once proved that the session is gone (R-3J7J9). Later lists can be filtered, cut or unreadable
     /// and prove nothing, so only a row for the session clears this.
     #[serde(default)]
@@ -105,9 +230,19 @@ impl Description {
             preamble,
             started_at,
             stopped: None,
+            uploaded: None,
+            maybe_uploaded: false,
             gone: false,
         }
     }
+}
+
+/// Where a session's host has the recording. A Send to that session needs no second upload.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct HostCopy {
+    /// The helm-wide session key. Another session, even on the same host, has its own attachments (R-A24HN).
+    pub session: String,
+    pub path: String,
 }
 
 /// A recording a start found, ready to be offered.

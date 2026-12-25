@@ -66,3 +66,6 @@ retired: R-0P8MA
   tab of a parked session kept a held link press that then opened the link on return; source: the maintainer's triage
   decision on `trailing-session-switch-keeps-shell-tab-link-press.md`, carried by the `menus-act-on-what-you-chose`
   plan.
+- 2026-12-24 (R-6YTCT): a dictated recording's upload no longer leaves an interruption notice, because its holder keeps
+  the recording; source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the `keep-dictated-speech`
+  plan.

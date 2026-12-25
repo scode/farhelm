@@ -37,10 +37,11 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-Z88Y9: Restoring a remembered shell tab falls back to the main terminal on a marked `tab_unavailable` refusal or
   `tab_closed` before a successful attachment; the shell stays listed until the roster changes, the remembered choice
   survives, and an explicit choice ends restoration.
-- R-6YTCT: A reset abandons the request of an upload it cut off, and nothing retries it; shown attachment failures and
-  pending upload interruptions survive the reset and go to the restored terminal; interruptions with no terminal to take
-  them become window notices, so the user sees each once (conditions in detail). A direct agent's surface takes them as
-  a terminal does.
+- R-6YTCT: A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload
+  is abandoned the same way, but its holder keeps the recording and no interruption notice is left (R-MC1DX). Shown
+  attachment failures and pending upload interruptions survive the reset and go to the restored terminal; interruptions
+  with no terminal to take them become window notices, so the user sees each once (conditions in detail). A direct
+  agent's surface takes them as a terminal does.
 - R-P79B4: While a remembered tab being restored is still attaching or automatically reconnecting, carried upload
   notices wait and go to the terminal finally shown; leaving before restoration settles promotes interrupted uploads to
   window notices.
@@ -180,8 +181,9 @@ test:set/tests.rs::escape_closes_the_all_tabs_list_with_focus_back_on_its_button
 
 Beyond R-TQH4R (the app remembers the last terminal chosen in each session across a reset): the choice lives in the
 app's `ShownTerminals` global (`set.rs`). A new terminal set restores it only if it builds a terminal for that tab
-within the attach cap. Choosing Agent clears the entry. An absent or unattached tab keeps its entry, because a short
-snapshot can omit a tab that is still open. Tab IDs are never reused, so an old entry cannot select a different tab.
+within the attach cap. Choosing Agent clears the entry, and so does Open session on a kept recording's notice (R-3J7J9),
+since the recording's bar is on the main tab. An absent or unattached tab keeps its entry, because a short snapshot can
+omit a tab that is still open. Tab IDs are never reused, so an old entry cannot select a different tab.
 
 enforced_by: test:set/tests.rs::reopening_a_session_focuses_the_remembered_tab_until_agent_is_chosen,
 test:set/tests.rs::a_missing_tab_falls_back_to_agent_without_erasing_the_choice, review
@@ -197,14 +199,15 @@ test:set/tests.rs::a_remembered_shell_tab_falls_back_after_a_retry_is_refused
 
 ### R-6YTCT: Carried attachment failures and upload interruptions
 
-A reset abandons the request of an upload it cut off, and nothing retries it. The terminal's shown attachment failures
-and pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a session that stays open, the new
-terminal set gives them to its shown terminal once it knows which tab to restore. The notice center gets the
-interruptions when the selection moves on, or when a connected pane settles without a terminal set, including when a
-filtered listing cannot prove the session gone. Each notice names the original files and session title and says whether
-the upload was sent. Once posted, those interruptions are out of `Carried`, so the user sees them once. A complete
-listing that proves the session gone still prunes its already-shown failures when a terminal's attachments check the
-store.
+A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload is abandoned
+the same way, but its holder (R-37E83) keeps the recording, and no interruption notice is left (R-MC1DX). The terminal's
+shown attachment failures and pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a
+session that stays open, the new terminal set gives them to its shown terminal once it knows which tab to restore. The
+notice center gets the interruptions when the selection moves on, or when a connected pane settles without a terminal
+set, including when a filtered listing cannot prove the session gone. Each notice names the original files and session
+title and says whether the upload was sent. Once posted, those interruptions are out of `Carried`, so the user sees them
+once. A complete listing that proves the session gone still prunes its already-shown failures when a terminal's
+attachments check the store.
 
 A directly integrated agent's session has the direct-agent surface as its main surface (R-GB343), whose own attachments
 take the carried notices as an agent terminal's do: the set hands them to the surface while no shell tab is chosen, and

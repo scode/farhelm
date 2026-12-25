@@ -18,10 +18,11 @@ use gpui::{
 };
 
 use super::controller;
+use super::files::Stopped;
 use super::recordings::{self, RecordingId, Waiting};
 use crate::components::{Banner, Button, HoverHelp, Role};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::local_state;
 use crate::notices;
 use crate::session::{self, ObservingCurrent};
@@ -47,8 +48,9 @@ enum Place {
     /// Its session can show it, now or once its host is back.
     Session {
         key: String,
-        /// The bar's first line, as on the bar.
-        reason: String,
+        /// Shown in the bar's own words.
+        reason: Stopped,
+        maybe_uploaded: bool,
         /// Whether opening the session's main tab would change anything. Behind a card it wouldn't.
         opens: bool,
     },
@@ -82,7 +84,8 @@ impl KeptRecording {
                 true,
                 Place::Session {
                     key: "a".into(),
-                    reason: "Recording stopped when you switched away.".into(),
+                    reason: Stopped::Switched,
+                    maybe_uploaded: false,
                     opens: true,
                 },
             ),
@@ -109,7 +112,11 @@ impl KeptRecording {
             None => sentence,
         };
         match &self.place {
-            Place::Session { reason, .. } => {
+            Place::Session {
+                reason,
+                maybe_uploaded,
+                ..
+            } => {
                 let sentence = sentence.text("Voice recording");
                 let sentence = match &self.title {
                     Some(_) => named(sentence.text(" for")),
@@ -120,7 +127,9 @@ impl KeptRecording {
                 } else {
                     "is not saved and will be lost if Farhelm quits."
                 };
-                sentence.text(format!(" ({length}) {kept} {reason}"))
+                sentence
+                    .text(format!(" ({length}) {kept} "))
+                    .line(&Line::Sentence(reason.sentence(*maybe_uploaded)))
             }
             Place::Gone { .. } => {
                 let kept = if self.saved {
@@ -166,7 +175,7 @@ pub(crate) fn banner(kept: &KeptRecording) -> Banner {
     };
     let discard = button("discard", "Discard", "Delete this recording permanently").on_click(
         move |_, _, cx| {
-            recordings::take(id, cx);
+            recordings::discard(id, cx);
         },
     );
     let banner = Banner::new(kept.sentence()).flush_wrapped_actions();
@@ -361,6 +370,7 @@ fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptR
         session: key,
         title,
         reason,
+        maybe_uploaded,
         length,
         saved,
         dismissed,
@@ -378,7 +388,8 @@ fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptR
         }
         Place::Session {
             opens: !controller::main_tab_open(&key, cx),
-            reason: reason.line().to_owned(),
+            reason,
+            maybe_uploaded,
             key,
         }
     };
@@ -394,6 +405,7 @@ fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptR
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_text::tests::paints_isolated;
 
     /// A session's title can be empty, for the recording's own session and for the open one. Quotes around nothing, or
     /// "the session is gone" while another one is on screen, would leave the user guessing which session is meant.
@@ -414,5 +426,28 @@ mod tests {
         let label = |title| send_to(HostSentence::new("test"), &HostText::from_host(title));
         assert_eq!(label("").accessible_name(), "Send to the open session");
         assert_eq!(label("docs").accessible_name(), "Send to \"docs\"");
+    }
+
+    /// A host's right-to-left error must not reorder the notice's own words, which say whether sending again may add a
+    /// second copy (R-V21EK). The error reaches the notice through the bar's sentence, so flattening that on the way
+    /// would lose the isolation without anything looking wrong in left-to-right text.
+    #[test]
+    fn a_hosts_error_stays_isolated_from_our_words() {
+        let error = "\u{5d4}\u{5d3}\u{5d9}\u{5e1}\u{5e7} \u{5de}\u{5dc}\u{5d0}";
+        let mut kept = KeptRecording::samples()[0].clone();
+        kept.place = Place::Session {
+            key: "a".into(),
+            reason: Stopped::UploadUnclear(error.into()),
+            maybe_uploaded: true,
+            opens: true,
+        };
+        let sentence = kept.sentence();
+        let drawn = sentence.drawn_text();
+        assert!(paints_isolated(&drawn, error), "{drawn:?}");
+        assert!(
+            sentence
+                .accessible_name()
+                .ends_with("so sending again may add a second copy.")
+        );
     }
 }

@@ -153,7 +153,7 @@ mod saved {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
 
-    use super::super::files::{Change, Description, Folder, Stopped};
+    use super::super::files::{Change, Description, Folder, HostCopy, Stopped, Undelivered};
     use super::super::recordings::{self, Subject};
     use super::*;
     use gpui::TestAppContext;
@@ -200,6 +200,7 @@ mod saved {
             folder.apply(id, &change).unwrap();
         }
         description.stopped = Some(Stopped::Microphone("Unplugged.".into()));
+        description.maybe_uploaded = true;
         folder
             .apply(id, &Change::Describe(description.clone()))
             .unwrap();
@@ -228,6 +229,35 @@ mod saved {
             (r#"{"why":"disconnected"}"#, Stopped::Disconnected),
             (r#"{"why":"suspended"}"#, Stopped::Suspended),
             (
+                r#"{"why":"upload_refused","detail":"disk full"}"#,
+                Stopped::UploadRefused("disk full".into()),
+            ),
+            (r#"{"why":"upload_unknown"}"#, Stopped::UploadUnknown),
+            (
+                r#"{"why":"upload_unclear","detail":"Disk full."}"#,
+                Stopped::UploadUnclear("Disk full.".into()),
+            ),
+            (
+                r#"{"why":"not_sent","detail":"switched"}"#,
+                Stopped::NotSent(Undelivered::Switched),
+            ),
+            (
+                r#"{"why":"not_sent","detail":"waiting"}"#,
+                Stopped::NotSent(Undelivered::Waiting),
+            ),
+            (
+                r#"{"why":"not_sent","detail":"agent_ended"}"#,
+                Stopped::NotSent(Undelivered::AgentEnded),
+            ),
+            (
+                r#"{"why":"not_sent","detail":"disconnected"}"#,
+                Stopped::NotSent(Undelivered::Disconnected),
+            ),
+            (
+                r#"{"why":"not_sent","detail":"full"}"#,
+                Stopped::NotSent(Undelivered::Full),
+            ),
+            (
                 r#"{"why":"microphone","detail":"Unplugged."}"#,
                 Stopped::Microphone("Unplugged.".into()),
             ),
@@ -251,10 +281,17 @@ mod saved {
             assert_eq!(found.description, description);
         }
         let gone: Description = serde_json::from_str(
-            r#"{"version":1,"session":"0b0c:7","title":"","preamble":"","started_at":3,"stopped":null,"gone":true}"#,
+            r#"{"version":1,"session":"0b0c:7","title":"","preamble":"","started_at":3,"stopped":null,"gone":true,"maybe_uploaded":true,"uploaded":{"session":"0b0c:7","path":"/state/a"}}"#,
         )
         .unwrap();
-        assert!(gone.gone);
+        assert!(gone.gone && gone.maybe_uploaded);
+        assert_eq!(
+            gone.uploaded,
+            Some(HostCopy {
+                session: "0b0c:7".into(),
+                path: "/state/a".into(),
+            })
+        );
     }
 
     /// A crash can stop a write halfway through a sample. Reading drops the

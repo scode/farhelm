@@ -4,8 +4,12 @@
 //! none of them can own the samples. The controller only names its recording by [`RecordingId`], and a session's bar
 //! looks recordings up by session key.
 //!
-//! A recording is either being recorded (no reason to stop yet) or kept. Only kept ones are shown. Nothing here ever
-//! sends one.
+//! A recording is being recorded (no reason to stop yet), kept, or on its way to an agent. The upload belongs here too,
+//! so that leaving the view that sent it doesn't lose the speech. That view's attachment queue
+//! ([`crate::terminal::attachments`]) still gives the upload its turn and its place among the attachments, and the view
+//! alone decides whether the prompt can be typed. Until it says so ([`delivered`]), the recording stays.
+//!
+//! Nothing here sends a recording by itself.
 //!
 //! The samples are in memory for as long as the recording exists. The copy on disk is there for a quit or a crash, so
 //! it's written as the audio arrives and never at quit (R-PHJV3). A disk that refuses it costs only that protection: the
@@ -16,17 +20,26 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
 use uuid::Uuid;
 
-use super::files::{Change, Description, Folder, Found, Stopped};
+use super::files::{Change, Description, Folder, Found, HostCopy, Stopped, Undelivered};
 use super::{MAX_SAMPLES, SAMPLE_RATE};
 use crate::notices::{self, Notice};
+use crate::terminal::attachments::{self, Attachments};
 use crate::ticker;
 
 /// The user believes this speech is gone, or was delivered. They need to know that a copy is still there and will come
 /// back. Nothing tries again (R-DCCV6).
 const NOT_DELETED: &str = "Farhelm couldn't delete a voice recording from this computer. It will be offered again the next time Farhelm starts.";
+
+/// Why an upload didn't happen that was still waiting its turn. Written when it joins the queue, for a quit.
+const CLOSED_FIRST: &str = "Farhelm closed before the upload started.";
+/// The same for a connection reset.
+const DISCONNECTED_FIRST: &str = "Farhelm disconnected before the upload started.";
+/// The error behind it is technical and means nothing to the user. The log has it.
+const NOT_REACHED: &str = "the request did not reach the helm";
 
 /// Names a recording across switches, continuations and restarts. Random, so it can also name its files.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -63,6 +76,44 @@ struct Recording {
     saved: bool,
     /// The user doesn't want the window notice for this stop. In memory only, so the next start shows it again.
     dismissed: bool,
+    /// From a Send until it is delivered or kept again.
+    upload: Option<Upload>,
+}
+
+/// A recording on its way to an agent. Dropping this abandons the request.
+struct Upload {
+    /// Whether the request went out, after which a cut leaves its outcome unknown.
+    started: bool,
+    /// Why nobody will type the prompt, should the view be gone by the time the host has the file.
+    left: Undelivered,
+    /// `None` while other uploads of the same view go first.
+    _task: Option<Task<()>>,
+}
+
+impl Recording {
+    /// Why it waits for the user. `None` while it's being recorded or uploaded, when there is nothing to decide.
+    fn waiting(&self) -> Option<&Stopped> {
+        self.description
+            .stopped
+            .as_ref()
+            .filter(|_| self.upload.is_none())
+    }
+
+    /// Whether its session's host may have the audio already without having confirmed it, from any Send so far.
+    fn maybe_uploaded(&self) -> bool {
+        let description = &self.description;
+        description.maybe_uploaded
+            || description
+                .stopped
+                .as_ref()
+                .is_some_and(Stopped::may_be_uploaded)
+    }
+
+    /// Its path on the host of the session it belongs to now.
+    fn landed(&self) -> Option<&str> {
+        let copy = self.description.uploaded.as_ref()?;
+        (copy.session == self.description.session).then_some(copy.path.as_str())
+    }
 }
 
 /// A kept recording as the window notice needs it, copied so that working out the notices borrows nothing.
@@ -71,6 +122,8 @@ pub(crate) struct Waiting {
     pub session: String,
     pub title: String,
     pub reason: Stopped,
+    /// Another Send may add a second copy on the host.
+    pub maybe_uploaded: bool,
     pub length: Duration,
     pub saved: bool,
     pub dismissed: bool,
@@ -82,10 +135,15 @@ pub(crate) struct Waiting {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Kept {
     pub id: RecordingId,
-    pub reason: Stopped,
+    /// `None` while it uploads. Then there is nothing to decide, so the bar has no buttons.
+    pub reason: Option<Stopped>,
+    /// Another Send may add a second copy on the host.
+    pub maybe_uploaded: bool,
     pub length: Duration,
-    /// How many recordings this session has. The bar shows the oldest, so it's always the first of them.
+    /// How many recordings wait at this session. The bar shows the oldest, so it's always the first of them.
     pub count: usize,
+    /// How many more of this session's recordings are uploading behind the one shown.
+    pub uploading: usize,
     pub saved: bool,
     /// At ten minutes there is nothing left to add, so Continue would only fail.
     pub full: bool,
@@ -162,10 +220,32 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
             samples: Vec::new(),
             saved,
             dismissed: false,
+            upload: None,
         });
         recordings.append(id, samples);
     });
     Some(RecordingId(id))
+}
+
+/// A recording of six seconds that has just ended at `session`, and the file a Send of it uploads. For tests of what
+/// comes after the microphone.
+#[cfg(test)]
+pub(crate) fn six_seconds(session: &str, preamble: &str, cx: &mut App) -> (RecordingId, Vec<u8>) {
+    let samples = vec![0; 6 * SAMPLE_RATE as usize];
+    let wav = super::wav(&samples);
+    let subject = Subject {
+        session: session.into(),
+        title: String::new(),
+        preamble: preamble.into(),
+    };
+    (begin(subject, samples, cx).unwrap(), wav)
+}
+
+/// Where a host has the recording, which decides whether the next Send uploads.
+#[cfg(test)]
+pub(crate) fn host_path(id: RecordingId, cx: &App) -> Option<String> {
+    let recordings = holder(cx)?;
+    Some(recordings.read(cx).get(id.0)?.landed()?.to_owned())
 }
 
 /// More audio for a recording that is under way.
@@ -187,12 +267,186 @@ pub(crate) fn keep(id: RecordingId, reason: Stopped, cx: &mut App) {
     change(id, cx, |recording| {
         recording.description.stopped = Some(reason);
         recording.dismissed = false;
+        recording.upload = None;
     });
+}
+
+/// What an agent's prompt needs besides the audio.
+pub(crate) struct Prompt {
+    pub preamble: String,
+    pub duration_ms: u64,
+}
+
+/// The user sent it to `session`, titled `title`, whose attachment queue has taken it. The recording belongs to that
+/// session from now on, so if this fails, it waits where the user sent it.
+pub(crate) fn sending(
+    id: RecordingId,
+    session: &str,
+    title: Option<&str>,
+    cx: &mut App,
+) -> Option<Prompt> {
+    change(id, cx, |recording| {
+        // The reason goes now, and what it said about the host's copy must not go with it.
+        let maybe_uploaded = recording.maybe_uploaded();
+        let description = &mut recording.description;
+        if description.session != session {
+            description.session = session.to_owned();
+            description.title = title.unwrap_or_default().to_owned();
+            description.gone = false;
+            // That copy would be with the other session.
+            description.maybe_uploaded = false;
+        } else {
+            description.maybe_uploaded = maybe_uploaded;
+        }
+        // A copy that is already there makes the last reason as true after a quit as it is now.
+        if recording.landed().is_none() {
+            recording.description.stopped = Some(Stopped::UploadRefused(CLOSED_FIRST.into()));
+        }
+        recording.dismissed = false;
+        recording.upload = Some(Upload {
+            started: false,
+            left: Undelivered::Switched,
+            _task: None,
+        });
+        Prompt {
+            preamble: recording.description.preamble.clone(),
+            duration_ms: super::wav_duration_ms(recording.samples.len()),
+        }
+    })
+}
+
+/// It's this recording's turn in the queue of `view`. Upload it as `filename`, unless its session's host has it already,
+/// and tell the queue how that ended ([`Attachments::recording_ended`]).
+///
+/// `view` can go away meanwhile, or decide not to type the prompt. The recording is kept in either case, and never
+/// uploaded again without another Send.
+///
+/// `false` if the Send has been taken back since ([`cut_uploads`]). Then nothing starts, and the queue moves on.
+pub(crate) fn upload(
+    id: RecordingId,
+    filename: String,
+    transfers: Option<Transfers>,
+    view: WeakEntity<Attachments>,
+    cx: &mut App,
+) -> bool {
+    let Some(holder) = holder(cx) else {
+        return false;
+    };
+    holder.update(cx, |recordings, cx| {
+        let Some(recording) = recordings.get(id.0).filter(|r| r.upload.is_some()) else {
+            return false;
+        };
+        let session = recording.description.session.clone();
+        let transfer = match (recording.landed(), transfers) {
+            (Some(path), _) => Err(Ok(path.to_owned())),
+            (None, None) => Err(Err(attachments::no_helm_client())),
+            (None, Some(transfers)) => {
+                Ok(transfers.upload_bytes(&session, super::wav(&recording.samples), &filename))
+            }
+        };
+        let started = transfer.is_ok();
+        let task = cx.spawn(async move |this, cx| {
+            let result = match transfer {
+                Ok(transfer) => transfer.await,
+                Err(known) => known,
+            };
+            let landed = result.as_ref().ok().cloned();
+            let ended = this.update(cx, |recordings, cx| {
+                recordings.upload_ended(id.0, session, result, cx);
+            });
+            if ended.is_err() {
+                return;
+            }
+            // The view answers from its subscriber, which runs before this update returns.
+            let _ = view.update(cx, |view, cx| view.recording_ended(landed, cx));
+            // Nobody did: the view is gone. By now the reason says so.
+            let _ = this.update(cx, |recordings, cx| {
+                if recordings.get(id.0).is_some_and(|r| r.upload.is_some()) {
+                    recordings.change(id.0, cx, |recording| recording.upload = None);
+                }
+            });
+        });
+        recordings.change(id.0, cx, |recording| {
+            if started {
+                recording.description.stopped = Some(Stopped::UploadUnknown);
+            }
+            if let Some(upload) = &mut recording.upload {
+                upload.started = started;
+                upload._task = Some(task);
+            }
+        });
+        true
+    })
+}
+
+/// The view that would have typed the prompt goes away because of `left`. The upload goes on without it.
+pub(crate) fn leave(id: RecordingId, left: Undelivered, cx: &mut App) {
+    if let Some(recordings) = holder(cx) {
+        recordings.update(cx, |recordings, _| {
+            if let Some(upload) = recordings.get_mut(id.0).and_then(|r| r.upload.as_mut()) {
+                upload.left = left;
+            }
+        });
+    }
+}
+
+/// The host has the file and the prompt is in the terminal or the chat draft. From here on it's the agent's, and the
+/// local copy goes.
+pub(crate) fn delivered(id: RecordingId, cx: &mut App) {
+    take(id, cx);
+}
+
+/// The view that sent it can't or mustn't type the prompt. Only a new Send tries again (R-D30DP). Does nothing for a
+/// recording that no longer is on its way, so a late answer can't replace a truer reason.
+pub(crate) fn not_sent(id: RecordingId, why: Undelivered, cx: &mut App) {
+    if uploading(id, cx) {
+        keep(id, Stopped::NotSent(why), cx);
+    }
+}
+
+/// Whether a Send of this recording is still under way.
+pub(crate) fn uploading(id: RecordingId, cx: &App) -> bool {
+    holder(cx).is_some_and(|recordings| {
+        recordings
+            .read(cx)
+            .get(id.0)
+            .is_some_and(|recording| recording.upload.is_some())
+    })
+}
+
+/// The connection to the helm was reset, which ends every upload (R-6YTCT). Keep the recordings, and send none of them
+/// again: whether a second copy is worth it is the user's call.
+pub(crate) fn cut_uploads(cx: &mut App) {
+    if let Some(recordings) = holder(cx) {
+        recordings.update(cx, |recordings, cx| {
+            let cut: Vec<Uuid> = recordings
+                .all
+                .iter()
+                .filter(|recording| recording.upload.is_some())
+                .map(|recording| recording.id)
+                .collect();
+            for id in cut {
+                recordings.change(id, cx, |recording| {
+                    let started = recording.upload.take().is_some_and(|upload| upload.started);
+                    if recording.landed().is_some() {
+                        recording.description.stopped =
+                            Some(Stopped::NotSent(Undelivered::Disconnected));
+                    } else if !started {
+                        recording.description.stopped =
+                            Some(Stopped::UploadRefused(DISCONNECTED_FIRST.into()));
+                    }
+                });
+            }
+        });
+    }
 }
 
 /// The microphone is about to open for it again, so its bar gives way to the recording pill.
 pub(crate) fn resume(id: RecordingId, cx: &mut App) {
-    change(id, cx, |recording| recording.description.stopped = None);
+    change(id, cx, |recording| {
+        recording.description.maybe_uploaded = recording.maybe_uploaded();
+        recording.description.stopped = None;
+    });
 }
 
 fn change<R>(id: RecordingId, cx: &mut App, change: impl FnOnce(&mut Recording) -> R) -> Option<R> {
@@ -227,7 +481,16 @@ pub(crate) fn dismiss(id: RecordingId, cx: &mut App) {
     change(id, cx, |recording| recording.dismissed = true);
 }
 
-/// Take a recording out, from memory and from disk: the user threw it away, or something else owns it now.
+/// The user pressed Discard on a kept recording. The button can be a frame behind a Send or a Continue, so this does
+/// nothing unless the recording still waits: one on its way would never give up its place in the upload queue, and one
+/// being added to would lose what the user says next without a word.
+pub(crate) fn discard(id: RecordingId, cx: &mut App) {
+    if stopped(id, cx).is_some() {
+        take(id, cx);
+    }
+}
+
+/// Take a recording out, from memory and from disk: the user threw it away, or the agent has it.
 pub(crate) fn take(id: RecordingId, cx: &mut App) -> Option<(Vec<i16>, String)> {
     holder(cx)?.update(cx, |recordings, cx| {
         let index = recordings.all.iter().position(|r| r.id == id.0)?;
@@ -238,27 +501,37 @@ pub(crate) fn take(id: RecordingId, cx: &mut App) -> Option<(Vec<i16>, String)> 
     })
 }
 
-/// The oldest recording waiting at `session`, which is the one its bar shows. A live recording's pill and a message about
-/// one go before the bar, so ask only when the surface draws neither.
+/// The oldest recording waiting at `session`, or else one that is uploading there: a recording that needs the user goes
+/// before one that doesn't. A live recording's pill and a message about one go before the bar, so ask only when the
+/// surface draws neither.
 pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
     let holder = holder(cx)?;
     let recordings = holder.read(cx);
-    let mut waiting = recordings.all.iter().filter_map(|recording| {
-        (recording.description.session == session)
-            .then_some((recording, recording.description.stopped.as_ref()?))
-    });
-    let (first, reason) = waiting.next()?;
+    let here = || {
+        recordings
+            .all
+            .iter()
+            .filter(|recording| recording.description.session == session)
+    };
+    let waiting = || here().filter(|recording| recording.waiting().is_some());
+    let first = waiting()
+        .next()
+        .or_else(|| here().find(|recording| recording.upload.is_some()))?;
     Some(Kept {
         id: RecordingId(first.id),
-        reason: reason.clone(),
+        reason: first.waiting().cloned(),
+        maybe_uploaded: first.maybe_uploaded(),
         length: length(first.samples.len()),
-        count: 1 + waiting.count(),
+        count: waiting().count(),
+        uploading: here()
+            .filter(|recording| recording.upload.is_some() && recording.id != first.id)
+            .count(),
         saved: first.saved,
         full: first.samples.len() >= MAX_SAMPLES,
     })
 }
 
-/// Every kept recording, whatever its session, oldest first.
+/// Every recording that waits for the user, whatever its session, oldest first.
 pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
     let Some(holder) = holder(cx) else {
         return Vec::new();
@@ -272,7 +545,8 @@ pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
                 id: RecordingId(recording.id),
                 session: recording.description.session.clone(),
                 title: recording.description.title.clone(),
-                reason: recording.description.stopped.clone()?,
+                reason: recording.waiting()?.clone(),
+                maybe_uploaded: recording.maybe_uploaded(),
                 length: length(recording.samples.len()),
                 saved: recording.saved,
                 dismissed: recording.dismissed,
@@ -285,8 +559,9 @@ pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
 /// The subject of a kept recording, to continue it as the same prompt.
 pub(crate) fn subject(id: RecordingId, cx: &App) -> Option<Subject> {
     let holder = holder(cx)?;
-    let description = &holder.read(cx).get(id.0)?.description;
-    description.stopped.as_ref()?;
+    let recording = holder.read(cx).get(id.0)?;
+    recording.waiting()?;
+    let description = &recording.description;
     Some(Subject {
         session: description.session.clone(),
         title: description.title.clone(),
@@ -294,9 +569,9 @@ pub(crate) fn subject(id: RecordingId, cx: &App) -> Option<Subject> {
     })
 }
 
-/// Why a recording is kept, or `None` while it's being recorded and once it's gone.
+/// Why a recording is kept, or `None` while it's being recorded or uploaded and once it's gone.
 pub(crate) fn stopped(id: RecordingId, cx: &App) -> Option<Stopped> {
-    holder(cx)?.read(cx).get(id.0)?.description.stopped.clone()
+    holder(cx)?.read(cx).get(id.0)?.waiting().cloned()
 }
 
 /// A length as the bar and the notice give it, such as `0:42`.
@@ -337,11 +612,54 @@ impl Recordings {
         Some(result)
     }
 
+    /// Record how an upload to `session` ended. Success isn't delivery yet: until the view has typed the prompt, the
+    /// path is what makes the next Send work without a second upload. The reason covers a view that never answers.
+    fn upload_ended(
+        &mut self,
+        id: Uuid,
+        session: String,
+        result: Result<String, TransferError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(id, cx, |recording| match result {
+            Ok(path) => {
+                recording.description.uploaded = Some(HostCopy { session, path });
+                // From here on a Send uses that path instead of uploading.
+                recording.description.maybe_uploaded = false;
+                let left = recording.upload.as_ref().map(|upload| upload.left);
+                recording.description.stopped =
+                    Some(Stopped::NotSent(left.unwrap_or(Undelivered::Switched)));
+            }
+            Err(error) => {
+                tracing::warn!(%id, %error, "could not upload a voice recording");
+                recording.upload = None;
+                let reason = match &error {
+                    TransferError::NotSent(_) => NOT_REACHED.to_owned(),
+                    error => attachments::failure_reason(error),
+                };
+                recording.description.stopped = Some(match (&error, error.upload_outcome()) {
+                    (_, UploadOutcome::NotPublished) => Stopped::UploadRefused(reason),
+                    (TransferError::Lost(_), UploadOutcome::Unknown) => Stopped::UploadUnknown,
+                    (_, UploadOutcome::Unknown) => Stopped::UploadUnclear(reason),
+                });
+            }
+        });
+    }
+
     fn append(&mut self, id: Uuid, samples: Vec<i16>) {
         let Some(recording) = self.get_mut(id) else {
             return;
         };
         recording.samples.extend_from_slice(&samples);
+        // The host's copy ends where the last take did. Say so on disk before the audio that makes it true.
+        if !samples.is_empty() {
+            let known = recording.description.uploaded.take().is_some();
+            let maybe = std::mem::take(&mut recording.description.maybe_uploaded);
+            if known || maybe {
+                let description = recording.description.clone();
+                self.write(id, Change::Describe(description));
+            }
+        }
         self.write(id, Change::Append(samples));
     }
 
@@ -413,6 +731,7 @@ impl Recordings {
                 samples: found.samples,
                 saved: true,
                 dismissed: false,
+                upload: None,
             })
             .chain(new)
             .collect();

@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::controller::{self, Phase, Status};
+use super::files::{Stopped, Undelivered};
 use super::recordings::{self, Kept};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
@@ -108,9 +109,40 @@ pub(crate) fn kept_room(asking: bool) -> f32 {
 const KEPT_TEXT: f32 = 4. * HINT_LINE;
 const KEPT_TEXT_COMPACT: f32 = 2. * HINT_LINE;
 
-/// Help on a kept bar's disabled buttons. Both surfaces use these words (`voice_accepts_kept`).
-pub(crate) const RESTART_FIRST: &str = "Restart the agent first";
-pub(crate) const RECONNECT_FIRST: &str = "Wait for Farhelm to reconnect, or resume the host";
+/// Why a surface can't take a kept recording right now (`voice_accepts_kept`). A disabled button has to say what to do
+/// about it, and a recording that was on its way has to say what happened, so each case has words for both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Refusal {
+    /// Nothing but a Restart brings the agent back.
+    AgentEnded,
+    /// The connection can return by itself.
+    Disconnected,
+    /// The chat's draft holds as many attachments as it can.
+    Full,
+}
+
+impl Refusal {
+    /// Help on the bar's disabled buttons.
+    pub(crate) fn help(self) -> String {
+        match self {
+            Self::AgentEnded => "Restart the agent first".to_owned(),
+            Self::Disconnected => "Wait for Farhelm to reconnect, or resume the host".to_owned(),
+            Self::Full => crate::direct_agent::view::slots_full(),
+        }
+    }
+
+    /// The reason on a recording that the user had already sent.
+    pub(super) fn undelivered(self) -> Undelivered {
+        match self {
+            Self::AgentEnded => Undelivered::AgentEnded,
+            Self::Disconnected => Undelivered::Disconnected,
+            Self::Full => Undelivered::Full,
+        }
+    }
+}
+
+/// The first line while the recording is on its way. There is nothing to decide until that ends.
+const UPLOADING: &str = "Uploading the recording…";
 
 const CANCEL_HINT: &str = "Keep holding and press any other key to cancel.";
 const HINT_LINE: f32 = 17.;
@@ -408,14 +440,14 @@ fn place(pill: Stateful<Div>, terminal: bool, frame: Option<theme::Token>, opaci
         .child(row)
 }
 
-/// What a kept recording is waiting for, and what the user can do about it. `accepts` is the surface's own answer to
-/// whether its agent can take the recording now. Every button acts on the recording drawn here, even if another one has
-/// become the oldest by the time of the press.
+/// What a kept recording is waiting for, and what the user can do about it, or only that it's uploading. `accepts` is
+/// the surface's own answer to whether its agent can take the recording now. Every button acts on the recording drawn
+/// here, even if another one has become the oldest by the time of the press.
 ///
 /// It takes no key and never focus by itself: the user has stopped dictating and is back at the agent.
 pub(crate) fn kept_bar(
     kept: Kept,
-    accepts: Result<(), String>,
+    accepts: Result<(), Refusal>,
     placement: &Placement<'_>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -426,7 +458,11 @@ pub(crate) fn kept_bar(
     } else {
         &theme::DARK
     };
-    let reason = kept.reason.line().to_owned();
+    let uploading = kept.reason.is_none();
+    let reason = kept.reason.as_ref().map_or_else(
+        || HostSentence::new("voice-kept-reason").text(UPLOADING),
+        |reason| reason.sentence(kept.maybe_uploaded),
+    );
     let which = if kept.count > 1 {
         format!("1 of {} recordings", kept.count)
     } else {
@@ -437,11 +473,24 @@ pub(crate) fn kept_bar(
     } else {
         ("Not saved: it will be lost if Farhelm quits", palette.warn)
     };
-    let detail = format!(
+    let mut detail = format!(
         "{which} · {} · {place_saved}",
         recordings::clock(kept.length)
     );
-    let words = format!("{reason} {detail}");
+    // Nothing else says that a prompt sent after this one is still on its way.
+    match kept.uploading {
+        0 => {}
+        // "More" only makes sense while the one shown is uploading too.
+        n if uploading => detail.push_str(&format!(" · {n} more uploading")),
+        1 => detail.push_str(" · 1 other recording uploading"),
+        n => detail.push_str(&format!(" · {n} other recordings uploading")),
+    }
+    // The hover help repeats the whole text, so a host's words need the same isolation there (R-95RYK).
+    let help = reason
+        .clone()
+        .with_id("voice-kept-help")
+        .text(format!(" {detail}"));
+    let words = help.accessible_name();
     let text = div()
         .id("voice-kept-status")
         .role(Role::Status)
@@ -449,7 +498,11 @@ pub(crate) fn kept_bar(
         .min_w_0()
         .line_height(px(HINT_LINE))
         .when(terminal, |text| text.text_center())
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(reason))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(reason.named_by_parent()),
+        )
         .child(
             div()
                 .text_size(metrics::TEXT_SM)
@@ -475,6 +528,7 @@ pub(crate) fn kept_bar(
         .tier(tier)
         .disabled(allowed.is_err())
     };
+    let accepts = accepts.map_err(Refusal::help);
     // The microphone may still be finishing an earlier prompt that the user has already sent.
     let records = match &accepts {
         Ok(()) if controller::draining(cx) => {
@@ -487,14 +541,14 @@ pub(crate) fn kept_bar(
     // and ended on the same element, parents included, so with the recording in a parent's ID the release then does
     // nothing. Otherwise a press on this Discard would throw away the other recording (R-G9KB0).
     let whole = SharedString::from(format!("voice-kept-bar-{}", kept.id));
-    let bar = shell("voice-kept", terminal, compact, ink, palette)
-        .child(div().w_full().min_w_0().child(if terminal {
+    let bar = shell("voice-kept", terminal, compact, ink, palette).child(
+        div().w_full().min_w_0().child(if terminal {
             text.into_any_element()
         } else {
             ScrollBox::new(
                 "voice-kept-message",
                 words.clone(),
-                HoverHelp::tooltip(words),
+                HoverHelp::sentence(help),
                 Role::Region,
                 text,
             )
@@ -505,7 +559,12 @@ pub(crate) fn kept_bar(
                 KEPT_TEXT
             }))
             .into_any_element()
-        }))
+        }),
+    );
+    if uploading {
+        return place(bar, terminal, None, 1.).id(whole);
+    }
+    let bar = bar
         .child(
             button(
                 "voice-discard",
@@ -515,7 +574,7 @@ pub(crate) fn kept_bar(
                 &Ok(()),
             )
             .on_click(move |_, _, cx| {
-                recordings::take(id, cx);
+                recordings::discard(id, cx);
             }),
         )
         // At ten minutes there is nothing left to record.
@@ -523,7 +582,7 @@ pub(crate) fn kept_bar(
             bar.child(Picker::Kept {
                 on_dark: !terminal,
                 refused: records.clone().err(),
-                continues: kept.reason.microphone(),
+                continues: kept.reason.as_ref().is_some_and(Stopped::microphone),
             })
             .child(
                 button(
@@ -540,7 +599,12 @@ pub(crate) fn kept_bar(
             button(
                 "voice-kept-send",
                 "Send",
-                "Send this recording as a voice prompt",
+                // The reason says so too, but beside a question its last lines can be scrolled out of view.
+                if kept.maybe_uploaded {
+                    "Send again (may add a second copy on the host)"
+                } else {
+                    "Send this recording as a voice prompt"
+                },
                 Tier::Primary,
                 &accepts,
             )
@@ -559,7 +623,7 @@ pub(crate) enum Picker {
     Recording { label: String, on_dark: bool },
     /// The button on a kept recording's bar. No input is open, so it names none. `refused` says why the agent can't
     /// take the recording, since choosing a microphone may start one. `continues` says whether this choice will
-    /// ([`super::files::Stopped::microphone`]), which the user has to hear before a microphone opens.
+    /// ([`Stopped::microphone`]), which the user has to hear before a microphone opens.
     Kept {
         on_dark: bool,
         refused: Option<String>,

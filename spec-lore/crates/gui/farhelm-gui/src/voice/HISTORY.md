@@ -12,3 +12,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-22S1P): the same decision covers interruptions. A lost target, a suspended host and a reset used to
   discard the audio like a cancellation. Source: triage outcome `dictation-lost-when-agent-exits.md`, executed by the
   `keep-dictated-speech` plan.
+- 2026-12-24 (R-37E83): the holder also owns a recording's upload, so that no view has to outlive it. Uploads used to
+  belong to the terminal's or chat view's attachment queue, which went away with the view and took the audio along.
+  Source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the `keep-dictated-speech` plan.

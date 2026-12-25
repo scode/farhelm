@@ -13,8 +13,10 @@
 //!   this side only awaits the answer, so typing goes on meanwhile.
 //! - The path is typed when its upload completes, into whatever attachment is live then, as a paste (so the supervisor
 //!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space.
-//!   A dictated prompt shares the queue and failure reporting. It carries a [`SubmitGuard`] because its owner
-//!   also has to decide whether it can still submit the prompt.
+//!   A dictated prompt takes its turn in the same queue. It carries a [`SubmitGuard`] because its owner also has to
+//!   decide whether it can still submit the prompt. Its audio and its upload stay with the holder
+//!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
+//!   recording bar says what became of it, and it is never lost with the terminal (R-MC1DX).
 //! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
 //!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
 //!   ([`TransferError::upload_outcome`]). A failure stays until the next paste or drop this module acts on, never on a
@@ -63,6 +65,8 @@ use crate::local_state::{self, LocalState};
 use crate::notices::{self, InterruptedUploads, Notice};
 use crate::session;
 use crate::theme;
+use crate::voice::files::Undelivered;
+use crate::voice::recordings::{self, RecordingId};
 
 // ---- The rules ---------------------------------------------------------------------------------------------------------
 
@@ -147,7 +151,7 @@ pub(crate) enum Paste {
     Nothing,
 }
 
-/// One item offered to the upload queue. Only a local recording carries instructions for submitting a prompt.
+/// One item offered to the upload queue. Only a dictated recording carries instructions for submitting a prompt.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Offered {
     /// A local file (or directory) the clipboard refers to.
@@ -158,22 +162,26 @@ pub(crate) enum Offered {
     /// typing: uploaded verbatim as its UTF-8 bytes under a generated `pasted-<n>.txt`, numbered with the pasted
     /// images. [`classify`] never makes one; only the terminal's owner turns a text paste into this.
     Text(String),
-    /// Snapshot the prompt and its destination when recording stops. Neither a later preference change nor a
-    /// second recording waiting behind this one should affect what happens when this upload lands.
-    VoiceWav { bytes: Vec<u8>, prompt: VoicePrompt },
+    /// A recording the user sent, by name: the holder keeps the audio. The guard is this Send's own, so a second
+    /// recording waiting behind this one can't affect what happens when this upload lands.
+    Recording(RecordingId, SubmitGuard),
 }
 
-/// Local context that follows one recording through the queue. Only
-/// the WAV bytes go into the upload. The direct agent uses the captured
+/// Local context that follows one recording through the queue. The direct agent uses the captured
 /// duration when it gets the host path back, even if the draft has changed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VoicePrompt {
+    pub(crate) recording: RecordingId,
     pub(crate) preamble: String,
     pub(crate) duration_ms: u64,
     pub(crate) submit_guard: SubmitGuard,
+    /// Why this recording's view last went out of reach ([`Attachments::leave`]). Each recording has its own, because
+    /// a later one can be sent after the interruption that disqualified this one. Before any interruption, the only
+    /// way to lose the view is to leave it.
+    pub(crate) left: Undelivered,
 }
 
-/// Each surface checks its own snapshot on completion. Keep it in the queue alongside the bytes so a failure,
+/// Each surface checks its own snapshot on completion. Keep it in the queue alongside the recording so a failure,
 /// interruption or duplicate filename cannot shift it to the next upload.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SubmitGuard {
@@ -495,6 +503,9 @@ fn line_id() -> ElementId {
 
 /// A finished upload. The terminal's owner checks whether it can still insert [`Uploaded::typed`]
 /// at the cursor. Even a live attachment can be unsafe for a voice prompt (R-D30DP).
+///
+/// For a recording the owner also has to say what it did ([`recordings::delivered`], [`recordings::not_sent`]).
+/// Otherwise the recording stays, as if the user had left.
 #[derive(Clone, Debug)]
 pub(crate) struct Uploaded {
     /// The name the upload was shown under: the file's own, or the generated one.
@@ -510,9 +521,19 @@ impl Uploaded {
         self.voice.as_ref().map(|voice| voice.preamble.as_str())
     }
 
+    /// Which kept copy to let go of once the prompt is in.
+    pub(crate) fn recording(&self) -> Option<RecordingId> {
+        self.voice.as_ref().map(|voice| voice.recording)
+    }
+
     /// Only local dictation supplies a duration. Never infer it from a path or file type.
     pub(crate) fn voice_duration_ms(&self) -> Option<u64> {
         self.voice.as_ref().map(|voice| voice.duration_ms)
+    }
+
+    /// Why the recording can't be typed, if its view went out of reach during the upload.
+    pub(super) fn left(&self) -> Option<Undelivered> {
+        self.voice.as_ref().map(|voice| voice.left)
     }
 
     /// The direct agent checks whether the user left its surface during this upload.
@@ -677,7 +698,8 @@ fn prune_carried(cx: &mut App) {
 
 /// The attachments of one terminal: the uploads waiting and the one running, and the lines its strip shows. One per
 /// terminal, made with it; dropping it, or retiring it with its terminal ([`Attachments::hand_over`]), drops the
-/// running upload, which abandons the request, and leaves a line for every upload that did not finish.
+/// running upload, which abandons the request, and leaves a line for every upload that did not finish. Recordings are
+/// the exception to both: the holder runs their uploads and keeps what didn't get through.
 pub(crate) struct Attachments {
     /// The session's served id, which the upload goes to.
     session: String,
@@ -712,7 +734,6 @@ struct Queued {
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
     source: Source,
-    voice: Option<VoicePrompt>,
 }
 
 /// The upload in flight.
@@ -721,8 +742,15 @@ struct Running {
     title: Option<HostText>,
     /// Whether its request was handed to the helm client, after which its outcome is unknown if it is cut off.
     sent: bool,
+    work: Work,
+}
+
+/// Who runs the upload in flight, and so what becomes of it when this queue goes.
+enum Work {
     /// Dropping it abandons the request.
-    _task: Task<()>,
+    File { _task: Task<()> },
+    /// The holder's, which outlives this queue. It reports back to [`Attachments::recording_ended`].
+    Recording(VoicePrompt),
 }
 
 /// One line of the strip.
@@ -736,6 +764,16 @@ struct Line {
 enum Source {
     File(PathBuf),
     Bytes(Vec<u8>),
+    Recording(VoicePrompt),
+}
+
+impl Source {
+    fn recording(&self) -> Option<RecordingId> {
+        match self {
+            Self::Recording(prompt) => Some(prompt.recording),
+            Self::File(_) | Self::Bytes(_) => None,
+        }
+    }
 }
 
 /// How a queued upload ended.
@@ -821,7 +859,6 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::File(path),
-                        voice: None,
                     }
                 }
                 Offered::Image(image) => {
@@ -836,7 +873,6 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(image.bytes),
-                        voice: None,
                     }
                 }
                 Offered::Text(text) => {
@@ -849,18 +885,30 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(text.into_bytes()),
-                        voice: None,
                     }
                 }
-                Offered::VoiceWav { bytes, prompt } => {
+                Offered::Recording(id, submit_guard) => {
+                    let Some(prompt) = recordings::sending(
+                        id,
+                        &self.session,
+                        title.as_ref().map(HostText::raw),
+                        cx,
+                    ) else {
+                        continue;
+                    };
                     self.recordings += 1;
                     let filename = format!("voice-{}.wav", self.recordings);
                     Queued {
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
-                        source: Source::Bytes(bytes),
-                        voice: Some(prompt),
+                        source: Source::Recording(VoicePrompt {
+                            recording: id,
+                            preamble: prompt.preamble,
+                            duration_ms: prompt.duration_ms,
+                            submit_guard,
+                            left: Undelivered::Switched,
+                        }),
                     }
                 }
             };
@@ -913,12 +961,28 @@ impl Attachments {
             title,
             filename,
             source,
-            voice,
         } = queued;
+        let source = match source {
+            Source::Recording(prompt) => {
+                let id = prompt.recording;
+                self.running = Some(Running {
+                    name,
+                    title,
+                    sent: false,
+                    work: Work::Recording(prompt),
+                });
+                if !recordings::upload(id, filename, transfers, cx.weak_entity(), cx) {
+                    self.running = None;
+                    self.next(cx);
+                }
+                return;
+            }
+            source => source,
+        };
         let shown = name.clone();
         let task = cx.spawn(async move |attachments, cx| {
             let outcome = match (source, transfers) {
-                (_, None) => Outcome::Failed(TransferError::NotSent(NO_HELM_CLIENT.into())),
+                (_, None) => Outcome::Failed(no_helm_client()),
                 (Source::File(path), Some(transfers)) => {
                     // Asked off the main thread, as every file read in the GUI is, so a slow or stuck disk never holds
                     // the window. A path that cannot be read is no directory: its upload fails with the reason.
@@ -937,6 +1001,8 @@ impl Attachments {
                         ended(upload.await)
                     }
                 }
+                // Handled above. The holder runs these.
+                (Source::Recording(_), Some(_)) => return,
                 (Source::Bytes(bytes), Some(transfers)) => {
                     let upload = transfers.upload_bytes(&session, bytes, &filename);
                     let _ = attachments.update(cx, |attachments, _| attachments.sent());
@@ -944,15 +1010,58 @@ impl Attachments {
                 }
             };
             let _ = attachments.update(cx, |attachments, cx| {
-                attachments.finished(name, voice, outcome, cx)
+                attachments.finished(name, outcome, cx)
             });
         });
         self.running = Some(Running {
             name: shown,
             title,
             sent: false,
-            _task: task,
+            work: Work::File { _task: task },
         });
+    }
+
+    /// The holder's upload of the running recording ended, with the host path if it succeeded. A failure shows on the
+    /// recording's bar, so the strip says nothing. As in [`Self::finished`], the owner's subscriber must run before
+    /// anything else can see the smaller count.
+    pub(crate) fn recording_ended(&mut self, landed: Option<String>, cx: &mut Context<Self>) {
+        // Retired meanwhile: nobody is left to type it.
+        let Some(Running {
+            name,
+            work: Work::Recording(prompt),
+            ..
+        }) = self.running.take()
+        else {
+            return;
+        };
+        if let Some(path) = landed {
+            cx.emit(Uploaded {
+                name,
+                path,
+                voice: Some(prompt),
+            });
+        }
+        cx.notify();
+        self.next(cx);
+    }
+
+    /// The prompt that recordings were sent to is out of reach, because of `why`. Uploads go on. This is the reason to
+    /// give for those that then can't be typed. It says nothing about recordings sent later.
+    ///
+    /// The latest reason wins: an agent's exit can first look like a lost connection.
+    pub(crate) fn leave(&mut self, why: Undelivered) {
+        if let Some(Running {
+            work: Work::Recording(prompt),
+            ..
+        }) = &mut self.running
+        {
+            prompt.left = why;
+        }
+        for queued in &mut self.queue {
+            if let Source::Recording(prompt) = &mut queued.source {
+                prompt.left = why;
+            }
+        }
     }
 
     /// The running upload's request went to the helm client: from now on, cut off, its outcome is unknown.
@@ -966,16 +1075,14 @@ impl Attachments {
     /// place (R-1S9PD). Keep this in the foreground task's own entity update. GPUI queues the `Uploaded` event
     /// and runs its subscriber when that outermost update finishes, before another input or clipboard task can
     /// observe the smaller outstanding count. Deferring the event to another task would open a slot in between.
-    fn finished(
-        &mut self,
-        name: HostText,
-        voice: Option<VoicePrompt>,
-        outcome: Outcome,
-        cx: &mut Context<Self>,
-    ) {
+    fn finished(&mut self, name: HostText, outcome: Outcome, cx: &mut Context<Self>) {
         self.running = None;
         match outcome {
-            Outcome::Uploaded(path) => cx.emit(Uploaded { name, path, voice }),
+            Outcome::Uploaded(path) => cx.emit(Uploaded {
+                name,
+                path,
+                voice: None,
+            }),
             Outcome::Directory => {
                 let line = HostSentence::new(line_id())
                     .host(&name)
@@ -988,8 +1095,7 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// Keep a published file within reach when the owner can't safely insert its path, including
-    /// when a terminal agent is waiting for an answer as a voice upload finishes.
+    /// Keep a published file within reach when the owner can't insert its path.
     pub(crate) fn not_typed(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
         let path = HostText::from_host(uploaded.path.as_str());
         let line = HostSentence::new(line_id())
@@ -1023,6 +1129,9 @@ impl Attachments {
     /// abandons its request, and leave the original upload facts for the still-open terminal or the notice center.
     /// Already-shown failures wait for the session's next terminal. A refusal was specific to this terminal.
     /// Once only; nothing starts afterwards.
+    ///
+    /// Recordings are in neither. One that is uploading goes on without this queue. One still waiting its turn goes
+    /// back to its session's bar.
     pub(crate) fn hand_over(&mut self, cx: &mut App) {
         if std::mem::replace(&mut self.retired, true) {
             return;
@@ -1033,16 +1142,33 @@ impl Attachments {
             .filter(|line| !line.refusal)
             .map(|line| line.sentence)
             .collect();
+        let mut queued = Vec::new();
+        for waiting in self.queue.drain(..) {
+            match waiting.source {
+                Source::Recording(prompt) => {
+                    recordings::not_sent(prompt.recording, prompt.left, cx);
+                }
+                Source::File(_) | Source::Bytes(_) => queued.push(waiting),
+            }
+        }
+        if let Some(Running {
+            work: Work::Recording(prompt),
+            ..
+        }) = &self.running
+        {
+            recordings::leave(prompt.recording, prompt.left, cx);
+        }
         let interrupted: Vec<_> = self
             .running
             .take()
+            .filter(|running| matches!(running.work, Work::File { .. }))
             .map(|running| Interrupted {
                 name: running.name,
                 title: running.title,
                 sent: running.sent,
             })
             .into_iter()
-            .chain(self.queue.drain(..).map(|queued| Interrupted {
+            .chain(queued.into_iter().map(|queued| Interrupted {
                 name: queued.name,
                 title: queued.title,
                 sent: false,
@@ -1093,13 +1219,25 @@ impl Attachments {
         cx.notify();
     }
 
-    /// What the strip's first line says: the upload running, by name, or how many are running and waiting.
+    /// What the strip's first line says: the upload running, by name, or how many are running and waiting. Recordings
+    /// have their own line on the bar.
     fn busy(&self) -> Option<HostSentence> {
-        let running = self.running.as_ref()?;
+        let running = self
+            .running
+            .iter()
+            .filter(|running| matches!(running.work, Work::File { .. }))
+            .map(|running| &running.name);
+        let waiting = self
+            .queue
+            .iter()
+            .filter(|queued| queued.source.recording().is_none())
+            .map(|queued| &queued.name);
+        let mut files = running.chain(waiting);
+        let first = files.next()?;
         let line = HostSentence::new(("terminal-attachment-busy", 0usize));
-        Some(match self.queue.len() {
-            0 => line.text("Attaching ").host(&running.name).text("…"),
-            waiting => line.text(format!("Attaching {} files…", waiting + 1)),
+        Some(match files.count() {
+            0 => line.text("Attaching ").host(first).text("…"),
+            more => line.text(format!("Attaching {} files…", more + 1)),
         })
     }
 
@@ -1152,17 +1290,26 @@ impl Attachments {
     }
 }
 
-/// The line for an upload of `name` that failed with `error`: the old `FAILED_TEXT`, with the reason drawn as the helm's
-/// own words, escaped (they may come from another machine), and the ending saying what became of the file.
-fn failure_line(name: &HostText, error: &TransferError) -> HostSentence {
-    let reason = match error {
+/// What every upload fails with when the UI session has no transfers.
+pub(crate) fn no_helm_client() -> TransferError {
+    TransferError::NotSent(NO_HELM_CLIENT.into())
+}
+
+/// Why an upload failed, in the helm's own words where it gave any. Escape it for display.
+pub(crate) fn failure_reason(error: &TransferError) -> String {
+    match error {
         TransferError::Refused { message, .. } if !message.is_empty() => message.clone(),
         TransferError::Refused { status, .. } => {
             HTTP_STATUS_TEXT.replace("{status}", &status.to_string())
         }
         TransferError::BadReply(_) => NO_PATH_TEXT.to_owned(),
         other => other.to_string(),
-    };
+    }
+}
+
+/// The line for an upload of `name` that failed with `error`: the old `FAILED_TEXT`, with the reason drawn as the helm's
+/// own words, escaped (they may come from another machine), and the ending saying what became of the file.
+fn failure_line(name: &HostText, error: &TransferError) -> HostSentence {
     let ending = match error.upload_outcome() {
         UploadOutcome::NotPublished => NOT_ATTACHED_TEXT,
         UploadOutcome::Unknown => UNKNOWN_TEXT,
@@ -1171,7 +1318,7 @@ fn failure_line(name: &HostText, error: &TransferError) -> HostSentence {
         .text("Attaching ")
         .host(name)
         .text(" failed: ")
-        .host(&HostText::from_host(reason))
+        .host(&HostText::from_host(failure_reason(error)))
         .text(ending)
 }
 

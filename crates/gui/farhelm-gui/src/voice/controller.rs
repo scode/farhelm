@@ -21,8 +21,9 @@ use gpui::{
 
 use super::files::Stopped;
 use super::notice::Destination as Recipient;
+use super::overlay::Refusal;
 use super::recordings::{self, RecordingId, Subject};
-use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder, wav};
+use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder};
 use crate::direct_agent::DirectAgentView;
 use crate::focus::Mark;
 use crate::host_text::HostText;
@@ -219,7 +220,7 @@ impl Surface {
 
     /// Whether a kept recording can be sent to this surface or continued on it. Unlike a fresh press, this doesn't
     /// depend on focus: the user pressed a button that names what it does.
-    fn accepts_kept(&self, cx: &App) -> Result<(), String> {
+    fn accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
         match self {
             Self::Terminal(t) => t.read(cx).voice_accepts_kept(cx),
             Self::Direct(d) => d.read(cx).voice_accepts_kept(cx),
@@ -236,26 +237,21 @@ impl Surface {
         }
     }
 
-    /// From here the ordinary attachment queue owns both the bytes and any error. `guard` is the
-    /// terminal's snapshot from Send, or `None` if the recording ended without one.
+    /// Put a recording in this surface's upload queue. An error leaves it as it was. `guard` is
+    /// the terminal's snapshot from Send, or `None` if the recording ended without one.
     fn attach(
         self,
-        samples: &[i16],
-        preamble: String,
+        id: RecordingId,
         guard: Option<VoiceGuard>,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        let bytes = wav(samples);
-        let duration_ms = super::wav_duration_ms(samples.len());
+    ) -> Result<(), Refusal> {
+        self.accepts_kept(cx)?;
         match self {
-            Self::Terminal(t) => t.update(cx, |t, cx| {
-                t.voice_attach(bytes, preamble, duration_ms, guard, window, cx)
-            }),
-            Self::Direct(d) => d.update(cx, |d, cx| {
-                d.voice_attach(bytes, preamble, duration_ms, window, cx)
-            }),
+            Self::Terminal(t) => t.update(cx, |t, cx| t.voice_attach(id, guard, window, cx)),
+            Self::Direct(d) => d.update(cx, |d, cx| d.voice_attach(id, cx)),
         }
+        Ok(())
     }
 }
 
@@ -744,8 +740,8 @@ fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
     }
     controller.update(cx, |state, cx| {
         let status = Status::for_kept(surface.id(), uid);
-        if let Err(reason) = surface.accepts_kept(cx) {
-            state.message(status, Phase::Error(reason), cx);
+        if let Err(refusal) = surface.accepts_kept(cx) {
+            state.message(status, Phase::Error(refusal.help()), cx);
             return;
         }
         let Some(destination) = state.destination(&status, agent.key, agent.host, cx) else {
@@ -774,8 +770,7 @@ fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
 }
 
 /// Send on the bar. This is a Send like any other, so what the user does from
-/// here on decides about Enter (R-D30DP). The upload queue takes over once the
-/// recording is in it.
+/// here on decides about Enter (R-D30DP).
 pub(crate) fn send_kept(id: RecordingId, window: &mut Window, cx: &mut App) {
     if let Some(subject) = recordings::subject(id, cx) {
         deliver(id, &subject.session, window, cx);
@@ -804,24 +799,26 @@ pub(crate) fn send_to_open(id: RecordingId, to: &str, window: &mut Window, cx: &
 /// Hand a kept recording to the session filed under `to`, if its agent is on
 /// screen and can take it. Otherwise the recording stays as it was.
 fn deliver(id: RecordingId, to: &str, window: &mut Window, cx: &mut App) {
+    // The button can be a frame behind an earlier press. Attaching a recording
+    // that is already on its way would drop its upload without giving up its
+    // place in the queue, and nothing would be uploaded there again.
+    if recordings::stopped(id, cx).is_none() {
+        return;
+    }
     let Some((surface, Some(agent))) = Surface::shown(cx) else {
         return;
     };
     if agent.key != to {
         return;
     }
-    if let Err(reason) = surface.accepts_kept(cx) {
-        if let Some(controller) = current(cx) {
-            controller.update(cx, |state, cx| {
-                let status = Status::for_kept(surface.id(), None);
-                state.message(status, Phase::Error(reason), cx);
-            });
-        }
-        return;
-    }
-    let guard = surface.guard(window, cx);
-    if let Some((samples, preamble)) = recordings::take(id, cx) {
-        surface.attach(&samples, preamble, guard, window, cx);
+    let (target, guard) = (surface.id(), surface.guard(window, cx));
+    if let Err(refusal) = surface.attach(id, guard, window, cx)
+        && let Some(controller) = current(cx)
+    {
+        controller.update(cx, |state, cx| {
+            let status = Status::for_kept(target, None);
+            state.message(status, Phase::Error(refusal.help()), cx);
+        });
     }
 }
 
@@ -914,8 +911,10 @@ impl Capture {
 impl Controller {
     /// The UI session is resetting and takes its microphone along. What was
     /// said stays with the holder, and the rebuilt window offers it. The
-    /// connection has a notice of its own.
+    /// connection has a notice of its own. Uploads end with the session too,
+    /// before any view can take its queue apart (R-6YTCT).
     pub(crate) fn retire(&mut self, cx: &mut Context<Self>) {
+        recordings::cut_uploads(cx);
         let capture = std::mem::take(self).capture;
         if let Some(id) = capture.and_then(|capture| capture.recording) {
             recordings::keep(id, Stopped::Disconnected, cx);
@@ -1229,10 +1228,13 @@ impl Controller {
                 if capture.intent == Intent::Switch && !capped {
                     capture.intent = Intent::Record;
                     self.open(capture, window.window_handle(), cx);
-                } else if let Some((samples, preamble)) =
-                    capture.recording.and_then(|id| recordings::take(id, cx))
-                {
-                    if capped {
+                } else if let Some(id) = capture.recording {
+                    // A paste could have taken the last attachment slot. The
+                    // preflight advice applies only before recording, so ask
+                    // again and keep the recording with the answer.
+                    if let Err(refusal) = surface.attach(id, capture.guard, window, cx) {
+                        recordings::keep(id, Stopped::NotSent(refusal.undelivered()), cx);
+                    } else if capped {
                         self.message(
                             capture.status,
                             Phase::Note(
@@ -1242,10 +1244,6 @@ impl Controller {
                             cx,
                         );
                     }
-                    // A paste could have taken the last attachment slot.
-                    // Let the queue explain a refusal at this point, since
-                    // the preflight advice applies only before recording.
-                    surface.attach(&samples, preamble, capture.guard, window, cx);
                 } else {
                     self.message(
                         capture.status,

@@ -56,8 +56,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-FSQB0: An upload must not block the terminal or prompt editor: typing continues, and the path is inserted at the
   cursor position current when the transfer completes (or becomes a chip on the next prompt).
 - R-EDBS2: Upload failures must be visible; an attachment must never disappear silently.
-- R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, when
-  a nonempty title is available, the session; one notice per interruption (details in detail).
+- R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
+  titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
 - R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
   attachments.
 - R-632BV: An upload failure response must distinguish a definitely unpublished upload from one whose publication
@@ -242,7 +242,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_upload_failure_scro
 
 The notice names the file and the session (the session when a nonempty title is available) and stays until dismissed.
 Separate interruptions each get a notice, even if they name the same file in the same session. If the open session
-settles without a terminal, the window also shows its pending upload interruptions.
+settles without a terminal, the window also shows its pending upload interruptions. A dictated recording leaves no such
+notice. It is kept, with the reason (R-MC1DX, R-3J7J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,

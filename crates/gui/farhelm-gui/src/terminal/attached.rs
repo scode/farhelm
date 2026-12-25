@@ -289,7 +289,9 @@ use crate::host_text::HostText;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::render_count;
 use crate::session::{self, UiSession};
-use crate::voice::files::Stopped;
+use crate::voice::files::{Stopped, Undelivered};
+use crate::voice::overlay::Refusal;
+use crate::voice::recordings::{self, RecordingId};
 use crate::{theme, ticker};
 #[cfg(test)]
 use farhelm_helm_client::terminal::{ReconnectPhase, TerminalLadder};
@@ -1752,9 +1754,8 @@ impl AttachedTerminal {
         Ok(())
     }
 
-    /// Whether a kept recording can be sent here or continued. The error is the help on its disabled buttons, so it says
-    /// what to do: nothing but a Restart brings an ended agent back, while a lost connection returns by itself.
-    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), String> {
+    /// Whether a kept recording can be sent here or continued.
+    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
         if self.voice_destination_status(cx).is_some() {
             return Ok(());
         }
@@ -1764,11 +1765,10 @@ impl AttachedTerminal {
             .and_then(|view| view.read(cx).state.as_ref())
             .is_some_and(|state| state.exit.is_some());
         Err(if ended {
-            crate::voice::overlay::RESTART_FIRST
+            Refusal::AgentEnded
         } else {
-            crate::voice::overlay::RECONNECT_FIRST
-        }
-        .into())
+            Refusal::Disconnected
+        })
     }
 
     /// The set is about to draw another tab, or the pane another session while it keeps this set mounted. This terminal
@@ -1836,10 +1836,12 @@ impl AttachedTerminal {
     }
 
     /// A tab switch, outage or lost session ends capture, keeping what was said with the reason `why`, and permanently
-    /// disqualifies uploads already in progress. Those still go through the ordinary landed-path or interruption
-    /// notice.
+    /// disqualifies recordings already on their way here. They still upload, and then wait for a new Send.
     pub(super) fn leave_voice_target(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_destination += 1;
+        let left = Undelivered::after_leaving(&why);
+        self.attachments
+            .update(cx, |attachments, _| attachments.leave(left));
         crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
@@ -1856,52 +1858,51 @@ impl AttachedTerminal {
         }
     }
 
-    /// Queue a finished recording for upload. Pass the `guard` taken at Send. At the ten-minute limit there was no
-    /// Send, so `None` starts watching here, before joining the queue. Time spent waiting behind a file upload counts
-    /// either way. Text being composed right now also leaves Enter to the user, even if they had not started it at
-    /// Send (R-D30DP). The agent can start asking a question at any point, so check its status only when deciding what
-    /// to type.
+    /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it. Pass the `guard` taken at
+    /// Send. At the ten-minute limit there was no Send, so `None` starts watching here, before joining the queue. Time
+    /// spent waiting behind a file upload counts either way. Text being composed right now also leaves Enter to the
+    /// user, even if they had not started it at Send (R-D30DP). The agent can start asking a question at any point, so
+    /// check its status only when deciding what to type.
     pub(crate) fn voice_attach(
         &mut self,
-        bytes: Vec<u8>,
-        preamble: String,
-        duration_ms: u64,
+        id: RecordingId,
         guard: Option<VoiceGuard>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.voice_destination_status(cx).is_none() {
-            self.attachments
-                .update(cx, |attachments, cx| attachments.refuse(self.inert, cx));
-            return;
-        }
         let mut guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
         // Typing and dialogs since Send leave a changed count or layer for `upload_input` to find. A composition the
         // user abandons before the upload finishes sends no input and leaves nothing, so look for one here too.
         guard.can_submit &= self.marked.is_none();
         self.offer(
-            vec![Offered::VoiceWav {
-                bytes,
-                prompt: attachments::VoicePrompt {
-                    preamble,
-                    duration_ms,
-                    submit_guard: attachments::SubmitGuard::Terminal(guard),
-                },
-            }],
+            vec![Offered::Recording(
+                id,
+                attachments::SubmitGuard::Terminal(guard),
+            )],
             cx,
         );
     }
 
-    /// One input group keeps Enter behind the complete paste on the same attachment. A waiting agent
-    /// might treat even the paste as an answer. Leave the path in the strip as for a changed destination.
-    fn upload_input(&self, uploaded: &Uploaded, cx: &mut App) -> Option<Vec<GridInput>> {
-        let Some(preamble) = uploaded.voice_preamble() else {
-            return Some(pasted_text(&uploaded.typed()));
+    /// One input group keeps Enter behind the complete paste on the same attachment. The error says why a recording
+    /// must not be typed: the user or the program has left the terminal it was sent to, or the agent is waiting and
+    /// might treat even the paste as an answer.
+    fn upload_input(
+        &self,
+        uploaded: &Uploaded,
+        cx: &mut App,
+    ) -> Result<Vec<GridInput>, Undelivered> {
+        let (Some(preamble), Some(guard)) = (uploaded.voice_preamble(), uploaded.terminal_guard())
+        else {
+            return Ok(pasted_text(&uploaded.typed()));
         };
-        let guard = uploaded.terminal_guard()?;
-        let status = self.voice_destination_status(cx)?;
-        if guard.destination != self.voice_destination || *status == SessionStatus::Waiting {
-            return None;
+        if guard.destination != self.voice_destination {
+            return Err(uploaded.left().unwrap_or(Undelivered::Switched));
+        }
+        let Some(status) = self.voice_destination_status(cx) else {
+            return Err(Undelivered::Disconnected);
+        };
+        if *status == SessionStatus::Waiting {
+            return Err(Undelivered::Waiting);
         }
         let mut group = pasted_text(&format!("{preamble} {}", uploaded.typed()));
         // If we can't inspect the window, we can't rule out an intervening dialog. As with a known
@@ -1920,23 +1921,31 @@ impl AttachedTerminal {
         {
             group.extend(committed_text("\r"));
         }
-        Some(group)
+        Ok(group)
     }
 
-    /// Type at the current cursor (R-FSQB0). If the terminal can't take input or the voice prompt
-    /// would go to a different program or a waiting agent, show the landed path instead.
+    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, show a file's landed path instead. A
+    /// recording that can't be typed safely stays at its session, where a new Send uses the same path.
     fn attachment_uploaded(
         &mut self,
         attachments: Entity<Attachments>,
         uploaded: &Uploaded,
         cx: &mut Context<Self>,
     ) {
-        if let Some(attachment) = self.attachment.filter(|_| self.is_live() && !self.inert)
-            && let Some(group) = self.upload_input(uploaded, cx)
-        {
-            self.send_user(attachment, group, cx);
-        } else {
-            attachments.update(cx, |attachments, cx| attachments.not_typed(uploaded, cx));
+        let input = self.upload_input(uploaded, cx);
+        let attachment = self.attachment.filter(|_| self.is_live() && !self.inert);
+        match (attachment, input, uploaded.recording()) {
+            (Some(attachment), Ok(group), recording) => {
+                self.send_user(attachment, group, cx);
+                if let Some(id) = recording {
+                    recordings::delivered(id, cx);
+                }
+            }
+            (_, Err(why), Some(id)) => recordings::not_sent(id, why, cx),
+            (None, _, Some(id)) => recordings::not_sent(id, Undelivered::Disconnected, cx),
+            (_, _, None) => {
+                attachments.update(cx, |attachments, cx| attachments.not_typed(uploaded, cx));
+            }
         }
     }
 
