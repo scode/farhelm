@@ -8921,42 +8921,6 @@
   all pairs from lists would be larger. About 30 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-store.md`
 
-## seal-test-misses-empty-metadata.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm can close an environment so that no more sessions start in it, also when it has never held one.
-  That works, but only the case with earlier sessions is tested, so breaking the other would go unnoticed. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at
-  crates/farhelm-supervisor/src/store.rs:9104 inserts sessions first, and that creates the metadata row
-  (next_creation_seq, 3370). The insert half of the upsert at about 6725 therefore never runs. I found no shipped route
-  that closes an environment without that row. Bucket: `other`. `other` is right: test only, the product is correct
-  today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Seal a new store without sessions in a test and check that it reads back as sealed. About 12
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
-## stale-generation-admission-untested.md
-
-- Outcome: `fix code`
-- Assessment: After you restart an agent, a late message from its previous run must not change which conversation
-  Farhelm resumes. Farhelm handles that today, but no test would notice if the check were lost, and a session could then
-  resume the wrong conversation. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Both
-  updates in crates/farhelm-supervisor/src/store.rs (functions at 6215 and 6282) require the current generation. The
-  test at 9785 uses generation 0 throughout. The one at 11171 is refused because the pin was cleared, not because of the
-  generation. replace_reported_conversation_if_current (6173) has the same gap. R-BT97N and R-ARM0G need the check. Not
-  verified: No mutation was run. Bucket: `other`. `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Raise the generation in a test, keep everything else matching, and assert that each of the three
-  writes with the old generation changes nothing. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
 ## upgraded-schema-constraints-unchecked.md
 
 - Outcome: `fix code`
@@ -8972,24 +8936,6 @@
   `fix code`.
 - Completion criteria: Add probes with invalid values for those fields next to the existing ones. About 25 lines, tests
   included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
-## seal-test-omits-launching-sessions.md
-
-- Outcome: `fix code`
-- Assessment: Deleting the last session of a container or sandbox also deletes the environment. A session that is still
-  starting must count, so that its environment isn't removed under it. It does count today, but no test would notice if
-  it stopped counting. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The query at about
-  crates/farhelm-supervisor/src/store.rs:6710 counts every other row whatever its state. The test at 9104 has only an
-  exited one, and the handlers' tests plant a running one (service/handlers.rs:11828). None has a launching one. R-NE49M
-  and R-5HNEH apply. Not verified: No mutation was run. Bucket: `other`. `other` is right: test only, the product is
-  correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Repeat the refusal in the existing test with the other session still launching. About 12 lines,
-  tests included.
 - Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## sealed-refusal-cannot-be-read-back.md
@@ -9040,26 +8986,6 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Assert the command of the upgraded session in the same test. About 10 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
-## stale-launch-notice-untested.md
-
-- Outcome: `fix code`
-- Assessment: After you restart a session, a warning still in flight from the earlier launch must not appear on the new
-  one. That works today, but if a later change broke it, no test would notice and the restarted session could show a
-  stale warning. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  record_notification_within (crates/farhelm-supervisor/src/store.rs:7213-7250) requires the row's generation to equal
-  the caller's in both statements, so the product is correct.
-  session_notifications_cap_once_per_launch_and_follow_the_session claims to cover a launch the session has moved past,
-  but its only wrong-launch call uses generation + 1 (store.rs ~13824), a future launch.
-  notification_resolution_guards_recurrence (~13991) advances the launch but records only the new one afterwards. A
-  change from '=' to '<=' would pass. Bucket: `other`. `other` is right: a test gap with correct product behavior.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Restart the fixture session once, then record with the old generation and assert it is refused.
-  About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## refused-archive-trust-test-reads-early.md
