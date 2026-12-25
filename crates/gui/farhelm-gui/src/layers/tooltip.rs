@@ -17,8 +17,8 @@
 //! not wait at each. A pointer moving inside the control while its help waits starts the wait again ([`hover_moved`]),
 //! so help shows only once the pointer comes to rest. Escape, a press of any mouse button on a control with help
 //! ([`pointer_pressed`]) or a layer opening puts the tooltip away without that grace, as in the old app. After a press
-//! made without moving, the help stays down while the pointer rests on that control, since nothing changes whose help
-//! the pointer calls for.
+//! made without moving, the help stays down while the pointer rests on that control, also when a redraw takes the
+//! control's help away and brings it back (`Hovered::pressed`).
 //!
 //! Keyboard focus calls for help too, on every control that can hold it, as the old app showed every focus-visible
 //! control's help: focus the keyboard moves onto a control shows its help after the same delay, and focus leaving
@@ -64,7 +64,15 @@ pub(super) struct Hovered {
     /// control's help may show long after its hover began (the pointer returning from a mark onto its row), and by then
     /// the control may say something else: a session row's help follows the session's status, and the frame that takes
     /// a stopped session's live dot away also changes its row's help.
-    help: Hint,
+    ///
+    /// `None` while the control has no help to show, such as a transcript line with the pointer on a link in it. The
+    /// control stays in the list all the same: GPUI reports only changes of its hover, so a control taken out here
+    /// would never come back while the pointer stays on it.
+    help: Option<Hint>,
+    /// Whether a mouse button went down on this control, the innermost one then, and the pointer has not moved since.
+    /// A click on a transcript heading folds rows, which takes the heading's help away for a frame; help that returns
+    /// from that is not help the pointer came for, so it stays down like any other a press put away.
+    pressed: bool,
     /// Drops the entry, and settles again, when the control is gone: no hover-leave fires for a control that simply
     /// stops being drawn, and the control around it, still under the pointer, should then have its help back.
     _release: Subscription,
@@ -474,11 +482,11 @@ pub struct DrawnRing {
 /// pointer never covers the text.
 pub(super) const POINTER_OFFSET: Point<Pixels> = point(px(8.), px(16.));
 
-/// The pointer came onto the control `owner`, whose hover help is `help`. This is the hover listener's half of the
-/// tooltip rule, which [`crate::components::with_hover_help`] wires on every control, beside [`hover_moved`] and
-/// [`hover_ended`]. Which hovered control's help shows is decided once, after GPUI has finished telling every
-/// listener about the event ([`settle_hover`]). When it is this control's, it shows against the control after
-/// [`HOVER_DELAY`], or at once while another tooltip is showing or has only just gone.
+/// The pointer came onto the control `owner`, whose hover help is `help`, if it has any now ([`Hovered::help`]). This
+/// is the hover listener's half of the tooltip rule, which [`crate::components::with_hover_help`] wires on every
+/// control, beside [`hover_moved`] and [`hover_ended`]. Which hovered control's help shows is decided once, after GPUI
+/// has finished telling every listener about the event ([`settle_hover`]). When it is this control's, it shows against
+/// the control after [`HOVER_DELAY`], or at once while another tooltip is showing or has only just gone.
 ///
 /// A host value reaches a tooltip only as part of a host sentence ([`Help`]). The app's own wording is a
 /// [`Line::App`], which a caller makes from a plain string with `.into()`.
@@ -487,11 +495,12 @@ pub(super) const POINTER_OFFSET: Point<Pixels> = point(px(8.), px(16.));
 ///
 /// A control with help can sit inside another that has its own (a session row's marks inside the row), so the pointer
 /// can be over several at once. The innermost one's help shows, as in the old app, whose tooltip took the help nearest
-/// the element under the pointer. Moving from it back onto the control around it shows that control's help again, and
-/// moving from the outer control onto the inner shows the inner one's. GPUI draws a child after its parent, so on a
-/// pointer move "innermost" means drawn last: of two hovered controls that overlap without nesting, the one drawn over
-/// the other wins. Under a still pointer the newest hover wins until the pointer next moves, which for a control and
-/// the ones inside it is the same answer, since they appear together or the inner one later.
+/// the element under the pointer; a control that has no help now is passed over. Moving from it back onto the control
+/// around it shows that control's help again, and moving from the outer control onto the inner shows the inner one's.
+/// GPUI draws a child after its parent, so on a pointer move "innermost" means drawn last: of two hovered controls that
+/// overlap without nesting, the one drawn over the other wins. Under a still pointer the newest hover wins until the
+/// pointer next moves, which for a control and the ones inside it is the same answer, since they appear together or the
+/// inner one later.
 ///
 /// The hover listeners alone cannot say which control is innermost, because the order they arrive in depends on why
 /// the hover changed. On a pointer move GPUI calls them from the last drawn to the first, so a pointer that lands on a
@@ -501,7 +510,12 @@ pub(super) const POINTER_OFFSET: Point<Pixels> = point(px(8.), px(16.));
 /// ([`LayerStack::hovered`]), newest hover first, which is right for a frame's news and for a pointer that crossed
 /// into a control from the one around it. On a pointer move it takes GPUI's order instead: each hovered control's move
 /// listener ([`hover_moved`]) runs on every move, last drawn first, so the order they ran in is exact.
-pub fn hover_began(owner: &Entity<TooltipOwner>, help: Hint, window: &mut Window, cx: &mut App) {
+pub fn hover_began(
+    owner: &Entity<TooltipOwner>,
+    help: Option<Hint>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(stack) = stack(window, cx) else {
         return;
     };
@@ -518,6 +532,7 @@ pub fn hover_began(owner: &Entity<TooltipOwner>, help: Hint, window: &mut Window
                 owner: owner.downgrade(),
                 id,
                 help,
+                pressed: false,
                 _release: release,
             },
         );
@@ -553,11 +568,12 @@ pub fn hover_moved(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
             moved.push(id);
         }
         let pending = stack.pending_tooltip.as_ref().map(|(pending, _)| *pending);
+        let hovered = stack.hovered.iter_mut().find(|hovered| hovered.id == id)?;
+        hovered.pressed = false;
         if pending != Some(id) || stack.by_focus.is_some() {
             return None;
         }
-        let hovered = stack.hovered.iter().find(|hovered| hovered.id == id)?;
-        Some(hovered.help.clone())
+        hovered.help.clone()
     });
     // Begun again, the wait replaces the one waiting, whose deadline is dropped with it.
     if let Some(help) = waiting {
@@ -570,6 +586,11 @@ pub fn hover_moved(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
 /// nothing: a tooltip already waiting or showing keeps the words it began with. Called while the control renders, so a
 /// cached view's controls refresh exactly when they re-render, which is when their help can change.
 ///
+/// Help that came or went since the last draw is different, because it changes which control's help the pointer calls
+/// for. The tooltip of a control drawn without help goes, and one drawn with help again under the pointer starts the
+/// usual wait, as if the pointer had just come onto it (R-KYSGE), unless a press put it away and the pointer has not
+/// moved since ([`Hovered::pressed`]).
+///
 /// Returns whether this control's help waits or shows, by the pointer or by keyboard focus: only then does the control
 /// draw its bounds tracker ([`TooltipOwner::track`]), so a control whose help is not in play draws nothing extra in an
 /// idle frame. The tracker is in place by the time the help shows, because showing it notifies the layer stack, which
@@ -581,7 +602,7 @@ pub fn hover_moved(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
 /// which may be stale, or at the pointer, without cues, when none was ever recorded.
 pub fn help_drawn(
     owner: &Entity<TooltipOwner>,
-    help: &Hint,
+    help: Option<&Hint>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -589,11 +610,15 @@ pub fn help_drawn(
         return false;
     };
     let id = owner.entity_id();
-    stack.update(cx, |stack, _| {
+    stack.update(cx, |stack, cx| {
         if let Some(hovered) = stack.hovered.iter_mut().find(|hovered| hovered.id == id)
-            && hovered.help != *help
+            && hovered.help.as_ref() != help
         {
-            hovered.help = help.clone();
+            let came_or_went = hovered.help.is_some() != help.is_some();
+            hovered.help = help.cloned();
+            if came_or_went {
+                stack.settle_after_this_event(cx);
+            }
         }
         stack.current_owner() == Some(id)
     })
@@ -615,10 +640,11 @@ pub fn hover_ended(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
 }
 
 /// A mouse button went down on a control with help: put the tooltip away, as the old `tooltip.js` did on
-/// `pointerdown` whatever the button, and make the control under the press (the innermost hovered one) the winner, so
-/// that its help stays down while the pointer rests there and its hover lasts (the module NOTE lists when GPUI ends
-/// it): [`settle_hover`] acts only when the winner changes. Every hovered control's press listener calls this for the
-/// same press; the later calls change nothing.
+/// `pointerdown` whatever the button, and make the control under the press (the innermost hovered one with help) the
+/// winner, so that its help stays down while the pointer rests there and its hover lasts (the module NOTE lists when
+/// GPUI ends it): [`settle_hover`] acts only when the winner changes. When what the click does takes the control's help
+/// away and brings it back, [`Hovered::pressed`] keeps it down. Every hovered control's press listener calls this for
+/// the same press; the later calls change nothing.
 pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
     let Some(stack) = stack(window, cx) else {
         return;
@@ -630,7 +656,10 @@ pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
         if let Some(moved) = &stack.round {
             innermost_first(&mut stack.hovered, moved);
         }
-        stack.winner = stack.hovered.first().map(|hovered| hovered.id);
+        if let Some(under) = stack.hovered.first_mut() {
+            under.pressed = true;
+        }
+        stack.winner = stack.innermost_with_help().map(|hovered| hovered.id);
         stack.put_tooltip_away();
         if shown {
             cx.notify();
@@ -669,15 +698,15 @@ fn settle_hover(window: &mut Window, cx: &mut App) {
             .retain(|hovered| hovered.owner.upgrade().is_some());
         innermost_first(&mut stack.hovered, &moved);
         // This runs on every pointer move over a control with help, so the unchanged case clones nothing.
-        let winner = stack.hovered.first().map(|hovered| hovered.id);
+        let winner = stack.innermost_with_help().map(|hovered| hovered.id);
         if winner == stack.winner {
             return None;
         }
         let previous = std::mem::replace(&mut stack.winner, winner);
         let next = stack
-            .hovered
-            .first()
-            .and_then(|hovered| Some((hovered.owner.upgrade()?, hovered.help.clone())));
+            .innermost_with_help()
+            .filter(|hovered| !hovered.pressed)
+            .and_then(|hovered| Some((hovered.owner.upgrade()?, hovered.help.clone()?)));
         // The pointer coming onto the control whose help shows already (by focus) changes nothing, and the pointer
         // leaving keeps help that keyboard focus owns, as the old app's focus-owned hover stayed.
         match &next {
@@ -950,6 +979,11 @@ fn show_tooltip_from(
 }
 
 impl LayerStack {
+    /// The control whose help the pointer calls for: the innermost hovered one that has any now ([`Hovered::help`]).
+    fn innermost_with_help(&self) -> Option<&Hovered> {
+        self.hovered.iter().find(|hovered| hovered.help.is_some())
+    }
+
     /// The control whose tooltip shows or waits, if any.
     fn current_owner(&self) -> Option<EntityId> {
         let shown = self.tooltip.as_ref().map(|shown| shown.owner);

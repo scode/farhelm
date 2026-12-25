@@ -7403,20 +7403,13 @@ impl DirectAgentView {
                         ))),
                     )
                     .child(line);
-                    if self.links.line_help(index, true) {
-                        with_hover_help(
-                            head,
-                            &id,
-                            &HoverHelp::tooltip(help),
-                            true,
-                            None,
-                            window,
-                            cx,
-                        )
-                    } else {
-                        head
-                    }
-                    .into_any_element()
+                    // Not the title's help over a link in it, which has a display of its own.
+                    let help = self
+                        .links
+                        .line_help(index, true)
+                        .then(|| HoverHelp::tooltip(help));
+                    with_hover_help(head, &id, help.as_ref(), true, None, window, cx)
+                        .into_any_element()
                 }
                 None => line.into_any_element(),
             }
@@ -7548,20 +7541,11 @@ impl DirectAgentView {
         .child(line);
         // Don't offer the line's tooltip over a file or loopback disclosure. The
         // painted probe tells us which part of a wrapped line the pointer is over.
-        if self.links.line_help(index, open) {
-            with_hover_help(
-                control,
-                &id,
-                &HoverHelp::tooltip(help),
-                true,
-                None,
-                window,
-                cx,
-            )
-        } else {
-            control
-        }
-        .into_any_element()
+        let help = self
+            .links
+            .line_help(index, open)
+            .then(|| HoverHelp::tooltip(help));
+        with_hover_help(control, &id, help.as_ref(), true, None, window, cx).into_any_element()
     }
 
     // ---- Tables ----------------------------------------------------------------------------------------------------
@@ -8013,13 +7997,18 @@ impl DirectAgentView {
                 .w(cell * 2.)
                 .text_center()
                 .text_color(tone_color(Tone::Dim));
-            if !more {
-                return arrow;
-            }
+            let arrow = if more {
+                arrow.role(Role::Label).aria_label(help).child(glyph)
+            } else {
+                arrow
+            };
+            // An arrow the table was panned to the end of draws nothing and has no help, and gets both back when the
+            // table is panned away from that end.
+            let words = more.then(|| HoverHelp::tooltip(help));
             with_hover_help(
-                arrow.role(Role::Label).aria_label(help).child(glyph),
+                arrow,
                 &format!("{id}-{side}").into(),
-                &HoverHelp::tooltip(help),
+                words.as_ref(),
                 false,
                 None,
                 window,

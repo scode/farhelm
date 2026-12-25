@@ -305,6 +305,38 @@ fn a_sideways_swipe_pans_one_table(cx: &mut TestAppContext) {
     assert_eq!(h.scroll().0, offset);
 }
 
+/// Why this matters: the arrows are how a reader sees that a wide table goes on. An arrow the table was panned to the end
+/// of has nothing to say, and it used to stay silent after the table was panned back under a resting pointer.
+///
+/// Specified: with the pointer resting on a wide table's right arrow, its help shows, goes when the table is panned to
+/// its end, and shows again once the table is panned back.
+#[gpui::test]
+fn an_arrows_help_comes_back_after_a_pan_to_the_end(cx: &mut TestAppContext) {
+    const RIGHT: &str = "More columns to the right";
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![reply(&wide(2)), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let arrow = h.place(RIGHT).center();
+    h.rest_on(arrow);
+    let help = |h: &mut Harness<'_>| {
+        test_support::redraw(h.cx);
+        test_support::advance(h.cx, crate::layers::HOVER_DELAY);
+        let shown =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+        shown.map(|shown| shown.text.to_string())
+    };
+    assert_eq!(help(&mut h).as_deref(), Some(RIGHT));
+    h.swipe(arrow, -100_000., 0.);
+    assert!(h.named(RIGHT).is_none(), "the premise: panned to its end");
+    assert_eq!(help(&mut h), None);
+    h.swipe(arrow, 100_000., 0.);
+    assert!(h.named(RIGHT).is_some(), "the premise: panned back");
+    assert_eq!(help(&mut h).as_deref(), Some(RIGHT));
+}
+
 /// Why this matters: a pan is something a reader does while reading up in the transcript. If it counted as reaching the
 /// bottom, the next output would throw them there.
 ///

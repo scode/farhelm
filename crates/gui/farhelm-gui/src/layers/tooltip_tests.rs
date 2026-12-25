@@ -1,7 +1,7 @@
 //! Behavior tests for the layer manager's tooltip ([`super::tooltip`]): how a tooltip lays out help in paragraphs,
-//! with the real text system, in a headless app rather than on GPUI's simulated platform. The tooltip's hover rules
-//! (the delay, the innermost help, a press putting it away) are tested through the controls that show it, in the
-//! component layer's hover help tests.
+//! with the real text system, in a headless app rather than on GPUI's simulated platform, and what becomes of the
+//! tooltip of a control that stops having help. The tooltip's other hover rules (the delay, the innermost help, a press
+//! putting it away) are tested through the controls that show it, in the component layer's hover help tests.
 
 use gpui::{AppContext as _, Context, Entity, IntoElement, Render, Styled, Window, div, point, px};
 
@@ -168,4 +168,92 @@ fn paragraph_help_is_wider_and_unclamped_with_a_blank_line_between_paragraphs() 
             "a blank line's gap ({line}) between paragraphs, not {gap}: {pair:?}"
         );
     }
+}
+
+/// Why this matters: a transcript line has no help of its own while the pointer is on a link in it, and has it again
+/// once the pointer leaves the link. A tooltip that outlived its control's help would cover the link's own display, and
+/// GPUI reports no new hover when the help returns, because the pointer never left the line (R-KYSGE).
+///
+/// Specification: with a control's tooltip showing, drawing the control without help takes the tooltip down and keeps
+/// it down; so does one still waiting never show; and with the pointer still resting there, drawing it with help again
+/// shows it after the delay. After a press there, help that goes and returns stays down if the pointer has not moved
+/// since, and shows again if it has. Around a control with help of its own, that one's help shows while the inner has none.
+#[gpui::test]
+fn a_tooltip_goes_and_returns_with_its_controls_help(cx: &mut gpui::TestAppContext) {
+    use crate::components::{HoverHelp, with_hover_help};
+    use crate::test_support::{advance, center, open, redraw};
+    use gpui::{InteractiveElement as _, ParentElement as _};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (has_help, outer) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(false)));
+    let (inner_drawn, outer_drawn) = (has_help.clone(), outer.clone());
+    let cx = open(cx, move |window, cx| {
+        let help = HoverHelp::tooltip("Inner help");
+        let help = inner_drawn.get().then_some(&help);
+        let line = div()
+            .id("line")
+            .debug_selector(|| "line".into())
+            .size(px(100.));
+        let line = with_hover_help(line, &"line".into(), help, true, None, window, cx);
+        let help = HoverHelp::tooltip("Outer help");
+        let help = outer_drawn.get().then_some(&help);
+        let around = div().id("around").p(px(20.)).child(line);
+        with_hover_help(around, &"around".into(), help, true, None, window, cx).into_any_element()
+    });
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+    };
+    let at = center(cx, "line");
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(shown(cx).as_deref(), Some("Inner help"), "the premise");
+
+    has_help.set(false);
+    redraw(cx);
+    assert_eq!(shown(cx), None, "it goes with the help");
+    // Past the grace in which the next tooltip shows without a wait.
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(shown(cx), None, "and stays away");
+
+    has_help.set(true);
+    redraw(cx);
+    assert_eq!(shown(cx), None, "help that returns waits as usual");
+    has_help.set(false);
+    redraw(cx);
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(shown(cx), None, "and a wait ends with the help");
+    has_help.set(true);
+    redraw(cx);
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(shown(cx).as_deref(), Some("Inner help"), "it is back");
+
+    cx.simulate_click(at, gpui::Modifiers::none());
+    for (moved, expected) in [(false, None), (true, Some("Inner help"))] {
+        if moved {
+            let near = at + point(px(3.), px(0.));
+            cx.simulate_mouse_move(near, None, gpui::Modifiers::none());
+        }
+        for help in [false, true] {
+            has_help.set(help);
+            redraw(cx);
+        }
+        advance(cx, layers::HOVER_DELAY);
+        assert_eq!(
+            shown(cx).as_deref(),
+            expected,
+            "moved since the press: {moved}"
+        );
+    }
+
+    outer.set(true);
+    has_help.set(false);
+    redraw(cx);
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(
+        shown(cx).as_deref(),
+        Some("Outer help"),
+        "a control with no help now gives way to the one around it"
+    );
 }
