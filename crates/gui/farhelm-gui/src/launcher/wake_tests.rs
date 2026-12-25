@@ -6,7 +6,8 @@ use std::time::Duration;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, HostStateView, HostView, KeyedEntry, WakeOutcome, WakeResult,
+    Collection, CollectionChanges, HelmMarker, HostStateView, HostView, KeyedEntry, WakeOutcome,
+    WakeResult,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -799,8 +800,6 @@ fn a_504_before_the_provider_phase_keeps_the_launch_preparing(cx: &mut TestAppCo
 /// with a new observation must abandon the original launch before its minute runs out.
 #[gpui::test]
 fn a_busy_wake_retries_then_fails_on_a_new_suspension(cx: &mut TestAppContext) {
-    use farhelm_proto::ui_channel::HelmMarker;
-
     let (mut helm, cx, mut host) = open(cx);
     let resume = press(&mut helm, cx);
     let initial = host.state.clone();
@@ -946,6 +945,104 @@ fn a_host_that_needs_the_user_before_the_resume_reply_is_reported_with_it(cx: &m
     helm.reply(resume.id, 200, None);
     settle(cx);
     assert_eq!(shown_refusal(cx).as_deref(), Some(NEEDS_YOU));
+    assert!(label(cx, "launch-wake").is_none());
+    assert!(wake_commands(&mut helm, cx).is_empty());
+}
+
+/// Keep `resume` waiting nine seconds, then answer that another operation holds the host. The wait is the point: an
+/// immediate answer spends no time, so a launch that wrongly gave the time back on a busy answer would look the same.
+fn answer_busy_after_nine_seconds(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    resume: &FakeCommand,
+) {
+    advance(cx, Duration::from_secs(9));
+    helm.reply_marked(
+        resume.id,
+        409,
+        vec![HelmMarker::HostBusy],
+        Some(json!("The host is busy")),
+    );
+    settle(cx);
+}
+
+/// Spend ten seconds on a host that stays busy: its late answer, and the second until the launch asks again. Returns
+/// the Resume it then sends.
+fn busy_for_ten_seconds(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    resume: &FakeCommand,
+) -> FakeCommand {
+    answer_busy_after_nine_seconds(helm, cx, resume);
+    advance(cx, Duration::from_secs(1));
+    let sent = wake_commands(helm, cx);
+    let [retry] = &sent[..] else {
+        panic!("one retry expected, got {sent:?}")
+    };
+    assert_eq!(retry.path, RESUME);
+    retry.clone()
+}
+
+/// R-H7CQF: a launch must not wait without end for a host that another operation holds, because the launcher stays
+/// hidden meanwhile and the draft with it. Specified: a host that takes nine seconds to answer each Resume, always that
+/// it is busy, is asked six times; after the sixth answer, 59 seconds in, the launch still waits, and one second later
+/// the launcher returns saying that the host stayed busy for a minute, with no seventh Resume and no create.
+#[gpui::test]
+fn a_host_that_stays_busy_ends_the_launch_after_a_minute(cx: &mut TestAppContext) {
+    let (mut helm, cx, _host) = open(cx);
+    let mut resume = press(&mut helm, cx);
+    for _ in 0..5 {
+        resume = busy_for_ten_seconds(&mut helm, cx, &resume);
+    }
+    answer_busy_after_nine_seconds(&mut helm, cx, &resume);
+    assert!(
+        label(cx, "launch-wake").is_some(),
+        "59 seconds in, the launch still waits"
+    );
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. This host stayed busy for 60 seconds. Try again once the other action finishes."
+        ),
+    );
+    assert!(label(cx, "launch-wake").is_none());
+    assert!(
+        wake_commands(&mut helm, cx).is_empty(),
+        "neither a seventh Resume nor a create"
+    );
+}
+
+/// R-VQZWW: busy retries and the connection share one minute, and an accepted Resume pauses it. Counting that wait would
+/// give up on a host that is waking as asked, and starting a fresh minute on acceptance would let the launch count
+/// almost two. Specified: 50 seconds of busy answers, then a Resume accepted 19 seconds after it was sent (the helm
+/// answers within 20, R-XZHA5), leave ten seconds for the connection: with the host connecting, the launch waits nine
+/// seconds more and gives up at the tenth.
+#[gpui::test]
+fn waiting_on_an_accepted_resume_does_not_spend_the_busy_minute(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = open(cx);
+    let mut resume = press(&mut helm, cx);
+    for _ in 0..5 {
+        resume = busy_for_ten_seconds(&mut helm, cx, &resume);
+    }
+    advance(cx, Duration::from_secs(19));
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    let connecting = crate::hosts::tests::connecting(1, None);
+    push(&mut helm, cx, &mut host, connecting);
+    advance(cx, Duration::from_secs(9));
+    assert!(
+        label(cx, "launch-wake").is_some(),
+        "the accepted Resume's 19 seconds were not counted"
+    );
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. The host resumed but did not connect within 60 seconds; try again when it connects"
+        ),
+        "the 50 busy seconds stayed spent"
+    );
     assert!(label(cx, "launch-wake").is_none());
     assert!(wake_commands(&mut helm, cx).is_empty());
 }
@@ -1146,8 +1243,6 @@ fn now(cx: &mut VisualTestContext) -> std::time::Instant {
 /// the first wake's failure end the second. The tag also must not be the fixture's, which the launcher ignores.
 #[gpui::test]
 fn the_launchers_resume_carries_one_tag_per_wake(cx: &mut TestAppContext) {
-    use farhelm_proto::ui_channel::HelmMarker;
-
     let (mut helm, cx, mut host) = open(cx);
     let first = press(&mut helm, cx);
     let tag = tag_of(&first);

@@ -1798,10 +1798,6 @@ consequences.
   (launcher/view/model_field.rs:73) is cleared only inside the field, so choosing the agent it names, a search pick, a
   template or Reset leaves a false line, and Restart with stays refused.
 
-- [`busy-wake-minute-limit-untested.md`](busy-wake-minute-limit-untested.md) — Test gap:
-  a_busy_wake_retries_then_fails_on_a_new_suspension (launcher/wake_tests.rs:801) sends one busy reply, so neither the
-  one-minute limit nor a Resume finishing elsewhere is tested (R-6J06Y, R-4EK5D).
-
 - [`launch-without-setup-does-nothing-silently.md`](launch-without-setup-does-nothing-silently.md) — continue_launch
   (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't
   launch, so 'Launch without' does nothing silently (R-Q8HQG).

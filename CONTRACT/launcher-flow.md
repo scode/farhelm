@@ -537,6 +537,8 @@ review
 A checkout preview can finish after the minute once the host has connected.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_stays_busy_ends_the_launch_after_a_minute,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::waiting_on_an_accepted_resume_does_not_spend_the_busy_minute,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_504_before_the_provider_phase_keeps_the_launch_preparing,
 review
 
@@ -547,6 +549,7 @@ launcher and its draft.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_folder_wake_releases_the_draft_after_the_connection_deadline,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_stays_busy_ends_the_launch_after_a_minute,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_refusal_reveals_the_draft_without_a_create,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_late_checkout_connection_cannot_spend_the_expired_press
 
