@@ -532,10 +532,6 @@ consequences.
   filter change only after earlier ordered commands answer (`ui_channel.rs:1035`), so a slow Restart holds the list and
   mutes status sounds for up to 20 s (`R-1QVQG` vs `R-RQCY2`; borderline `high`/`other`).
 
-- [`early-modifier-release-clears-marks.md`](early-modifier-release-clears-marks.md) — The row click handler
-  (`session_list/row.rs:531`) reads the modifiers at mouse-up, so a Shift or Cmd/Ctrl click whose key is released first
-  opens the session and clears every mark (`R-AE8SZ`; borderline `high`/`other`).
-
 - [`right-to-left-paragraph-lines-reversed.md`](right-to-left-paragraph-lines-reversed.md) — Hebrew or Arabic text that
   wraps in a direct agent's transcript or a dialog shows its last line first (`host_text.rs:909`), because GPUI wraps
   after reordering.

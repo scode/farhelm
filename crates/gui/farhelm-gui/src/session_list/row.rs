@@ -528,7 +528,14 @@ pub(crate) fn row(
             }
         })
         .on_click(move |event, window, cx| {
-            let gesture = Gesture::from_modifiers(&event.modifiers());
+            // The keys held at the press decide, as they do for where a Shift drag starts. A finger that leaves Shift or
+            // Cmd a moment before the button would otherwise turn the click into an open, which clears every mark.
+            let modifiers = if let ClickEvent::Mouse(mouse) = event {
+                mouse.down.modifiers
+            } else {
+                event.modifiers()
+            };
+            let gesture = Gesture::from_modifiers(&modifiers);
             let _ = click_list.update(cx, |list, cx| {
                 if let ClickEvent::Mouse(mouse) = event
                     && !list.admit_row_click(&click_key, mouse.down.modifiers.shift, cx)

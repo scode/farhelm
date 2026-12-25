@@ -16,8 +16,8 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::{Availability, CollectionState};
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Modifiers, Pixels, PlatformInput, Point,
-    Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
+    App, AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, Pixels,
+    PlatformInput, Point, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -374,6 +374,38 @@ pub(super) fn click_with(cx: &mut VisualTestContext, selector: &'static str, mod
     let at = test_support::center(cx, selector);
     cx.simulate_click(at, modifiers);
     test_support::settle(cx);
+}
+
+/// Click on `selector` with `modifiers` held at the press and none at the release, and let the window settle.
+fn click_letting_go_early(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    modifiers: Modifiers,
+) {
+    let at = test_support::center(cx, selector);
+    cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+}
+
+/// Why this matters: a hand often lets go of Shift, Cmd or Ctrl a moment before the mouse button. Read at the release,
+/// such a click was a plain one, which opened the row and cleared every mark the user had made (R-AE8SZ).
+///
+/// Specified: with a open and b marked, a Ctrl press and then a Cmd press on c, each released without the key, mark c
+/// and unmark it. A Shift press on d released without it marks a to d. b's mark and the open session stay throughout.
+#[gpui::test]
+fn the_keys_held_at_the_press_decide_what_a_click_does(cx: &mut TestAppContext) {
+    let (_fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c", "d"]));
+    click_with(cx, "session-row-b", ctrl());
+    assert_eq!(markers(cx), ["b"], "the premise");
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise");
+    click_letting_go_early(cx, "session-row-c", ctrl());
+    assert_eq!(markers(cx), ["b", "c"]);
+    click_letting_go_early(cx, "session-row-c", cmd());
+    assert_eq!(markers(cx), ["b"]);
+    click_letting_go_early(cx, "session-row-d", shift());
+    assert_eq!(markers(cx), ["a", "b", "c", "d"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
 }
 
 /// Ctrl-click what was drawn at `at` without letting the window redraw: the unmark a user makes just before pressing
