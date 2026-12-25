@@ -706,7 +706,8 @@ test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_rerun_that_would_run_some
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_failed_deletion_closes_the_menu_opened_before_it,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_delete_all_question_goes_once_every_host_has_lost_its_targets,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_question_goes_once_only_checkouts_it_left_out_remain,
-test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::targets_are_gone_only_on_proof, review
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::targets_are_gone_only_on_proof,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::another_app_and_back_leaves_the_field_as_it_was, review
 
 ### R-ZQ9X6: Focus follows the thing
 

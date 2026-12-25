@@ -537,7 +537,7 @@ model, and a later choice of another agent when the text's highlighted row had l
 chosen later, by hand or by a template that names no model, takes that text as its own model, unless the text was
 refused because its highlighted row left the list.
 
-Known gap: switching to another app discards text still being typed. Text already refused stays.
+Switching to another app is not leaving the field: the text, its reason and the list stay as they were.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_typed_text_applies_a_custom_id_or_says_who_owns_it,
@@ -566,7 +566,9 @@ test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::settling_the_mode
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::undo_takes_the_message_of_text_typed_since_away,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::the_list_arriving_says_only_what_enter_would_do,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::enter_applies_kept_text_with_the_list_closed,
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_goes_out_once_a_refused_model_is_settled_elsewhere
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_goes_out_once_a_refused_model_is_settled_elsewhere,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::another_app_and_back_leaves_the_field_as_it_was,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::coming_back_to_another_control_leaves_the_field
 
 ### R-0S0W2: A saved custom agent while its list loads
 

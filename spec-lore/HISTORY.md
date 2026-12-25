@@ -39,6 +39,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-BFTM7): the maintainer decided that what the user typed or chose last wins, and that focus and typed
+  text stay where they are. Until then a visit to another app, such as one to copy a model id, discarded text still
+  being typed in the model field, which the rule had recorded as a known gap. The rule now says that switching to
+  another app is not leaving the field. Source: triage outcome `app-switch-wipes-typed-model.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-BFTM7): the maintainer decided that a message is tied to what it is about and goes away with it, and
   that what the user typed or chose last wins. Until then the message about a row that had left the model list stayed
   after Enter or Tab in the emptied field and after another agent was chosen, and refused every launch. The rule now

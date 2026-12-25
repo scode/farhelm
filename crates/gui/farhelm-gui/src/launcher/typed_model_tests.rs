@@ -887,34 +887,112 @@ fn a_custom_agent_takes_the_typed_model(cx: &mut TestAppContext) {
     assert_eq!(agent.model.as_deref(), Some("my-model"));
 }
 
-/// Going to another app is not finishing with the field, so it chooses nothing. Text still being typed is dropped
-/// there, a known gap of R-BFTM7; text already refused stays, since Launch is still refused because of it. Specified,
-/// in New: `my-model` typed under Codex, the window going inactive leaves no model chosen; typed with no agent type
-/// and refused, it is still there with its reason after the window went inactive with the field focused.
-#[gpui::test]
-fn switching_to_another_app_applies_no_typed_model(cx: &mut TestAppContext) {
-    let mut window = cx.new_app();
-    {
-        let (_helm, cx) = new_form(&mut window);
-        test_support::click(cx, "launcher-harness-Codex");
-        type_model(cx, "my-model");
-        cx.deactivate_window();
-        settle(cx);
-        assert_eq!(draft(cx).agent.model, None);
-        assert_eq!(model_text(cx), "");
-    }
-    let (_helm, cx) = new_form(cx);
-    type_model(cx, "my-model");
-    keys(cx, "enter");
-    assert!(reason(cx).is_some(), "the premise: the text was refused");
+/// The window goes inactive and comes back with focus where it was, as when the user switches to another app and back.
+fn visit_another_app(cx: &mut VisualTestContext) {
     cx.deactivate_window();
     settle(cx);
     assert!(
         cx.update(|window, _| !window.is_window_active()),
         "the premise: the window is inactive"
     );
-    assert_eq!(model_text(cx), "my-model");
-    assert!(reason(cx).is_some());
+    assert!(
+        focused(cx, Field::Model),
+        "the premise: the field keeps the window's focus"
+    );
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    assert!(cx.update(|window, _| window.is_window_active()));
+}
+
+/// Going to another app is not finishing with the field: users go there to look up the very id they are typing
+/// (R-BFTM7), and nothing closes a list the user did not close (R-2805S). Specified, in a Clone of a gpt-5 session,
+/// after a visit to another app: `mini` typed with its row highlighted and the list open are all still there, and Enter
+/// applies the row; a list closed with Escape stays closed; a refused text keeps its message and stays unapplied.
+#[gpui::test]
+fn another_app_and_back_leaves_the_field_as_it_was(cx: &mut TestAppContext) {
+    let row = "launcher-model-option-Codex-gpt-5-mini";
+    {
+        let mut window = cx.new_app();
+        let (_helm, cx) = clone_form(&mut window);
+        type_model(cx, "mini");
+        keys(cx, "down down");
+        assert_eq!(
+            super::view_tests::selected_state(cx, row),
+            Some(true),
+            "the premise: the arrows reached gpt-5-mini"
+        );
+        visit_another_app(cx);
+        assert_eq!(model_text(cx), "mini");
+        assert_eq!(super::view_tests::selected_state(cx, row), Some(true));
+        assert_eq!(
+            draft(cx).agent.model.as_deref(),
+            Some("gpt-5"),
+            "nothing was applied"
+        );
+        keys(cx, "enter");
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5-mini"));
+    }
+    {
+        let mut window = cx.new_app();
+        let (_helm, cx) = clone_form(&mut window);
+        click_in_body(cx, "launcher-model");
+        keys(cx, "escape");
+        visit_another_app(cx);
+        assert!(!has_node(cx, "launcher-model-list"));
+        assert_eq!(model_text(cx), "gpt-5");
+    }
+    let (_helm, cx) = clone_form(cx);
+    type_model(cx, "sonnet");
+    keys(cx, "enter");
+    let refused = reason(cx);
+    assert!(refused.is_some(), "the premise: the text was refused");
+    visit_another_app(cx);
+    assert_eq!(model_text(cx), "sonnet");
+    assert_eq!(reason(cx), refused);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5"));
+}
+
+/// Coming back to another control is leaving the field, though the field gets no focus event for it: the text is settled
+/// (R-BFTM7), and the next visit to the field is an ordinary one. Specified, in a Clone of a gpt-5 session: `my-model`
+/// typed, another app, and the window active again with focus in the name field chooses `my-model` and closes the list; a
+/// click on the model field then empties it and opens the list. Both for a click on the name field that brings the
+/// window back, and for focus that moved there without a press, which only the row's own check can notice.
+#[gpui::test]
+fn coming_back_to_another_control_leaves_the_field(cx: &mut TestAppContext) {
+    for by_click in [true, false] {
+        let mut window = cx.new_app();
+        let (_helm, cx) = clone_form(&mut window);
+        type_model(cx, "my-model");
+        cx.deactivate_window();
+        settle(cx);
+        assert_eq!(
+            draft(cx).agent.model.as_deref(),
+            Some("gpt-5"),
+            "the premise: not applied yet"
+        );
+        if by_click {
+            click_in_body(cx, "launcher-name");
+        }
+        cx.update(|window, cx| {
+            assert!(!window.is_window_active(), "the premise: still inactive");
+            if !by_click {
+                let launcher = crate::layers::last_opened::<super::view::Launcher>(cx)
+                    .expect("a launcher is open");
+                let name = launcher.read(cx).name.focus_handle(cx);
+                let now = crate::focus::Mark::take(cx);
+                crate::focus::focus_in_layer(&name, &now, window, cx);
+            }
+            window.activate_window();
+        });
+        settle(cx);
+        assert!(!focused(cx, Field::Model), "the premise: focus moved");
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("my-model"));
+        assert_eq!(model_text(cx), "my-model");
+        assert!(!has_node(cx, "launcher-model-list"));
+        click_in_body(cx, "launcher-model");
+        assert_eq!(model_text(cx), "");
+        assert!(has_node(cx, "launcher-model-list"));
+    }
 }
 
 /// A refusal must name something the user can see and correct, so kept text counts only where the model field is
