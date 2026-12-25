@@ -760,8 +760,8 @@ fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
     assert_eq!(body, json!({"kind": "command", "command": "make review"}));
 }
 
-/// R-NNAQK: a stored template "that fails current save rules" shows "Delete permanently" and gets no undo, since Undo
-/// saves through the ordinary path the helm would refuse. Specified: a template whose command holds a zero-width
+/// R-NNAQK: a stored template "that fails the shared save check" shows "Delete permanently" and gets no undo, since
+/// Undo saves through the ordinary path the helm would refuse. Specified: a template whose command holds a zero-width
 /// space shows "Delete permanently"; deleting it shows no notice, and ends an earlier deletion's notice.
 #[gpui::test]
 fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext) {
@@ -776,6 +776,37 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
     assert!(painted(cx).contains("Delete permanently"));
     delete_open(&mut helm, "webbuilder", &list[1..2], cx);
     assert!(!drawn(cx, "templates-undo-notice"));
+}
+
+/// The editor refuses to save a new environment without a recipe, but the shared save check takes it, so Undo can put
+/// such a template back (R-NNAQK: "the editor's own further refusals do not count"). Why: calling its deletion
+/// permanent would warn of a loss that does not happen. Specified: its Delete is the plain one, and Undo
+/// saves it back with its empty recipe.
+#[gpui::test]
+fn a_stored_template_only_the_editor_refuses_is_deleted_with_undo(cx: &mut TestAppContext) {
+    let saved = template(
+        "stuck",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            target: Some(farhelm_proto::LaunchTarget::Environment {
+                recipe: String::new(),
+                place: farhelm_proto::Place::TensorlakeAccount,
+            }),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], None);
+    open_editor(&mut helm, "template-open-stuck", cx);
+    assert!(
+        draft(cx).refusal(None).is_some(),
+        "the premise: the editor would not save it"
+    );
+    assert!(!painted(cx).contains("Delete permanently"));
+    delete_open(&mut helm, "stuck", &[], cx);
+    assert!(drawn(cx, "templates-undo-notice"));
+    click(cx, "templates-undo");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/stuck");
+    assert_eq!(body["target"]["recipe"], "", "{body}");
 }
 
 /// Undo would have to recreate the retired declaration. Delete stays permanent even

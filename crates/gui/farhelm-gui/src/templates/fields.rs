@@ -22,7 +22,10 @@
 //!
 //! What this does not decide: whether a template applies to a given launcher (that is
 //! `farhelm_proto::launcher::apply_template`, at application), and the helm's own shape check, which every save runs
-//! too (`check_template_shape`).
+//! too (`check_template_shape`). It does refuse two templates application could only ever refuse, whatever launcher
+//! they meet: a new environment with no recipe chosen, and one with a folder other than its home. Both are the
+//! editor's own refusals and not the shape check's (R-MDN9D), so a stored template that has them can still move with
+//! the configuration (R-GTD84), and its Delete still offers Undo (R-NNAQK).
 
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LaunchTemplate, LauncherKind, TEMPLATE_NAME_CAP, TemplateDestination,
@@ -30,9 +33,12 @@ use farhelm_proto::launcher::{
 };
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 
+use super::save::without_recipe;
 use super::summary::permission_label;
 use crate::components::capitalize_validation;
+use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
+use crate::launcher::draft::ENVIRONMENT_HOME;
 use crate::permission::words::effort_label;
 
 /// A field the editor can show. The order is the old editor's, which is the order the "Sets" list and the add menu
@@ -227,7 +233,9 @@ impl Field {
 
     /// Why a set field does not fit, or `None` when it does. A field that no longer fits the switch or the agent type
     /// stays visible and refuses saving until it is corrected or removed (R-BKGDB). A model of any text fits an agent
-    /// launch: the editor never refuses a model the catalog does not list; application and the helm judge it later.
+    /// launch: the editor never refuses a model the catalog does not list; application and the helm judge it later. A
+    /// folder fits a new environment only when it is the environment's home, where every one starts: application
+    /// refuses any other (R-43XN2), and no other template can repair the pair, since this one sets both.
     pub fn refusal(
         self,
         fields: &TemplateFields,
@@ -303,6 +311,19 @@ impl Field {
             return Some(
                 "doesn't apply to this launch mode or agent. Remove it to save.".to_owned(),
             );
+        }
+        // Read through `launch_target`, so an older template that stores only a recipe name meets it too.
+        if self == Field::Destination
+            && let Some(target) = fields.launch_target()
+            && let Some(TemplateDestination::Folder(folder)) = &fields.destination
+            && !folder.is_empty()
+            && folder != ENVIRONMENT_HOME
+        {
+            let noun = ProviderUi(target.provider()).noun();
+            return Some(format!(
+                "a new {noun} always starts in its own home folder. Remove this field, enter ~, or choose a managed \
+                 checkout."
+            ));
         }
         if self == Field::Permissions
             && let Some(Some(chosen)) = fields.permissions
@@ -497,10 +518,11 @@ impl Draft {
         }
     }
 
-    /// Why this draft cannot be saved, or `None`. The first reason in the old editor's order: a wrapper prefix that
-    /// does not parse, custom words that do not fit their choice, a field that does not fit, then a present text left
-    /// empty. Fields need not form a complete launch. The helm's shape check and the name rules come after this, at the
-    /// save.
+    /// Why this draft cannot be saved, or `None`. The first reason in the old editor's order, with the recipe added: a
+    /// wrapper prefix that does not parse, custom words that do not fit their choice, a field that does not fit, a new
+    /// environment with no recipe, then a present text left empty. Fields need not form a complete launch, but another
+    /// template cannot supply the recipe alone, since a recipe and its place travel together. Whether a chosen recipe
+    /// is ready is not checked (R-JWW47). The helm's shape check and the name rules come after this, at the save.
     pub fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
         if let Some(text) = &self.wrapper_input {
             return Some(match farhelm_proto::split_wrapper_prefix(text) {
@@ -525,6 +547,11 @@ impl Draft {
             }
         }
         let fields = &self.fields;
+        if let Some(target) = fields.launch_target()
+            && target.recipe().is_empty()
+        {
+            return Some(without_recipe(&target));
+        }
         let destination = fields
             .destination
             .as_ref()

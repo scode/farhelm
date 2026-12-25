@@ -243,6 +243,53 @@ fn a_command_template_refuses_an_agent_no_command_may_declare() {
     assert_eq!(command(LaunchHarness::Antigravity).refusal(None), None);
 }
 
+/// A new environment saves only with a recipe, and with no folder but its home. Why: application refuses the other
+/// templates whatever launcher they meet (R-43XN2), so one that saved could never be used, and the user would learn it
+/// only at the launch. Specified, for a container's target and for an older template that stores only a recipe name:
+/// without a recipe, the draft refuses in Save as template's words; with one, a folder refuses on the Destination row
+/// until it is `~` or a repository; the same folder without a new environment is saveable.
+#[test]
+fn a_new_environment_needs_a_recipe_and_its_own_home() {
+    let container = |recipe: &str| TemplateFields {
+        target: Some(farhelm_proto::LaunchTarget::Environment {
+            recipe: recipe.into(),
+            place: farhelm_proto::Place::PodmanHost(2),
+        }),
+        ..agent_fields(None)
+    };
+    let recipe_only = |recipe: &str| TemplateFields {
+        recipe: Some(recipe.into()),
+        ..agent_fields(None)
+    };
+    let folder = |text: &str| Some(TemplateDestination::Folder(text.into()));
+    let refusal = |fields: TemplateFields, destination: Option<TemplateDestination>| {
+        draft(TemplateFields {
+            destination,
+            ..fields
+        })
+        .refusal(None)
+    };
+    assert_eq!(refusal(agent_fields(None), folder("/src/project")), None);
+    for (fields, noun) in [
+        (&container as &dyn Fn(&str) -> TemplateFields, "container"),
+        (&recipe_only, "sandbox"),
+    ] {
+        assert_eq!(
+            refusal(fields(""), None),
+            Some(format!(
+                "Choose a recipe to save the new {noun} in the template."
+            ))
+        );
+        assert_eq!(refusal(fields("web"), None), None, "{noun}");
+        let refused = refusal(fields("web"), folder("/src/project")).expect("a refusal");
+        let reason = format!("Destination: a new {noun} always starts in its own home folder.");
+        assert!(refused.starts_with(&reason), "{refused}");
+        assert_eq!(refusal(fields("web"), folder("~")), None, "{noun}");
+        let checkout = Some(TemplateDestination::Github("acme/bar".into()));
+        assert_eq!(refusal(fields("web"), checkout), None, "{noun}");
+    }
+}
+
 /// An explicit permission the agent offers stays saveable even when it is that agent's default, and with no agent type
 /// every permission is offered, since another template may supply the agent.
 #[test]

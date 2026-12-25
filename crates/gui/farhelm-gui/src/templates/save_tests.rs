@@ -1363,6 +1363,31 @@ fn save_as_template_keeps_the_unnumbered_base_after_the_name_moved_on() {
     assert_eq!(saved["destination"], json!({"github": "acme/bar"}));
 }
 
+/// R-XHRZ4 again, for the name nobody typed: a Clone into its source's repository starts on `<title>-clone`, and the
+/// number a taken folder adds is no part of that name either. Specified: with `source-clone` taken, so the Name field
+/// shows `source-clone-2`, Save as template offers `source-clone`, unchecked, as a base name.
+#[test]
+fn a_clones_default_name_is_offered_without_its_number() {
+    let row: SessionRow = serde_json::from_value(test_support::session_entry("s1").value).unwrap();
+    let mut info = row.info;
+    assert!(
+        info.working_copy.is_some(),
+        "the premise: a session in a managed checkout"
+    );
+    info.title = "source".into();
+    let mut draft = LaunchDraft::clone_of(&info, Some(1));
+    let title = draft.checkout_title();
+    assert!(
+        draft.advance_checkout_name(&title),
+        "the premise: the default name moves on"
+    );
+    assert_eq!(draft.shown_name(), "source-clone-2", "the premise");
+    let candidate = Candidate::from_draft(&draft, &hosts());
+    assert_eq!(candidate.fields.name.as_deref(), Some("source-clone"));
+    assert_eq!(candidate.fields.name_kind, None, "a base name");
+    assert!(!candidate.checked.contains(&Field::Name));
+}
+
 /// While Save as template's panel is open the launcher holds its Launch: a press is refused with "Finish or cancel
 /// saving the template before launching", since a launch beside the panel would start a session the user had not
 /// finished choosing to keep (the launcher's `TEMPLATE_PANEL_OPEN`). The old launcher marked Launch unavailable

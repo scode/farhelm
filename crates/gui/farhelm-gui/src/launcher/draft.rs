@@ -1422,7 +1422,7 @@ impl LaunchDraft {
 
     /// The base a managed checkout's name is numbered from, when it has one: a template's base name, or Clone's
     /// `<title>-clone` while the source's repository is the one chosen and the user has not named the session.
-    pub(super) fn numbered_base(&self) -> Option<String> {
+    pub(crate) fn numbered_base(&self) -> Option<String> {
         let repo = self.checkout.as_ref()?.repo.as_ref()?;
         let name = self.name.value();
         if self.name_kind == Some(TemplateNameKind::Base) && !name.trim().is_empty() {

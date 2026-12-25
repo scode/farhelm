@@ -1351,8 +1351,9 @@ fn entering_an_environment_chooses_its_first_recipe_and_place(cx: &mut TestAppCo
 /// A recipe or container host the store stops listing must not be lost (the old "(retained)" labels), and since the
 /// editor does not check readiness (R-JWW47), New container must be offered when its only host is
 /// unusable, which the launcher's rule would hide. Specified, with only `tl-image` (no container base) and host2
-/// (Podman not installed) listed: a container template of `gone` on host 9 shows both retained labels and keeps both; Existing host and
-/// then New container enter host2 with no recipe, the Recipe select on "Choose a recipe".
+/// (Podman not installed) listed: a container template of `gone` on host 9 shows both retained labels and keeps both;
+/// Existing host and then New container enter host2 with no recipe, the Recipe select on "Choose a recipe". Save then
+/// says to choose one and sends nothing, since no launch could ever use the template.
 #[gpui::test]
 fn retained_choices_and_an_unusable_only_host_stay_in_reach(cx: &mut TestAppContext) {
     let kept = TemplateFields {
@@ -1371,6 +1372,13 @@ fn retained_choices_and_an_unusable_only_host_stay_in_reach(cx: &mut TestAppCont
     click(cx, "templates-runs-on-New container");
     assert_eq!(target(cx), Some(environment("", Place::PodmanHost(2))));
     assert_eq!(value_of(cx, "templates-recipe"), "Choose a recipe");
+    click(cx, "templates-save");
+    assert!(
+        painted(cx).contains("Choose a recipe to save the new container in the template."),
+        "{}",
+        painted(cx)
+    );
+    assert!(saves(&mut helm).is_empty(), "no refused save was sent");
 }
 
 /// The template can keep a container choice after its host is forgotten. Pressing the selected New container
