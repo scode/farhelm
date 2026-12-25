@@ -71397,3 +71397,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qnkqkmztoltu`, bookmark
   `plan/launch-answers-tell-the-truth/11-dismissed-launch`,
   [#6392](https://github.com/scode/farhelm/pull/6392/changes).
+
+## trailing-direct-agent-scroller-missing-hover-modality.md
+
+- Outcome: `fix code`
+- Assessment: In the Farhelm interface the pointer rests on a link and the user presses a key. The link's address
+  display or explanation goes away, and it does not come back until the mouse moves. In a terminal the same thing keeps
+  working. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The transcript's hover handler
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:9645) does not ask to be independent of the last input device, while
+  the terminal's does (terminal/attached.rs:2540), as do several other controls. By default GPUI reports the hover as
+  ended after keyboard input (vendor/gpui/src/elements/div.rs:1799-1820; window.rs:6830). The links code then treats the
+  pointer as gone (direct_agent/links.rs:1054), and the after-paint lookup returns early (:1087). No comment marks this
+  as deliberate. Not verified: Not run; existing tests do not press a real key while hovering. Bucket: `high`. other is
+  arguable: moving the mouse restores it. What settles it: R-NFHM0: "after every paint, while the pointer rests over the
+  transcript with no press or selection drag under way, the hover is looked up again where the pointer is". R-FV5SS:
+  "Moving the pointer off the link lowers the explanation"; a key press does not move the pointer.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Set the same hover mode as the terminal on the transcript, with tests that press a real key while
+  the pointer rests on a link. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
+  tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
+  brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `yvupqxyx`, bookmark
+  `plan/direct-composer-keys/01-keys-keep-hover`,
+  [#6301](https://github.com/scode/farhelm/pull/6301/changes).

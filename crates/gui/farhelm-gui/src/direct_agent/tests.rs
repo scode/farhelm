@@ -11887,6 +11887,18 @@ impl Harness<'_> {
         test_support::redraw(self.cx);
     }
 
+    /// Press `key` with the pointer left where it is, and draw what that changed.
+    fn press_without_moving(&mut self, key: &str) {
+        self.cx.simulate_keystrokes(key);
+        settle(self.cx);
+        test_support::redraw(self.cx);
+        assert!(
+            self.cx
+                .update(|window, cx| crate::focus::last_input_was_keyboard(window, cx)),
+            "the premise: the window took the key"
+        );
+    }
+
     /// A plain primary click at `at`, and what it did.
     fn click_at(&mut self, at: gpui::Point<gpui::Pixels>) {
         self.cx
@@ -16261,6 +16273,29 @@ fn a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link(cx: &mut TestAp
     assert!(!raised_over_the_card(h.cx), "and nothing is raised");
 }
 
+/// Why: an approval card can be answered from the keyboard, so keys are pressed while a refused click's explanation is
+/// raised above it. A key press used to count as the pointer leaving the link, which dropped the explanation behind the
+/// card with the pointer still on the link (R-FV5SS).
+///
+/// Spec: on a Mac, with an approval card up and a refused address's explanation raised above it, a typed key leaves the
+/// link held back and the explanation raised.
+#[gpui::test]
+fn a_raised_refusal_stays_above_the_card_when_a_key_is_pressed(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.refused_under_a_card();
+    assert!(
+        raised_over_the_card(h.cx),
+        "the premise: the explanation is raised"
+    );
+    h.press_without_moving("x");
+    assert!(
+        h.read(|view, _| view.links.held_back()),
+        "the link is still held back"
+    );
+    assert!(raised_over_the_card(h.cx), "and still explained above it");
+}
+
 /// Whether the refused click's explanation is drawn after the approval card, that is over it, in the last frame. Both
 /// must be drawn, and the explanation must be exposed once, so that a raised copy and its ordinary line are never both
 /// announced.
@@ -16680,6 +16715,52 @@ fn a_link_the_wheel_brings_under_a_still_pointer_gains_the_hover(cx: &mut TestAp
     );
 }
 
+/// Why: a prompt is usually typed with the pointer resting somewhere over the transcript. A key press used to count as
+/// the pointer leaving, so from then on nothing looked for the links that new output moved under it (R-NFHM0).
+///
+/// Spec: with the pointer resting on one of many addresses, one to a row, in a followed transcript, and a key typed
+/// since, new output that moves another address under the pointer gives that one the hover.
+#[gpui::test]
+fn output_moves_another_link_under_a_still_pointer_after_a_key_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    // Two digits each, so every address is equally wide and the pointer stays within whichever row comes under it.
+    let addresses: Vec<String> = (10..70)
+        .map(|page| format!("https://example.test/{page}"))
+        .collect();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: addresses.join("\n"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    // Ten rows up from the last, so that the rows the output lifts still hold an address where the pointer is.
+    let (row, on) = (0..256)
+        .rev()
+        .filter_map(|row| {
+            h.read(|view, _| view.links.link_point(row, 0))
+                .map(|on| (row, on))
+        })
+        .nth(10)
+        .expect("the premise: the addresses were drawn");
+    h.rest_on(on);
+    assert!(h.points_at(row), "the premise: the address is hovered");
+
+    h.press_without_moving("x");
+    h.send(three_line_notice());
+    test_support::redraw(h.cx);
+    test_support::show_next_frame(h.cx);
+    let under = (0..256)
+        .find(|under| h.read(|view, _| view.links.on_link(*under, on)))
+        .expect("the premise: an address is under the pointer");
+    assert_ne!(
+        under, row,
+        "the premise: the output moved another one there"
+    );
+    assert!(h.points_at(under), "it is hovered");
+}
+
 /// [`the_link_hover_follows_rows_that_move_under_a_still_pointer`], for the wheel (Why and Spec there).
 #[gpui::test]
 fn the_link_hover_follows_rows_the_wheel_moves_under_a_still_pointer(cx: &mut TestAppContext) {
@@ -16814,14 +16895,8 @@ fn moving_straight_to_another_copy_of_an_address_shows_its_own_display_after_the
 ) {
     let mut h = harness(cx);
     let (first, second) = h.resting_on_the_first_of_two_copies();
-    h.cx.update(|window, cx| {
-        assert!(
-            crate::layers::dismiss_top(window, cx),
-            "the premise: Escape put a layer away"
-        );
-    });
-    settle(h.cx);
-    test_support::redraw(h.cx);
+    // A real key press: calling the layer manager instead would miss what a key does to the hover.
+    h.press_without_moving("escape");
     assert_eq!(h.hint(), None, "the premise: the display is put away");
 
     let within = first + gpui::point(px(8.), px(0.));

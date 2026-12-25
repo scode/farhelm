@@ -9877,6 +9877,10 @@ impl Render for DirectAgentView {
                 }
                 view.links.moved(event.position, cx)
             }))
+            // Typing does not count as the pointer leaving, as in a terminal. By default GPUI reports the hover as ended
+            // at any key press, which would forget that Escape put an address's display away, stop looking for links
+            // that move under the pointer, and lower a refused click's explanation behind the approval cards.
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
                 if *hovered {
                     view.links.entered();

@@ -340,10 +340,6 @@ consequences.
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
 
-- [`trailing-direct-agent-scroller-missing-hover-modality.md`](trailing-direct-agent-scroller-missing-hover-modality.md)
-  — Direct-agent transcript scroller omits InputModalityIndependent hover mode, so any key press drops hover, breaks
-  Escape dismissal, disables wheel/output hover tracking, and lowers raised refusals.
-
 - [`trailing-failed-retired-yolo-write-silently-dropped.md`](trailing-failed-retired-yolo-write-silently-dropped.md) —
   Failed YOLO 'don't ask again' host write after a draft edit is silently dropped in the launcher and leaks raw refusal
   to Hosts panel (borderline `high`/`other`, elevated from `other`).

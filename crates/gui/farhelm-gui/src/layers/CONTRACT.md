@@ -576,6 +576,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_raised_refusal_stays_above_the_card_when_a_key_is_pressed,
 review
 
 ### R-GZTRS: The z-order ladder
