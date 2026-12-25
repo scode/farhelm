@@ -1763,14 +1763,6 @@ consequences.
   `assert_restart_with_refused` (`restart_with_resume.rs:588`) never checks process, status or generation, though
   `R-8J5JV` cites it for refusing "before anything is stopped".
 
-- [`exit-code-classification-untested.md`](exit-code-classification-untested.md) — Test gap:
-  `launch_sentinel_error_status.rs:226` lists sessions without reconciling, so nothing checks that a program exiting
-  with 126 is not recorded as a failed launch; three rules cite the test.
-
-- [`stop-annotation-race-test-inert.md`](stop-annotation-race-test-inert.md) — Test: `boot_id_durable_outcome.rs:594`
-  races Stop against listings, which no longer record exits; other tests cover the behavior, but `R-V9P78` cites this
-  one.
-
 - [`vanished-directory-restart-liveness-untested.md`](vanished-directory-restart-liveness-untested.md) — Test gap: both
   tests of a Restart refused because the folder vanished or was repointed (`restart_with_resume.rs:1083`,
   `restart_under_concurrency.rs`) stop the agent first, so checking too late would pass.

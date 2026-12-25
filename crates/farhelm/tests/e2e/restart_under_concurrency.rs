@@ -357,8 +357,9 @@ async fn a_repointed_working_directory_refuses_the_restart() {
 /// current generation — that a wrongly-scoped sentinel lookup would flip
 /// from `Exited` to `Error`.
 ///
-/// Checked twice: once against the live supervisor's `ListSessions`, and
-/// once again after a full supervisor handoff to a fresh process that
+/// Checked twice: once in a listing after the live supervisor's exit pass,
+/// which is what looks for a sentinel (a listing alone does not), and once
+/// again after a full supervisor handoff to a fresh process that
 /// actually owns the state directory (`handoff_to_new_supervisor`; a
 /// second supervisor started while the first still holds the directory
 /// would come up read-only and reconcile nothing, per
@@ -420,6 +421,9 @@ async fn a_stale_generation_zero_sentinel_cannot_taint_generation_one() {
     }
     wait_for_dead_agent(&h.sup, h.state.path(), &session.id).await;
 
+    // In-process tests run no periodic pass, and a listing reads no sentinel
+    // itself: without this call the listing below could not show the wrong one.
+    h.sup.reconcile_for_test().await;
     let live_read = listed(&h.client, &session.id).await;
     assert!(
         matches!(live_read.status, SessionStatus::Exited { .. }),

@@ -230,6 +230,11 @@ async fn a_reboot_never_interrupts_a_row_a_sentinel_already_claims_as_error() {
 /// failure since they LOOK like one), must classify exited, never error.
 /// Exit codes alone never carry classification weight; only the
 /// sentinel's presence does.
+///
+/// A listing can show the exit before anything has looked for a launch
+/// error, and in-process tests run no periodic pass. So the test runs one
+/// once the exit is listed. Specified: after that pass, the listing and the
+/// stored outcome are both an exit with that code and no annotation.
 #[farhelm_testtrace::test]
 async fn exec_that_succeeds_and_exits_126_or_127_is_exited_never_error() {
     let h = harness().await;
@@ -246,15 +251,24 @@ async fn exec_that_succeeds_and_exits_126_or_127_is_exited_never_error() {
             )
             .await
             .expect("create");
-        let status = wait_for_exit_code(&h.client, &session.id, code, 30)
-            .await
-            .status;
-        assert!(
-            matches!(
-                status,
-                SessionStatus::Exited { exit_code: Some(c) } if c == code
-            ) || status == (SessionStatus::Exited { exit_code: None }),
-            "exit code {code} must classify exited, never error: {status:?}"
+        wait_for_exit_code(&h.client, &session.id, code, 30).await;
+        h.sup.reconcile_for_test().await;
+        let after = listed(&h.client, &session.id).await;
+        assert_eq!(
+            after.status,
+            SessionStatus::Exited {
+                exit_code: Some(code)
+            },
+            "exit code {code} must classify exited, never error"
+        );
+        assert_eq!(after.annotation, None, "nobody stopped this session");
+        assert_eq!(
+            crate::host_terminals::stored_outcome(&h, &session.id).await,
+            farhelm_supervisor::store::LastOutcome::Exited {
+                exit_code: Some(code),
+                annotation: None
+            },
+            "the durable outcome must agree with the listing"
         );
     }
 }
