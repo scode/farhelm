@@ -94,29 +94,28 @@ session keeps running. The test never starts a shared OpenCode service as a cont
 
 Codex's base case checks `--no-daemon` on its own, in a second supervisor with Farhelm's hooks off. It starts a real
 shared background server in a private `CODEX_HOME` (holding a dummy API key, so these checks need no login and spend no
-turn, and Codex never touches your real `~/.codex` during them, unless your shell startup files export `CODEX_HOME`; see
-below) inside a transient user scope, with Codex's self-updater turned off. Farhelm's own Codex launch in that home,
-with no model, effort, permission or trust choice (so no hook-trust bypass, though it still carries the Guarded mode
-Farhelm fills in: `--approve-for-me`, and a per-session profile in the private home holding exactly Guarded's three
-settings, which the case checks), must run a small ancestry-recording script, through Codex's shell mode (`!`, no model
-turn), inside the session: the session's Codex process is among the recorded ancestors, reached through no process that
-leads its own session. The negative control then runs exactly that launch's command line with `--no-daemon` taken out,
-against a copy of the same profile (the first session's Delete removes the original), and the same script must reach the
-server: outside the session's process tree and under a process of the server's scope. Since the two launches differ only
-by `--no-daemon`, nothing else in the launch can explain the difference. An ordinary unit test pins the words that
-launch compiles to, so a `-c` or hook flag added to Codex's default launch fails without a live run, instead of only
-when someone next runs this case; a change to the per-session profile's lines is still caught only here. A command
-handed to the shared server would run where Stop and Delete cannot reach it. Both sessions answer Codex's own trust
-dialog for their fresh workspace. Codex's hook reports are already known to come from inside the session, because the
-supervisor refuses one whose ancestry does not reach the session's terminal. Without a systemd user manager to contain
-the private server, the case is reported as COULD NOT RUN. The server's scope ends itself when the case reaches 1800
-seconds, the runner's time limit for this case, counted from the case's start rather than the server's, so a run cut
-short by that limit leaves it running for seconds at most, and one cut short by Ctrl-C leaves it for no longer than the
-rest of that time. Each case has up to 1000 seconds, including startup, checks and cleanup, except where its steps need
-more: `acp_base` gets 1200 and `acp_mid_turn_prompt` 1800. The Codex base case gets 1800, Antigravity's
-`permission_modes` case 1140, and the `conversation_rotation`, `subagent_rejection`, `named_conversation`,
-`prompt_delivery`, `screen_status` and `capture_timing_hooks` categories between 1080 and 3120
-(`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
+turn, and Codex never touches your real `~/.codex` during them) inside a transient user scope, with Codex's self-updater
+turned off. Farhelm's own Codex launch in that home, with no model, effort, permission or trust choice (so no hook-trust
+bypass, though it still carries the Guarded mode Farhelm fills in: `--approve-for-me`, and a per-session profile in the
+private home holding exactly Guarded's three settings, which the case checks), must run a small ancestry-recording
+script, through Codex's shell mode (`!`, no model turn), inside the session: the session's Codex process is among the
+recorded ancestors, reached through no process that leads its own session. The negative control then runs exactly that
+launch's command line with `--no-daemon` taken out, against a copy of the same profile (the first session's Delete
+removes the original), and the same script must reach the server: outside the session's process tree and under a process
+of the server's scope. Since the two launches differ only by `--no-daemon`, nothing else in the launch can explain the
+difference. An ordinary unit test pins the words that launch compiles to, so a `-c` or hook flag added to Codex's
+default launch fails without a live run, instead of only when someone next runs this case; a change to the per-session
+profile's lines is still caught only here. A command handed to the shared server would run where Stop and Delete cannot
+reach it. Both sessions answer Codex's own trust dialog for their fresh workspace. Codex's hook reports are already
+known to come from inside the session, because the supervisor refuses one whose ancestry does not reach the session's
+terminal. Without a systemd user manager to contain the private server, the case is reported as COULD NOT RUN. The
+server's scope ends itself when the case reaches 1800 seconds, the runner's time limit for this case, counted from the
+case's start rather than the server's, so a run cut short by that limit leaves it running for seconds at most, and one
+cut short by Ctrl-C leaves it for no longer than the rest of that time. Each case has up to 1000 seconds, including
+startup, checks and cleanup, except where its steps need more: `acp_base` gets 1200 and `acp_mid_turn_prompt` 1800. The
+Codex base case gets 1800, Antigravity's `permission_modes` case 1140, and the `conversation_rotation`,
+`subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories
+between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
 
 The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
 `claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables
@@ -193,10 +192,11 @@ then checks for `UserPromptSubmit` followed by `Stop` and a resumable capture of
 `Stop` supplied the transcript path after the reply.
 
 The `workspace_trust` category launches each agent that offers a trust choice in a fresh directory with that choice and
-never answers a trust question: a trusted launch has to reach the composer on its own. Codex and Pi also get an explicit
-untrusted launch in a second directory. The case then checks the effect where the agent shows it: the per-session
-profile Codex's process names carries the trust for that directory, Pi loads a project extension only when trusted, and
-Farhelm records the trust in Claude's configuration, which the case reads from a private copy (see below).
+never answers a trust question: a trusted launch has to reach the composer on its own. Codex's trusted launch runs in a
+new git project inside that directory. Codex and Pi also get an explicit untrusted launch in a second directory. The
+case then checks the effect where the agent shows it: the per-session profile Codex's process names carries the trust
+for that directory, Pi loads a project extension only when trusted, and Farhelm records the trust in Claude's
+configuration, which the case reads from a private copy (see below).
 
 The `instructions_delivery` category asks an agent in two fresh sessions which command its startup context gives for
 `$farhelm`. The enabled run must name the command, and the disabled run must answer that it received no command. Both
@@ -373,11 +373,11 @@ directory while their session runs. Delete removes it; a run cut short can leave
 `farhelm-<session>-<generation>.config.toml` behind, which is safe to delete. The `declared_command` case uses the login
 shell's Codex home and leaves `CODEX_HOME` alone. For a structured launch, before writing the profile Farhelm runs the
 installed `codex` once more as `codex app-server --listen stdio://` to ask where its configuration directory is, which
-spends no turn but lets Codex start its own network requests, as any Codex start does. The cases that use a private
-`CODEX_HOME` pass it through the session's launch environment rather than a wrapper prefix, so both the question and
-Codex itself see the private home; a launch whose question goes unanswered fails to start. A `CODEX_HOME` your shell
-startup files export wins over it and sends those cases to that directory instead, except in `credential_delivery`,
-which skips those files.
+spends no turn but lets Codex start its own network requests, as any Codex start does. A launch whose question goes
+unanswered fails to start. `base` and `screen_status` give their private `CODEX_HOME` both in the session's launch
+environment and in an `env` wrapper, which applies after your shell startup files, so a `CODEX_HOME` those files export
+does not redirect them. The question runs behind the same wrapper. `credential_delivery` gives it in the launch
+environment alone because its shell skips those files.
 
 So each such case builds a private copy of the vendor's directory (`GROK_HOME` for Grok, the whole `HOME` for
 Antigravity). Every entry in it is a symlink to your real one, except the files Farhelm's setup writes and the

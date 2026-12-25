@@ -268,11 +268,11 @@ fn scope_runtime_max(elapsed: Duration) -> String {
 /// once the dialog was seen (`codex_probe_ready`).
 const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 
-/// The check's launch choice: Farhelm's own launch of `kind` with every choice left out, so the compiled launch is
-/// whatever an omitted permission defaults to (Guarded, R-MH24P) and nothing else. Shared with
-/// `the_codex_probe_compiles_to_the_guarded_launch_its_checks_expect`, which pins what that compiles to without a
-/// vendor CLI, because the live probe only learns of a changed launch shape when its child's command line fails a
-/// check, and it runs only when someone opts into the drift tests.
+/// The check's launch choice, to which the probe adds only the wrapper prefix naming its private home: Farhelm's own
+/// launch of `kind` with every choice left out, so the compiled launch is whatever an omitted permission defaults to
+/// (Guarded, R-MH24P) and nothing else. Shared with `the_codex_probe_compiles_to_the_guarded_launch_its_checks_expect`,
+/// which pins what that compiles to without a vendor CLI, because the live probe only learns of a changed launch shape
+/// when its child's command line fails a check, and it runs only when someone opts into the drift tests.
 fn codex_probe_selection(kind: LaunchHarness) -> LaunchSelection {
     LaunchSelection {
         custom_agent: None,
@@ -317,7 +317,8 @@ const PROBE_REFUSED_WORDS: &[&str] = &["-c", "--dangerously-bypass-hook-trust", 
 /// The private home holds a dummy API key, so the probes need no vendor login and spend no turn, and the probes' Codex
 /// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: the
 /// supervisor's launch environment gives every session `CODEX_HOME` set to the private home, ahead of the login
-/// shell (`codex_home_launch_env`), and the control's own command names it again.
+/// shell (`codex_home_launch_env`), and each launch sets it again after that shell's startup files, the check in its
+/// wrapper prefix (`codex_home_wrapper`) and the control in its own command.
 async fn codex_command_tree_probe(
     kind: LaunchHarness,
     case_start: tokio::time::Instant,
@@ -327,7 +328,10 @@ async fn codex_command_tree_probe(
     let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
     prepare_private_codex_home(home.path())?;
     let home_entry = codex_home_entry(home.path())?;
-    let selection = codex_probe_selection(kind);
+    let selection = LaunchSelection {
+        wrapper_prefix: Some(codex_home_wrapper(home.path())?),
+        ..codex_probe_selection(kind)
+    };
     let seams = SupervisorSeams {
         agent_hooks: AgentHooks::None,
         launch_env: vec![codex_home_launch_env(home.path())?],
@@ -430,10 +434,10 @@ const GUARDED_PROFILE_LINES: [&str; 3] = [
 /// after checking that `argv` names exactly one `--profile` and that the file holds Guarded's settings and nothing
 /// else ([`GUARDED_PROFILE_LINES`]).
 ///
-/// Found in the private home because that is where the shim must have put it: the launch environment gives the login
-/// shell, the home probe and Codex the same `CODEX_HOME` (`codex_home_launch_env`), so a profile anywhere else would be
-/// a profile this Codex never reads. The text is returned so the negative control can run against the same file after
-/// the check's own Delete has removed it.
+/// Found in the private home because that is where the shim must have put it: the home probe and Codex run behind the
+/// same wrapper prefix (`codex_home_wrapper`), so a profile anywhere else would be a profile this Codex never reads.
+/// The text is returned so the negative control can run against the same file after the check's own Delete has removed
+/// it.
 fn guarded_profile(argv: &[String], home: &Path) -> anyhow::Result<(std::path::PathBuf, String)> {
     let mut names = argv
         .windows(2)

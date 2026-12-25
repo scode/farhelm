@@ -1354,30 +1354,6 @@
   test. About 30 lines, tests included.
 - Execution: planned in `plans/queue/settings-pages-keep-edits.md`
 
-## trailing-drift-codex-home-login-shell-escape.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. Two Codex checks use a throwaway
-  Codex folder. If the maintainer's shell startup files choose another Codex folder, those checks run in that real
-  folder, may trust a temporary directory there, and fail or prove less. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs:330-334 and
-  screen_status.rs (CodexPrivateHome) pass the private folder through the launch environment (codex_home_launch_env,
-  crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:1685), which the login shell's startup files can override.
-  Grok's equivalent goes into the wrapper, after the shell (compile_drift_launch, mod.rs).
-  docs/harness-drift-tests.md:355-359 documents the override and names the cases it affects, and the comment on
-  codex_home_launch_env explains why a wrapper was not used, so this was a deliberate choice. The base case would fail
-  visibly, because it checks the agent's environment and reads the profile from the private folder. No model turn is
-  spent. R-J8PDG allows a per-launch profile in the real folder when the case deletes its sessions, and these do. Not
-  verified: Whether the maintainer's shell exports this variable. Its value was not looked up. Bucket: `other`. `other`
-  is right: the harm stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Pass the private folder through the wrapper too, as for Grok, in both cases, and drop the caveat
-  from the docs. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## trailing-launcher-reset-choices-missing-busy-guard.md
 
 - Outcome: `fix code`
@@ -2588,51 +2564,6 @@
   `fix code`.
 - Completion criteria: For every offered mode, require a listed case unless it is the agent's default mode. About 12
   lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
-## codex-trust-drift-outside-git.md
-
-- Outcome: `fix code`
-- Assessment: You tell Farhelm to trust a project folder when it starts Codex. The maintainer's live check of that
-  choice uses an empty folder that is not a git project. If Codex never asks about such folders, the check would pass
-  even if Codex ignored your choice. Unresolved. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  check_launch uses the fixture's plain folder
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/workspace_trust.rs:41). screen_status.rs:193-194 says "Codex asks
-  only about a git repository". Other evidence contradicts that: the capture script starts Codex in a plain temporary
-  folder with no git setup (scripts/capture-agent-screens.py:687, 1039), and the saved 0.159.0 screen shows the question
-  for /tmp/fhc-xxxxxxxx/codex (crates/farhelm-supervisor/tests/fixtures/screens/codex/0.159.0/waiting-trust.txt). The
-  untrusted half of the same case also gets a folder-access screen in a plain folder. The finding is therefore probably
-  wrong for older Codex versions; newer ones are open. Not verified: Whether the installed Codex asks in a plain folder
-  that has no trust entry. One start with an empty private Codex folder would settle it. Bucket: `other`. `other` is
-  right: the harm stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Run the trusted launch in a new git project, as the other checks do. That holds whichever way
-  Codex behaves. Also correct the comment in screen_status.rs if it is wrong. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
-## codex-status-drift-answers-model-menu.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. If Codex rewords its model menu, the
-  check does not recognize the open menu and keeps pressing Enter. That picks a model in the maintainer's own Codex, and
-  the report then blames a lost key. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  command_overlay opens the menu through submit
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/screen_status.rs:740-743), which presses Enter up to six times
-  while the screen reads as an idle prompt (:597-620). The reader knows the menu only by "Select Model and Effort" plus
-  "esc back" (crates/farhelm-supervisor/src/agent_kind/screen_reader.rs, CodexReader::read); otherwise a last row
-  starting with the marker and followed by indented rows counts as the input box (codex_has_composer, :1261).
-  submit_once's own comment names the hazard but only Muse's dialogs use it. The menu step runs after a finished turn,
-  when the startup window that drops Enter is over. Not verified: Whether Codex saves the chosen model outside the
-  session, and that a reworded menu has exactly this shape. Bucket: `other`. `other` is right: the harm stays in opt-in
-  maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Open the menu with the single-press helper. About 5 lines, tests included.
 - Execution: planned in `plans/queue/tests-real-agents.md`
 
 ## mouse-mode-forwarding-untested.md

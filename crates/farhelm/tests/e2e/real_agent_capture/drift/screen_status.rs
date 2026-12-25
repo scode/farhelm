@@ -159,9 +159,11 @@ async fn check_untrusted(
         UntrustedLaunch::CodexPrivateHome => {
             let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
             prepare_private_codex_home(home.path())?;
-            // In the launch environment, not a wrapper prefix, so the per-launch profile the shim writes (with
-            // Farhelm's hooks) lands in the private home Codex reads (`codex_home_launch_env`).
+            // In the wrapper prefix too, because the login shell's startup files can export another home over the
+            // launch environment's. The shim's home probe runs behind the same prefix, so the per-launch profile
+            // (with Farhelm's hooks) lands in the private home Codex reads (`codex_home_wrapper`).
             seams.launch_env.push(codex_home_launch_env(home.path())?);
+            selection.wrapper_prefix = Some(codex_home_wrapper(home.path())?);
             // No model or effort: the dummy key is not a login any model accepts, and nothing here needs one, since
             // the question comes before the composer. The `base` probes launch this way too.
             selection.model = None;
@@ -190,8 +192,8 @@ async fn check_untrusted(
         extra_config,
         seams,
         async |env, compiled| {
-            // The fixture's workspace is a fresh directory no agent has seen, which is all Claude, Muse and
-            // Antigravity need to ask. Codex asks only about a git repository, so it gets a new one inside it.
+            // The fixture's workspace is a fresh directory no agent has seen. Codex gets a new git project inside it,
+            // as in the `base` probes.
             let repository = env.work.join("repository");
             let env = match launch {
                 UntrustedLaunch::CodexPrivateHome => {
@@ -560,8 +562,9 @@ impl<'t, 'c> Session<'t, 'c> {
             .await;
     }
 
-    /// Type `text`, wait for its echo, then send Enter on its own. Stop there for Muse's dialogs. A dialog
-    /// misread as Idle would take a retried Enter as an answer.
+    /// Type `text`, wait for its echo, then send Enter on its own, once. For input that opens a menu or a dialog: one
+    /// misread as Idle would take [`Self::submit`]'s retried Enter as an answer. In Codex's model menu it would choose
+    /// a model, which Codex may save in the user's own configuration.
     ///
     /// The echo is one more occurrence of `text` on screen than before typing, not merely its presence, which is all
     /// `Terminal::type_text` checks: Codex's welcome screen already lists `/model`, and an earlier prompt's echo can
@@ -736,9 +739,11 @@ impl<'t, 'c> Session<'t, 'c> {
         Ok(())
     }
 
-    /// Run a slash command that opens an overlay, and check the overlay ([`Self::overlay`]).
+    /// Run a slash command that opens an overlay, and check the overlay ([`Self::overlay`]). Enter is sent only once, so
+    /// that an overlay the reader takes for the composer fails the check instead of having its first entry chosen. The
+    /// startup window in which Codex drops an Enter is over: the callers have completed a turn.
     async fn command_overlay(&mut self, command: &str, what: &str) -> DriftResult {
-        self.submit(command).await?;
+        self.submit_once(command).await?;
         self.overlay(what).await
     }
 

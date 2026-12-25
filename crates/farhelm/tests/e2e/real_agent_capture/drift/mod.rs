@@ -1705,10 +1705,9 @@ fn prepare_private_codex_home_without_auth(home: &Path) -> anyhow::Result<()> {
 /// supervisor the private home. A home that is not UTF-8 is refused rather than converted lossily (R-039HR): a replaced
 /// character would name another directory, possibly none, and Codex would then fall back to a home of its own choosing.
 ///
-/// The home goes into the launch environment, which the login shell and so the launch shim start with, rather than
-/// into an `env CODEX_HOME=…` wrapper prefix. The shim asks Codex for its home before writing the per-launch profile
-/// (R-T7RS3), and that probe would follow a wrapper too; the launch environment gives the login shell, the probe and
-/// Codex the same private home without any case composing a wrapper, so the profile lands where Codex reads it.
+/// The login shell starts with this entry, and its startup files can replace it. A case whose login shell reads the
+/// user's startup files therefore also puts [`codex_home_wrapper`] in front of its structured launch. This entry alone
+/// is enough only for `credential_delivery`, whose shell skips those files.
 fn codex_home_launch_env(home: &Path) -> anyhow::Result<(String, String)> {
     let home = home.to_str().ok_or_else(|| {
         anyhow::anyhow!(
@@ -1720,13 +1719,25 @@ fn codex_home_launch_env(home: &Path) -> anyhow::Result<(String, String)> {
 }
 
 /// The `CODEX_HOME=<home>` entry as it appears in a process environment (`/proc/<pid>/environ`) and in an `env`
-/// command, for checking that a Codex process got the private home and for the `base` negative control's command.
+/// command: for checking that a Codex process got the private home, for [`codex_home_wrapper`], and for the `base`
+/// negative control's command.
 fn codex_home_entry(home: &Path) -> anyhow::Result<String> {
     let (name, value) = codex_home_launch_env(home)?;
     Ok(format!("{name}={value}"))
 }
 
-/// Make `work` a new, empty git repository: a fresh workspace Codex has never seen, which it asks about trusting.
+/// The wrapper prefix that gives a structured Codex launch the private home whatever the login shell exported. A
+/// startup file that exports `CODEX_HOME` would otherwise send the case into the user's own Codex folder.
+///
+/// Farhelm asks Codex for its home behind the same prefix before it writes the per-launch profile (R-T7RS3, R-ERPMS),
+/// so the profile lands in the private home too. A prefix is raw shell words, so the entry is quoted into one. A home
+/// that is not UTF-8 is refused (R-039HR).
+fn codex_home_wrapper(home: &Path) -> anyhow::Result<Vec<String>> {
+    let entry = codex_home_entry(home)?;
+    Ok(vec!["env".into(), shell_words::quote(&entry).into_owned()])
+}
+
+/// Make `work` a new, empty git repository: a fresh workspace Codex has never seen.
 async fn git_init(work: &Path) -> DriftResult {
     std::fs::create_dir(work).map_err(anyhow::Error::from)?;
     let status = tokio::process::Command::new("git")
@@ -2568,11 +2579,12 @@ mod tests {
         assert_eq!(first_whole_word(b"", &["-c"]), None);
     }
 
-    /// A Codex launch reaches its private home only through the `CODEX_HOME` launch environment entry. A home that loses
-    /// a character would point Codex, and the shim's per-launch profile, at another home: the user's real one, or one
-    /// where the `base` category's shared server under test is not running. Specified: the launch environment entry
-    /// names exactly `CODEX_HOME` and the path, spaces and `$` included, and the environ entry checked against the Codex
-    /// process is the same `CODEX_HOME=<path>`; a non-UTF-8 home is refused. The `base` negative control's own quoting
+    /// A Codex launch reaches its private home through the `CODEX_HOME` launch environment entry and a wrapper prefix. A
+    /// home that loses a character would point Codex, and the shim's per-launch profile, at another home: the user's
+    /// real one, or one where the `base` category's shared server under test is not running. Specified: the launch
+    /// environment entry names exactly `CODEX_HOME` and the path, spaces and `$` included; the environ entry checked
+    /// against the Codex process is the same `CODEX_HOME=<path>`; the prefix, read as shell words, is exactly `env` and
+    /// that entry; and a non-UTF-8 home is refused by all three. The `base` negative control's own quoting
     /// is specified with the control (`the_negative_control_is_the_checked_launch_without_no_daemon`).
     #[farhelm_testtrace::test]
     fn the_private_codex_home_reaches_codex_as_one_exact_word() {
@@ -2586,8 +2598,15 @@ mod tests {
             codex_home_entry(home).unwrap(),
             "CODEX_HOME=/tmp/fh-it.x/a home $HOME"
         );
+        let wrapper = codex_home_wrapper(home).unwrap();
+        assert_eq!(wrapper.len(), 2, "one raw shell word per entry");
+        assert_eq!(
+            shell_words::split(&wrapper.join(" ")).unwrap(),
+            ["env", "CODEX_HOME=/tmp/fh-it.x/a home $HOME"]
+        );
         let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/fh-it.x/\xff"));
         assert!(codex_home_launch_env(not_utf8).is_err());
         assert!(codex_home_entry(not_utf8).is_err());
+        assert!(codex_home_wrapper(not_utf8).is_err());
     }
 }
