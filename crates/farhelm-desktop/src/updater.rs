@@ -856,6 +856,12 @@ enum CheckResult {
     Busy(String),
     /// The installation is unfinished (see [`UpdaterState::interrupted`]).
     Interrupted(String),
+    /// The app's place holds no installation with a record: the running app
+    /// was moved or deleted, or it is there without its record. Nothing here
+    /// can be updated. An automatic check says nothing, and a user's check
+    /// says why; it is no [`Self::Success`] either, so an earlier automatic
+    /// failure stays on screen.
+    NoInstallation(String),
     ProbeFailed(String),
     InstallFailed(String),
     VerificationFailed(String),
@@ -874,7 +880,8 @@ impl CheckResult {
             | Self::VerificationFailed(reason)
             | Self::Withdrawn(reason)
             | Self::Busy(reason)
-            | Self::Interrupted(reason) => Activity::Failed(reason.clone()),
+            | Self::Interrupted(reason)
+            | Self::NoInstallation(reason) => Activity::Failed(reason.clone()),
         }
     }
 }
@@ -1093,9 +1100,16 @@ impl Engine {
                 }
                 // No installation of this layout at the app's place: nothing
                 // to update, and nothing positively finished either, so a
-                // shown interrupted warning stays.
+                // shown interrupted warning stays. A move can't be told from a
+                // deletion, or from an app that is there without its record,
+                // so the sentence names the move only as a condition. Moving
+                // the app back works, because the record travels inside it.
                 tracing::info!("updater: no installation at the app's place; not updating");
-                return CheckResult::Success(Activity::Idle);
+                return CheckResult::NoInstallation(
+                    "no installation that can be updated was found in ~/Applications, so this copy \
+                     can't be updated — if you moved the app, move it back and check again"
+                        .to_string(),
+                );
             }
         };
         {
@@ -2696,7 +2710,8 @@ mod tests {
     /// restart loses its restart offer even while another install holds the
     /// lock, while the installation cannot be read, or where there is no
     /// installation; and a record that is there but cannot be read is shown
-    /// as a failed check rather than taken for "no installation".
+    /// as a failed check rather than taken for "no installation". Where there
+    /// is none, a user's check says that this copy can't be updated.
     ///
     /// Why: R-K3BGZ has every update check read the advisories, and a
     /// stopped Terminal install can hold the lock for as long as it is
@@ -2707,23 +2722,34 @@ mod tests {
     #[farhelm_testtrace::test]
     fn every_early_stop_still_reads_advisories_and_an_unreadable_record_is_shown() {
         type SnapshotFn = fn() -> Result<Snapshot, InstallLockError>;
-        let cases: [(&str, SnapshotFn); 4] = [
-            ("busy", || Err(InstallLockError::Busy)),
-            ("unreadable lock folder", || {
-                Err(InstallLockError::Io {
-                    path: PathBuf::from("/Users/u/Applications/Farhelm.app"),
-                    error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-                })
+        // Each case with the words its failed check shows a user who asked.
+        let cases: [(&str, &str, SnapshotFn); 4] = [
+            (
+                "busy",
+                "another Farhelm install or uninstall is running",
+                || Err(InstallLockError::Busy),
+            ),
+            (
+                "unreadable lock folder",
+                "couldn't read the Farhelm installation",
+                || {
+                    Err(InstallLockError::Io {
+                        path: PathBuf::from("/Users/u/Applications/Farhelm.app"),
+                        error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                    })
+                },
+            ),
+            ("no installation", "so this copy can't be updated", || {
+                Ok(Snapshot::default())
             }),
-            ("no installation", || Ok(Snapshot::default())),
-            ("unreadable record", || {
+            ("unreadable record", "so updates are paused", || {
                 Ok(Snapshot {
                     record_problem: Some("its ownership record cannot be read: denied".to_string()),
                     ..Snapshot::default()
                 })
             }),
         ];
-        for (case, snapshot) in cases {
+        for (case, words, snapshot) in cases {
             let mut rig = make_rig("1.0.0", Some("1.1.0"), Some("1.1.0"), true);
             rig.engine.deps.snapshot = Box::new(snapshot);
             rig.engine.deps.advisories = Box::new(|_| Ok(Some(withdrawn(&["1.1.0"]))));
@@ -2738,15 +2764,65 @@ mod tests {
                 !state.update_ready() && !readout(&state).update_ready,
                 "{case}: the withdrawn waiting update lost its restart offer"
             );
-            if case == "unreadable record" {
-                assert!(
-                    matches!(&state.activity, Activity::Failed(reason)
-                        if reason.contains("couldn't read the Farhelm installation")),
-                    "{case}: shown as a failed check: {:?}",
-                    state.activity
-                );
-            }
+            assert!(
+                matches!(&state.activity, Activity::Failed(reason) if reason.contains(words)),
+                "{case}: shown as a failed check: {:?}",
+                state.activity
+            );
         }
+    }
+
+    /// Spec: an automatic check that finds no installation at the app's place
+    /// shows nothing of its own, and it leaves an earlier automatic failure
+    /// showing as the same notice. A user's check then shows its own words,
+    /// and does not count as a success that ends that failure either: the
+    /// next automatic check still leaves Check failed showing.
+    ///
+    /// Why: nothing was checked successfully, so nothing says that the earlier
+    /// problem is over. This case used to end as a success, which cleared the
+    /// failure without anything having been fixed (R-C5R6A).
+    #[farhelm_testtrace::test]
+    fn a_check_without_an_installation_keeps_an_earlier_failure() {
+        let missing = |rig: &mut Rig| {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&reads);
+            rig.engine.deps.snapshot = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(Snapshot::default())
+            });
+            reads
+        };
+        let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
+        rig.engine.wake_once();
+        let failed = rig.published();
+        assert!(
+            matches!(failed.activity, Activity::Failed(_)),
+            "an automatic install failure shows"
+        );
+        let reads = missing(&mut rig);
+        rig.advance(CHECK_INTERVAL);
+        rig.engine.wake_once();
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "the check ran");
+        let kept = rig.published();
+        assert_eq!(kept.activity, failed.activity);
+        assert_eq!(kept.notice_id, failed.notice_id, "still the same notice");
+
+        rig.shared.check_now();
+        rig.engine.wake_once();
+        let answered = rig.published();
+        assert_ne!(answered.activity, failed.activity, "the user's own answer");
+        rig.advance(CHECK_INTERVAL);
+        rig.engine.wake_once();
+        assert_eq!(reads.load(Ordering::SeqCst), 3, "both checks ran");
+        assert_eq!(rig.published().activity, answered.activity, "still failed");
+        assert_eq!(rig.installs.lock().unwrap().len(), 1, "no second install");
+
+        let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
+        let reads = missing(&mut rig);
+        rig.engine.wake_once();
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "the check ran");
+        assert_eq!(rig.published().activity, Activity::Idle, "nothing shown");
+        assert!(rig.installs.lock().unwrap().is_empty());
     }
 
     /// Spec: an interrupted install pauses installing, not reading the

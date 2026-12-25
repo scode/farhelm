@@ -20,7 +20,7 @@ the interface is permanent. What the user sees of updates is the app-updates par
 - R-ZM85R: A busy installation lock (or installer exit 74) ends the check as busy: nothing installed; automatic checks
   retry at the next minute tick silently; a user's check shows why and leaves the automatic schedule as it was.
 - R-MF6M5: An unreadable snapshot, or a record present but unreadable or in an unknown shape, is a failed check; no
-  installation at the app's place installs nothing.
+  installation at the app's place installs nothing, and only a user's check says so.
 - R-NS21G: A record in the installing or removing state means an interrupted install or uninstall: install nothing,
   refresh advisories, publish `UpdaterState::interrupted` until a complete record is read.
 
@@ -93,15 +93,17 @@ test:crates/farhelm-desktop/src/updater.rs::installer_statuses_keep_floor_refusa
 
 ### R-MF6M5: An unreadable installation is a failed check
 
-Beyond R-0711V (an installation record that exists but cannot be read is shown as a failed check): a snapshot that
-cannot be read is a failed check too, and so is a record in a shape this release does not read. Neither is taken for "no
-installation". No installation at the app's place installs nothing.
+Beyond R-0711V (an installation record that exists but cannot be read is shown as a failed check, and a user's check
+says so when the app's place holds no installation with a record): a snapshot that cannot be read is a failed check too,
+and so is a record in a shape this release does not read. Neither is taken for "no installation", which means that there
+is no app at its place or that the app has no record; then nothing is installed.
 
 Why: taking an unreadable record for "no installation" would stop every update without a word.
 
 enforced_by:
 test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisories_and_an_unreadable_record_is_shown,
-test:crates/farhelm-desktop/src/updater.rs::no_install_without_a_readable_complete_snapshot
+test:crates/farhelm-desktop/src/updater.rs::no_install_without_a_readable_complete_snapshot,
+test:crates/farhelm-desktop/src/updater.rs::a_check_without_an_installation_keeps_an_earlier_failure
 
 ### R-NS21G: An interrupted installation
 

@@ -3520,27 +3520,6 @@
   execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
-## update-check-silent-after-app-moved.md
-
-- Outcome: `fix code`
-- Assessment: You move the Farhelm app to another folder while it is running and later choose to check for updates. The
-  check ends without any message, so you cannot tell that this copy is no longer being updated. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs:204 and 379 check the
-  app's location once at start. After a move, crates/farhelm-desktop/src/installation/mod.rs:644-653 returns an empty
-  snapshot, 1076-1095 turns that into a successful idle result, and 995-1012 shows nothing and clears an earlier failure
-  as well. The test at about 2695-2737 checks what is shown only for its `unreadable record` case. R-MF6M5 says only
-  that nothing is installed then; its Why objects to updates stopping `without a word`. Not verified: Not observed in a
-  running app. Bucket: `other`. `other` is right: it takes a move while running, and nothing is lost.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Give this case its own result: a check the user asked for says that this copy was moved and can't
-  be updated, an automatic one stays quiet, and neither clears an earlier failure. About 60 lines, tests included.
-- Execution: planned in `plans/queue/app-updates-keep-choices.md`
-
 ## unfitting-frame-reopens-maximized.md
 
 - Outcome: `fix spec`

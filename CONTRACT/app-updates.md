@@ -52,7 +52,8 @@ the installer itself promises is in the updater-installer shared contract and th
   mark with the command that finishes it, until a check finds it complete.
 - R-K3BGZ: Every way a check stops before installing (interrupted, busy, unreadable installation) still reads release
   advisories, so withdrawals show and a withdrawn waiting update loses its restart offer.
-- R-0711V: An installation record that exists but cannot be read is shown as a failed check.
+- R-0711V: An installation record that exists but cannot be read is shown as a failed check. When the app's place holds
+  no installation with a record, a user's check says that this copy can't be updated; an automatic one stays quiet.
 - R-SKPW1: A concurrent install/uninstall, or one changing the installation mid-update, is not a failure: automatic
   checks retry about a minute later silently; a user's check says why it did nothing and leaves the automatic schedule
   as it was.
@@ -290,10 +291,15 @@ enforced_by:
 test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisories_and_an_unreadable_record_is_shown,
 test:crates/farhelm-desktop/src/updater.rs::an_interrupted_installation_still_reads_release_advisories
 
-### R-0711V: An unreadable installation record
+### R-0711V: An unreadable or missing installation
+
+The second case is mostly an app that was moved or deleted while it ran; an app there without a record counts too. In
+that case, neither a user's check nor an automatic one ends an earlier automatic failure (R-C5R6A), since nothing was
+checked successfully.
 
 enforced_by:
-test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisories_and_an_unreadable_record_is_shown
+test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisories_and_an_unreadable_record_is_shown,
+test:crates/farhelm-desktop/src/updater.rs::a_check_without_an_installation_keeps_an_earlier_failure
 
 ### R-SKPW1: A busy or changing installation
 

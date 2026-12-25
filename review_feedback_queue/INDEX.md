@@ -1860,10 +1860,6 @@ consequences.
   checks the automatic-updates setting for the last time before the install step (`updater.rs:1192`), so an update
   already downloading in the background is still fetched and installed after the user turns updates off.
 
-- [`update-check-silent-after-app-moved.md`](update-check-silent-after-app-moved.md) — Once the running app has left
-  `~/Applications`, `check_and_install` (`updater.rs:1090`) ends quietly, so Check for updates shows Checking and then
-  nothing, and the user never learns that Farhelm can't update.
-
 - [`unfitting-frame-reopens-maximized.md`](unfitting-frame-reopens-maximized.md) — `FrameKeeper::placement`
   (`window_state.rs:347`) keeps the maximized flag when it falls back to a safe size, against `R-PQG7D`'s summary, and
   the test that claims otherwise never saves a maximized frame.
