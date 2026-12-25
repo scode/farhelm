@@ -75114,3 +75114,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ntyxkvmytqso`, bookmark
   `plan/tests-supervisor-sessions/04-restart-with-refusal`,
   [#6471](https://github.com/scode/farhelm/pull/6471/changes).
+
+## vanished-directory-restart-liveness-untested.md
+
+- Outcome: `fix code`
+- Assessment: Your agent is running and its folder gets deleted or replaced. If you press Restart, Farhelm must refuse
+  and leave the agent running, and it does. If a later change stopped the agent first, you would lose one that cannot be
+  started again, and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  Restart checks the folder at crates/farhelm-supervisor/src/service/core.rs:13750-13762, before the consent check
+  (:13817) and the stop (:13851). Both tests stop the session first and restart without consent to stop:
+  a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation
+  (crates/farhelm/tests/e2e/restart_with_resume.rs:1083) and a_repointed_working_directory_refuses_the_restart
+  (crates/farhelm/tests/e2e/restart_under_concurrency.rs:283). With the checks moved behind the stop, both would still
+  pass. R-2S528 says "The session itself remains, and Delete still works"; the cited tests do not delete afterwards. Not
+  verified: The search for other tests was by text. Bucket: `other`. `other` is right: only a test is affected and the
+  shipped code reads correct. The regression it would miss would itself be `highest`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a test with a live agent and consent to stop: delete the folder, and separately repoint it,
+  expect the refusal, and require the same process and generation. Delete the session at the end. About 80 lines, tests
+  included.
+- Execution: Fixed as decided. Change `rmkyzowvzzpt`, bookmark
+  `plan/tests-supervisor-sessions/05-restart-folder`,
+  [#6472](https://github.com/scode/farhelm/pull/6472/changes).

@@ -1759,10 +1759,6 @@ consequences.
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.
 
-- [`vanished-directory-restart-liveness-untested.md`](vanished-directory-restart-liveness-untested.md) — Test gap: both
-  tests of a Restart refused because the folder vanished or was repointed (`restart_with_resume.rs:1083`,
-  `restart_under_concurrency.rs`) stop the agent first, so checking too late would pass.
-
 - [`cosmic-paste-skips-files-with-brackets.md`](cosmic-paste-skips-files-with-brackets.md) — On Wayland,
   `local_file_uri` (gpui_platform_linux `clipboard.rs:577`) rejects `[ ] ^ |` in file addresses, so files copied in
   COSMIC Files with such names are left out of a paste silently; dropping them works.

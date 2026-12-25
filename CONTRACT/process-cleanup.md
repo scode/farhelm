@@ -159,7 +159,9 @@ directory when it has vanished since creation. The session itself remains, and D
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation,
-test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it, review
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_missing_or_repointed_folder_refuses_the_restart_and_leaves_the_agent_alone,
+review
 
 ### R-CEY1Z: Linux sessions need a systemd user manager
 
