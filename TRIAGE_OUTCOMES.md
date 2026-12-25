@@ -872,7 +872,7 @@
 - Completion criteria: Name each row by the setup it shows, as search results do, and extend the mid-press rule to
   recents. Most of the diff is updating tests and docs scripts. Alternative: remember the pressed setup and ignore a
   release on another. About 130 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## trailing-sweep-roots-misses-host-ended.md
 
@@ -2474,7 +2474,7 @@
 - Completion criteria: Remember which session was open at the press and use that for a launch still out of sight, as the
   waking case already does. An open New dialog can keep following the open session, since it shows the folder. About 60
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## stacked-templates-raise-permission-unwarned.md
 
@@ -3886,7 +3886,7 @@
   that means `fix code`.
 - Completion criteria: Let the fallback at line 3389 also apply to escalated entries, and add a test with an entry that
   goes from listed to must-read. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-spec-for-check12-exempts-frozen-spec-citations.md
 
@@ -3903,7 +3903,7 @@
   that means `fix code`.
 - Completion criteria: Apply the exemption only to citations without the frozen-directory prefix, and add a self-test
   case. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-spec-for-since-pinned-rules-merge-bugs.md
 
@@ -3928,7 +3928,7 @@
 - Completion criteria: Widen the pinned set in the equal-tier branch too, tag reasons in place there, and share
   merge_base's code for rules missing at head. Best done together with the other two merge findings on the same
   function. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-spec-for-warnings-diff-skips-rev-check.md
 
@@ -3947,7 +3947,7 @@
   that means `fix code`.
 - Completion criteria: Resolve each revision before diffing and end the revision arguments with `--`, with one test for
   a path and one for an option. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-spec-for-warnings-diff-hides-check14-on-narrow.md
 
@@ -3965,7 +3965,7 @@
   that means `fix code`.
 - Completion criteria: For a changed module manifest, also match warnings that name its module directory, or put the
   manifest path in the warning text. Add a test. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-spec-for-since-keeps-stale-base-mapping-text.md
 
@@ -3985,7 +3985,7 @@
   that means `fix code`.
 - Completion criteria: At equal tier, let an entry from the current revision replace one from the older mapping, keeping
   merged reasons and pinned rules. Add one follow-up test. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md
 
@@ -4293,7 +4293,7 @@
   that means `fix code`.
 - Completion criteria: Recompute the usable machines inside the second lock, with one test. About 12 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-bounded-cmd-ended-skips-kill-group.md
 
@@ -4469,7 +4469,7 @@
   that means `fix code`.
 - Completion criteria: Start those three tests with the fixture's private login shell, and qualify the promise in the
   harness's docs. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## trailing-launcher-reset-choices-missing-busy-guard.md
 
@@ -4501,7 +4501,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `fix code`.
 - Completion criteria: Give the section title an id that no template row can produce. About 6 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## trailing-load-resume-skip-session-result.md
 
@@ -4690,7 +4690,7 @@
   that means `fix code`.
 - Completion criteria: Either limit the basename fallback to the rule's own module subtree, or keep it repository-wide
   and exclude tool configuration, queue records and fixtures. Add a test for either. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-tunnel-consent-refusal-missing-aria-value.md
 
@@ -5151,7 +5151,7 @@
 - Completion criteria: Replace Cursor in that line and regenerate the drawings with the script. Two shapes: name another
   agent Farhelm integrates with, or just drop it ("Claude Code, Codex, Pi, and more"). The maintainer picks the words.
   About 6 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-spec-for-since-bookkeeping-suppresses-escalation.md
 
@@ -5175,7 +5175,7 @@
 - Completion criteria: Record on each entry the highest tier that non-bookkeeping reasons gave it, and treat an entry as
   bookkeeping-only only if that tier did not rise. Simply excluding every escalation would bring back the false alarm
   the current test guards against. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-spec-lookup.md`
 
 ## trailing-trial-override-races-updater-startup-log.md
 
@@ -5194,7 +5194,7 @@
   that means `fix code`.
 - Completion criteria: Poll the logs until the line appears, with a deadline longer than the login lookup's limit. About
   20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-trial-staging-failure-wedges-pair.md
 
@@ -5212,7 +5212,7 @@
   that means `fix code`.
 - Completion criteria: Clear the pending task when staging fails before the guest has started. Alternative: give the
   trial the same failed-export escape Skydive has. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-trial-ps-lstart-tz-and-width-mismatch.md
 
@@ -5230,7 +5230,7 @@
   that means `fix code`.
 - Completion criteria: Use the same fixed environment and full-width option in both places. About 10 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
 
@@ -5272,7 +5272,7 @@
   that means `fix code`.
 - Completion criteria: Skip fenced lines with the scanner the plan code already uses, or read the status only from the
   header before the first section. Add the two samples as tests. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-todo-picker-plan-links-ignores-open-fence.md
 
@@ -5293,7 +5293,7 @@
   that means `fix code`.
 - Completion criteria: Raise an error in plan_links when the scanner reports an open fence, with one test. Alternatively
   refuse open fences for every plan file in the queue's own check. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-todo-picker-bold-before-colon-links.md
 
@@ -5311,7 +5311,7 @@
   that means `fix code`.
 - Completion criteria: Allow emphasis marks on both sides of the colon in the two detector patterns, and add the two
   forms to the existing test. About 8 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-todo-picker-indented-blank-line-plan.md
 
@@ -5329,7 +5329,7 @@
   that means `fix code`.
 - Completion criteria: Test for a blank line before testing for indentation, and add the input to the parser test. About
   8 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-clear-bare-model-skips-effort.md
 
@@ -5509,7 +5509,7 @@
   that means `fix code`.
 - Completion criteria: Mark the run failed only for errors in the top tier and for permission blocks, record the others
   as could not run, and align the guide's stop wording. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-skydive-bonus-upgrade-skips-supervisor-wait.md
 
@@ -5527,7 +5527,7 @@
   that means `fix code`.
 - Completion criteria: Ask the existing wait to include the supervisor for this check as well. About 12 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-skydive-reconcile-skips-non-common-desktop-track.md
 
@@ -5545,7 +5545,7 @@
   that means `fix code`.
 - Completion criteria: Track every action's app process in the host's reconciliation, with a test per kind of
   transition. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-skydive-validate-addendum-raw-read-text.md
 
@@ -5562,7 +5562,7 @@
   that means `fix code`.
 - Completion criteria: Read the file through the existing guarded helper, or compare with the copy kept in the pending
   task, and add a test. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-skydive-before-remove-omits-captured-check.md
 
@@ -5579,7 +5579,7 @@
   that means `fix code`.
 - Completion criteria: Require captured conversations in the before-remove step too, with one test case. About 12 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-voice-host-text-drops-bidi-isolation.md
 
@@ -5700,7 +5700,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `fix code`.
 - Completion criteria: Catch BaseException there, as the siblings do, and add one test. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-dead-warmed-peer-boots-mac-guest.md
 
@@ -5717,7 +5717,7 @@
   that means `fix code`.
 - Completion criteria: Check the already-started machines before the parallel boot. Optionally have the pool notice a
   dead child as well. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-tensorlake-cleanup-rebuild-drops-storage-error.md
 
@@ -5881,7 +5881,7 @@
   that means `fix code`.
 - Completion criteria: Treat no size change as a missed gesture only when the later toggles show zoom working, and
   otherwise as a failure. Keep the existing missed-toggle test cases passing. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-brick-transition-progress-undeleted-failed.md
 
@@ -5897,7 +5897,7 @@
   that means `fix code`.
 - Completion criteria: Show the recorded blocker for failed pairs too, and extend the existing test. About 30 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-gui-hand-writes-build-snapshot-json.md
 
@@ -6006,7 +6006,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Add two assertions beside the existing effort case. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-consent-rules-misstate-replace-and-gaps.md
 
@@ -6396,7 +6396,7 @@
   `fix code`.
 - Completion criteria: Pad with spaces and assert the error message, as the neighbouring file does. About 8 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## long-prompt-file-refused-as-not-utf-eight.md
 
@@ -6618,7 +6618,7 @@
   that means `fix code`.
 - Completion criteria: Compare the resolved path as well, or compare the socket's unique filename as the product does.
   Add a test with a symlinked folder. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## two-stream-flood-test-writes-too-little.md
 
@@ -6634,7 +6634,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Write well over 64 KiB to each stream. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## launch-test-helpers-leave-trace-slots.md
 
@@ -6654,7 +6654,7 @@
   that means `fix code`.
 - Completion criteria: Remove the trace directory variable in the launchers, or use the plain test attribute for the
   child tests. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## startup-refuses-supervisor-still-sweeping.md
 
@@ -6917,7 +6917,7 @@
   `fix code`.
 - Completion criteria: With the test fleet that keeps both machines connected, also ask from the remote one and require
   that only its row is marked. Correct the end-to-end test's description. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## upload-slot-test-never-fills-connection.md
 
@@ -6936,7 +6936,7 @@
   `fix code`.
 - Completion criteria: Fill the connection with eight uploads, commit one while its save is held by the existing gated
   file system stand-in, and require that a ninth is refused until that save finishes. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## upload-abort-log-untested.md
 
@@ -6956,7 +6956,7 @@
   `fix code`.
 - Completion criteria: Add a transfer that ends in an abort (one chunk past its declared size), check that event's
   fields, and run the content check over all events. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## impersonation-test-ignores-forwarding.md
 
@@ -6975,7 +6975,7 @@
   `fix code`.
 - Completion criteria: Keep the test's handler and require that it was never asked, also for a request that changes
   something. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## codex-nested-pending-clear-test-gap.md
 
@@ -6996,7 +6996,7 @@
   `fix code`.
 - Completion criteria: While the clear is pending, run the two existing stronger nested shapes, require the refusal that
   names the pinned process, and compare the stored conversation before and after. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## download-abort-untested.md
 
@@ -7018,7 +7018,7 @@
 - Completion criteria: After cancelling, grant the old download more room and require that no further data or end
   arrives for it, using a later reply as the boundary; or check directly that its task ends. About 30 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## codex-mismatch-withdrawal-untested.md
 
@@ -7037,7 +7037,7 @@
   `fix code`.
 - Completion criteria: After the refusal, require that the session no longer offers to resume. About 10 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## cancelled-relay-channel-test-masks-reuse.md
 
@@ -7059,7 +7059,7 @@
   `fix code`.
 - Completion criteria: Check that the refusal's message names the tunnel, which distinguishes it from the masking
   errors, or use a separate closed channel per request and a file that exists. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## drift-refusal-after-turn-could-not-run.md
 
@@ -7254,7 +7254,7 @@
 - Completion criteria: One unit test that turns each mouse mode on in an emulator and checks the state sent to the app.
   Leave out the end-to-end reattach check, and remove the unused fixture or keep it for later. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## agent-relay-fixture-unused.md
 
@@ -7275,7 +7275,7 @@
 - Completion criteria: Remove the agent-relay script with its helpers and R-1W173 (mostly deletion). The alternative is
   one Rust end-to-end test that drives the script, which is more work. About 380 lines, tests included. The rule states
   the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## restart-seed-wait-untested.md
 
@@ -7298,7 +7298,7 @@
 - Completion criteria: With the existing stand-in terminal, start a Restart, end the program, send the last output and
   the exit notice only once the Restart is waiting, and require that output in the new terminal's history. Discard if it
   needs a new hook in production code. About 75 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## delete-unreadable-host-record-untested.md
 
@@ -7318,7 +7318,7 @@
   `fix code`.
 - Completion criteria: Add a test that corrupts the agent's record, deletes, and checks that the Delete is refused and
   the session row stays; repeat for a shell tab's record. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## damaged-tab-close-advice-cannot-work.md
 
@@ -7355,7 +7355,7 @@
   `fix code`.
 - Completion criteria: Also assert that the agent's transcript does not contain the command as it was typed. About 5
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## tab-delete-race-tests-miss-hosts.md
 
@@ -7376,7 +7376,7 @@
   `fix code`.
 - Completion criteria: In the shared cleanup wait, also require that no terminal host of the test's state directory is
   left, and assert that a losing open reports the session as gone. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## displaced-client-input-test-gap.md
 
@@ -7399,7 +7399,7 @@
 - Completion criteria: In the supervisor's suite, let a raw peer that lost a takeover send typing, on the same
   connection and on another one, and require that the terminal receives nothing. Do the same for a directly integrated
   agent. Correct the three tests' docs. About 110 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## displaced-client-resize-test-gap.md
 
@@ -7420,7 +7420,7 @@
   `fix spec+code`. Rules to change: R-0BN45.
 - Completion criteria: Send the late resize from the raw peer proposed in displaced-client-input-test-gap.md, which does
   not answer the takeover, and cite that test in R-0BN45. About 45 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## process-tree-tests-pass-on-hangup.md
 
@@ -7443,7 +7443,7 @@
   `fix code`.
 - Completion criteria: Make the fixture's child ignore the hangup, which strengthens all three tests at once, and
   correct their docs. The alternative is to cite the two stronger tests in the rules. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## startup-failure-excerpt-check-inert.md
 
@@ -7463,7 +7463,7 @@
   `fix code`.
 - Completion criteria: After ending the terminal, run the existing observation helper and check the listed status as
   well as the stored one. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## default-launch-flag-test-misses-bypass.md
 
@@ -7481,7 +7481,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Add the three missing options to the list. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## structured-launch-test-never-restarts.md
 
@@ -7502,7 +7502,7 @@
   `fix code`.
 - Completion criteria: Smallest: rename the test and correct its description and the module header. Larger: restart real
   Muse, Grok and Antigravity sessions, about 100 lines. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## omp-permission-test-checks-helper.md
 
@@ -7546,7 +7546,7 @@
   `fix code`.
 - Completion criteria: In the shared helper, compare the agent's process and launch generation before and after, and
   require the session to list as live. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## reboot-retry-identity-unchecked.md
 
@@ -7565,7 +7565,7 @@
   `fix code`.
 - Completion criteria: Keep the stranded session's id and require that the retry returns the same one. About 8 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## ambient-tab-marker-test-inert.md
 
@@ -7588,7 +7588,7 @@
 - Completion criteria: Give the existing decoy process this session's agent label plus a foreign tab label and require
   Stop to end it, and correct the docs of both tests. The wrapper half is mostly repaired by the fixture change proposed
   for process-tree-tests-pass-on-hangup.md. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## exit-code-classification-untested.md
 
@@ -7611,7 +7611,7 @@
   `fix code`.
 - Completion criteria: Run the supervisor's reconciliation step after the exit and then check both the listed and the
   stored result. Add the same call before the weaker check in the restart test. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## stop-annotation-race-test-inert.md
 
@@ -7632,7 +7632,7 @@
   `fix code`.
 - Completion criteria: Have the concurrent task also run the supervisor's reconciliation step on each turn, and correct
   the description, which names listing as the observer. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## tab-marker-scrub-untested.md
 
@@ -7654,7 +7654,7 @@
 - Completion criteria: In the forwarder test, set the agent label in the child's environment and have the stand-in shell
   report it as unset. Cite that test and the launch.rs unit test in R-17VA6 instead of the two helper tests. About 15
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## restart-annotation-test-never-records-exit.md
 
@@ -7675,7 +7675,7 @@
   `fix code`.
 - Completion criteria: Record the exit with the existing test helper once the second run has ended, then check both the
   list and the stored outcome. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## vanished-directory-restart-liveness-untested.md
 
@@ -7698,7 +7698,7 @@
 - Completion criteria: Add a test with a live agent and consent to stop: delete the folder, and separately repoint it,
   expect the refusal, and require the same process and generation. Delete the session at the end. About 80 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## reboot-launch-error-test-outdated.md
 
@@ -7723,7 +7723,7 @@
 - Completion criteria: Correct the test's docstring and the two comments to say what the order does buy (one atomic
   write, so no crash can leave the row Interrupted until the next startup). Checking the order itself with the existing
   fault point would be a separate, larger test. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## cosmic-paste-skips-files-with-brackets.md
 
@@ -9532,7 +9532,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Show the reason under the search field on Enter, as search results do, leaving the disabled
   state's accessibility aside. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## refused-search-row-unreadable-on-highlight.md
 
@@ -9550,7 +9550,7 @@
   `fix code`.
 - Completion criteria: Use the highlighted text colors whenever the row is drawn with the highlight fill, disabled or
   not. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## retired-container-refusal-hidden-on-command-tab.md
 
@@ -9568,7 +9568,7 @@
   About 25 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## recent-setups-vanish-for-other-spelling.md
 
@@ -9586,7 +9586,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Also match the typed path against the spellings recorded with the recent launches, which carry
   both the typed and the real path. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## menu-stays-open-over-scrolled-away-row.md
 
@@ -10210,7 +10210,7 @@
   `fix code`.
 - Completion criteria: Match the abbreviated folder as well as the raw one and take the better result; adjust the
   highlighting for a match in the abbreviated form. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## switcher-launch-rows-silent-while-launcher-busy.md
 
@@ -10235,7 +10235,7 @@
 - Completion criteria: Draw those rows as unavailable with the reason other New buttons already show ('Wait for the
   pending launch to finish'), and leave the switcher open with the typed name on Enter. Do it after the queued plan that
   changes the same conditions. About 100 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## quick-launch-row-starts-other-template.md
 
@@ -10271,7 +10271,7 @@
   that means `fix code`.
 - Completion criteria: Change the visible words to match the screen-reader sentence, for example 'on no match opens New
   with that name'. About 6 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## local-host-named-two-ways.md
 
@@ -10333,7 +10333,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Remember the chosen template by name in tl: mode too, reusing what Cmd+J does. About 50 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## cmd-j-choice-lost-after-failed-template-read.md
 
@@ -10352,7 +10352,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Keep the remembered choice while the templates cannot be listed; add a test that turns the list
   unavailable and back. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## switcher-pick-of-gone-session-is-silent.md
 
@@ -10376,7 +10376,7 @@
 - Completion criteria: At the pick, if the current list proves the session gone, keep the switcher open, say 'That
   session is no longer available' and drop the row. With a filter on, either accept the gap or ask the helm first. About
   70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## rail-toggle-saves-opposite-of-label.md
 
@@ -12418,7 +12418,7 @@
 - Completion criteria: Add an edit of the stored 'elsewhere' template to the refused list and assert the templates are
   unchanged. Optionally make the list an exhaustive match so that a new request type has to choose. About 20 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## current-host-marker-test-asks-from-local-only.md
 
@@ -12438,7 +12438,7 @@
   `fix code`.
 - Completion criteria: Ask from a connected SSH host as well, and assert that its row is the only one marked. About 30
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## agent-stop-reconnected-target-untested.md
 
@@ -12459,7 +12459,7 @@
   `fix code`.
 - Completion criteria: Add the Stop version of the Delete test, asserting Conflict with 'Nothing was stopped', and cite
   it from R-YART0. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## approved-request-origin-recheck-untested.md
 
@@ -12481,7 +12481,7 @@
 - Completion criteria: Hold one approved cross-host request between the Allow and the recheck, as the host-add test
   does, drop the asking host, and assert the refusal and that nothing was sent. Cite it from R-XC261 and R-YB868. About
   80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## agent-template-listing-shortcuts-untested.md
 
@@ -12500,7 +12500,7 @@
   `fix code`.
 - Completion criteria: List once between the create and the clear, expecting the mark and key 3 on that template and
   neither on a second one. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## environment-clone-repository-untested.md
 
@@ -12519,7 +12519,7 @@
   `fix code`.
 - Completion criteria: Give the source in the existing clone test a repository and assert it on the approval card, and
   if easy in the launch request. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## agent-environment-launch-success-untested.md
 
@@ -12540,7 +12540,7 @@
 - Completion criteria: Either a stand-in provider that succeeds with a scripted supervisor, asserting the new session's
   id, or one agent launch added to the existing container end-to-end test. A Tensorlake launch with automatic creation
   off would be a second case. About 180 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## template-aimed-at-environment-host-untested.md
 
@@ -12561,7 +12561,7 @@
   `fix code`.
 - Completion criteria: Store a template whose host is the sandbox's own identity in that test, and assert that creating
   from it is refused with no card and nothing sent. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## host-remove-card-wording-drift.md
 
@@ -12757,7 +12757,7 @@
   `fix code`.
 - Completion criteria: Answer with a redirect whose target is a second stub server, and assert that the second one never
   gets a connection. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## export-write-failure-cleanup-untested.md
 
@@ -12776,7 +12776,7 @@
   `fix code`.
 - Completion criteria: Export a valid body to a destination that is a non-empty directory, so the final rename fails,
   and assert the error, the untouched directory and no leftover file. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## lost-transfer-error-shows-loopback-url.md
 
@@ -12817,7 +12817,7 @@
   `fix code`.
 - Completion criteria: Add the three lists, through an exhaustive match so a new one has to be added, and one export,
   inspect and import round trip against the real helm. About 100 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## fake-terminal-repeats-replay-complete.md
 
@@ -12836,7 +12836,7 @@
   `fix code`.
 - Completion criteria: Make the stand-in ignore a marker once the replay has ended, as the real stream does, and add a
   repeated and a late marker to the parity script. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## quit-leaves-partial-credential-export.md
 
@@ -13198,7 +13198,7 @@
   `fix code`.
 - Completion criteria: Hold the request, reconnect the same host and session, then expect the conflict refusal with no
   tunnel and no browser opened. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## upload-filename-forwarding-untested.md
 
@@ -13215,7 +13215,7 @@
   `fix code`.
 - Completion criteria: Check the received name in the successful-upload test, using a name that needs encoding. About 5
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## saved-files-lack-macos-quarantine.md
 
@@ -13256,7 +13256,7 @@
   `fix code`.
 - Completion criteria: Add one sign-in question and one completion to the existing round-trip test. About 40 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## retry-rules-misstate-respawn-and-writes.md
 
@@ -13291,7 +13291,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say the
   single-snapshot property is held by review. Alternative: a multi-threaded sampling test, about 50 lines and
   probabilistic. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## container-auto-start-spent-on-busy-host.md
 
@@ -13330,7 +13330,7 @@
   `fix code`.
 - Completion criteria: Replace each clock jump and single yield with a paused-clock sleep over the window. About 35
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## stale-sign-in-freeze-repair-untested.md
 
@@ -13347,7 +13347,7 @@
   `fix code`.
 - Completion criteria: Reconnect by dropping the test's connections instead of pressing Retry. About 8 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## flicker-alert-test-uses-quiet-baseline.md
 
@@ -13362,7 +13362,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Complete one refresh before the first change. About 3 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## batched-ntfy-alerts-ignore-late-changes.md
 
@@ -13873,7 +13873,7 @@
   `fix code`.
 - Completion criteria: Take the forged launch's choices from the composed launch, and assert first that the forged
   launch counts as non-YOLO. About 8 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## late-refusal-log-keeps-line-breaks.md
 
@@ -13911,7 +13911,7 @@
   `fix code`.
 - Completion criteria: Check the setting that now stores the trust choice, or delete the two dead assertions. About 15
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## late-stop-drops-unclosed-tab-notice.md
 
@@ -14326,7 +14326,7 @@
   `fix code`.
 - Completion criteria: In each of the two existing wakeup tests, add a client with a known flush deadline and assert the
   computed wait does not pass it. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## memory-pressure-kill-can-end-all-sessions.md
 
@@ -14367,7 +14367,7 @@
   `fix code`.
 - Completion criteria: Turn echo off before starting cat and wait for a ready line before typing. About 8 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## terminal-host-spec-read-limit-off-by-one.md
 
@@ -14402,7 +14402,7 @@
   `fix code`.
 - Completion criteria: Port the agent host's boundary cases for each limit. Alternative: add only the tag and dimension
   cases to the existing invalid-message tables, about 30 lines. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-input-order-tests-use-one-letter.md
 
@@ -14420,7 +14420,7 @@
   `fix code`.
 - Completion criteria: Fill the large messages with bytes that depend on their position. The lifecycle test compares
   text, so its filler must stay valid text. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-input-budget-across-takeover-untested.md
 
@@ -14438,7 +14438,7 @@
   `fix code`.
 - Completion criteria: Add a test in which one client fills most of the budget, a second takes over, and its input is
   accepted only up to what is left. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-host-group-hangup-untested.md
 
@@ -14457,7 +14457,7 @@
   `fix code`.
 - Completion criteria: Add a test with a background process in the agent's group, and one where the agent has already
   exited but a helper survives. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-host-sweep-test-races-process-exit.md
 
@@ -14478,7 +14478,7 @@
   `fix code`.
 - Completion criteria: Poll for the process's end for a bounded time, as the agent host's own lifecycle tests do, and
   correct the test's description. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## stale-installer-lock-cleanup-untested.md
 
@@ -14802,7 +14802,7 @@
   `fix code`.
 - Completion criteria: Add a case per ownership field to the refusing test and one at-the-limit case to the accepting
   test. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-open-url-request-unbounded.md
 
@@ -14880,7 +14880,7 @@
   `fix code`.
 - Completion criteria: Add the missing field and check that the same message with a known terminal kind is accepted.
   About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## environment-launch-wait-untested-for-create.md
 
@@ -14899,7 +14899,7 @@
   `fix code`.
 - Completion criteria: Add the ordinary create to the test's positive cases (about 15 lines). A relay test with a short
   wait is optional and adds about 50 more. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-helm-connections.md`
 
 ## open-extensions-caps-untested.md
 
@@ -14918,7 +14918,7 @@
   `fix code`.
 - Completion criteria: Test a too-long text made only of commas, and lists of 32 and 33 short types. About 12 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## voice-shortcut-can-take-undo.md
 
@@ -14957,7 +14957,7 @@
   `fix code`.
 - Completion criteria: Loop over the full list of permissions instead of a hand-written one. About 7 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## agent-create-recipe-refusal-names-no-flag.md
 
@@ -15021,7 +15021,7 @@
   `fix code`.
 - Completion criteria: Add a test that goes from Codex with explicit YOLO to Goose, Pi or OpenCode and back, and expects
   Guarded. Cite it in the rule. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## session-file-selector-length-limit.md
 
@@ -15085,7 +15085,7 @@
   `fix code`.
 - Completion criteria: Delete the test, since other tests cover what it really checks. Or build both snapshots from two
   stored Grok launches that differ only in permission. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## omp-custom-system-prompt-overridden.md
 
@@ -15148,7 +15148,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Use the proven version for OMP in those three checks. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## conversation-report-dropped-on-unreadable-process.md
 
@@ -15234,7 +15234,7 @@
   `fix code`.
 - Completion criteria: Use two deleted sessions, leave one's folder in place and quarantine the other's, and require
   that both are gone. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## upload-tests-miss-their-property.md
 
@@ -15254,7 +15254,7 @@
 - Completion criteria: Assert that no acknowledgement exceeds the declared size; fill the other slots before the commit
   and expect one more upload to be refused; add a unit test that the abort stays pending until every upload has ended.
   About 65 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## download-refusal-shows-code-word.md
 
@@ -15311,7 +15311,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Assert that exactly one record exists, using the existing helper. About 8 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## create-retry-tests-skip-stored-session.md
 
@@ -15328,7 +15328,7 @@
   `fix code`.
 - Completion criteria: Store a session with a prompt and options in those tests, sharing the seeding code with the
   neighboring test. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## oversized-wrapper-restart-test-skips-prefix-check.md
 
@@ -15343,7 +15343,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Give the test's entry the wrapped launch it is meant to restart. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## unknown-ownership-version-test-cannot-fail.md
 
@@ -15360,7 +15360,7 @@
   `fix code`.
 - Completion criteria: Seed a verified conversation, and first assert that the known version does offer Resume. About 20
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## omp-missing-reporter-test-cannot-fail.md
 
@@ -15375,7 +15375,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Also assert the message that is specific to the missing file. About 4 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## mac-forwarder-test-checks-legacy-hooks-only.md
 
@@ -15392,7 +15392,7 @@
   `fix code`.
 - Completion criteria: Call the function real launches use from the test. A full create in the test is the larger
   alternative. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## create-fingerprint-test-pins-one-form.md
 
@@ -15409,7 +15409,7 @@
   `fix code`.
 - Completion criteria: Add a fixed expected value for the prompt form to the existing test. About 14 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## codex-report-dropped-on-transcript-read-error.md
 
@@ -15537,7 +15537,7 @@
   `fix code`.
 - Completion criteria: Use the sibling test's stand-in process and assert it was actually ended. About 15 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## failed-terminal-restart-sweeps-without-root.md
 
@@ -15763,7 +15763,7 @@
   `fix code`.
 - Completion criteria: Use the matching folder name and assert the specific result that only the checkout route gives.
   About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
 ## readopted-host-sends-no-change-hint.md
 
@@ -15842,7 +15842,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Wait for a frame at each width, as the sibling test does. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## half-paste-tests-cancel-before-pump.md
 
@@ -15862,7 +15862,7 @@
   `fix code`.
 - Completion criteria: Wait until the queued part has been taken before cancelling, using the wait the neighboring test
   already has. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## grok-restart-refused-by-slow-shell.md
 
@@ -15952,7 +15952,7 @@
 - Completion criteria: Compare the live read with the test's own arguments, drop the always-true assertion, and test the
   Linux byte handling at and just over the limit. The last part may need the byte handling split into its own function.
   About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## grok-build-parent-correction-untested.md
 
@@ -16044,7 +16044,7 @@
   `fix code`.
 - Completion criteria: Write a valid report followed by spaces: at the limit it must read, one byte past it must be
   refused for its size. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## report-format-pin-omits-optional-fields.md
 
@@ -16064,7 +16064,7 @@
   `fix code`.
 - Completion criteria: Give the pinned fixture a value for each of the three fields, and read the same JSON back. About
   12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## slash-command-triggers-silent-hook-warning.md
 
@@ -16124,7 +16124,7 @@
   `fix code`.
 - Completion criteria: Add the 12 missing rows and drop the claim that the compiler enforces completeness. Generating
   all pairs from lists would be larger. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## seal-test-misses-empty-metadata.md
 
@@ -16142,7 +16142,7 @@
   `fix code`.
 - Completion criteria: Seal a new store without sessions in a test and check that it reads back as sealed. About 12
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## stale-generation-admission-untested.md
 
@@ -16160,7 +16160,7 @@
   `fix code`.
 - Completion criteria: Raise the generation in a test, keep everything else matching, and assert that each of the three
   writes with the old generation changes nothing. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## upgraded-schema-constraints-unchecked.md
 
@@ -16177,7 +16177,7 @@
   `fix code`.
 - Completion criteria: Add probes with invalid values for those fields next to the existing ones. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## seal-test-omits-launching-sessions.md
 
@@ -16195,7 +16195,7 @@
   `fix code`.
 - Completion criteria: Repeat the refusal in the existing test with the other session still launching. About 12 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## sealed-refusal-cannot-be-read-back.md
 
@@ -16211,7 +16211,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `fix code`.
 - Completion criteria: Read "sealed" back too, and add both missing kinds to the test. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## failed-delete-test-runs-test-only-code.md
 
@@ -16229,7 +16229,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Call the product's delete in that test. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## schema-migration-test-skips-command.md
 
@@ -16245,7 +16245,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Assert the command of the upgraded session in the same test. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## stale-launch-notice-untested.md
 
@@ -16265,7 +16265,7 @@
   `fix code`.
 - Completion criteria: Restart the fixture session once, then record with the old generation and assert it is refused.
   About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## refused-archive-trust-test-reads-early.md
 
@@ -16283,7 +16283,7 @@
   `fix code`.
 - Completion criteria: Wait for the deferred worker the way the sibling test does before reading the config. About 8
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## failed-delete-tells-upload-session-deleted.md
 
@@ -16341,7 +16341,7 @@
   `fix code`.
 - Completion criteria: Use a live child without Farhelm's marker, pass its number with a wrong start time, and assert
   that it survives the sweep. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## direct-agent-restart-drops-podman-warning.md
 
@@ -16465,7 +16465,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Add a few such sequences to both input lists. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## cut-wide-character-blanks-left-neighbor.md
 
