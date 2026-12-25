@@ -23,7 +23,8 @@ the `crates/gui/farhelm-gui` CONTRACT.
 ## Summary
 
 - R-WTHDF: Beyond R-973H7 (every binary carries the notices of the ported code it links), the desktop app embeds and
-  shows the GUI crates' ported-code notices (`farhelm_gui::PORTED_CODE_NOTICES`).
+  shows the GUI crates' ported-code notices and the MIT notices of the OpenCode, OMP and Muse marks
+  (`farhelm_gui::PORTED_CODE_NOTICES`).
 - R-F7X9C: The binary must reference every crate that declares actions, so the linker cannot drop its actions; any
   explicit reference from startup is enough, and no dedicated `init()` is required.
 
@@ -33,11 +34,13 @@ the `crates/gui/farhelm-gui` CONTRACT.
 
 Beyond R-973H7, which holds every binary to the notices of the code it links: two GUI crates hold ported code, each with
 its notice in `crates/gui/farhelm-grid-model/LICENSE-PORTED` and `crates/gui/farhelm-input-mapping/LICENSE-PORTED`. The
-GPUI app crate collects both into `farhelm_gui::PORTED_CODE_NOTICES` (`crates/gui/farhelm-gui/src/lib.rs`). The desktop
-app, which links them, embeds that constant, prints it with `farhelm-desktop --licenses` and shows it in its Open-Source
-Notices window (`crates/gui/farhelm-gui/src/desktop/licenses.rs`).
+OpenCode, OMP and Muse marks, copied from MIT-licensed files, have theirs in
+`crates/gui/farhelm-gui/src/marks/LICENSES.txt`. The GPUI app crate collects all three into
+`farhelm_gui::PORTED_CODE_NOTICES` (`crates/gui/farhelm-gui/src/lib.rs`). The desktop app, which links them, embeds that
+constant, prints it with `farhelm-desktop --licenses` and shows it in its Open-Source Notices window
+(`crates/gui/farhelm-gui/src/desktop/licenses.rs`).
 
-enforced_by: review
+enforced_by: test:/crates/farhelm-desktop/src/lib.rs::licenses_carry_the_agent_marks_notices, review
 
 ### R-F7X9C: The binary references every crate that declares actions
 

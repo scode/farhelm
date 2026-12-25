@@ -1,9 +1,9 @@
 //! The Open-Source Notices window: one plain window of scrolling read-only text holding every notice that must travel
-//! with the app (the code it ported from other projects, its dependencies' licenses, the fonts it embeds), which the
-//! Mac app menu's "Open-Source Notices" item opens. The maintainer decided on 2026-11-13 that the notices live in a
-//! plain scrolling text window and nothing else, and the same day that text is copyable only where the old app had a
-//! copy button, so the window has no controls and its text is not selectable. Until it existed, `farhelm-desktop
-//! --licenses` was the only surface; that flag stays.
+//! with the app (the code it ported from other projects, the agent marks it copied, its dependencies' licenses, the
+//! fonts it embeds), which the Mac app menu's "Open-Source Notices" item opens. The maintainer decided on 2026-11-13
+//! that the notices live in a plain scrolling text window and nothing else, and the same day that text is copyable only
+//! where the old app had a copy button, so the window has no controls and its text is not selectable. Until it existed,
+//! `farhelm-desktop --licenses` was the only surface; that flag stays.
 //!
 //! There is at most one. Choosing the item again brings the open one forward instead of opening a second, so the window
 //! is kept by its handle; once it has closed, the next choice opens a new one. Closing it never quits the app: only the

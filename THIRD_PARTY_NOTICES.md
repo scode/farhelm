@@ -84,46 +84,22 @@ allow. Marks not listed here (Claude, Grok, Terminal) are Farhelm's own drawings
 The OpenCode mark uses the even-odd ring path from
 [`packages/ui/src/assets/favicon/favicon-v3.svg`](https://github.com/anomalyco/opencode/blob/b7b2eae20c7c4276343e5f1f0e5feaeb5ac3a0ef/packages/ui/src/assets/favicon/favicon-v3.svg)
 at commit `b7b2eae20c7c4276343e5f1f0e5feaeb5ac3a0ef` of [`anomalyco/opencode`](https://github.com/anomalyco/opencode).
-The source is licensed under the MIT License:
+The source is licensed under the MIT License, whose complete notice is in
+`crates/gui/farhelm-gui/src/marks/LICENSES.txt`:
 
 > Copyright (c) 2025 opencode
-
-> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
-> persons to whom the Software is furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-> Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## OMP sidebar mark
 
 The OMP mark uses the π path (without the background tile) from
 [`packages/collab-web/public/favicon.svg`](https://github.com/can1357/oh-my-pi/blob/b16bfbe0f9cf953d9a37fc17284967ed18fae015/packages/collab-web/public/favicon.svg)
 at commit `b16bfbe0f9cf953d9a37fc17284967ed18fae015` of [`can1357/oh-my-pi`](https://github.com/can1357/oh-my-pi), the
-same file served at `https://omp.sh/favicon.svg`. The source is licensed under the MIT License:
+same file served at `https://omp.sh/favicon.svg`. The source is licensed under the MIT License, whose complete notice is
+in `crates/gui/farhelm-gui/src/marks/LICENSES.txt`:
 
 > Copyright (c) 2025 Mario Zechner\
 > Copyright (c) 2025-2026 Can Bölük\
 > Copyright (c) 2026 Stencil Labs, Inc.
-
-> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
-> persons to whom the Software is furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-> Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Muse sidebar mark
 
@@ -132,22 +108,10 @@ sparkle) from
 [`resources/muse-logo.svg`](https://github.com/corona10/muse-code-vscode/blob/6846fc377227ef7667c5eb211019e64338d5762f/resources/muse-logo.svg)
 at commit `6846fc377227ef7667c5eb211019e64338d5762f` of
 [`corona10/muse-code-vscode`](https://github.com/corona10/muse-code-vscode), an unofficial community extension that is
-not made, endorsed, or supported by Meta. The source is licensed under the MIT License:
+not made, endorsed, or supported by Meta. The source is licensed under the MIT License, whose complete notice is in
+`crates/gui/farhelm-gui/src/marks/LICENSES.txt`:
 
 > Copyright (c) 2026 Muse Code for VS Code contributors
-
-> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
-> persons to whom the Software is furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-> Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Goose sidebar mark
 
