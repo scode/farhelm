@@ -391,6 +391,25 @@ impl Snapshot {
             .find(|shown| shown.id == host)
             .and_then(|shown| shown.retry_target(id))
     }
+
+    /// Whether nothing `targets` name is left in any trash, so a question about them has lost its subject (R-2805S).
+    /// Only a settled listing without the IDs proves that, or a registry that no longer has the host: a host being
+    /// read, unreadable or disconnected may still hold them. An ID counts while it is listed in any form, including a
+    /// checkout being removed and an unchecked entry.
+    pub(crate) fn all_gone(&self, targets: &[Target]) -> bool {
+        let gone = |target: &Target| {
+            // A set, because this runs on every frame and both sides can hold MAX_SELECTION IDs.
+            let ids: HashSet<&str> = target.ids.iter().map(String::as_str).collect();
+            let clear = |listing: &CheckoutTrashListing| {
+                let checkouts = listing.checkouts.iter().map(|entry| &entry.id);
+                let mut listed = checkouts.chain(listing.issues.iter().map(|issue| &issue.id));
+                !listed.any(|id| ids.contains(id.as_str()))
+            };
+            let host = self.hosts.iter().find(|host| host.id == target.host);
+            host.is_none_or(|host| !host.pending && host.listed().is_some_and(clear))
+        };
+        self.hosts_known && targets.iter().all(gone)
+    }
 }
 
 /// One host in a [`Snapshot`].

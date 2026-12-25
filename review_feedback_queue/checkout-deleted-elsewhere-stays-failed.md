@@ -21,8 +21,8 @@ Coverage check when recorded: partly mentioned, but the part below is not planne
 - `delete-all-repeats-running-trash-removals.md` mentions that another client deleting a listed checkout gives the same
   result, and suggests not keeping such a refusal. Its outcome only leaves out checkouts that are already being removed,
   and the item goes away when that fix lands.
-- `delete-all-question-outlives-trash.md` closes the question only when none of its checkouts is listed any more. Here
-  some still are.
+- The Delete all question closes by itself (R-2805S), but only when none of its checkouts is listed any more. Here some
+  still are.
 - `trash-delete-warning-never-clears.md` clears unconfirmed deletes, and its outcome says never a refusal. The plan
   `trash-counts-and-warnings` lists both dropping IDs from an open question and removing refusals by listing as not
   built.
