@@ -1762,10 +1762,6 @@ consequences.
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.
 
-- [`commands-permission-help-untested.md`](commands-permission-help-untested.md) — Test gap:
-  `each_permissions_help_follows_its_switch` (`hosts/settings/tests.rs:1532`) never checks the help of 'Run farhelm
-  commands without asking', so swapping its on and off texts would pass.
-
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
   read; none of these exists, and `R-898GY` rules them out.
@@ -1773,18 +1769,6 @@ consequences.
 - [`add-host-hides-take-over-remedy.md`](add-host-hides-take-over-remedy.md) — If the user presses anything while Add
   host checks a host owned by another Farhelm, the dialog says only that it is managed elsewhere (`hosts/add.rs:1258`),
   not that pressing Add again offers Take over (`R-0GZCQ`).
-
-- [`cancelled-add-host-install-untested.md`](cancelled-add-host-install-untested.md) — Test gap: with 'Set up new hosts
-  without asking' on, nothing tests that closing Add host during its check stops the install; the late-plan test
-  (`hosts/add/tests.rs:868`) passes for another reason.
-
-- [`closed-add-host-probe-test-reads-early.md`](closed-add-host-probe-test-reads-early.md) — Test gap:
-  `escape_and_cancel_close_the_dialog_while_a_probe_is_out` (`hosts/add/tests.rs:838`) reads the in-flight check before
-  closing, so it passes even if closing cancels it.
-
-- [`cancelled-sandbox-creation-untested.md`](cancelled-sandbox-creation-untested.md) — Test gap: with 'Create Tensorlake
-  sandboxes without asking' on, nothing tests that closing Add host during Continue's check stops the billed creation
-  (`hosts/add/tensorlake_tests.rs:1528`).
 
 - [`setup-question-outlives-removed-host.md`](setup-question-outlives-removed-host.md) — The setup question for an
   existing host passes no subject (`hosts/setup.rs:341`), so it stays after the host is removed, and pressing Set up

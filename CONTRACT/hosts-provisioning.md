@@ -178,7 +178,9 @@ test:crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_p
 ### R-KTTYS: Say exactly what setup will do
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host, review
+test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_plan_after_add_host_closed_sets_up_nothing_with_the_preference_on,
+review
 
 ### R-QS055: What the setup question says
 
