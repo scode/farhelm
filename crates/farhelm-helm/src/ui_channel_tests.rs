@@ -3936,11 +3936,19 @@ fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned>(json: &Value) -
 }
 
 /// The helm serves the same proto types the GUI decodes. Each pushed
-/// collection's served JSON must decode and re-encode unchanged. (The key an
-/// entry is filed under needs no check here: it travels on the wire beside
-/// the entry, so the GUI files it under the key the helm diffed it by.)
+/// collection's served JSON must decode and re-encode unchanged.
+///
+/// Most keys are not checked here. A finished SSH sign-in's is, because no test
+/// sends one over the channel. The app looks it up by its attempt (R-ZE775), so
+/// it would never find one filed under another field. A key read from a field
+/// the entry does not have makes the whole list unavailable. Both show only once
+/// the list holds an entry.
 #[farhelm_testtrace::test]
 async fn every_pushed_collection_round_trips_through_its_proto_type() {
+    use farhelm_proto::ui_channel::{
+        SshConnectionPurpose, SshQuestion, SshQuestionTarget, SshSignInCompletion, SshSignInOutcome,
+    };
+
     let harness = rest_harness::helm_listing(vec![rest_harness::session("s1", 100)]).await;
 
     let sessions = served(&harness, "/api/sessions").await;
@@ -3990,6 +3998,51 @@ async fn every_pushed_collection_round_trips_through_its_proto_type() {
     assert_eq!(decoded.id, id);
     assert_eq!(entry["id"].as_str(), Some(id.as_str()));
     asking.abort();
+
+    // Every optional field is set, so none of them can drop out unnoticed.
+    let question = SshQuestion {
+        id: "question-1".into(),
+        attempt: "attempt-1".into(),
+        target: SshQuestionTarget::Host { host: 42 },
+        purpose: SshConnectionPurpose::Sessions,
+        startup: true,
+        new_address: Some("me@new-box".into()),
+        prompt: "Approve this sign-in in your browser.".into(),
+        notice: true,
+        link: Some("https://login.example.com/a/1".into()),
+        expires_at: crate::manager::unix_millis() + 120_000,
+    };
+    // Dropping this would withdraw the question again.
+    let _pending = harness.state.ssh_questions.open(
+        question.clone(),
+        tokio::time::Instant::now() + Duration::from_secs(120),
+    );
+    let asked = served(&harness, "/api/ssh-questions").await;
+    let decoded: SshQuestion = round_trip(&asked["questions"][0]);
+    assert_eq!(decoded, question);
+
+    // This harness has no SSH sign-in service that could finish one, so the
+    // entry goes straight to the function that production splits the served
+    // list with, wrapped the way the route wraps it.
+    let completion = SshSignInCompletion {
+        attempt: "attempt-1".into(),
+        outcome: SshSignInOutcome::Failed {
+            reason: "a made-up reason".into(),
+        },
+    };
+    let collections = production_collections();
+    let completions = collections
+        .iter()
+        .find(|spec| spec.collection == Collection::SshSignInCompletions)
+        .expect("finished sign-ins are pushed");
+    let split = (completions.split)(serde_json::json!({"completions": [completion]}))
+        .expect("a list that holds an entry splits");
+    let [(key, entry)] = split.entries.as_slice() else {
+        panic!("one completion became {} entries", split.entries.len());
+    };
+    assert_eq!(*key, completion.attempt);
+    let decoded: SshSignInCompletion = round_trip(entry);
+    assert_eq!(decoded, completion);
 
     let put = Request::builder()
         .method("PUT")
