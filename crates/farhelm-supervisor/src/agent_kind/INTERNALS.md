@@ -513,11 +513,12 @@ new model-picker footer (R-B2YZD) and a finished turn with the old background wa
 line (R-SGKRV). Codex 0.175.0 showed a trust footer with `^c quit`, and Antigravity 1.5.27 showed model and effort on
 their own row below the trust menu (both R-PQ813). Muse 1.5.1's `Calling tools` line was captured only above a shell
 approval (R-H5FRR); its Working test places that captured line above the captured idle composer. Claude's
-`running Stop hook · ` timer prefix (R-SGKRV) and Muse question controls broken across rows (R-H5FRR) are tested only on
-hand-written or edited screens.
+`running Stop hook · ` timer prefix (R-SGKRV), Claude's dialog footers broken across rows and Muse question controls
+broken across rows (R-H5FRR) are tested only on hand-written or edited screens.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_footers_are_recognized_across_a_row_break
 
 ### R-A47QM: The screen fixtures
 

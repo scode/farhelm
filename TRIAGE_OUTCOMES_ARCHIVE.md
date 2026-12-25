@@ -70721,3 +70721,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   failed deletion. About 25 lines, tests included.
 - Execution: Fixed as decided. Change `upuzyyks`, bookmark `plan/status-follows-the-agent/01-failed-deletion-dot`,
   [#6372](https://github.com/scode/farhelm/pull/6372/changes).
+
+## narrow-claude-question-reads-idle.md
+
+- Outcome: `fix code`
+- Assessment: Someone keeps the session pane very narrow. Claude asks a question, but the line Farhelm looks for is
+  broken across two rows, so the session is listed as idle. No sound or alert follows, and the agent waits unnoticed.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. screen_reader.rs
+  `ClaudeReader::read` looks for "esc to cancel" in each of the last two rows separately (`any_contains`), although the
+  comment on CLAUDE_FOOTER_LINES says the second row is there for a wrapped footer. Without a match it falls back to
+  counting changes. The captured question footer, "Enter to select · ↑/↓ to navigate · Esc to cancel", is 49 columns
+  wide, so a break at 39 to 48 columns can split the phrase. sidebar.rs allows a pane of 320 px. The permission footer
+  starts with the phrase and is not affected at such widths. R-X67KB calls a clear gap in reading Claude's screen a
+  defect. Not verified: Whether Claude breaks or cuts this line at such widths; no narrow capture exists. A capture at
+  about 45 columns would settle it. The 40-column estimate for 320 px is the reviewer's. Bucket: `other`. `other` is
+  right: it needs a very narrow pane, and opening the session shows the question.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Join the last rows before looking for the phrase, as the trust question's reader already does for
+  its other text, and add a test with a split line. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `qrkllvsr`, bookmark `plan/status-follows-the-agent/02-split-footers`,
+  [#6373](https://github.com/scode/farhelm/pull/6373/changes).
