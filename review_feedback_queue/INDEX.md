@@ -1759,10 +1759,6 @@ consequences.
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.
 
-- [`restart-with-refusal-liveness-untested.md`](restart-with-refusal-liveness-untested.md) — Test gap:
-  `assert_restart_with_refused` (`restart_with_resume.rs:588`) never checks process, status or generation, though
-  `R-8J5JV` cites it for refusing "before anything is stopped".
-
 - [`vanished-directory-restart-liveness-untested.md`](vanished-directory-restart-liveness-untested.md) — Test gap: both
   tests of a Restart refused because the folder vanished or was repointed (`restart_with_resume.rs:1083`,
   `restart_under_concurrency.rs`) stop the agent first, so checking too late would pass.

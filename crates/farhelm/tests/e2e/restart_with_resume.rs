@@ -581,10 +581,15 @@ async fn a_claude_restart_starts_fresh_until_claude_saves_then_resumes() {
     );
 }
 
-/// A refused override cannot change the launch settings used by later restarts.
+/// A refused override changes neither the running agent nor the launch
+/// settings later restarts use.
 ///
-/// Check the conflict classification and the durable row, so a plausible
-/// error message cannot hide an accidental store write.
+/// Every refusal checked here is decided before Restart with stops anything
+/// (R-8J5JV, R-VE4WN, R-19H3A), so the agent must still be the same process
+/// of the same launch generation afterwards. A refusal that came after the
+/// stop would read the same to the caller and cost the user their running
+/// agent. The conflict classification and the durable row are checked too,
+/// so a plausible error message cannot hide an accidental store write.
 async fn assert_restart_with_refused(
     h: &Harness,
     session: &SessionInfo,
@@ -592,6 +597,12 @@ async fn assert_restart_with_refused(
     says: &str,
 ) {
     let before = durable_launch_bundle(h, &session.id).await;
+    assert!(
+        listed(&h.client, &session.id).await.status.is_live(),
+        "premise: the agent runs, so a refusal has something to spare"
+    );
+    let pid = agent_pid(h, &session.id).await;
+    let generation = snapshot_of(h, &session.id).await.generation;
     let error = h
         .client
         .restart_session_with(&session.id, true, Some(launch), None)
@@ -613,6 +624,23 @@ async fn assert_restart_with_refused(
     assert_eq!(durable_launch_bundle(h, &session.id).await, before);
     let live = listed(&h.client, &session.id).await;
     assert_eq!(live.launch, before);
+    assert!(
+        live.status.is_live(),
+        "the agent outlives the refusal: {live:?}"
+    );
+    // The process itself is asked too: a stop confirms the death before the
+    // exit record that the listing and `agent_has_exited` go by has arrived.
+    assert!(
+        !process_is_gone(pid)
+            && !agent_has_exited(h, &session.id).await
+            && agent_pid(h, &session.id).await == pid,
+        "the refusal must leave the agent's own process {pid} running"
+    );
+    assert_eq!(
+        snapshot_of(h, &session.id).await.generation,
+        generation,
+        "a refused restart opens no launch generation"
+    );
 }
 
 /// A successful override must become both this run's metadata and the next run's default.
