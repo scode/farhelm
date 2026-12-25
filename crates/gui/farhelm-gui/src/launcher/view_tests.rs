@@ -4952,3 +4952,61 @@ fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
         "the row's hover help explains the badge: {help:?}"
     );
 }
+
+/// Why this matters: the messages below the footer sit in a region of bounded height, so a long failure ends out of
+/// view. Without a control in it nothing took focus there, and only a pointer could show the rest of the reason
+/// (R-A06TZ).
+///
+/// Specified, in the smallest window: a launch refused with a reason of 1,024 characters brings the launcher back with
+/// the end of the reason cut off. Tab from Launch, the last footer action, reaches a region named "Launch messages"
+/// (R-E3V4R); End brings the end of the reason into view, and Home its beginning.
+#[gpui::test]
+fn a_long_launch_failure_can_be_read_from_the_keyboard(cx: &mut TestAppContext) {
+    let (mut helm, cx, create) =
+        super::launch_tests::launched_with(cx, super::launch_tests::command_draft());
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    let reason: String = "The folder could not be prepared. "
+        .chars()
+        .cycle()
+        .take(1024)
+        .collect();
+    helm.reply(create.id, 409, Some(serde_json::json!(reason)));
+    settle(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        let nodes = test_support::frame(cx);
+        let node = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some("launcher-refusal"))
+            .expect("the refusal is drawn");
+        (
+            node.visible_bounds.top() <= node.bounds.top(),
+            node.visible_bounds.bottom() >= node.bounds.bottom(),
+        )
+    };
+    assert_eq!(shown(cx), (true, false), "the premise: its end is cut off");
+
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some("launcher-launch") {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("launcher-launch"),
+        "the premise: Tab reaches Launch"
+    );
+    keys(cx, "tab");
+    let stop = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.flags.focused)
+        .map(|node| (node.role, node.label));
+    assert_eq!(
+        stop,
+        Some((Some(Role::Region), Some("Launch messages".into())))
+    );
+    keys(cx, "end");
+    assert_eq!(shown(cx), (false, true), "End shows the end");
+    keys(cx, "home");
+    assert_eq!(shown(cx), (true, false), "Home shows the beginning");
+}

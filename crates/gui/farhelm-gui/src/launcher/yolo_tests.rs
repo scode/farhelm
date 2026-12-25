@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::draft::{LaunchDraft, Tab};
 use super::launch_tests::{created, creates, launched_with, selected};
-use super::view_tests::{click_in_body, name_of, read};
+use super::view_tests::{click_in_body, name_of, paints_words_whole, read, with_real_text_system};
 use super::yolo::YoloReason;
 use crate::test_support::{self, any_open, focused_id, keys, settle};
 
@@ -145,6 +145,35 @@ fn a_yolo_refusal_asks_the_question_with_cancel_focused(cx: &mut gpui::TestAppCo
         None,
         "the helm's own sentence is not shown"
     );
+}
+
+/// Why this matters: the question starts on Cancel at its end, and in a small window that scrolls its beginning, which
+/// says that the agent runs without approval prompts, out of view. A user without a pointer could answer it but not go
+/// back to read that (R-4QMTF).
+///
+/// Specified, in the smallest window with real glyph widths: with focus on Cancel the first line of the warning is out
+/// of view; Home brings it into view and leaves focus on Cancel; End brings Cancel back into view. Nothing is sent.
+#[test]
+fn the_yolo_warning_can_be_read_from_cancel_in_a_small_window() {
+    with_real_text_system(|cx| {
+        let (mut helm, cx, create) = launched_with(cx, yolo_codex_draft());
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        refuse_for_yolo(&mut helm, cx, create.id);
+        let shows = |cx: &mut VisualTestContext| {
+            (
+                paints_words_whole(cx, "yolo-consequence", "In YOLO mode"),
+                paints_words_whole(cx, "prompt-cancel", "Cancel"),
+            )
+        };
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert_eq!(shows(cx), (false, true), "the premise: the start is hidden");
+        keys(cx, "home");
+        assert!(shows(cx).0, "Home shows the start of the warning");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        keys(cx, "end");
+        assert!(shows(cx).1, "End shows Cancel again");
+        assert!(helm.commands().is_empty(), "scrolling answers nothing");
+    });
 }
 
 /// Generic Custom supplies its own YOLO classification. The host question explains the declaration that the user made.

@@ -33,7 +33,7 @@
 //! ([`DialogFrame::scroll_stop`]; `scroll_box.rs` has the full account). So can the notices region, which also scrolls
 //! on those four keys from a control inside it only once given that stop ([`DialogFrame::notices_stop`]), for a
 //! question whose text outgrows the region while one of its answers holds focus (the old Trash dialog's global
-//! confirmation).
+//! confirmation) and for a message too long for it (a failed launch's reason).
 //!
 //! The old app's Announcements dialog drew its parts tighter than the ordinary dialog
 //! (`.announcements-dialog > .dialog-header` in the old stylesheet): [`DialogFrame::compact`]. The old Welcome card
@@ -372,17 +372,19 @@ impl DialogFrame {
         self
     }
 
-    /// Make the [`Self::notices`] region scrollable from the keyboard, for a question there whose text can outgrow it
-    /// (the Trash dialog's global Delete all question, whose heading and the line naming what it deletes would
-    /// otherwise stay above view while an answer holds focus). Two parts, both the old region's:
+    /// Make the [`Self::notices`] region scrollable from the keyboard, for a question or message there whose text can
+    /// outgrow it (the Trash dialog's global Delete all question, whose heading and the line naming what it deletes
+    /// would otherwise stay above view while an answer holds focus; the launcher's reason for a failed launch). Two
+    /// parts, both the old region's:
     ///
     /// - Page Up, Page Down, Home and End scroll the region while a control inside it holds focus
     ///   ([`scroll_from_controls`]), as the browser scrolled the region around a focused answer. The arrows and Space
     ///   stay the control's.
-    /// - Whenever the region holds no tab stop (every answer disabled), it is a stop of its own named `label`, under
-    ///   [`Self::scroll_stop`]'s rule and with its keys, in Tab order after the body and before the answers' row. Its
-    ///   keys act only while the stop itself holds focus. Its ring reaches out to the card's sides, as the old
-    ///   full-width region's did, and two pixels above and below the notices.
+    /// - Whenever the region holds no tab stop (every answer disabled, or a message without a control), it is a stop of
+    ///   its own named `label`, under [`Self::scroll_stop`]'s rule and with its keys, in Tab order after the body and
+    ///   before the answers' row, or after that row with [`Self::notices_below`]. Its keys act only while the stop
+    ///   itself holds focus. Its ring reaches out to the card's sides, as the old full-width region's did, and two
+    ///   pixels above and below the notices.
     ///
     /// The old Trash dialog drew its question in the shared `ScrollRegion` named "Global checkout deletion
     /// confirmation" (`crates/farhelm-ui/src/list/trash.rs` lines 1474 to 1479 at reference commit `24bc0580`), the
