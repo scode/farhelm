@@ -284,8 +284,10 @@ and each extra check. Give `addendum` and each `extra-*` row separate `result` a
 exact displayed version number (with or without the leading v) in each `version` field. For override removal include
 `"latest": "v1.2.2"` on `update-relaunch`, using the exact fresh UI readout. Never fill gaps from the endpoint or the
 assignment. Fixed command results come from the guest. Use `pass`, `blocked` for missing proof or uncertainty, or `fail`
-for an established product failure. Retain partial observations. For automation failures including login or permission
-stops set top-level `automation_failure` to the affected checkpoint ID and explain in `report`.
+for an established product failure. Retain partial observations. For a login or permission stop in any tier, and for any
+other tool failure in a P0 or bonus check, set top-level `automation_failure` to the affected checkpoint ID and explain
+in `report`. This stops the pair. Report any other tool failure in a P1 or P2 check as a `blocked` row for that check
+with the reason in its `detail`.
 
 On scope change the supervising user must stop the operator immediately. Persist the new scope using the command below.
 A delivered assignment cannot be recalled by editing host state. Establish which actions actually started before the
@@ -772,13 +774,16 @@ or failed automation gate: inspect its retained attempt and resolve that outcome
 Report P0's verdict promptly. The installer pair runs its in-scope P1 checks and, if every runnable P0 check passed and
 P2 is in scope, its feedback and announcement checks. Export and clean up that pair, then run the dedicated Mac pair if
 P1 is in scope. Report each tier's verdict as it settles. A valid P1 or P2 product failure or unavailable observation
-allows ordinary cleanup and later bonus coverage. Its evidence and verdict remain saved. Model, tool or permission
-failures stop the current attempt. Follow "Repair and continue". After Mac pair cleanup, stop in stop-after-P1 or
-stop-after-P2 scope. Full scope continues to `upgrade-v<previous>` (at most three, newest first), then `fresh` when P0
-permits bonus work. The fresh pair runs its window gestures after the other fresh checks. This preserves independent
-coverage when the native tool cannot deliver a drag. Historical manifests without explicit P0 fixtures report
-`p0.verdict: not planned`, and a tier a run never declared reports `not planned`. Do not relabel historical observations
-or add a live send to a run that never planned it.
+allows ordinary cleanup and later bonus coverage. Its evidence and verdict remain saved. A login or permission stop in
+any tier stops the current attempt, and so does a model or tool failure in a P0 or bonus check. In a P1 check a model or
+tool failure makes that check could not run. In a P2 check it does the same with Skydive, while the guest-native runner
+stops the pair. With Skydive, an action the guest never finished blocks further input and ordinary cleanup in every
+tier. Follow "Repair and continue". After Mac pair cleanup, stop in stop-after-P1 or stop-after-P2 scope. Full scope
+continues to `upgrade-v<previous>` (at most three, newest first), then `fresh` when P0 permits bonus work. The fresh
+pair runs its window gestures after the other fresh checks. This preserves independent coverage when the native tool
+cannot deliver a drag. Historical manifests without explicit P0 fixtures report `p0.verdict: not planned`, and a tier a
+run never declared reports `not planned`. Do not relabel historical observations or add a live send to a run that never
+planned it.
 
 The guest tester receives the public helper/recipe and a credential-free public source URL. It checks the previous tag's
 source identity, then runs
@@ -1005,11 +1010,12 @@ check that can never run counts: the coordinator records it as skipped, with the
 place in the pair's order passed, or (for P2) a P0 check of the run did not pass. On the dedicated Mac pair, ordinary
 cleanup requires a result for every in-scope P1 checkpoint. Out-of-scope tiers need no result. If scope narrows before
 any tests on a prepared pair, that pair no longer needs a native preflight receipt. A pair with any in-scope check or
-existing result, preflight or tester record still needs its preflight evidence. A P1 or P2 product failure can use
-ordinary cleanup. Its verdict and evidence are preserved while the pair is cleaned normally. Other failed or incomplete
-checks, and any automation failure, use the procedure below. Every recorded P1 and P2 result still requires intact
-exported evidence, and a failed or unavailable one must have some; changed or missing captures must be recovered before
-ordinary cleanup.
+existing result, preflight or tester record still needs its preflight evidence. A P1 or P2 check that failed or could
+not run can use ordinary cleanup, also after a tool failure that did not stop the pair and left no action unfinished.
+Its verdict and evidence are preserved while the pair is cleaned normally. Failed or incomplete P0 and bonus checks, and
+any automation failure recorded for the pair, use the procedure below. Every recorded P1 and P2 result still requires
+intact exported evidence, and a failed or unavailable one must have some; changed or missing captures must be recovered
+before ordinary cleanup.
 
 On failure or interruption, keep the pair under supervision while diagnosing it or making a supported retry. Inspect
 `status`, live Tart state and the journal. Never replay preparation automatically. Once finished with the pair,

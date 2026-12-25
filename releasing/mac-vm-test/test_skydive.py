@@ -483,6 +483,136 @@ class OperatorImport(unittest.TestCase):
         self.assertIn('404', entry['results'][feed]['detail'])
         self.assertEqual(entry['automation_failure']['check_id'], feed)
 
+    def installer_at(self, check):
+        """Put the installer pair where every check before `check` passed with retained evidence, as P0 fresh did."""
+        run = self.run_state
+        run.data['scope'] = 'full'
+        run.profile.values.update(guest_tester={'settings': {'model': 'test'}})
+        (run.directory / 'reply').write_text('stopped')
+        result = dict(status='pass', detail='done',
+                      sha256={'reply': hashlib.sha256((run.directory / 'reply').read_bytes()).hexdigest()})
+        self.entry['results'] = dict.fromkeys(self.entry['required'], result)
+        entry = run.selected(INSTALLER)
+        keys = list(entry['required'])
+        entry.update(phase='ready', guests={'mac': {'name': 'window'}}, ssh={'alias': 'peer'},
+                     results=dict.fromkeys(keys[:keys.index(check)], result))
+        return entry
+
+    def reported(self, entry, checks, rows, **reply):
+        """Reserve one assignment whose stopped operator gave these rows."""
+        entry['pending_task'] = dict(id='task', checks=checks, report='reply', started=0,
+                                     reply=dict(stopped=True, report='Helper stopped', checks=rows, **reply))
+
+    def test_lesser_tool_errors_leave_the_rest_available(self):
+        """A tool error in P1 or P2 costs that check, not the feedback send, cleanup or bonus work after it.
+
+        It used to latch an automation failure on the pair, which refused all of those.
+        """
+        run = self.run_state
+        first = 'local-old-session'
+        entry = self.installer_at(first)
+        self.reported(entry, [key for key, spec in entry['required'].items() if spec['priority'] != 'P2'], {})
+        skydive.record(run, INSTALLER, {}, {}, 'local-before stopped: CalledProcessError')
+        self.assertEqual(entry['results'][first]['status'], 'could-not-run')
+        self.assertIn('local-before', entry['results'][first]['detail'])
+        self.assertEqual(entry['results']['remote-host-uninstall']['status'], 'skipped')
+        self.assertNotIn('automation_failure', entry)
+        self.assertNotIn('import_failure', entry['pending_task'])
+        skydive.archive(run, INSTALLER)
+
+        # The same error with an action the guest never finished is different:
+        # nobody knows what it still does, so the live send has to wait.
+        monitor = entry['tasks'][-1].setdefault('monitor', {})
+        monitor['interrupted_step'] = 'local-before'
+        with self.assertRaisesRegex(Refused, 'interrupted guest action'):
+            run.operator_checks(INSTALLER)
+        del monitor['interrupted_step']
+
+        feedback, feed = checks = ['p2-feedback-send', 'p2-announcements']
+        self.assertEqual(run.operator_checks(INSTALLER), checks)
+        sent = dict(status='pass', detail='Dialog closed after Send',
+                    observations={key: 'Observed ' + key for key in states(INSTALLER, feedback)})
+        sent['observations']['version'] = '0.25.0-rc.1'
+        self.reported(entry, checks, {feedback: sent})
+        skydive.record(run, INSTALLER, {'stage': {}, 'feed': {}}, {}, 'bell stopped: TimeoutError')
+        self.assertEqual(entry['results'][feedback]['status'], 'pass')
+        self.assertEqual(entry['results'][feed]['status'], 'could-not-run')
+        self.assertNotIn('automation_failure', entry)
+        skydive.archive(run, INSTALLER)
+        self.assertTrue(run.cleanup_evidence_complete(entry))
+        entry['tasks'][-1].setdefault('monitor', {})['interrupted_step'] = 'bell'
+        self.assertFalse(run.cleanup_evidence_complete(entry))
+
+    def test_bonus_tool_error_stops_the_pair(self):
+        """Bonus keeps the strict rule: a tool error whose check has no row ends its pair, unlike in P1 and P2."""
+        run = self.run_state
+        self.installer_at('p2-feedback-send')
+        entry = run.selected('fresh')
+        entry['phase'] = 'ready'
+        first = next(iter(entry['required']))
+        self.reported(entry, [first], {})
+        skydive.record(run, 'fresh', {}, {}, 'stage stopped: CalledProcessError')
+        self.assertEqual(entry['results'][first]['status'], 'could-not-run')
+        self.assertEqual(entry['automation_failure']['check_id'], first)
+
+    def test_rejected_result_stops_only_the_upper_tiers(self):
+        """The importer can refuse a reported pass, e.g. for broken continuity. The tier decides what that costs."""
+        run = self.run_state
+        cases = ((INSTALLER, 'local-old-session', False), (INSTALLER, 'p2-announcements', False),
+                 (INSTALLER, 'local-supervisor-upgrade', True), ('fresh', 'remote-terminal', True))
+        for pair, check, stops in cases:
+            with self.subTest(check=check):
+                entry = self.installer_at(check if pair == INSTALLER else 'p2-feedback-send')
+                if pair != INSTALLER:
+                    entry = run.selected(pair)
+                    entry['phase'] = 'ready'
+                self.reported(entry, [check], {check: dict(status='pass', detail='Observed it working')})
+                original = run.operator_record
+
+                def refuse(pair, key, status, *args, **kwargs):
+                    """Contradict the claim, then accept the record of that contradiction."""
+                    if status == 'pass':
+                        raise Refused('contradicted by an earlier sample')
+                    return original(pair, key, status, *args, **kwargs)
+
+                with (patch.object(run, 'operator_record', refuse),
+                      patch('skydive.assess', return_value=('pass', 'ok'))):
+                    skydive.record(run, pair, {}, {}, None)
+                self.assertEqual(entry['results'][check]['status'], 'could-not-run')
+                self.assertIn('contradicted', entry['results'][check]['detail'])
+                self.assertEqual('automation_failure' in entry, stops)
+                entry.pop('automation_failure', None)
+
+    def test_interrupted_staging_stops_only_the_upper_tiers(self):
+        """Nobody ran anything, so collecting it must not cost the pair more than its tier does."""
+        run = self.run_state
+        body = dict(action='export', ok=True, steps=[], monitor=dict(healthy=False, events=[], gaps=[]))
+
+        def export(run, pair, action):
+            """Answer like a guest whose staging never took effect."""
+            self.assertEqual(action, 'export')
+            identity = dict(pass_id=pair, task_id='task', run_id=run.data['run_id'])
+            (run.directory / pair).mkdir(exist_ok=True)
+            (run.directory / pair / 'export.json').write_text(json.dumps(dict(body, **identity)))
+            return dict(evidence=pair + '/export.json')
+
+        self.execute.side_effect = export
+        p2 = ['p2-feedback-send', 'p2-announcements']
+        for pair, checks, stops in ((INSTALLER, p2, False), (FRESH, list(self.entry['required']), True),
+                                    ('fresh', ['install'], True)):
+            with self.subTest(pair=pair):
+                self.installer_at('p2-feedback-send')
+                entry = run.selected(pair)
+                entry['phase'] = 'ready'
+                for key in checks:
+                    entry['results'].pop(key, None)
+                entry['pending_task'] = dict(id='task', checks=checks, started=0)
+                results = skydive.collect(run, pair)
+                self.assertEqual({results[key]['status'] for key in checks if key in results}, {'could-not-run'})
+                self.assertEqual(len(results), len(entry['required']) if pair == INSTALLER else 1)
+                self.assertEqual('automation_failure' in entry, stops)
+                entry.pop('automation_failure', None)
+
     def test_interrupted_p1_failure(self):
         """A journal interruption after saving a failure must still settle the dependent skips on resume."""
         run = self.run_state
@@ -505,12 +635,16 @@ class OperatorImport(unittest.TestCase):
             self.assertEqual(results['remote-old-session']['status'], 'skipped')
 
     def test_changed_stage(self):
-        """A second, inconsistent copy of the signed receipt must not replace the original."""
+        """A second, inconsistent copy of the signed receipt must not replace the original.
+
+        It is also the P0 case of a tool error without a row, which ends the pair.
+        """
         task_id = self.start()
         self.stage['candidate']['installer_sha256'] = 'c' * 64
         results = self.call('reply', id=task_id, text=json.dumps(self.reply))
         self.assertEqual(results['artifact-verification']['status'], 'could-not-run')
         self.assertIn('staging evidence changed', results['artifact-verification']['detail'])
+        self.assertEqual(self.entry['automation_failure']['check_id'], 'artifact-verification')
         self.assertNotIn('app-start', results)
 
     def test_changed_baselines(self):

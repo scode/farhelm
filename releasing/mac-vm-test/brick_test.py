@@ -927,6 +927,17 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
             raise Refused('this run does not use Skydive')
         return require_setup(self.profile, feedback=feedback, native=False)
 
+    @staticmethod
+    def interrupted_action(entry):
+        """Say whether an assignment ended with a guest action of unknown outcome.
+
+        The guest saved that it was about to act and never saved a result, so
+        the action may still have effects. A P1 or P2 result can be recorded
+        for such a check without stopping the pair, so later input and ordinary
+        cleanup have to ask here rather than rely on `automation_failure`.
+        """
+        return any(task.get('monitor', {}).get('interrupted_step') for task in entry.get('tasks', []))
+
     def operator_checks(self, pass_id, *, preview=False):
         """Batch the remaining work up to the first action that needs a host verdict.
 
@@ -939,6 +950,8 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
         entry = self.selected(pass_id)
         if not self.skydive or entry['phase'] != 'ready' or entry.get('pending_task'):
             raise Refused('expected a ready Skydive pair without an outstanding assignment')
+        if self.interrupted_action(entry):
+            raise Refused('investigate interrupted guest action before continuing')
         self.require_priority(pass_id)
         if not preview:
             self.settle()
@@ -2400,8 +2413,9 @@ projections.
     def cleanup_evidence_complete(self, entry):
         """Check whether ordinary cleanup would preserve all required evidence.
 
-A tiered pair needs any P0 checks passed, no automation failure, and a result
-for every in-scope P1 and P2 checkpoint (a recorded skip counts). A pair that
+A tiered pair needs any P0 checks passed, no automation failure, no guest
+action left unfinished, and a result for every in-scope P1 and P2 checkpoint
+(a recorded skip counts). A pair that
 fell out of scope before testing can be cleaned up without native preflight.
 Any recorded test activity keeps that receipt required. Every P1 and P2
 result keeps its exported evidence, and a failed or unavailable one has some:
@@ -2418,7 +2432,7 @@ does not fence. Previewing this decision grants no cleanup authority.
             needs_preflight = (p0['required'] or in_scope or entry['results']
                                or entry.get('native_preflight') or entry.get('tester'))
             complete = (entry['phase'] == 'ready' and not entry.get('preparation_error')
-                        and not entry.get('automation_failure')
+                        and not entry.get('automation_failure') and not self.interrupted_action(entry)
                         and (not p0['required'] or self.verdict(p0) == 'pass')
                         and all(key in entry['results'] for key in in_scope)
                         and (not needs_preflight or self.native_preflight_retained(entry))

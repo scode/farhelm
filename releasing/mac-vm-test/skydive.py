@@ -247,11 +247,27 @@ def retain_check(run, pair, key, status, completed):
     return refs, before, after
 
 
+def stops_pair(entry, key):
+    """Say whether a check that didn't pass, or a tool error in it, ends the whole pair.
+
+    P1 and P2 only lose their own check and what depends on it. The
+    guest-native runner does the same for P1, but a P2 tool failure still
+    stops its pair. The operator can still stop a pair in any tier by
+    naming an `automation_failure`, which is how a login or permission
+    prompt is reported.
+    """
+    return tier(entry, key) in ('P0', 'bonus')
+
+
 def record(run, pair, completed, failures, problem):
     """Import in the original order, including an old-session failure before a working upgrade.
 
     Run.settle owns dependent skips. It runs after each import. Already
     saved rows survive an interrupted import and must never be replaced.
+
+    A missing or contradicted check fences the pair only where `stops_pair`
+    says so. Elsewhere it could not run, and P2, ordinary cleanup and later
+    bonus pairs stay available.
     """
     entry = run.selected(pair)
     task = entry['pending_task']
@@ -266,7 +282,7 @@ def record(run, pair, completed, failures, problem):
         if key in entry['results']:
             if key == automation:
                 break
-            if entry['results'][key]['status'] != 'pass' and tier(entry, key) in ('P0', 'bonus'):
+            if entry['results'][key]['status'] != 'pass' and stops_pair(entry, key):
                 break
             continue
         if not run.in_scope(tier(entry, key)) and not (row and row.get('dispatched_before_scope_stop')):
@@ -276,19 +292,21 @@ def record(run, pair, completed, failures, problem):
         if key == automation and not any(action in failures for action in gates[key]):
             status, detail = 'could-not-run', answer['report'][:4000]
         refs, before, after = retain_check(run, pair, key, status, completed)
-        if (problem and status == 'could-not-run' and not row and key != 'old-sessions'
+        if (problem and status == 'could-not-run' and not row and stops_pair(entry, key)
                 and not failures and not automation):
             automation = task['import_failure'] = key
         try:
             run.operator_record(pair, key, status, detail, refs, before=before, after=after)
         except Refused as error:
             # A cross-check such as continuity can only be assessed against
-            # earlier accepted results. Keep the contradiction and stop here.
+            # earlier accepted results. Keep the contradiction.
             if status != 'pass' or key in entry['results']:
                 raise
-            automation = task['import_failure'] = key
-            run.operator_record(pair, key, 'could-not-run', str(error)[:4000], refs)
-        if automation == key or (status != 'pass' and tier(entry, key) in ('P0', 'bonus')):
+            status = 'could-not-run'
+            if stops_pair(entry, key):
+                automation = task['import_failure'] = key
+            run.operator_record(pair, key, status, str(error)[:4000], refs)
+        if automation == key or (status != 'pass' and stops_pair(entry, key)):
             break
     if automation:
         entry['automation_failure'] = dict(check_id=automation, kind='harness-failure', status='could-not-run',
@@ -302,8 +320,9 @@ def collect(run, pair):
     if 'reply' not in task:
         if 'assignment' in task:
             raise Refused('wait for the outstanding stopped reply')
-        task.update(received=time.time(), reply=dict(report='staging interrupted', checks={},
-                                                    automation_failure=task['checks'][0]))
+        task.update(received=time.time(), reply=dict(report='staging interrupted', checks={}))
+        if stops_pair(entry, task['checks'][0]):
+            task['reply']['automation_failure'] = task['checks'][0]
         run.save()
     if 'export' not in task:
         with brick_timing.phase(run, 'export', pair):
