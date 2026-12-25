@@ -2565,7 +2565,7 @@
   extend the existing test to thoughts, notices and prompts. About 45 lines, tests included. Size gate: if the diff goes
   over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## trailing-template-editor-paste-leaves-hidden-chars-unescaped.md
 
@@ -5089,7 +5089,7 @@
   that means `fix code`.
 - Completion criteria: Read the bytes, check the size, and only then decode. Add a test with a multi-byte character at
   the limit. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## stdio-proxy-drops-connection-error-cause.md
 
@@ -5108,7 +5108,7 @@
   which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
   versus extreme complexity tradeoff."
 - Completion criteria: Print the full error chain, as the neighboring command does. About 2 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## approval-notice-panics-on-closed-stderr.md
 
@@ -5131,7 +5131,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Print these notices with a write that ignores failure, as create and clone do. Optionally widen
   the rule to every notice printed around an accepted request. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## agent-json-listings-print-raw-hidden-characters.md
 
@@ -5152,7 +5152,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Write those characters as JSON escapes. Programs decode the same value, and the terminal shows
   nothing misleading. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## agent-clone-help-says-this-session.md
 
@@ -5168,7 +5168,7 @@
   makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
   that means `fix code`.
 - Completion criteria: Change both lines to say the source session's folder and title. About 2 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## licenses-output-panics-on-closed-pipe.md
 
@@ -5187,7 +5187,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Write the text with a call that treats a closed output as a normal end and reports other
   failures. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## checkout-config-host-number-not-shown.md
 
@@ -5208,7 +5208,7 @@
 - Completion criteria: Smallest: show each machine's name beside its number in the refusal, the confirmations and the
   settings output. Larger: accept the machine's name too, about 100 lines and a rule change. About 30 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## agent-manual-omits-open-url-approval-wait.md
 
@@ -5229,7 +5229,7 @@
   test. About 5 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
   counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
   to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## mac-hook-prints-error-during-uninstall.md
 
@@ -8333,7 +8333,7 @@
 - Completion criteria: Leave out sessions whose sandbox or container is being deleted, which the app already knows.
   Optionally also remember sessions whose Delete timed out until their row goes. About 80 lines, tests included. The
   rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## stop-confirm-silent-when-filter-hides-row.md
 
@@ -8424,7 +8424,7 @@
 - Completion criteria: Small shape: apply the guarded answer's host-and-launch check to all three answers, before the
   permanent one writes the host setting. Full shape: also send the expected launch with Replace, as an agent's Restart
   does, so that the host refuses a mismatch. About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## new-terminal-during-yolo-question-drops-replace.md
 
@@ -8494,7 +8494,7 @@
 - Completion criteria: Leave out sessions the current list proves gone, say so in the dialog, and switch Create off when
   none is left. A smaller alternative: clear the marks only on success and name the missing session in the error. About
   90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## naming-dialog-loses-selection-on-rename.md
 
@@ -8914,7 +8914,7 @@
   that means `fix code`.
 - Completion criteria: Use the sidebar's label in all three places through one shared helper. In the switcher also
   search it, and decide whether the generated name should stay searchable. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## switcher-template-highlight-moves-on-push.md
 
@@ -11505,7 +11505,7 @@
   where they enter, which would end this kind of finding. About 35 lines, tests included. Size gate: if the diff goes
   over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## tunnel-port-survives-lost-session-delete.md
 
@@ -11528,7 +11528,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Close a session's tunnels when a late delete answer succeeds and when a complete refresh shows
   the session gone. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## tunnel-origin-binding-untested.md
 
@@ -12092,7 +12092,7 @@
   that means `fix spec+code`. Rules to change: R-WBB7X.
 - Completion criteria: Treat not-found on the original's removal as success on every host, and add that exception to the
   rule. About 40 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## forged-launch-yolo-test-already-yolo.md
 
@@ -12137,7 +12137,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: Pass the reply through the existing escaping helper before logging it. About 12 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## workspace-trust-default-tests-check-retired-field.md
 
@@ -12175,7 +12175,7 @@
 - Completion criteria: Shapes: (a) deliver the late notice to the notifications bell as Delete does (~60 lines, extends
   R-068V0); (b) only write it to the log, as the comment claims (~20 lines). About 60 lines, tests included. The rule
   states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## keyed-retry-rule-promises-too-much.md
 
@@ -12291,7 +12291,7 @@
 - Completion criteria: Shapes: (a) keep the newest 100 recent setups by their own count and use the shared window only
   to recognize repeats (~70 lines); (b) say in the rule that agent sessions use up the window. About 70 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## malformed-local-row-test-hits-unique-index.md
 
@@ -12960,7 +12960,7 @@
   `fix code`.
 - Completion criteria: Refuse links over the existing 4096-byte limit in the supervisor before relaying them. Add a
   test. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## oversized-checkout-launch-drops-host-connection.md
 
@@ -13115,7 +13115,7 @@
   that means `fix code`.
 - Completion criteria: Map the folder to --cwd and the placement to --recipe, reword the folder reason so it reads after
   an option name, and extend the existing test. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## template-resume-edit-keeps-yolo-answer.md
 
