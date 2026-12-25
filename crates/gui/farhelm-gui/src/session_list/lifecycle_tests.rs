@@ -812,6 +812,58 @@ fn the_wait_line_names_the_local_host_as_the_rest_of_the_app_does(cx: &mut TestA
     }
 }
 
+/// Why this matters: the row and the header show the same waiting line, and the row's spinner is turned by the list's
+/// own pass over its sessions. That pass once left out a Restart, so its row said "Restarting…" beside a frozen
+/// spinner, which looks like an app that hangs (R-N3XXK, R-4WWSV).
+///
+/// Specified: with nothing else going on, a Restart unanswered for 1.9 seconds holds no spinner in the list; at two
+/// seconds its row says it is restarting and the list holds one, whose step changes within a second; the reply lets go
+/// of it.
+#[gpui::test]
+fn a_restart_that_waited_two_seconds_turns_its_rows_spinner(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) =
+        super::marking_tests::open_list(cx, snapshot(&[(session("a"), 0)], true));
+    pending(&mut fake);
+    test_support::click(cx, "session-header-restart");
+    let sent = fake.commands();
+    let restart = sent
+        .iter()
+        .find(|command| command.path == "/api/sessions/a/restart")
+        .expect("the premise: the Restart was sent");
+    let step = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            list.read(cx)
+                .spinner
+                .as_ref()
+                .map(|spinner| spinner.step(cx))
+        })
+    };
+
+    test_support::advance(cx, PROGRESS_SHOWS_AFTER - Duration::from_millis(100));
+    assert_eq!(step(cx), None, "nothing turns before two seconds");
+    test_support::advance(cx, Duration::from_millis(100));
+    assert_eq!(
+        label_of(cx, "session-restart-progress-label-a").as_deref(),
+        Some("Restarting on buildbox…"),
+        "the premise: the row says so"
+    );
+    let first = step(cx).expect("the list holds the row's spinner");
+    let mut turned = false;
+    for _ in 0..10 {
+        test_support::advance(cx, Duration::from_millis(100));
+        turned |= step(cx).is_some_and(|step| step != first);
+    }
+    assert!(turned, "the spinner turns");
+
+    fake.reply(
+        restart.id,
+        409,
+        Some(json!("the host refused this operation")),
+    );
+    test_support::settle(cx);
+    assert_eq!(step(cx), None, "and is let go with the reply");
+}
+
 /// R-Y9ZAR: pending Stop batches do not delay automatic selection, and only Deletes hold it back; a
 /// selection that went away while a Stop or Replace of another session runs must not wait for them. Specified: with b
 /// open and a Stop of a and a Replace of c in flight, a pushed complete listing without b opens a, the first of the

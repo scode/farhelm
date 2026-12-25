@@ -1012,9 +1012,14 @@ pub(super) fn watch(shared: &Shared, list: &WeakEntity<SessionList>) -> impl Int
 /// the key there, so neither the list's own Escape (which clears the marks) nor the root's (which closes the topmost
 /// layer or a tooltip) acts on it, wherever focus is inside the body. With nothing on it does nothing and the key goes
 /// on.
+///
+/// The key's held repeats go no further either ([`focus::note_closing`]): with the drag gone they would reach the
+/// list's own Escape, and holding the key a little too long would clear the marks the user was dragging (R-7PYY6,
+/// R-CGSJ0). A fresh Escape does clear them.
 pub(super) fn catch_escape(body: Div, cx: &mut Context<SessionList>) -> Div {
-    body.capture_action(cx.listener(|list, _: &Dismiss, _, cx| {
+    body.capture_action(cx.listener(|list, _: &Dismiss, window, cx| {
         if list.cancel_pin_drag(cx) {
+            focus::note_closing(true, window, cx);
             cx.stop_propagation();
         }
     }))

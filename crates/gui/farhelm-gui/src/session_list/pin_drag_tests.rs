@@ -1090,7 +1090,8 @@ fn escape_ends_a_drag_after_tab_moved_focus_off_the_grip(cx: &mut TestAppContext
 
 /// The old listener stopped the Escape that ended a drag, so nothing else acted on that key; the list's own Escape
 /// clears the marks, and the root's closes the topmost layer. Ctrl-click marks only u, so c's grip starts a
-/// single-pin drag. Drag c to a's top and press Escape. The drag ends and u stays marked until a second Escape.
+/// single-pin drag. Drag c to a's top and press Escape. The drag ends and u stays marked, also while that Escape is
+/// held a little too long and repeats (R-7PYY6), until a second Escape.
 #[gpui::test]
 fn the_escape_that_ends_a_drag_goes_no_further(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, three_pins());
@@ -1116,6 +1117,11 @@ fn the_escape_that_ends_a_drag_goes_no_further(cx: &mut TestAppContext) {
         "Escape ended the drag"
     );
     assert!(drawn(cx, "session-marked-u"), "and went no further");
+    test_support::press(cx, "escape", true);
+    assert!(
+        drawn(cx, "session-marked-u"),
+        "holding that Escape on clears no marks"
+    );
     release(cx, target);
     test_support::keys(cx, "escape");
     test_support::settle(cx);

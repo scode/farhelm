@@ -69,7 +69,7 @@ pins and drags under the display hold, the attention list, and the quick switche
 - R-F876Z: Session Rename and the group naming dialogs use the dialog frame's control header, as the quick switcher and
   template list do.
 - R-XTJN0: In naming dialogs the field and Close are laid out in reversed child order, so Close is drawn at the field's
-  right and the keyboard keeps its Close-first traversal (Close, field, Cancel, Save).
+  right and the keyboard keeps its Close-first traversal (Close, field, the body when it shows, Cancel, Save).
 - R-Q7T27: Session Rename reads its context line from the current store row, with the host's display name completed from
   the host registry, and draws it in the header's detail slot.
 - R-NNG26: A naming dialog's body appears only for an escaped current title (when escaping changes it), unavailability,
@@ -307,7 +307,8 @@ enforced_by: review
 Beyond R-SA17S: The field and Close are laid out in reversed child order (Close drawn to the field's right) so keyboard
 traversal stays Close-first (`rename.rs`).
 
-enforced_by: test:rename/tests.rs::tab_walks_close_the_field_cancel_and_save_and_wraps
+enforced_by: test:rename/tests.rs::tab_walks_close_the_field_cancel_and_save_and_wraps,
+test:rename/tests.rs::tab_reaches_a_shown_body_between_the_title_and_cancel_and_its_keys_scroll_it
 
 ### R-Q7T27: Rename's context line comes from the store row
 

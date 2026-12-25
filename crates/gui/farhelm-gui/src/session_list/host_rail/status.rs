@@ -25,7 +25,7 @@
 //!
 //! A changing sandbox keeps its status dot over the dimmed host icon.
 
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, HostView};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
@@ -60,13 +60,13 @@ const RING_INSET: f32 = 1.;
 const ICON_BOX: f32 = 40.;
 
 /// `sentence`, the host's identity as [`super::identity`] starts it, with ": " and the avatar's state added, in the old
-/// rail's order: the phase's words; then the work going on, or else
-/// "update available" when the badge shows; "credentials not delivered" for any host whose Farhelm-managed
-/// credentials were not delivered, an ordinary SSH host's own or an environment's ([`HostView::credential_warning`]),
-/// and "tunnels failed" (with "retrying" during backoff) for a connected host's forwards ([`phase::tunnel_warning`]),
-/// both of which also turn its dot amber unless its phase is already red ([`phase::host_tone`], R-X5SGW); the too-new
-/// explanation for a host running a newer Farhelm; the last-read wording after a failed registry refresh
-/// (`last_read`); and the warning's explanation.
+/// rail's order: the phase's words, and after them the sign-in the host waits for ([`phase_and_sign_in`]); then the
+/// work going on, or else "update available" when the badge shows; "credentials not delivered" for any host whose
+/// Farhelm-managed credentials were not delivered, an ordinary SSH host's own or an environment's
+/// ([`HostView::credential_warning`]), and "tunnels failed" (with "retrying" during backoff) for a connected host's
+/// forwards ([`phase::tunnel_warning`]), both of which also turn its dot amber unless its phase is already red
+/// ([`phase::host_tone`], R-X5SGW); the too-new explanation for a host running a newer Farhelm; the last-read wording
+/// after a failed registry refresh (`last_read`); and the warning's explanation.
 ///
 /// The words join the sentence itself, not a string beside it, because the too-new explanation quotes the version the
 /// host reported: it has to stay an isolated host value of its own (R-N9C6S, R-V21EK), like the name before it.
@@ -76,12 +76,7 @@ pub(super) fn state_words(
     status: &HostStatus,
     last_read: bool,
 ) -> HostSentence {
-    let mut words = format!(
-        ": {}",
-        status
-            .sign_in
-            .map_or_else(|| phase::words(&host.state), |state| state.words())
-    );
+    let mut words = format!(": {}", phase_and_sign_in(host, status));
     match (&status.live, status.update) {
         // One sentence: the verb is capitalized where it stands alone (the attention list's working rows), not here.
         (Some(live), _) => {
@@ -113,10 +108,33 @@ pub(super) fn state_words(
     sentence
 }
 
+/// The connection's words, with the sign-in the host waits for beside them ("Connected; waiting for sign-in"). A
+/// question can be open for an update while the host's sessions go on working, and the avatar always says its
+/// connection state (R-CF9KE), so the sign-in words replace the phase's only where the connection itself is what waits
+/// for the sign-in and the phase's own words already say so.
+fn phase_and_sign_in(host: &HostView, status: &HostStatus) -> String {
+    let phase = phase::words(&host.state);
+    match status.sign_in {
+        None => phase.to_owned(),
+        Some(sign_in)
+            if matches!(
+                host.state,
+                HostStateView::SignInNeeded
+                    | HostStateView::Connecting {
+                        stage: ConnectionStage::WaitingForSignIn,
+                        ..
+                    }
+            ) =>
+        {
+            sign_in.words().to_owned()
+        }
+        Some(sign_in) => format!("{phase}; {}", sign_in.words().to_lowercase()),
+    }
+}
+
 /// Whether the host's mark is dimmed: it cannot serve sessions now. The old `rail_presentation`'s rule, which also
 /// covers sandboxes, whose sessions are out of reach while suspended or changing.
 pub(super) fn dimmed(host: &HostView) -> bool {
-    use farhelm_proto::ui_channel::HostStateView;
     matches!(
         host.state,
         HostStateView::Unreachable { .. }

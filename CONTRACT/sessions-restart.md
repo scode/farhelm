@@ -352,7 +352,8 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_of_a_host_agent_keep
 The display updates about once a second.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_restart_says_after_two_seconds_how_long_it_has_waited_and_then_its_refusal
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_restart_says_after_two_seconds_how_long_it_has_waited_and_then_its_refusal,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_restart_that_waited_two_seconds_turns_its_rows_spinner
 
 ### R-DYVAN: Declining resume keeps a session Interrupted
 

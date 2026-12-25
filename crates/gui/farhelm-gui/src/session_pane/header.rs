@@ -713,15 +713,6 @@ impl SessionPane {
         lines
     }
 
-    /// Whether the header shows anything that turns the spinner for `key`: a Stop in flight, or a Restart or Replace
-    /// that has waited long enough to say so.
-    pub(super) fn header_spins(key: &str, cx: &App) -> bool {
-        stop::in_flight(key, cx)
-            || outcome::waited_seconds(key, Work::Restart, cx).is_some()
-            || outcome::waited_seconds(key, Work::Replace, cx).is_some()
-            || environment::pending_of(key, cx).is_some()
-    }
-
     /// The Delete shortcut uses the header's current render, subject to the same presentation check as its button.
     pub(crate) fn header_action(
         &mut self,

@@ -197,7 +197,7 @@ fn a_dialogs_answers_wrap_in_a_narrow_window_in_every_footer_shape(cx: &mut Test
 }
 
 /// Why this matters: R-HT9A2 gives editors such as Rename a header holding the title field with Close on its right, and
-/// R-SA17S sets Rename's Tab order as "Close, title, Cancel, Save". The Close must be reachable from the keyboard and
+/// R-SA17S has it first in Rename's Tab order, before the title. The Close must be reachable from the keyboard and
 /// come first, or a keyboard user tabbing out of the field would never reach it, and it must do what its dialog says
 /// when clicked or pressed.
 ///

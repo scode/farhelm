@@ -10,8 +10,8 @@
 //!
 //! A dialog may also have the shared header Close control R-HT9A2 gives editors such as Rename (the title field in the
 //! header with Close on its right): the old `.dialog-close` "×" at the header's top right. Drawn in the header, it
-//! comes first in Tab order in ordinary title headers, before the body's fields and the answers (R-SA17S for Rename:
-//! "Rename editor Tab order is Close, title, Cancel, Save"). The session launcher has a control before Close in its
+//! comes first in Tab order in ordinary title headers, before the body's fields and the answers (R-SA17S has the whole
+//! order for Rename). The session launcher has a control before Close in its
 //! header ([`DialogFrame::heading_control`]). Each dialog supplies what Close does and its label and help.
 //!
 //! The old host dialogs and Settings framed their header further (`.host-dialog-framed` and `.host-settings-header` in

@@ -26,13 +26,14 @@
 //!   editor's dismissal hook), and Save draws busy and ignores presses (the old app's busy rules; R-SA17S: "Close uses
 //!   the same cancellation and busy-state rules as Cancel"). Save is busy rather than disabled because a disabled
 //!   button gives up focus, and the old app kept a clicked Save focused.
-//! - **Focus.** It starts in the title field, and Tab follows Close, the field, Cancel, Save, even with Close
-//!   visually to the field's right. Closing it, however it closes, moves focus only if focus is still inside it. That is the
-//!   layer manager's rule, and it is also the rule decided for a successful save
-//!   ([`crate::operations::Settled::user_moved_on`]). Opened from a row's menu, focus then goes back to what held it
-//!   when the editor opened (the menu's button, or for a context menu what held focus before it). Opened with the shortcut, it goes to the open session's terminal,
-//!   whatever held focus when the shortcut was pressed (R-JV4T2: "closing that dialog returns focus to the terminal";
-//!   [`ReturnTo::Home`]).
+//! - **Focus.** It starts in the title field, and Tab follows R-SA17S's order, with Close first even though it is
+//!   visually to the field's right. The body holds only text, so while it shows it is a stop of its own that the arrow
+//!   and page keys scroll (R-A06TZ): an escaped title or a refusal can be far longer than the window. Closing it,
+//!   however it closes, moves focus only if focus is still inside it. That is the layer manager's rule, and it is also
+//!   the rule decided for a successful save ([`crate::operations::Settled::user_moved_on`]). Opened from a row's menu,
+//!   focus then goes back to what held it when the editor opened (the menu's button, or for a context menu what held
+//!   focus before it). Opened with the shortcut, it goes to the open session's terminal, whatever held focus when the
+//!   shortcut was pressed (R-JV4T2: "closing that dialog returns focus to the terminal"; [`ReturnTo::Home`]).
 //! - **The session going away.** The editor has no layer subject, so nothing but the user closes it. When a complete
 //!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and disables Save, keeping the
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
@@ -575,29 +576,33 @@ impl Render for RenameEditor {
         };
         // The buttons' words follow what is being named: a group has a name, not a title, and a new group is created,
         // so Save says Create and Cancel says nothing is made.
-        let (save_label, save_help, cancel_help, close_label, close_help) = match self.subject {
-            Subject::Session { .. } => (
-                "Save",
-                "Save the new title",
-                "Cancel: keep the current title",
-                "Close rename",
-                "Close rename; keep the current title",
-            ),
-            Subject::Group(_) => (
-                "Save",
-                "Save the new name",
-                "Cancel: keep the current name",
-                "Close rename",
-                "Close rename; keep the current name",
-            ),
-            Subject::NewGroup { .. } => (
-                "Create",
-                "Create the group",
-                "Cancel without creating a group",
-                "Close new group",
-                "Close without creating a group",
-            ),
-        };
+        let (save_label, save_help, cancel_help, close_label, close_help, body_label) =
+            match self.subject {
+                Subject::Session { .. } => (
+                    "Save",
+                    "Save the new title",
+                    "Cancel: keep the current title",
+                    "Close rename",
+                    "Close rename; keep the current title",
+                    "Rename details",
+                ),
+                Subject::Group(_) => (
+                    "Save",
+                    "Save the new name",
+                    "Cancel: keep the current name",
+                    "Close rename",
+                    "Close rename; keep the current name",
+                    "Rename details",
+                ),
+                Subject::NewGroup { .. } => (
+                    "Create",
+                    "Create the group",
+                    "Cancel without creating a group",
+                    "Close new group",
+                    "Close without creating a group",
+                    "New group details",
+                ),
+            };
         let shortcut = matches!(self.subject, Subject::Session { .. }).then(|| {
             key_chip(
                 crate::actions::RENAME_SESSION_SHORTCUT_NAME,
@@ -715,7 +720,7 @@ impl Render for RenameEditor {
                 },
             );
         if has_body {
-            frame
+            frame.scroll_stop(body_label)
         } else {
             frame.without_body()
         }
