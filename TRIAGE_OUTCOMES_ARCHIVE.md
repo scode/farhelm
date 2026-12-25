@@ -69787,3 +69787,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ukkopqxvqzly`, bookmark
   `plan/bulk-actions-cover-what-you-see/03-skip-notice`,
   [#6310](https://github.com/scode/farhelm/pull/6310/changes).
+
+## bulk-delete-omits-sessions-sharing-environment.md
+
+- Outcome: `fix code`
+- Assessment: You mark several sessions that live in the same sandbox or container and choose to delete it with
+  everything inside. The question names only one of them. It does warn that all sessions there will go, but you cannot
+  see which of your marked sessions that means. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. session_list/bulk.rs `drawn` (about 1575-1583) drops the second and later sessions that share a sandbox or
+  container; its comment shows this is deliberate, and bulk_tests.rs:2154 asserts ["a"], "one row for the one Delete".
+  The question's help says it will "Delete all listed sessions, along with any sandboxes or containers marked for full
+  deletion and everything inside them". The warning (environment_ui.rs:1335-1350) says it will "permanently remove the
+  entire sandbox — all sessions (including any started while disconnected), processes, files, unpushed changes, and
+  snapshots", and the question starts on Cancel. Rules: R-MVW5B "The bulk question lists one row per target with status,
+  name, full host and what the action will do"; R-F6ZZ7 "the modal says which rows are which"; R-FMMJV "that Delete runs
+  once per resource". Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. Possibly `highest` if consent is judged
+  incomplete: marked sessions are permanently deleted without being named. I would keep `other`, because the warning
+  says all sessions there go and the question starts on Cancel.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix code`.
+- Completion criteria: Show a row for every marked session, while still deleting the shared sandbox or container once.
+  About 50 lines, tests included.
+- Execution: Fixed as decided. Change `mylyxrkqmlnq`, bookmark
+  `plan/bulk-actions-cover-what-you-see/04-delete-names-all`,
+  [#6311](https://github.com/scode/farhelm/pull/6311/changes).

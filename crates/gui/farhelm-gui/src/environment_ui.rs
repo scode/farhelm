@@ -1384,6 +1384,16 @@ impl ProviderUi {
         }
     }
 
+    /// What a bulk Delete's question says on the row of a session that goes with its whole environment, when an earlier
+    /// row already carries [`Self::whole_delete_warning`] for it. It has to make sense without that row, since a screen
+    /// reader can start anywhere.
+    pub(crate) fn also_deleted_whole(self) -> String {
+        format!(
+            "This session will be permanently deleted along with the entire {} and everything in it.",
+            self.noun()
+        )
+    }
+
     /// The whole-environment Delete's answer, which names the resource it destroys with the session.
     pub(crate) fn whole_delete_label(self) -> &'static str {
         match self.0 {

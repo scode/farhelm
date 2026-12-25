@@ -1665,10 +1665,10 @@ sessions?", answered "Delete sessions" and helped by "an environment goes too wi
 the session lane's consequence; one `?delete_environment_session=true` per marked session, one at a time; and the band's
 count from the first reply retired by the sealing reply, which carries none. Beside it, from the old `list/lifecycle.rs`
 tests: an unconnected sandbox's marked sessions sharing one `?delete_sandbox=true` under "Delete marked sessions and
-whole environments?" with one row; an ordinary session beside them keeping its own Delete; a 404 counted as deleted; an
-"unasked" answer left on its row with nothing opened; a 504 stopping its sandbox's queue (a deviation below); and a bulk
-Stop's row adding the provider's Stop help. The rows leaving the list are the helm's pushed list, which the fake does
-not push.
+whole environments?" with a row each; an ordinary session beside them keeping its own Delete; a 404 counted as deleted;
+an "unasked" answer left on its row with nothing opened; a 504 stopping its sandbox's queue (a deviation below); and a
+bulk Stop's row adding the provider's Stop help. The rows leaving the list are the helm's pushed list, which the fake
+does not push.
 
 - crates/gui/farhelm-gui/src/session_list/bulk_tests.rs
   `a_connected_environments_marked_sessions_each_get_their_own_delete`

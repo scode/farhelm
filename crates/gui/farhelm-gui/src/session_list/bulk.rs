@@ -27,7 +27,7 @@
 //!   Restart/Replace has a policy of its own ("Asks only about tabs" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
-//! - **The question's answer authorizes only what it drew.** One row per target (environment sessions: below) with its
+//! - **The question's answer authorizes only what it drew.** One row per target with its
 //!   status, title, full host, what the action does, and for a Delete the managed checkout's line. Confirming runs the
 //!   frozen targets still shown and still marked, never one marked since. While the question is open, a listing that
 //!   changes anything a target's row draws or its request carries (its status words too) rewords it in place
@@ -123,14 +123,15 @@
 //!   `environment`). A marked session of an environment the helm can ask gets its own session-lane Delete; that
 //!   environment's Farhelm takes them one at a time (they share its host's queue), and the last one seals it. The marked
 //!   sessions of an environment it cannot ask share one whole-environment Delete, the first one's, since that destroys
-//!   the rest with it: they send nothing of their own, the question draws only that first row, the batch still clears
-//!   their marks, and a refusal of that Delete goes on each of their rows.
+//!   the rest with it: they send nothing of their own, the batch still clears their marks, and a refusal of that Delete
+//!   goes on each of their rows. The question lists every one of them, the first with the whole warning and the rest
+//!   with a line of their own ([`consequences`]).
 //! - **Always asked.** A batch holding an environment Delete asks whatever Skip session confirmations says, as the
 //!   single environment Delete does. Each such row states its lane's consequence in the provider's words. With a
-//!   whole-environment row the title, answer and help become "Delete marked sessions and whole environments?", "Delete
-//!   sessions and environments" and "Delete each listed session, and each environment marked as deleted whole with
-//!   everything in it"; with only session-lane rows the help says "an environment goes too with its last session". A
-//!   bulk Stop's row for an environment session adds what plain Stop leaves running there (the provider's Stop help).
+//!   whole-environment row the title and answer become "Delete marked sessions and whole environments?" and "Delete
+//!   sessions and environments", and the help says that whole environments go with everything in them. With only
+//!   session-lane rows the help says that an environment goes with its last session. A bulk Stop's row for an
+//!   environment session adds what plain Stop leaves running there (the provider's Stop help).
 //! - **Settled as the single Delete settles**, with no way to ask again: a 404 counts as deleted, an "unasked" answer
 //!   leaves the helm's words on the row and opens nothing, and each success hands its "stays" count or its retirement
 //!   to the Delete notice band in the order the replies arrive ([`super::delete_notice::publish_environment`]).
@@ -1914,20 +1915,23 @@ fn words(action: Action, targets: &[Target]) -> Words {
     }
 }
 
-/// The targets the question draws a row for, in order: every target but the second and later of one environment's
-/// whole-environment Delete, which that first row's warning covers, as the old `question_targets` drew them. The
-/// answer still carries every target, so the batch clears all their marks.
-fn drawn(targets: &[Target]) -> Vec<&Target> {
-    let mut wholes = HashSet::new();
-    targets
-        .iter()
-        .filter(|target| !target.whole() || wholes.insert(target.host))
-        .collect()
+/// What each target's row says the action does to it, in the targets' order. Of the sessions one whole-environment
+/// Delete takes, the first carries the full warning and the others a short line that they go the same way. Repeating
+/// the warning would bury which sessions these are, and leaving out their rows, as the old app did, asks for a yes to
+/// deletions it never names.
+fn consequences(targets: &[Target]) -> impl Iterator<Item = SharedString> {
+    let mut warned = HashSet::new();
+    targets.iter().map(move |target| match &target.environment {
+        Some(asked) if target.whole() && !warned.insert(target.host) => {
+            asked.ui.also_deleted_whole().into()
+        }
+        _ => target.consequence.clone().into(),
+    })
 }
 
 /// The bulk question about `targets`: "Stop 2 sessions?" or "Restart 1 session and replace 2?" ([`words`]), with one
-/// row per drawn target in its body ([`drawn`]), and the old dialog's answers and their help. Its answer acts on
-/// `targets` as frozen here. A bulk Delete starts on Cancel if any target destroys an entire environment, since that
+/// row per target in its body ([`Rows`]), and the old dialog's answers and their help. Its answer acts on `targets` as
+/// frozen here. A bulk Delete starts on Cancel if any target destroys an entire environment, since that
 /// can also destroy work in unmarked sessions. Rewording keeps the open question's focus. The asker sets where closing
 /// returns focus ([`SessionList`]'s `ask_bulk`).
 fn question(action: Action, targets: Targets) -> Question<Targets> {
@@ -1969,11 +1973,11 @@ struct Rows {
 impl Render for Rows {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let rows = drawn(&self.targets);
+        let rows = self.targets.iter().zip(consequences(&self.targets));
         div()
             .flex()
             .flex_col()
-            .children(rows.into_iter().enumerate().map(|(index, target)| {
+            .children(rows.enumerate().map(|(index, (target, consequence))| {
                 let key = &target.key;
                 let id = |part: &str| SharedString::from(format!("bulk-target-{part}-{key}"));
                 let status = target.status.line(id("status"));
@@ -2021,9 +2025,11 @@ impl Render for Rows {
                     )
                     // A sentence of the app's own words, so a test can read a row's whole consequence by its id: an
                     // environment row's says which of its two Deletes it gets.
-                    .child(div().mt(px(8.)).child(
-                        HostSentence::new(id("consequence")).text(target.consequence.clone()),
-                    ))
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .child(HostSentence::new(id("consequence")).text(consequence)),
+                    )
                     .when(target.managed, |row| {
                         // A sentence too, so a screen reader gets this warning like the one above it (R-R6TZG).
                         row.child(

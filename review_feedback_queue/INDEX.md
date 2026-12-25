@@ -2650,10 +2650,6 @@ consequences.
   (`session_list/rename.rs:445`) puts a pushed title into the untouched quick-launch naming dialog without selecting it
   again, so typing adds to the name instead of replacing it (`R-GSGD4`).
 
-- [`bulk-delete-omits-sessions-sharing-environment.md`](bulk-delete-omits-sessions-sharing-environment.md) — `drawn`
-  (`session_list/bulk.rs:1580`) leaves out every marked session but the first in an unreachable sandbox or container,
-  though `R-MVW5B` wants one row per target; a test pins the omission.
-
 - [`marked-group-move-leaves-hidden-rows-behind.md`](marked-group-move-leaves-hidden-rows-behind.md) —
   `MarkedMoves::advance` (`session_list/groups.rs:582`) treats a row hidden by a filter as if it needed no move, so a
   marked move to a group silently leaves it behind (`R-7VQSH`).
