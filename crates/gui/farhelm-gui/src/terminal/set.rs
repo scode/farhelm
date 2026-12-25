@@ -1964,6 +1964,10 @@ impl TerminalSet {
                 .focus(&close_focus)
                 .disabled(inert)
                 .busy(closing)
+                // Without a question the first click's close can finish and slide the next tab's × under the pointer
+                // before the second click of a double-click lands, which would end a second shell. With a question no
+                // later click can answer it (R-45WFZ), so nothing closes.
+                .first_click_only(skips)
                 .on_click(move |_, window, cx| {
                     ask_to_close(&set, &id, &label, skips, &anchor, window, cx)
                 })

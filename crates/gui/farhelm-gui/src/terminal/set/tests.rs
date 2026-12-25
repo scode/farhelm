@@ -3965,6 +3965,51 @@ fn skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab(
     );
 }
 
+/// Why this matters: a tab's close can finish between the two clicks of a double-click, and the next tab then slides
+/// under the pointer. With Skip session confirmations on, the second click used to end that shell too, with whatever
+/// ran in it. The guard must not cost the user their quick way through several tabs, so a separate click there still
+/// closes. Specified, with the switch on and tabs t1, t2 and t3: a click on t1's × closes t1; once t2 has taken its
+/// place, a second click of a double-click at the same point sends nothing, asks nothing and leaves focus where it was;
+/// a separate click there then sends one DELETE for t2. Focus matters because a press on Linux focuses the button it
+/// hits: with focus on t2's ×, the next Space typed for the terminal would close t2 after all.
+#[gpui::test]
+fn a_double_click_on_a_close_button_closes_one_tab(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2", "t3"]));
+    tab_requests(&mut window.helm);
+    let at = test_support::center(window.cx, "session-terminal-close-t1");
+    window.point_at(at);
+    click(window.cx, "session-terminal-close-t1");
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1, "the premise: one DELETE, for t1: {sent:?}");
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t1");
+    window.helm.reply(sent[0].0, 200, Some(json!({})));
+    window.push_tabs(&["t2", "t3"]);
+    let moved = test_support::bounds(window.cx, "session-terminal-close-t2");
+    assert!(
+        moved.contains(&at),
+        "the premise: t2's × is where t1's was: {at:?} in {moved:?}"
+    );
+
+    let focus = test_support::focused_id(window.cx);
+    test_support::click_again(window.cx, at);
+    assert_eq!(
+        tab_requests(&mut window.helm),
+        [],
+        "the second click of the double-click closes nothing"
+    );
+    assert_eq!(
+        test_support::focused_id(window.cx),
+        focus,
+        "and leaves focus where it was"
+    );
+    assert_eq!(window.questions(), (None, 0), "and asks nothing");
+
+    click(window.cx, "session-terminal-close-t2");
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1, "a separate click closes t2: {sent:?}");
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+}
+
 // ---- The ×'s place and when it shows ---------------------------------------------------------------------------------
 
 /// A point on shell tab `tab`'s name, clear of the leading slot the × covers: its right end.

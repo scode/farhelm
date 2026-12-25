@@ -186,10 +186,6 @@ consequences.
   (`terminal/attachments.rs:1019`, `:1073`) keep no copy of a recording's bytes, so a failed upload or a session switch
   loses up to ten minutes of speech (borderline `highest`/`high`).
 
-- [`second-close-click-ends-next-tab.md`](second-close-click-ends-next-tab.md) — With confirmations skipped, closing a
-  tab slides the next tab's close button under a still pointer (`terminal/set.rs:1968`), so a second click ends that
-  shell unasked (`R-MSEN9` or `R-5NHH8` may accept it; timing unmeasured).
-
 - [`close-shortcut-ends-unseen-session-tab.md`](close-shortcut-ends-unseen-session-tab.md) — `SessionPane::park` never
   clears the parked set's `shown_choice` (`terminal/set.rs:2773`), so on return the close-tab shortcut can end a shell
   tab not yet on screen, unasked with confirmations skipped (`R-M0DN7`).

@@ -28,7 +28,7 @@ the test in R-8E0C9.
   any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
-  double-click, which answer no question (R-45WFZ).
+  double-click, which answer no question (R-45WFZ) and close no further tab (R-Z8SP5).
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus).
 - R-JEQ5E: A launch that fails after the user moved on shows a notice; clicking it brings back the launcher with its
@@ -229,7 +229,8 @@ clicks of a double-click still count as the user moving on (R-8E0C9).
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_second_click_of_a_double_click_answers_nothing
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_second_click_of_a_double_click_answers_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_double_click_on_a_close_button_closes_one_tab
 
 ### R-V4P1S: A result the user moved on from waits
 
