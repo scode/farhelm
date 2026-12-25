@@ -862,8 +862,11 @@ async fn a_crash_before_the_outcome_commit_still_replays_the_same_session() {
 /// run, permanently. Provenance, not status, is what the settlement needs:
 /// this row never had a terminal address, so nothing ever saw its terminal.
 ///
-/// The retry must therefore still perform the create, under the same
-/// identity, exactly as it would have without the reboot.
+/// The retry must therefore still perform the create, exactly as it would
+/// have without the reboot, and return the session the crash stranded
+/// (R-1F0W7, R-ZEPEX). A retry that replaced that session with a new one
+/// would leave one session behind just the same, so the count alone does not
+/// show it.
 #[farhelm_testtrace::test]
 async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
@@ -909,10 +912,9 @@ async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
         "the replacement must own the state dir"
     );
     let client2 = connect_client(&sup2).await;
+    let stranded = stored_sessions(state.path()).await[0].id.clone();
     assert_eq!(
-        listed(&client2, &stored_sessions(state.path()).await[0].id)
-            .await
-            .status,
+        listed(&client2, &stranded).await.status,
         SessionStatus::Interrupted,
         "test fixture: the reboot must have converted the stranded row"
     );
@@ -928,6 +930,10 @@ async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
     let session = create_keyed(&client2, work.path(), "intent-reboot")
         .await
         .expect("the retry must perform the create the crash never did");
+    assert_eq!(
+        session.id, stranded,
+        "the retry must land on the session the reservation already names"
+    );
     // The session it hands back must be a real, running one — not the
     // interrupted placeholder the reboot left. Inspect the terminal directly:
     // this in-process supervisor has no serve-loop status sampler.

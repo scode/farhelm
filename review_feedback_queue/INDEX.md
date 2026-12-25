@@ -1892,10 +1892,6 @@ consequences.
   `assert_restart_with_refused` (`restart_with_resume.rs:588`) never checks process, status or generation, though
   `R-8J5JV` cites it for refusing "before anything is stopped".
 
-- [`reboot-retry-identity-unchecked.md`](reboot-retry-identity-unchecked.md) — Test gap: `create_idempotency.rs:868`
-  checks only that one live session exists, so a retry that replaced the listed session, and lost a name the user gave
-  it, would pass.
-
 - [`ambient-tab-marker-test-inert.md`](ambient-tab-marker-test-inert.md) — Test gap: `marker_model.rs`'s agent never
   carries the outer tab's marker its test is about, because the launch removes it; the wrapper Stop test in
   `wrapper_launch.rs` cannot tell the process walk from the marker scan.
@@ -1911,17 +1907,9 @@ consequences.
 - [`tab-marker-scrub-untested.md`](tab-marker-scrub-untested.md) — Test evidence: `R-17VA6` cites `marker_model.rs:152`
   and a `procs.rs` test that never call shipped launch code; no test was found that a tab drops `FARHELM_AGENT_ID`.
 
-- [`restart-annotation-test-never-records-exit.md`](restart-annotation-test-never-records-exit.md) — Test gap:
-  `restart_under_concurrency.rs:490` never reconciles after the second run ends, so its last check cannot catch an old
-  annotation coming back; store unit tests cover the pieces.
-
 - [`vanished-directory-restart-liveness-untested.md`](vanished-directory-restart-liveness-untested.md) — Test gap: both
   tests of a Restart refused because the folder vanished or was repointed (`restart_with_resume.rs:1083`,
   `restart_under_concurrency.rs`) stop the agent first, so checking too late would pass.
-
-- [`reboot-launch-error-test-outdated.md`](reboot-launch-error-test-outdated.md) — Test and comments:
-  `launch_sentinel_error_status.rs:182` says an Interrupted row can never be reclassified, but the same startup now
-  corrects it; two code comments repeat the outdated claim.
 
 - [`cosmic-paste-skips-files-with-brackets.md`](cosmic-paste-skips-files-with-brackets.md) — On Wayland,
   `local_file_uri` (gpui_platform_linux `clipboard.rs:577`) rejects `[ ] ^ |` in file addresses, so files copied in

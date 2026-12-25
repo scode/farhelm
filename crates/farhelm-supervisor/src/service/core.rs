@@ -7337,12 +7337,11 @@ impl Supervisor {
         };
         // Loaded BEFORE any boot-id write, deliberately: a reboot's blanket
         // interrupt conversion and a launch sentinel's `Error` classification
-        // must land in the SAME transaction (`SessionStore::record_boot`'s
-        // docs on `sentinel_overrides`), which means the rows have to be in
-        // hand, and their sentinels checked, before that transaction runs —
-        // not discovered afterward, by which point a blanket-converted row
-        // would already be the terminal `Interrupted` this policy can never
-        // reclassify (`Transition::apply`'s catch-all).
+        // must land in the SAME transaction, which means the rows have to be
+        // in hand, and their sentinels checked, before that transaction runs.
+        // A sentinel found afterwards would still correct an `Interrupted`
+        // row, but only later: `SessionStore::record_boot`'s docs on
+        // `sentinel_overrides` say who could see the wrong status until then.
         let mut rows = store.load_all().await?;
         // By launch, not by session: the reload can still move a row to a
         // later launch, whose files these are not.

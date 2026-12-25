@@ -5,6 +5,7 @@ use crate::harness::*;
 
 use crate::boot_id_durable_outcome::listed;
 use crate::create_idempotency::handoff_to_new_supervisor;
+use crate::host_terminals::stored_outcome;
 
 /// Observe the first restart's dying agent while its original generation is stopping.
 ///
@@ -463,14 +464,17 @@ async fn a_stale_generation_zero_sentinel_cannot_taint_generation_one() {
 /// "stopped by user" on generation 0; the restart must clear that
 /// annotation with the new generation (already pinned elsewhere); what is
 /// untested until this is the THIRD leg — once generation 1 exits
-/// NATURALLY, nothing must re-attach generation 0's annotation to it. The
-/// real risk this guards against is not annotation storage (annotations
-/// are intentionally kept on the session row and cleared whenever a new
-/// generation opens) but a STALE-GENERATION OBSERVATION: generation 0's
-/// exit or annotation being reported late and restored onto generation 1
-/// despite the generation fence that is supposed to keep them apart. A bug
-/// that let that happen would pass every other test here and only show up
-/// in exactly this sequence.
+/// NATURALLY, neither the listing nor the stored outcome of that exit may
+/// carry generation 0's annotation. The stored one matters by itself: it is
+/// what a restarted supervisor shows.
+///
+/// This harness runs no background pass, so nothing records generation 1's
+/// exit until the test asks for one; before that, the listing answers from
+/// the terminal host and the row still says `Running`.
+///
+/// Not covered here: a late report about generation 0 that arrives while
+/// generation 1 is current. The store test
+/// `a_stale_generations_observation_is_dropped` covers that.
 ///
 /// The same command line runs in both generations — the resumable fixture's
 /// resume command repeats the launch, so there is no per-restart override
@@ -545,9 +549,19 @@ async fn stop_then_restart_then_natural_exit_carries_no_stale_annotation() {
     // a timer — this is the moment, and only this moment, at which it may
     // exit on its own.
     std::fs::write(&marker, "").expect("release generation 1's loop");
-    let exited = wait_for_exit_code(&h.client, &session.id, 0, 30).await;
+    wait_for_exit_code(&h.client, &session.id, 0, 30).await;
+    h.sup.reconcile_for_test().await;
     assert_eq!(
-        exited.annotation, None,
+        stored_outcome(&h, &session.id).await,
+        LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: None
+        },
+        "a natural exit must be recorded without an annotation, stale or otherwise"
+    );
+    assert_eq!(
+        listed(&h.client, &session.id).await.annotation,
+        None,
         "a natural exit must carry no annotation at all, stale or otherwise — only a stop \
          records one"
     );
