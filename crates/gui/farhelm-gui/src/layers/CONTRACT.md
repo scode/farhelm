@@ -485,6 +485,8 @@ review
 
 Beyond R-GF2M4 (things the user did not start never open over their work): every open carries the mark (`focus::Mark`)
 its feature took when the user acted, and the layer manager refuses an open once the user has moved on since that mark.
+The drag-copy notice takes its mark later, when its grace window ends (R-5QGED): the user's own drag raises it, a copy
+key pressed right after the drag is when it is needed, and it takes no focus and lets the pointer through.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_does_not_open_once_the_user_moved_on
 

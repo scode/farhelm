@@ -66,6 +66,11 @@ retired: R-0P8MA
   tab of a parked session kept a held link press that then opened the link on return; source: the maintainer's triage
   decision on `trailing-session-switch-keeps-shell-tab-link-press.md`, carried by the `menus-act-on-what-you-chose`
   plan.
+- 2026-12-24 (R-DVRZ1): the maintainer approved two additions to the rule they had confirmed on 2026-12-22 (R-SMCM7):
+  only the first press of a double- or triple-click can open a link, and a quick Option-click on a link that Farhelm
+  acts on no longer types arrow keys into the program as well. The cursor still moves on a path whose file can't be
+  downloaded, since otherwise the click would do nothing there; source: triage outcomes
+  `double-click-opens-link-twice.md` and `option-click-link-sends-arrow-keys.md`, plan `terminal-links-open-whole`.
 - 2026-12-24 (R-6YTCT): a dictated recording's upload no longer leaves an interruption notice, because its holder keeps
   the recording; source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the `keep-dictated-speech`
   plan.

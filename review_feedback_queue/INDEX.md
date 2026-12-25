@@ -1932,13 +1932,8 @@ consequences.
   or clicking in it, while a dictated prompt uploads goes through `send_user` (`terminal/attached.rs`), so the prompt is
   pasted without Enter.
 
-- [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `AttachedTerminal::press`
-  (`terminal/attached.rs:4208`) records a link press whatever its click count, so under mouse reporting a double-click
-  on a printed address opens it twice (`likely`, not run).
-
-- [`option-click-link-sends-arrow-keys.md`](option-click-link-sends-arrow-keys.md) — On release `end_selection` runs
-  `alt_click` and then `link_released` opens the link (`terminal/attached.rs:2424`), so one Option/Alt-click on a link
-  both moves the program's cursor and opens the browser.
+- [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `pressed` (`direct_agent/links.rs`) takes no
+  click count, so a double-click on a web address in a transcript opens it twice, and one on a file can save it twice.
 
 - [`changed-path-click-test-draws-first.md`](changed-path-click-test-draws-first.md) — Test gap:
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
@@ -1951,10 +1946,6 @@ consequences.
 - [`reset-upload-report-rules-conflict.md`](reset-upload-report-rules-conflict.md) — `hand_over()`
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.
-
-- [`copy-key-suppresses-drag-notice.md`](copy-key-suppresses-drag-notice.md) — Any key within 1.5 s of a drag cancels
-  the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
-  such drag, `R-35JH4` causes the refusal.
 
 - [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry

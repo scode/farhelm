@@ -3766,37 +3766,6 @@
   code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## double-click-opens-link-twice.md
-
-- Outcome: `fix code`
-- Assessment: You double-click a web address in a terminal out of habit, and two browser tabs open instead of one.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The press handler in
-  crates/gui/farhelm-gui/src/terminal/attached.rs ~4120-4215 records a link press whatever the click count, and returns
-  before the count is considered; link_released (~2874) checks only that nothing was selected. A triple click would open
-  a third. R-TDWGH already avoids a second browser tab from one click. Not verified: Whether the second click still
-  reaches Farhelm once the browser has come to the front. Bucket: `other`. Other fits: annoying, not harmful.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Record a link press only for the first click of a series, plus a test. About 25 lines, tests
-  included.
-- Execution: planned in `plans/queue/terminal-links-open-whole.md`
-
-## option-click-link-sends-arrow-keys.md
-
-- Outcome: `fix code`
-- Assessment: You hold Option (Alt) and click a web address in a terminal. The link opens, but Farhelm also sends arrow
-  keys to the program, moving the cursor in what you were typing. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. The mouse-up listener in crates/gui/farhelm-gui/src/terminal/attached.rs ~2424 runs the
-  Option-click cursor move (alt_click ~4440-4465) and then link_released. The cursor move clears the selection, so the
-  link check still passes and both happen. Bucket: `other`. Other fits: only the cursor moves.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Skip the cursor move when a link press is pending, or alternatively not open the link when Option
-  is held. About 25 lines, tests included.
-- Execution: planned in `plans/queue/terminal-links-open-whole.md`
-
 ## changed-path-click-test-draws-first.md
 
 - Outcome: `fix code`
@@ -3854,27 +3823,6 @@
   exception for uploads in both rules. Coordinate with keep-dictated-speech, which adds its own exception to the same
   two rules. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
-## copy-key-suppresses-drag-notice.md
-
-- Outcome: `fix spec+code`
-- Assessment: You drag to select text in an agent that handles the mouse itself, then press the copy shortcut at once.
-  Nothing is copied, and the hint explaining how to select text there never appears, just when you need it. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. drag_notice_released in
-  crates/gui/farhelm-gui/src/terminal/attached.rs ~3624-3627 notes the user's position at release and waits 1.5 s; the
-  key press counts as having moved on, so layers.rs (~1378, focus::has_moved_on) refuses and open_drag_notice (~3829)
-  drops the hint. R-5QGED says "It appears on every such drag"; R-35JH4 "refuses an open once the user has moved on
-  since that mark". docs/gpui/parity/terminal.md already lists it as a deviation. Bucket: `other`. Other fits: a missing
-  hint, though a common one.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
-  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-5QGED.
-- Completion criteria: Take the mark when the waiting time ends instead of at release (presses in the terminal already
-  cancel the hint), and say so in the rule. About 35 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## open-url-lost-answer-says-retry-free.md
 

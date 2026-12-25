@@ -22,6 +22,17 @@ where a later entry describes one of those decisions at more length, it repeats 
   counting a discard as an edit. The plan chose to skip, which needs no new meaning for the edit counter. Until then a
   discarded checkout value or Tensorlake key stopped the closing Save with no reason shown. Source: triage outcome
   `discard-not-withdrawn-from-close-save.md`, plan `settings-pages-keep-edits`.
+- 2026-12-24 (R-MMYJW, R-M5XPE, R-7RPY1, R-47Y29): the maintainer decided that stray input is ignored, so a double-click
+  on a terminal link opens or saves it once, and approved the wording. The later clicks of a series also get no
+  explanation where a refused click otherwise does, except on a link still held back after a refusal. Until then a
+  double-click opened a page twice when the program handled the mouse. The transcript of a directly integrated agent
+  keeps judging each click on its own; its double-click is a finding of its own. Source: triage outcome
+  `double-click-opens-link-twice.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-5QGED, R-35JH4): the maintainer decided that a dropped action always says so, and approved that whether
+  the user has moved on is judged from the end of the drag hint's grace window, as an exception to R-8E0C9 and R-V4P1S.
+  Until then the mark was taken at the release, so the copy key, which many users press right after a drag, suppressed
+  the hint about that very drag. Source: triage outcome `copy-key-suppresses-drag-notice.md`, plan
+  `terminal-links-open-whole`.
 - 2026-12-24 (R-1TGWM): the maintainer approved the wording under which a path joined over a program's line break gives
   way to each row's own path when the host reports it missing or unreadable. Two long paths listed one per line meet
   every condition of the join, so until then neither could be clicked. The outcome also allowed refusing to join when

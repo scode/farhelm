@@ -53,7 +53,7 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
 - R-VSRPH: The **Terminal** settings choose whether PTY terminals' web links open in Farhelm without passing the click
   on (the default), open and pass it on, or only pass it on; the helm's choice applies live.
 - R-MMYJW: Terminal http(s) links open on click with no confirmation unless set to pass clicks on only (Mac loopback:
-  R-47Y29).
+  R-47Y29); a double- or triple-click opens the link once.
 - R-8W33D: Beyond R-VSRPH, opening and passing the click on lets the program open the link again, and passing it on only
   opens nothing without mouse reporting.
 - R-TDWGH: By default a primary press on a web link Farhelm would open is withheld, with its release and drag, from a
@@ -228,15 +228,24 @@ review
 ### R-5QGED: The drag-copy notice
 
 The notice says the program handles selection itself: use its own copy command, or hold the forcing modifier while
-dragging. It appears on every such drag. For a Codex session's agent terminal it names Codex's own copy key instead. It
-is guidance about the program, not a report of a clipboard failure. Any completed OSC 52 write to the clipboard or
-primary selection suppresses it during the grace window.
+dragging. It appears on every such drag, with the exceptions below. For a Codex session's agent terminal it names
+Codex's own copy key instead. It is guidance about the program, not a report of a clipboard failure. Any completed OSC
+52 write to the clipboard or primary selection suppresses it during the grace window, and so does a press in that
+terminal or the terminal ceasing to take input. A key press doesn't, the copy key included, nor does a click elsewhere
+in Farhelm: as an exception to R-8E0C9, whether the user has moved on is judged from the end of the grace window. The
+notice is dropped, not delayed, when at that moment a dialog or menu holds the keyboard, that terminal's link
+destination display is open, or that terminal is not on screen.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_plain_drag_under_mouse_reporting_raises_the_notice_after_the_grace_window,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_after_a_forced_drag_a_click_or_a_drag_without_mouse_reporting,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_program_clipboard_write_in_the_grace_window_suppresses_the_notice,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_codex_sessions_notice_names_codexs_own_copy_key
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_codex_sessions_notice_names_codexs_own_copy_key,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_key_in_the_grace_window_leaves_the_notice_and_a_press_in_the_terminal_drops_it,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_once_the_terminal_takes_no_input,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_notice_is_dropped_when_a_dialog_is_open_as_the_grace_window_ends,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_opens_while_a_link_destination_display_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_drag_notice_due_while_its_tab_is_hidden_never_opens
 
 ### R-XZJZF: Where the notice sits
 
@@ -268,9 +277,15 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::an_unset_or_unknown_link_choi
 
 ### R-MMYJW: Web links open on click
 
-No confirmation or prompt.
+No confirmation or prompt. Only the first click of a double- or triple-click can open the link. The later ones open
+nothing and, as an exception to R-7RPY1 and R-47Y29 (R-SZ05K), get no explanation, except that a link still held back
+after a refusal is refused again.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_double_click_on_a_web_link_opens_it_once,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_repeated_click_on_a_hyperlink_opens_nothing_and_says_nothing,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_double_click_on_a_remote_localhost_link_opens_it_once,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_repeated_click_never_opens_a_link_that_was_just_refused,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_link_choice_decides_who_gets_a_click_on_a_link
 
