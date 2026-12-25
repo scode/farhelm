@@ -1457,10 +1457,6 @@ consequences.
   "nothing was changed" (`installation/install.rs:311`) and `R-S32AJ` are inaccurate after a killed install: recovery
   has already deleted leftovers and may have put the previous app back.
 
-- [`dot-lookalikes-missing-from-table.md`](dot-lookalikes-missing-from-table.md) — `lookalike()`
-  (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
-  name written with one of them names no address and gets no warning (`R-S42ZX`).
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).

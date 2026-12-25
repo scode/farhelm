@@ -114,8 +114,9 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
   and makes split rows incomplete; a row that shows none of the hyperlink ends its text and does not count.
 - R-7ED6A: The warning is judged when the hover starts and again whenever visible or hidden text changes on any row of
   the hyperlink within the label budget (R-ZS6G6) while the pointer rests. The destination display stays authoritative.
-- R-6KVKF: The warning is an aid, not a guarantee: a listed set of disguises go unwarned, and the always-shown real host
-  is what remains (accepted; list in detail).
+- R-6KVKF: The warning is an aid, not a guarantee: it catches common disguises only and will sometimes miss one or warn
+  about an honest link, and reports of further ones aren't wanted, because the always-shown real host is what counts
+  (accepted; known misses in detail).
 
 ## Rules
 
@@ -551,16 +552,17 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_hyperlink_relabell
 
 ### R-6KVKF: Known misses of the warning
 
-Accepted: unlinked text around the hyperlink is outside the comparison; a program that chooses its own line breaks or
-uses separate hyperlinks can still split an address into pieces none of which looks like one; a host continued after a
-break (`https://github.com` above `.evil.test/`) that joins into the target is quiet only when the pieces form one
-hyperlink (R-4F29C). With separate anonymous links too short to wrap, the first address still warns. A row that is
-entirely hidden ends the text without counting as hidden; two hyperlinks to one target on a row share hidden text; an
-invisible character before an address whose visible text is the target itself is not a disguise; site names on endings
-left off the common list (docs.rs) count only with a path; a `_` glued before a host (`secure_paypal.com/login`) hides
-it; a git remote such as `git@host:path` claims the rest of its word, so an address glued after it is not seen; `www.`
-followed by a single name with an ending off the list (`www.intranet/x`) is not an address; a change to the link that is
-undone between a press and its release is not noticed. The ordinary display, which always names the real host, is what
-remains.
+Accepted: the warning catches common disguises only and will sometimes miss one or warn about an honest link. Reports of
+further ones aren't wanted, because the real host, always shown on hover, is what counts. Known cases, not a complete
+list: unlinked text around the hyperlink is outside the comparison; a program that chooses its own line breaks or uses
+separate hyperlinks can still split an address into pieces none of which looks like one; a host continued after a break
+(`https://github.com` above `.evil.test/`) that joins into the target is quiet only when the pieces form one hyperlink
+(R-4F29C). With separate anonymous links too short to wrap, the first address still warns. A row that is entirely hidden
+ends the text without counting as hidden; two hyperlinks to one target on a row share hidden text; an invisible
+character before an address whose visible text is the target itself is not a disguise; site names on endings left off
+the common list (docs.rs) count only with a path; a `_` glued before a host (`secure_paypal.com/login`) hides it; a git
+remote such as `git@host:path` claims the rest of its word, so an address glued after it is not seen; `www.` followed by
+a single name with an ending off the list (`www.intranet/x`) is not an address; a change to the link that is undone
+between a press and its release is not noticed. The ordinary display, which always names the real host, is what remains.
 
 enforced_by: review
