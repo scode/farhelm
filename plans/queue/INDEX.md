@@ -21,7 +21,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launch-answers-tell-the-truth.md` — Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start. (after `menus-act-on-what-you-chose.md`)
 - [complete] `folders-stay-with-their-machine.md` — Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
 - [pending] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
-- [pending] `files-arrive-whole.md` — Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
+- [in-flight 2da845] `files-arrive-whole.md` — Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
 - [in-flight 003c3d] `config-transfer-is-safe.md` — Make settings export and import report every outcome, leave no secrets behind, and refuse an import that would keep old trust.
 - [pending] `templates-apply-what-they-show.md` — Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
 - [pending] `template-editor-refuses-bad-values.md` — Refuse saving templates that can never launch, and let templates with a slash in their name be changed and deleted. (after `folders-stay-with-their-machine.md`)
