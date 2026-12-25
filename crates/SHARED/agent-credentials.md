@@ -70,6 +70,7 @@ path.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::tokenless_codex_waits_for_hello_and_keeps_unstamped_settings,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::setup_leaves_a_combined_launch_file_alone_after_a_lost_reply,
 test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
 
 ### R-5XH5Y: An empty snapshot removes the file

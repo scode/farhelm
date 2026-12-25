@@ -65829,3 +65829,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `muprnmqx`, bookmark
   `plan/removed-credentials-stay-removed/02-github-token-unknown-before-send`,
   [#6137](https://github.com/scode/farhelm/pull/6137/changes).
+
+## lost-delivery-reply-keeps-withdrawn-credential.md
+
+- Outcome: `fix spec+code`
+- Assessment: The connection drops just after a credential reaches a sandbox or container. You change your mind and
+  remove it, but Farhelm thinks it never arrived. Confirmed. One badly timed network drop. Checked on main (`c755f4a1f`)
+  by source inspection, not reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-0FYHC.
+- Completion criteria: The same change. Covered by a test. The rule states the behavior. Related fix: see
+  `withdrawn-github-token-stays-after-failed-gh-setup.md` (here or in the archive).
+- Execution: Fixed as decided. Change `txyuuvkq`, bookmark
+  `plan/removed-credentials-stay-removed/03-launch-credentials-unknown-before-send`,
+  [#6149](https://github.com/scode/farhelm/pull/6149/changes).
