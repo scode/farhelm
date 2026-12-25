@@ -19,8 +19,9 @@
 //!   terminal, the bindings and the number-key rows. [`classify`] sorts it: sequence keys feed the model and stop there;
 //!   Escape and a second prefix end the sequence and stop there; Enter ends it and resolves it; anything else ends it
 //!   and goes on to wherever it would have gone ([`Captured::Cancel`]). Held repeats of a sequence key are taken and do
-//!   nothing. Modifiers alone never arrive (GPUI reports them as modifier changes), so they cancel nothing. There is no
-//!   timeout.
+//!   nothing. The key that ends the sequence and stops there arms the focus coordinator's held-key guard
+//!   ([`crate::focus::note_closing`]), so the rest of its hold reaches neither what has focus nor what Enter opened.
+//!   Modifiers alone never arrive (GPUI reports them as modifier changes), so they cancel nothing. There is no timeout.
 //! - **Other cancels**: a press anywhere in the window ([`watch_presses`]), the window going inactive, and a reset of
 //!   the connection (the slot's reset callback). A dialog that opens while armed (something the user started finishing,
 //!   say) cancels at the next key, which then goes to that dialog.
@@ -59,6 +60,7 @@ use crate::actions::{
 };
 use crate::components::{SequenceChip, SequencePill};
 use crate::desktop::title_band;
+use crate::focus;
 use crate::host_text::HostText;
 use crate::layers::{self, Anchor, Pill, PillId, PillPlacement};
 use crate::session_pane::details;
@@ -289,6 +291,11 @@ pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
 }
 
 /// The key capture's handler while a sequence is armed (the module docs' "The capture").
+///
+/// A key that ends the sequence here was the sequence's, so its repeats must not go on to whatever has focus once the
+/// capture is gone (R-22S0V). The sequence never took focus, so the coordinator sees no move of focus to judge them by,
+/// and this arms its after-close guard instead, for held repeats only. A second Escape within half a second therefore
+/// counts, unlike after a dialog.
 fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
     let Some((view, layer)) = cx
         .try_global::<ArmedSlot>()
@@ -328,11 +335,14 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
         }
         Key::Enter => {
             if let Some(armed) = end(window, cx) {
+                // Armed first, so the guard stands whatever Enter opens or launches.
+                focus::note_closing(true, window, cx);
                 enter(&armed, window, cx);
             }
         }
         Key::Escape | Key::Prefix => {
             end(window, cx);
+            focus::note_closing(true, window, cx);
         }
         Key::Other => {
             end(window, cx);

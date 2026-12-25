@@ -859,7 +859,8 @@ fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     {
         if !down.is_held {
             // Plain Escape outside a modifier hold gets the same
-            // exact-chord guard as a layer dismissal.
+            // guard as a layer dismissal: the exact chord for a
+            // fresh press.
             crate::session_list::cancel_drag(window, cx);
             controller::cancel(cx);
             crate::focus::note_closing(false, window, cx);
@@ -887,9 +888,14 @@ fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     false
 }
 
-/// Releasing Shift can change the printed key while the physical key
-/// stays down. Synthetic events have only the logical key.
-fn same_key(down: &KeyDownEvent, native: Option<&gpui::NativeKey>, stroke: &Keystroke) -> bool {
+/// Whether a later event (a release or a held repeat) is of the physical key `down` pressed. Releasing Shift, or Cmd on
+/// a layout that switches with it, can change the printed key while the physical key stays down. Synthetic events have
+/// only the logical key.
+pub(crate) fn same_key(
+    down: &KeyDownEvent,
+    native: Option<&gpui::NativeKey>,
+    stroke: &Keystroke,
+) -> bool {
     match (&down.native_key, native) {
         (Some(a), Some(b)) => a.identity == b.identity,
         (None, None) => down.keystroke.key == stroke.key,

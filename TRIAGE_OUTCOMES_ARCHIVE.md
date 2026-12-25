@@ -61687,3 +61687,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   block and bring it back. Related fix: see `held-enter-on-session-row-types-into-agent.md` (here or in the archive).
 - Execution: Fixed as decided. Change `owulzlzr`, bookmark `plan/held-keys-stay-put/02-vanishing-control`,
   [#6127](https://github.com/scode/farhelm/pull/6127/changes).
+
+## held-sequence-end-key-reaches-agent.md
+
+- Outcome: `fix code`
+- Assessment: You finish or cancel a quick-launch key sequence with Enter or Escape and hold it a little long. The
+  repeats accept a prompt or interrupt the agent, or close New session and lose what you typed. Confirmed. Plausible.
+  Your November decision covered this too, for Enter ending an empty sequence. Checked on main (`c755f4a1f`) by source
+  inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." This supersedes the maintainer's 2026-11-18 decision for a held
+  key's automatic repeats only: a new press still counts at once.
+- Completion criteria: Use the existing held-key protection here too; about 65 lines. Covered by a test. If this turns
+  out to need a lot of complexity for a tiny consequence, block and bring it back.
+- Execution: Fixed as decided. Change `vlzrzrmp`, bookmark `plan/held-keys-stay-put/03-sequence-end-key`,
+  [#6128](https://github.com/scode/farhelm/pull/6128/changes).

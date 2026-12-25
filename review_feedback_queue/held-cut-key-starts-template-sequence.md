@@ -5,12 +5,15 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 ## TLDR
 
 On a Mac, the user selects text in a New session field and holds Cmd+X slightly too long. The first press cuts the text,
-then the repeat starts a template sequence, which takes whatever the user types next. On both platforms, holding the
-prefix to cancel a sequence cancels it and then starts a new, empty one.
+then the repeat starts a template sequence, which takes whatever the user types next.
 
 ## Details
 
 Bucket: `other`. The pill is visible and Escape recovers; the cost is some lost keystrokes.
+
+NOTE: This item also covered route 2 below, on both platforms: a prefix held to cancel a sequence started a new, empty
+one. That part is fixed: the key that ends a sequence does nothing more until it is pressed again (R-22S0V). What is
+left is route 1, on a Mac.
 
 From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
 `f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under

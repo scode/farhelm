@@ -125,9 +125,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Element, ElementId,
     Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, InteractiveElement,
-    IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, WeakEntity,
-    WeakFocusHandle, Window, WindowId, canvas, px,
+    IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, WeakEntity, WeakFocusHandle,
+    Window, WindowId, canvas, px,
 };
 
 use crate::actions::{
@@ -209,7 +209,7 @@ struct MovedOn {
     /// The last fresh key press (not a held repeat) and when it arrived, until a click: what closed a layer that
     /// closes now, for [`Closing`]. Kept past the key's own handling, because a close can run later in the same
     /// update, from an event the key made a control emit (a text field's Enter reporting Submitted).
-    last_press: Option<(Keystroke, Instant)>,
+    last_press: Option<(KeyDownEvent, Instant)>,
     /// The key that closed a layer or cancelled dictation ([`Closing`]).
     closing: Option<Closing>,
     /// Whether the latest key-down is a held repeat, until a click ([`key_held`], R-7H6BW). Set for every key-down,
@@ -242,32 +242,45 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 ///   only the case where focus fell to the page.
 /// - A close after which a layer opens ([`enter_layer`]), such as a menu item opening its question: the new layer starts
 ///   where the next press is meant to go.
+/// - A key that ends an armed launch sequence (R-22S0V). No layer closes, since the sequence never takes focus, so the
+///   sequence's own handler arms this. The user may let go of the prefix's Cmd or Ctrl before its letter, which is why a
+///   held repeat is matched by its key alone.
 /// - Tab or Shift+Tab out of a session header's caret menu ([`layers::close_on_tab`]), which closes the menu and
 ///   returns focus where it was before the menu opened: the key is navigation that happens to close the menu, and
 ///   R-TB8SP's caret rule means a second Tab to go on from there to the next control.
 ///
 /// Any other fresh key press or a click ends it.
 struct Closing {
-    keystroke: Keystroke,
+    /// The closing press as it came, with the native key a held repeat is matched by.
+    press: KeyDownEvent,
     /// When the closing or cancelling key arrived, on the executor's clock (a test's fake clock).
     at: Instant,
     /// Whether a fresh Escape within [`CLOSING_REPEAT`] is a repeat, while the last layer stays closed.
     fresh_presses: bool,
     /// A user can let go of the dictation modifier between Escape taps.
-    /// Layer handoffs still match the exact chord.
+    /// A fresh press after a layer handoff must still be the exact chord.
     voice_escape: bool,
 }
 
 impl Closing {
-    /// Ignore the text a key would type. Releasing the dictation modifier
-    /// can turn the second Escape into plain Escape. A different modified
-    /// chord remains a fresh press.
+    /// Ignore the text a key would type. A held repeat is the closing press going on whatever its modifiers are now: a
+    /// Mac reports the ones held at that moment, so a Cmd let go before its letter would turn the rest of the hold into a
+    /// plain letter. On a layout that switches while Cmd is down (Dvorak - QWERTY Command) that letter even has another
+    /// name, so the physical key decides ([`crate::actions::same_key`]). A fresh press must be the same chord, or it is a
+    /// new gesture, except that releasing the dictation modifier can turn the second Escape into plain Escape.
     fn repeated_by(&self, down: &KeyDownEvent, now: Instant) -> bool {
-        self.keystroke.key == down.keystroke.key
-            && (self.keystroke.modifiers == down.keystroke.modifiers
-                || self.voice_escape && !down.keystroke.modifiers.modified())
-            && (down.is_held
-                || self.fresh_presses && now.saturating_duration_since(self.at) <= CLOSING_REPEAT)
+        if down.is_held {
+            return crate::actions::same_key(
+                &self.press,
+                down.native_key.as_ref(),
+                &down.keystroke,
+            );
+        }
+        let (first, second) = (&self.press.keystroke, &down.keystroke);
+        let same_chord = first.key == second.key
+            && (first.modifiers == second.modifiers
+                || self.voice_escape && !second.modifiers.modified());
+        same_chord && self.fresh_presses && now.saturating_duration_since(self.at) <= CLOSING_REPEAT
     }
 }
 
@@ -277,7 +290,8 @@ impl Closing {
 /// still open. `held_only` is whether the closer asked to swallow only the press's held repeats (Tab out of a caret
 /// menu). Only Escape gets fresh-press suppression. Enter goes directly to the new focus ([`Closing`]).
 /// Cancelling dictation with Escape arms this same guard, since another tap
-/// would otherwise reach the agent just as it would after a dialog closed.
+/// would otherwise reach the agent just as it would after a dialog closed. A key that ends an armed launch sequence
+/// arms it from the sequence's handler, with `held_only` set (R-22S0V).
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
 /// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own
@@ -288,11 +302,11 @@ impl Closing {
 pub(crate) fn note_closing(held_only: bool, window: &Window, cx: &mut App) {
     let fresh_presses = !held_only && !layers::focus_layer_open(window, cx);
     if let Some(moved) = installed_mut::<MovedOn>(cx)
-        && let Some((keystroke, at)) = moved.last_press.clone()
+        && let Some((press, at)) = moved.last_press.clone()
     {
-        let fresh_presses = fresh_presses && keystroke.key == "escape";
+        let fresh_presses = fresh_presses && press.keystroke.key == "escape";
         moved.closing = Some(Closing {
-            keystroke,
+            press,
             at,
             fresh_presses,
             voice_escape: false,
@@ -306,7 +320,7 @@ pub(crate) fn note_closing(held_only: bool, window: &Window, cx: &mut App) {
 pub(crate) fn note_voice_escape(down: &KeyDownEvent, at: Instant, cx: &mut App) {
     if let Some(moved) = installed_mut::<MovedOn>(cx) {
         moved.closing = Some(Closing {
-            keystroke: down.keystroke.clone(),
+            press: down.clone(),
             at,
             fresh_presses: true,
             voice_escape: true,
@@ -378,7 +392,7 @@ pub(crate) fn note_press(
     // Any other fresh press ends the closing press's repeats, as in the old app ("any unrelated press retires the
     // submit gesture"), and becomes the press a layer closing now was closed by.
     moved.closing = None;
-    moved.last_press = Some((down.keystroke.clone(), now));
+    moved.last_press = Some((down.clone(), now));
     moved.count += 1;
     moved.press_began = focused.map(|handle| handle.downgrade());
     (false, now)

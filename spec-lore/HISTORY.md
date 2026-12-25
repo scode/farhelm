@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-22S0V): the maintainer decided that the key that ends a launch sequence does nothing more while it stays
+  down. For a held key's automatic repeats alone it replaces the maintainer's 2026-11-18 decision, which let the Enter
+  that ends an empty sequence go on to the agent. A new press still counts at once, so Escape gets no half-second guard
+  here, unlike after a dialog; the council's opinion had mentioned one. Source: triage outcome
+  `held-sequence-end-key-reaches-agent.md` ("Ignore stray input everywhere"), plan `held-keys-stay-put`.
 - 2026-12-24 (R-S0XCJ): the maintainer decided that the accepted gap in R-S0XCJ covers new presses only: the repeats of
   a key held since before focus went home on its own reach neither a terminal nor a prompt editor. It narrows the gap
   confirmed on 2026-11-10, and for a held key's automatic repeats alone it replaces the maintainer's 2026-11-18 decision
