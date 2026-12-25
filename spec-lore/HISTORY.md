@@ -1049,6 +1049,9 @@ retired: R-CVE73
   for the text box of an agent's form, which can only hold such a character raw: the answer is shown escaped above it as
   well; source: triage outcome `invisible-characters-unescaped-in-approvals.md`, planned in
   `approvals-show-hidden-text`.
+- 2026-12-24 (R-R70J7): added `SessionType`, `StdinNull` and `ForkAfterAuthentication` to the settings that Farhelm
+  overrides. They can cut its remote command off like the ones already listed, and every supported OpenSSH client knows
+  them; source: triage outcome `openssh-floor-contradiction-blocks-overrides.md`, planned in `ssh-sign-in-completes`.
 
 ## Destructive consent
 

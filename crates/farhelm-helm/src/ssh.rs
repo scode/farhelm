@@ -6,8 +6,8 @@
 //! agent, their jump hosts). A Tensorlake sandbox is the one host reached with
 //! a key Farhelm keeps itself ([`SshAccess`]); the user's config still applies
 //! to it. The config governs reaching and authenticating to the host; it does
-//! not get to forward anything over Farhelm's connections or replace or wrap
-//! Farhelm's remote command (see [`CONNECTION_OVERRIDES`]). What is left on
+//! not get to forward anything over Farhelm's connections or replace, wrap or
+//! cut off Farhelm's remote command (see [`CONNECTION_OVERRIDES`]). What is left on
 //! this side is text: a vector of arguments, assembled from registry rows the
 //! user wrote. That assembly is where this transport's subtlest bug class
 //! lives — and it is pure, so the tests below pin it exactly. What CI cannot
@@ -86,6 +86,10 @@ use anyhow::Context;
 ///   supervisor's binary stdio stream and the helm, which rewrites bytes.
 /// - `PermitLocalCommand=no`: a `LocalCommand` writes to ssh's own stdout,
 ///   so its output would land in front of the framed protocol stream.
+/// - `SessionType=default`, `StdinNull=no`, `ForkAfterAuthentication=no`: a
+///   config block written for a tunnel sets these to run no remote command,
+///   to give it no input, or to go to the background. Each cuts Farhelm off
+///   from the command it needs to talk to, so such a host never connected.
 ///
 /// Ordinary SSH hosts still use the user's keys and agent to AUTHENTICATE;
 /// Tensorlake access adds its own identity policy. Agent and X11 forwarding are
@@ -110,20 +114,20 @@ use anyhow::Context;
 ///   service's process group. Giving the socket a new name would close this
 ///   upgrade-time window at the permanent cost of one character of the socket-
 ///   path budget (see [`control_socket`]), so it was not done.
-/// - `SessionType none`, `StdinNull yes` and `ForkAfterAuthentication yes`
-///   also cut Farhelm off from its remote command, but their override
-///   keywords only exist since OpenSSH 8.7, and an unknown `-o` keyword is
-///   fatal, so overriding them would break every helm on an older ssh.
 ///
-/// The floor these overrides do set is OpenSSH 7.6 (`RemoteCommand`); an
-/// older ssh rejects the whole command line.
-const CONNECTION_OVERRIDES: [&str; 6] = [
+/// An unknown `-o` keyword is fatal to ssh, so every keyword here has to
+/// exist in the oldest ssh client Farhelm supports (R-8VFFN). The newest
+/// ones are the three for a tunnel's config, from OpenSSH 8.7.
+const CONNECTION_OVERRIDES: [&str; 9] = [
     "ForwardAgent=no",
     "ForwardX11=no",
     "ClearAllForwardings=yes",
     "RemoteCommand=none",
     "RequestTTY=no",
     "PermitLocalCommand=no",
+    "SessionType=default",
+    "StdinNull=no",
+    "ForkAfterAuthentication=no",
 ];
 
 // A local master can still answer socket checks after a Wi-Fi change or sleep. Have the master check the remote
@@ -470,7 +474,7 @@ pub(crate) fn ssh_oneshot_args(dest: &str, extra_options: &[String]) -> Vec<Stri
 /// The one encoder for these options, shared by Tensorlake hosts and the
 /// snapshot builder.
 ///
-/// Refuses `%`, quotes and backslashes: supported older OpenSSH versions
+/// Refuses `%`, quotes and backslashes: older OpenSSH versions
 /// cannot decode them consistently across identity and known-hosts paths.
 /// In particular, a misdirected known-hosts file can silently lose its pins.
 /// Refuses a path containing `${`, naming it. OpenSSH expands `${NAME}` in
@@ -487,8 +491,8 @@ pub(crate) fn ssh_oneshot_args(dest: &str, extra_options: &[String]) -> Vec<Stri
 pub(crate) fn ssh_config_path_option(keyword: &str, raw: &str) -> Result<String, String> {
     if let Some(character) = raw.chars().find(|c| matches!(c, '%' | '"' | '\\')) {
         return Err(format!(
-            "path {raw} contains {character:?}, which supported OpenSSH versions cannot use safely in \
-             their {keyword} option; move Farhelm's state directory (--state-dir) to a path without it"
+            "path {raw} contains {character:?}, which Farhelm can't pass safely to ssh's {keyword} \
+             option. Move Farhelm's state folder (--state-dir) to a path without it."
         ));
     }
     if raw.contains("${") {
@@ -990,7 +994,9 @@ mod tests {
     /// Why this matters: Farhelm's supervisor connection stays up around the
     /// clock, so a `ForwardAgent yes` in the user's ssh config would hand the
     /// remote host their keys for as long as the helm runs, and a
-    /// `RemoteCommand` there makes ssh refuse every Farhelm command. Spec:
+    /// `RemoteCommand` there makes ssh refuse every Farhelm command. A block
+    /// written for a tunnel leaves Farhelm's command unrun or without input,
+    /// or sends ssh to the background. Spec:
     /// both argv shapes (with and without connection sharing) carry every
     /// connection override as an `-o` pair before the option terminator, so
     /// it outranks the config file.
@@ -1023,6 +1029,9 @@ mod tests {
                 "RemoteCommand=none",
                 "RequestTTY=no",
                 "PermitLocalCommand=no",
+                "SessionType=default",
+                "StdinNull=no",
+                "ForkAfterAuthentication=no",
             ] {
                 assert!(
                     options

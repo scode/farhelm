@@ -89,8 +89,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 - R-SKG2F: The helm reaches hosts through the user's own `ssh` binary with connection sharing (`ControlMaster`,
   `ControlPersist`), except where R-G3SZD turns sharing off.
-- R-07TAA: Every ssh invocation carries `-o` overrides for agent, X11 and port forwarding, `RemoteCommand`, `RequestTTY`
-  and `PermitLocalCommand` that win over the user's config (OpenSSH 7.6 floor; newer keywords are left alone).
+- R-07TAA: Every ssh invocation carries `-o` overrides for agent, X11 and port forwarding, `RemoteCommand`,
+  `RequestTTY`, `PermitLocalCommand`, `SessionType`, `StdinNull` and `ForkAfterAuthentication` that win over the user's
+  config; the minimum OpenSSH is the supported client's (R-8VFFN).
 - R-J37MS: Every ssh argv puts `--` before the destination; that placement is the security boundary against
   option-shaped destinations, for callers that never go through the registry too.
 - R-X2H20: The host registry refuses option-shaped destinations at registration with a clear error.
@@ -271,10 +272,11 @@ enforced_by: review
 
 Beyond R-R70J7 (the config governs only reaching and authenticating to the host): every ssh invocation carries `-o`
 overrides (`CONNECTION_OVERRIDES` in `crates/farhelm-helm/src/ssh.rs`) for agent, X11 and port forwarding,
-`RemoteCommand`, `RequestTTY` and `PermitLocalCommand`, which win over the config file. They set an OpenSSH 7.6 floor on
-the helm machine. Settings whose override keywords are newer (`SessionType`, `StdinNull`, `ForkAfterAuthentication`, all
-8.7) are left alone rather than break older ssh. `ClearAllForwardings` leaves ProxyJump working, because the jump runs
-as its own `ssh -W` child; that was checked with a real connection through a jump on localhost.
+`RemoteCommand`, `RequestTTY`, `PermitLocalCommand`, `SessionType`, `StdinNull` and `ForkAfterAuthentication`, which win
+over the config file. The last three keep a config written for a tunnel from cutting Farhelm off from its remote
+command. An unknown `-o` keyword is fatal to ssh, so an override may use only keywords every supported client has
+(R-8VFFN). `ClearAllForwardings` leaves ProxyJump working, because the jump runs as its own `ssh -W` child; that was
+checked with a real connection through a jump on localhost.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh.rs::every_connection_overrides_forwarding_and_the_remote_command, review
 
