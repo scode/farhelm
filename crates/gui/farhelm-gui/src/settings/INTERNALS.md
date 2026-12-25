@@ -15,9 +15,9 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
   form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal as soon as it arrives; only the operation store's notification resumes a
   waiting close for a preference save no Settings form owns.
-- R-FCTN5: A refusal met while waiting to close, or a credential replacement that missed hosts, keeps Settings open on
-  that page, scrolled to that refusal or to the missed-host lines; a closing credential save that missed hosts moves no
-  focus into the page.
+- R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
+  hosts, keeps Settings open on that page, scrolled to that refusal, that question or the missed-host lines; a closing
+  credential save that missed hosts moves no focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
 
@@ -135,7 +135,8 @@ test:tests.rs::a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close
 test:tests.rs::idle_auto_suspend_refusal_reveals_the_restored_custom_duration,
 test:tests.rs::a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close,
 test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error,
-test:transfer_tests.rs::a_failed_export_that_stops_a_close_is_scrolled_into_view, review
+test:transfer_tests.rs::a_failed_export_that_stops_a_close_is_scrolled_into_view,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question, review
 
 ### R-1VRAE: Closing waits for the spare row's save
 

@@ -249,7 +249,11 @@ async fn transition(
     let sandbox = if let Some(id) = saved_id {
         id
     } else {
-        if !store.set_tensorlake_sandbox_id(host, &initial.id).await? {
+        // The key that found it is the one now known to reach it.
+        if !store
+            .set_tensorlake_sandbox_id(host, &initial.id, &key.fingerprint())
+            .await?
+        {
             return Err(refusal(
                 ErrorKind::Conflict,
                 "This Tensorlake host is no longer registered",

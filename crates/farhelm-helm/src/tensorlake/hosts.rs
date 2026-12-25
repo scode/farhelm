@@ -18,9 +18,10 @@ use super::Tensorlake;
 use super::api::{
     ApiKey, SandboxStatus, SnapshotList, StatusPolls, TensorlakeApi, TensorlakeError,
 };
+use super::reach::{Settled, Unconfirmed, Unsettled, find_recorded, may_still_appear, settle};
 use crate::environment::{
-    ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider, EnvironmentStatus,
-    ProviderHandle, StatusUnanswered, tensorlake_creation,
+    AskAgain, ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider,
+    EnvironmentStatus, ProviderHandle, StatusUnanswered, tensorlake_creation,
 };
 use crate::store::{HostId, HostRow};
 use anyhow::Context as _;
@@ -87,6 +88,42 @@ impl SandboxDeleted {
     }
 }
 
+/// A sandbox host's deletion that no saved key can confirm (R-ZSN74). The host
+/// stays, and this type is the only thing that lets the user forget it: an
+/// outage, or a create that may still appear, is never one.
+///
+/// Its text is for every place that cannot ask, such as a session's Delete or
+/// **Retry**, and so names the one that can. **Delete sandbox** itself shows
+/// only [`Self::reason`].
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{reason}{}To delete this sandbox, save a key that can see it in Settings → Tensorlake and try again. To forget it \
+     without confirming deletion, use Delete sandbox in Hosts.",
+    sentence_gap(.reason)
+)]
+pub(crate) struct DeletionUnconfirmed {
+    host: HostId,
+    reason: String,
+}
+
+impl DeletionUnconfirmed {
+    fn error(host: HostId, sandbox: &str, why: &Unconfirmed) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            host,
+            reason: why.reason(&format!("sandbox {sandbox}")),
+        })
+    }
+
+    pub(crate) fn host(&self) -> HostId {
+        self.host
+    }
+
+    /// Why, as a sentence. It ends with a period only if Tensorlake's own words do.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
 /// Translate vendor states once, at the provider boundary. Suspending already
 /// forbids dialing, while pending/snapshotting remain ordinary ladder failures.
 pub(crate) fn environment_status(
@@ -118,13 +155,15 @@ pub(crate) fn environment_status(
     }
 }
 
-/// Definitive absence carries the existing host-removal remedy.
+/// Tensorlake terminated the sandbox and says so, which is definitive under
+/// any key. "Not found" is not: see [`not_found`].
 pub(crate) fn missing(sandbox: &str) -> EnvironmentStatus {
     EnvironmentStatus::Missing(removal_remedy(sandbox))
 }
 
-/// Tensorlake has no record of the sandbox. This is kept apart from
-/// [`missing`] because only the caller knows whether a create is outstanding.
+/// Tensorlake has no record of the sandbox, asked with a key that would have
+/// seen it ([`super::reach`]). This is kept apart from [`missing`] because only
+/// the caller knows whether a create is outstanding.
 pub(crate) fn not_found(sandbox: &str) -> EnvironmentStatus {
     EnvironmentStatus::NotFound(removal_remedy(sandbox))
 }
@@ -187,6 +226,56 @@ fn recorded_sandbox_gone(sandbox: &str) -> FailedWithNextStep {
     }
 }
 
+/// What Tensorlake's answer to a lookup by name means for a host's status. See
+/// [`Tensorlake::check_sandbox`] for the rule.
+fn judged_status(
+    binding: &crate::store::TensorlakeBinding,
+    key: &ApiKey,
+    answer: Result<super::api::SandboxInfo, TensorlakeError>,
+) -> Result<EnvironmentStatus, StatusUnanswered> {
+    let sandbox = binding.sandbox.as_str();
+    match answer {
+        Ok(info) if binding.sandbox_id.as_ref().is_some_and(|id| *id != info.id) => {
+            Err(out_of_sight(sandbox, AskAgain::Later))
+        }
+        Ok(info) => Ok(environment_status(sandbox, info.status, info.error_details)),
+        // Nothing was ever recorded there, so setup is what can help.
+        Err(TensorlakeError::NotFound { .. })
+            if binding.sandbox_id.is_none() && binding.pending_create_at.is_none() =>
+        {
+            Err(out_of_sight(sandbox, AskAgain::Later))
+        }
+        Err(TensorlakeError::NotFound { .. })
+            if binding.key.as_ref() == Some(&key.fingerprint()) =>
+        {
+            Ok(not_found(sandbox))
+        }
+        Err(TensorlakeError::NotFound { .. }) => {
+            Err(out_of_sight(sandbox, AskAgain::WithAnotherKey))
+        }
+        Err(error) => Err(unanswered(error.to_string())),
+    }
+}
+
+/// Setup could not settle what became of the host's recorded sandbox. Only a
+/// key that reaches it can, so running setup again under this one would end
+/// here again.
+pub(crate) fn unsettled_setup(sandbox: &str, unsettled: Unsettled) -> anyhow::Error {
+    match unsettled {
+        Unsettled::Unconfirmed(why) => FailedWithNextStep {
+            what: why.reason(&format!("sandbox {sandbox}")),
+            next: SAVE_ITS_KEY,
+        }
+        .into(),
+        Unsettled::Failed(error) => error.into(),
+    }
+}
+
+/// Every key of the sandbox's own project works, but the user may not know which project that is. So this names the one
+/// key that is certain to work as well.
+const SAVE_ITS_KEY: &str = "Save the key this sandbox was created with, or another key that can see it, in Settings → Tensorlake, or \
+                            delete this host";
+
 /// Give a failed start the words for a session launch, which tries to delete
 /// the sandbox and its host before the user sees the error (R-DS5H8). Resume,
 /// "this host" and running setup again would point at nothing. That cleanup
@@ -213,6 +302,20 @@ pub(crate) fn unanswered(reason: String) -> StatusUnanswered {
     StatusUnanswered(
         format!("Farhelm could not ask Tensorlake whether the sandbox is running: {reason}"),
         None,
+        AskAgain::Later,
+    )
+}
+
+/// Tensorlake answered, but not about this sandbox, or that it has none, to a
+/// key that might not reach it. The host's status stays unknown (R-JKZVP).
+fn out_of_sight(sandbox: &str, again: AskAgain) -> StatusUnanswered {
+    StatusUnanswered(
+        format!(
+            "{}, so Farhelm can't tell whether it still exists. {SAVE_ITS_KEY}",
+            Unconfirmed::NotSeen.reason(&format!("sandbox {sandbox}"))
+        ),
+        None,
+        again,
     )
 }
 
@@ -273,6 +376,9 @@ impl EnvironmentProvider for Tensorlake {
         self.builds().clean_tensorlake(name, deletion).await.map_err(|error| {
             use super::build::CleanupRefusal;
             let (kind, message) = match error {
+                CleanupRefusal::Unconfirmed { reason, entries } => {
+                    return crate::environment::recipes::RecipeCleanupUnconfirmed { reason, entries }.into();
+                }
                 CleanupRefusal::Missing => (ErrorKind::NotFound, "the recipe no longer exists".into()),
                 CleanupRefusal::NoApiKey => (ErrorKind::InvalidRequest, "this recipe has Tensorlake resources; save a Tensorlake API key to clean them up".into()),
                 CleanupRefusal::Tensorlake(reason) => (ErrorKind::Unavailable, reason),
@@ -477,12 +583,13 @@ impl EnvironmentProvider for Tensorlake {
         &self,
         binding: &EnvironmentBinding,
     ) -> Result<EnvironmentStatus, StatusUnanswered> {
+        let host = binding.host;
         let ProviderHandle::Tensorlake(binding) = &binding.handle else {
             return Err(unanswered(
                 "the registry binding belongs to another provider".into(),
             ));
         };
-        self.check_sandbox(&binding.sandbox).await
+        self.check_sandbox(host, binding).await
     }
 
     async fn change_lifecycle(
@@ -567,9 +674,11 @@ impl Tensorlake {
             "the sandbox binding changed before creation"
         );
         let key = self.api_key().await.map_err(anyhow::Error::msg)?;
-        let lookup = current.sandbox_id.as_deref().unwrap_or(&current.sandbox);
-        let (id, created) = match self.api().get_sandbox(&key, lookup).await {
-            Ok(info) => {
+        let found = find_recorded(self.api(), &key, current)
+            .await
+            .map_err(|unsettled| unsettled_setup(&current.sandbox, unsettled))?;
+        let (id, created) = match found {
+            Some(info) => {
                 if current.sandbox_id.is_none() && current.pending_create_at.is_none() {
                     return Err(FailedWithNextStep {
                         what: format!(
@@ -582,11 +691,8 @@ impl Tensorlake {
                 }
                 (info.id, false)
             }
-            Err(TensorlakeError::NotFound { .. }) if current.sandbox_id.is_none() => {
-                if current.pending_create_at.is_some_and(|sent| {
-                    crate::environment::recipes::now_secs()
-                        < sent + crate::environment::build::CREATE_SETTLE_SECS
-                }) {
+            None if current.sandbox_id.is_none() => {
+                if current.pending_create_at.is_some_and(may_still_appear) {
                     return Err(FailedWithNextStep {
                         what: "A sandbox Farhelm asked Tensorlake for may still be starting".into(),
                         next: "Try running setup again or use Delete sandbox in a few minutes",
@@ -617,6 +723,7 @@ impl Tensorlake {
                         .set_tensorlake_prepared_create(
                             binding.host,
                             crate::environment::recipes::now_secs(),
+                            &key.fingerprint(),
                             facts,
                         )
                         .await?
@@ -625,7 +732,7 @@ impl Tensorlake {
                         .store
                         .set_tensorlake_pending_create(
                             binding.host,
-                            Some(crate::environment::recipes::now_secs()),
+                            Some((crate::environment::recipes::now_secs(), key.fingerprint())),
                         )
                         .await?
                 };
@@ -647,16 +754,13 @@ impl Tensorlake {
                     },
                 }
             }
-            // Not found under its recorded ID.
-            Err(TensorlakeError::NotFound { .. }) => {
-                return Err(recorded_sandbox_gone(&current.sandbox).into());
-            }
-            Err(error) => return Err(error.into()),
+            // Not found under its recorded ID, by a key that reached it.
+            None => return Err(recorded_sandbox_gone(&current.sandbox).into()),
         };
         anyhow::ensure!(
             self.0
                 .store
-                .set_tensorlake_sandbox_id(binding.host, &id)
+                .set_tensorlake_sandbox_id(binding.host, &id, &key.fingerprint())
                 .await?,
             "the host disappeared before its sandbox ID was recorded"
         );
@@ -732,27 +836,64 @@ impl Tensorlake {
         }
         Ok(created)
     }
-    /// What Tensorlake says about `sandbox` right now, for the actor's dial
-    /// gate. Failed reads carry a complete sentence while successful unknown
-    /// states stay answers. The actor applies the provider's static policy.
+    /// What Tensorlake says about a host's sandbox right now, for the actor's
+    /// dial gate. Failed reads carry a complete sentence while successful
+    /// unknown states stay answers. The actor applies the provider's static
+    /// policy.
+    ///
+    /// The lookup goes by name, so an answer counts only for the sandbox with
+    /// the recorded ID, and "not found" only under a key known to reach it.
+    /// Otherwise a sandbox that still runs in another project would show as
+    /// gone and stop counting as possibly billing. The first answer about the
+    /// sandbox under a new key records that key.
+    ///
+    /// A row with neither an ID nor an outstanding create, from an early
+    /// version, still takes any successful answer, and records nothing.
     pub(crate) async fn check_sandbox(
         &self,
-        sandbox: &str,
+        host: HostId,
+        binding: &crate::store::TensorlakeBinding,
     ) -> Result<EnvironmentStatus, StatusUnanswered> {
+        let sandbox = binding.sandbox.as_str();
         let key = match self.api_key().await {
             Ok(key) => key,
             Err(reason) => return Err(unanswered(reason)),
         };
-        match tokio::time::timeout(STATUS_CHECK_TIMEOUT, self.0.api.get_sandbox(&key, sandbox))
+        let answer =
+            match tokio::time::timeout(STATUS_CHECK_TIMEOUT, self.0.api.get_sandbox(&key, sandbox))
+                .await
+            {
+                Ok(answer) => answer,
+                Err(_) => {
+                    return Err(unanswered(format!(
+                        "Tensorlake did not answer within {} seconds",
+                        STATUS_CHECK_TIMEOUT.as_secs()
+                    )));
+                }
+            };
+        if let (Ok(info), Some(id)) = (&answer, &binding.sandbox_id)
+            && info.id == *id
+            && binding.key.as_ref() != Some(&key.fingerprint())
+        {
+            self.note_key(host, id, &key).await;
+        }
+        judged_status(binding, &key, answer)
+    }
+
+    /// Remember that `key` reaches the host's sandbox. Without the record only
+    /// a later "not found" is worth less, so a failed write is logged and the
+    /// caller goes on.
+    async fn note_key(&self, host: HostId, sandbox_id: &str, key: &ApiKey) {
+        if let Err(error) = self
+            .0
+            .store
+            .note_tensorlake_key(host, sandbox_id, &key.fingerprint(), true)
             .await
         {
-            Ok(Ok(info)) => Ok(environment_status(sandbox, info.status, info.error_details)),
-            Ok(Err(TensorlakeError::NotFound { .. })) => Ok(not_found(sandbox)),
-            Ok(Err(error)) => Err(unanswered(error.to_string())),
-            Err(_) => Err(unanswered(format!(
-                "Tensorlake did not answer within {} seconds",
-                STATUS_CHECK_TIMEOUT.as_secs()
-            ))),
+            crate::store::warn_storage(
+                "could not record which Tensorlake key reaches a sandbox",
+                &error,
+            );
         }
     }
 
@@ -762,16 +903,18 @@ impl Tensorlake {
     /// ([`crate::store::HelmStore::remove_host_row`]).
     ///
     /// Idempotent, so a removal that failed or was interrupted partway is
-    /// finished by the next one: a sandbox Tensorlake no longer has counts
-    /// as terminated, a snapshot it no longer has as deleted, and a row that
-    /// never sent a create needs nothing deleted. An unanswered create
-    /// retains the row until its name resolves or the builder's shared
-    /// settle window makes a missing lookup conclusive. Any other failure
-    /// leaves the row in place and says why.
+    /// finished by the next one: a sandbox that the key once reached and
+    /// Tensorlake no longer has counts as terminated, a snapshot it no longer
+    /// has as deleted, and a row that never sent a create needs nothing
+    /// deleted. An unanswered create retains the row until its name resolves,
+    /// or until the shared settle window makes a missing lookup conclusive
+    /// under the key that sent it. Any other failure leaves the row in place
+    /// and says why.
     ///
-    /// There is deliberately no way around a missing API key (D6): without
-    /// one Farhelm cannot delete the sandbox, and forgetting the row anyway
-    /// would leave it billing with nothing in Farhelm pointing at it.
+    /// Without a key that can confirm the deletion, the row also stays:
+    /// forgetting it would leave the sandbox billing with nothing in Farhelm
+    /// pointing at it. That failure alone is a [`DeletionUnconfirmed`], which
+    /// lets the user forget it anyway, knowingly (R-ZSN74).
     #[cfg(test)]
     pub(crate) async fn delete_sandbox(&self, row: &HostRow) -> anyhow::Result<Destroyed> {
         let Some(binding) = row.tensorlake.as_ref() else {
@@ -787,16 +930,44 @@ impl Tensorlake {
         host: HostId,
         binding: &crate::store::TensorlakeBinding,
     ) -> anyhow::Result<Destroyed> {
-        let key = self.api_key().await.map_err(|_| {
+        let sandbox = binding.sandbox.as_str();
+        // An unreadable account says nothing about the key, so it must not
+        // lead to the offer that a missing key does.
+        let config = self.0.store.tensorlake_config().await.map_err(|error| {
+            crate::store::warn_storage(
+                "could not read the Tensorlake settings to delete a sandbox",
+                &error,
+            );
             refusal(
-                ErrorKind::Conflict,
-                "Farhelm needs the Tensorlake API key to delete this sandbox; add it in \
-                 Settings → Tensorlake, then remove the host again"
-                    .to_string(),
+                ErrorKind::Unavailable,
+                format!(
+                    "{}, so it did not delete sandbox {sandbox}. {DELETE_SANDBOX_AGAIN}",
+                    tensorlake_creation::ACCOUNT_UNREADABLE
+                ),
             )
         })?;
+        let starting =
+            binding.sandbox_id.is_none() && binding.pending_create_at.is_none_or(may_still_appear);
+        let key = config.api_key().ok_or_else(|| {
+            if starting {
+                refusal(
+                    ErrorKind::Conflict,
+                    "Farhelm needs a Tensorlake API key to delete this sandbox. Save one in Settings → \
+                     Tensorlake, then use Delete sandbox in Hosts to try again."
+                        .to_string(),
+                )
+            } else {
+                DeletionUnconfirmed::error(host, sandbox, &Unconfirmed::NoKey)
+            }
+        })?;
+        let fingerprint = key.fingerprint();
+        let unsettled = |doing, unsettled| match unsettled {
+            Unsettled::Unconfirmed(why) => DeletionUnconfirmed::error(host, sandbox, &why),
+            Unsettled::Failed(error) => api_failure(doing, sandbox, error),
+        };
         let api = self.0.api.as_ref();
-        let sandbox = binding.sandbox.as_str();
+        // The key known to reach the sandbox, which a lookup below can settle.
+        let mut reached_by = binding.key.clone();
         // The id is what finds the snapshots once the sandbox is gone. The
         // row has it once a create answered. Before that, only an outstanding
         // create permits recovery by name: a never-sent row may collide with
@@ -806,46 +977,68 @@ impl Tensorlake {
             None if binding.pending_create_at.is_none() => {
                 return Ok(Destroyed::Tensorlake(SandboxDeleted::never_created(host)));
             }
-            None => match bounded(api.get_sandbox(&key, sandbox)).await {
-                Ok(info) => {
-                    // Saved before anything is terminated: a terminated
-                    // sandbox's name may stop resolving, and a removal that
-                    // fails after the terminate (a refused snapshot delete,
-                    // a crash) must still find its snapshots on the retry.
-                    // Only the saved id can; without it the retry would take
-                    // the "never existed" answer below and leave them
-                    // billing. If the id cannot be saved, nothing is
-                    // terminated.
-                    match self.0.store.set_tensorlake_sandbox_id(host, &info.id).await {
-                        Ok(true) => info.id,
-                        Ok(false) => anyhow::bail!(
-                            "host {} is no longer a Tensorlake host in the registry",
-                            host
-                        ),
-                        Err(error) => {
-                            return Err(error.context(format!(
-                                "Farhelm could not record the id of sandbox {sandbox}, so it did \
-                                 not delete the sandbox. {DELETE_SANDBOX_AGAIN}"
-                            )));
+            None => {
+                let answer = bounded(api.get_sandbox(&key, sandbox)).await;
+                let settled = match answer {
+                    Err(TensorlakeError::NotFound { .. }) if starting => {
+                        return Err(refusal(ErrorKind::Unavailable,
+                            "A sandbox Farhelm asked Tensorlake for may still be starting, so the host stays in the list. Wait a few minutes, then use Delete sandbox in Hosts to try again.".into()));
+                    }
+                    Err(error) if starting => Err(Unsettled::Failed(error)),
+                    answer => settle(binding.key.as_ref(), &key, answer),
+                };
+                match settled.map_err(|why| unsettled("look up", why))? {
+                    Settled::Gone => {
+                        return Ok(Destroyed::Tensorlake(SandboxDeleted::attest(host)));
+                    }
+                    Settled::Reached(info) => {
+                        // Saved before anything is terminated: a terminated
+                        // sandbox's name may stop resolving, and a removal that
+                        // fails after the terminate (a refused snapshot delete,
+                        // a crash) must still find its snapshots on the retry.
+                        // Only the saved id can; without it the retry would take
+                        // the "never existed" answer below and leave them
+                        // billing. If the id cannot be saved, nothing is
+                        // terminated.
+                        match self
+                            .0
+                            .store
+                            .set_tensorlake_sandbox_id(host, &info.id, &fingerprint)
+                            .await
+                        {
+                            Ok(true) => {
+                                reached_by = Some(fingerprint.clone());
+                                info.id
+                            }
+                            Ok(false) => anyhow::bail!(
+                                "host {} is no longer a Tensorlake host in the registry",
+                                host
+                            ),
+                            Err(error) => {
+                                crate::store::warn_storage(
+                                    "could not record the ID of a sandbox being deleted",
+                                    &error,
+                                );
+                                return Err(refusal(
+                                    ErrorKind::Unavailable,
+                                    format!(
+                                        "Farhelm could not record the ID of sandbox {sandbox}, so it did not \
+                                         delete the sandbox. {DELETE_SANDBOX_AGAIN}"
+                                    ),
+                                ));
+                            }
                         }
                     }
                 }
-                Err(TensorlakeError::NotFound { .. }) => {
-                    if binding.pending_create_at.is_some_and(|sent| {
-                        crate::environment::recipes::now_secs()
-                            < sent + crate::environment::build::CREATE_SETTLE_SECS
-                    }) {
-                        return Err(refusal(ErrorKind::Unavailable,
-                            "a sandbox Farhelm asked Tensorlake for may still be starting; the host stays in the list. Try Delete sandbox again in a few minutes".into()));
-                    }
-                    return Ok(Destroyed::Tensorlake(SandboxDeleted::attest(host)));
-                }
-                Err(error) => return Err(api_failure("look up", sandbox, error)),
-            },
+            }
         };
-        match bounded(api.terminate_sandbox(&key, &id)).await {
-            Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
-            Err(error) => return Err(api_failure("terminate", sandbox, error)),
+        let terminated = bounded(api.terminate_sandbox(&key, &id)).await;
+        let terminated = settle(reached_by.as_ref(), &key, terminated)
+            .map_err(|why| unsettled("terminate", why))?;
+        if terminated == Settled::Reached(()) && reached_by.as_ref() != Some(&fingerprint) {
+            // Before the steps that can still fail: the retry finds the
+            // sandbox gone, and only this record makes that count.
+            self.note_key(host, &id, &key).await;
         }
         wait_until_terminated(api, &key, sandbox, &id)
             .await
@@ -1076,7 +1269,8 @@ pub(crate) mod test_support {
 
     /// Register a Tensorlake host named `name` (its alias) for `sandbox`,
     /// made from recipe `recipe` at 2 CPUs, 4 GB and 20 GB, and record
-    /// `sandbox_id` when given, as a create that answered would.
+    /// `sandbox_id` when given, as a create that answered under `tl_test_key`
+    /// would.
     pub(crate) async fn plant(
         store: &HelmStore,
         name: &str,
@@ -1101,7 +1295,11 @@ pub(crate) mod test_support {
         if let Some(id) = sandbox_id {
             assert!(
                 store
-                    .set_tensorlake_sandbox_id(host, id)
+                    .set_tensorlake_sandbox_id(
+                        host,
+                        id,
+                        &super::super::reach::fingerprint_of("tl_test_key"),
+                    )
                     .await
                     .expect("record the sandbox id")
             );

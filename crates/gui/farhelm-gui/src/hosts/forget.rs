@@ -64,8 +64,8 @@ const LIST_GAP: f32 = 4.;
 /// of that press.
 #[derive(Clone, Copy)]
 pub(super) struct Origin {
-    window: AnyWindowHandle,
-    mark: Mark,
+    pub(super) window: AnyWindowHandle,
+    pub(super) mark: Mark,
 }
 
 impl Origin {

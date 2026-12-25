@@ -1661,6 +1661,7 @@ mod tests {
                 sandbox: "sbx".into(),
                 sandbox_id: Some("sbx-1".into()),
                 pending_create_at: None,
+                key: None,
                 recipe: "rust".into(),
                 resources: None,
             }),

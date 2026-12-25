@@ -368,11 +368,10 @@ impl<T: Clone + 'static> Question<T> {
         self
     }
 
-    /// Focus starts on Cancel, the harmless answer. R-4PAGG asks this of a prompt that warns of an unexpected risk
-    /// (the YOLO confirmation, say) and of a confirmation that irreversibly deletes a disposable sandbox or container
-    /// host or a saved credential, or replaces the configuration through an import; R-DJG9G asks it of a question that
-    /// arrived after something the user started earlier finished, rather than in direct answer to what they just did. A
-    /// few Settings deletions no rule names start here too, as their own choice for an action that cannot be undone.
+    /// Focus starts on Cancel, the harmless answer, for the prompts and confirmations R-4PAGG names; R-DJG9G asks it
+    /// of a question that arrived after something the user started earlier finished, rather than in direct answer to
+    /// what they just did. A few Settings deletions no rule names start here too, as their own choice for an action
+    /// that cannot be undone.
     pub fn starts_on_cancel(mut self) -> Self {
         self.starts_on_cancel = true;
         self
@@ -1550,6 +1549,11 @@ impl<T: Clone + 'static> Inline<T> {
             .chain(&prompt.alternative_focus)
             .chain([&prompt.confirm_focus, &prompt.link_focus])
             .any(|own| own == handle)
+    }
+
+    /// Cancel's focus handle, for an owner that has to scroll its page to the question ([`focus::reveal_control`]).
+    pub(crate) fn cancel_handle(&self, cx: &App) -> FocusHandle {
+        self.prompt.read(cx).cancel_focus.clone()
     }
 
     /// Press Confirm, as its button does for a key ([`press`]).

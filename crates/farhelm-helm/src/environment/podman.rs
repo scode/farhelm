@@ -1799,10 +1799,14 @@ impl EnvironmentProvider for Podman {
         }
         .await;
         answer.map_err(|error: anyhow::Error| {
-            let command = error.downcast_ref::<crate::diagnostic::CommandFailure>().cloned();
+            let command = error
+                .downcast_ref::<crate::diagnostic::CommandFailure>()
+                .cloned()
+                .map(Box::new);
             StatusUnanswered(
                 format!("Farhelm could not ask the container host whether the container is running: {error}"),
                 command,
+                super::AskAgain::Later,
             )
         })
     }

@@ -394,7 +394,8 @@ pub(crate) trait TensorlakeApi: Send + Sync {
 
     /// Terminate a sandbox (`DELETE`). Tensorlake treats an already
     /// terminated sandbox as success; a sandbox that no longer exists at all
-    /// is `NotFound`, which a removal treats as done.
+    /// is `NotFound`. A removal treats that as done only under a key known to
+    /// reach the sandbox ([`super::reach::settle`]).
     async fn terminate_sandbox(&self, key: &ApiKey, sandbox: &str) -> Result<(), TensorlakeError>;
 
     async fn create_snapshot(

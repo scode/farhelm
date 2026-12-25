@@ -6656,7 +6656,11 @@ mod tests {
         .unwrap();
         harness
             .store
-            .set_tensorlake_sandbox_id(host, "sbx-1")
+            .set_tensorlake_sandbox_id(
+                host,
+                "sbx-1",
+                &crate::tensorlake::reach::fingerprint_of("fixture-key"),
+            )
             .await
             .unwrap();
         harness
@@ -8925,7 +8929,11 @@ master.touch()
         ));
         let refused = tokio::time::timeout(
             Duration::from_secs(10),
-            crate::hosts::remove_host(State(Arc::clone(&state)), AxPath(host)),
+            crate::hosts::remove_host(
+                State(Arc::clone(&state)),
+                AxPath(host),
+                axum::extract::Query(Default::default()),
+            ),
         )
         .await
         .expect("removal must answer promptly while a run is in flight")
@@ -8944,9 +8952,13 @@ master.touch()
 
         backend.release.notify_one();
         wait_finished(&service, host).await;
-        let removal = crate::hosts::remove_host(State(state), AxPath(host))
-            .await
-            .into_response();
+        let removal = crate::hosts::remove_host(
+            State(state),
+            AxPath(host),
+            axum::extract::Query(Default::default()),
+        )
+        .await
+        .into_response();
         assert_eq!(removal.status(), StatusCode::OK);
         let memory = service.memory.lock().await;
         assert!(!memory.runs.contains_key(&host));

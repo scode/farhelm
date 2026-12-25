@@ -374,7 +374,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 116;
+pub(crate) const SCHEMA_VERSION: i64 = 117;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -648,6 +648,14 @@ const TENSORLAKE_HOST_COLUMNS: [(&str, &str); 5] = [
     ("tensorlake_resources", "tensorlake_resources TEXT"),
     ("tensorlake_suspended_at", "tensorlake_suspended_at INTEGER"),
 ];
+
+/// Schema 117: the fingerprint of a key known to reach the host's sandbox, or
+/// of the key that sent its outstanding create. NULL means that the key is
+/// unknown ([`crate::tensorlake::reach`]).
+const TENSORLAKE_KEY_COLUMN: (&str, &str) = (
+    "tensorlake_key_fingerprint",
+    "tensorlake_key_fingerprint TEXT",
+);
 
 /// Schema 85's columns on `preferences`, in the order the migration appends
 /// them, each with the exact definition text the fresh-create DDL in
@@ -1302,7 +1310,8 @@ pub enum HostKind {
     /// its destination belongs to the sandbox and cannot be retargeted, and
     /// removing it deletes the sandbox: [`HelmStore::remove_host_row`]
     /// refuses to forget one without a
-    /// [`crate::environment::Destroyed`] proof.
+    /// [`crate::environment::Destroyed`] proof. The user's choice to forget it
+    /// goes through [`HelmStore::forget_host_row`] (R-SQ5AE).
     Tensorlake,
     /// A session-owned rootless container reached through its current place.
     /// Its synthetic destination is registry identity, never an SSH endpoint.
@@ -1583,6 +1592,11 @@ pub struct TensorlakeBinding {
     /// missing sandbox is not proof of absence until the shared create
     /// settle window has passed. Recording an observed id clears this.
     pub pending_create_at: Option<i64>,
+    /// Which key can say what became of the sandbox: one known to reach it,
+    /// or the one that sent the outstanding create. `None` when that is
+    /// unknown, and then "not found" settles nothing
+    /// ([`crate::tensorlake::reach`]).
+    pub key: Option<crate::tensorlake::reach::KeyFingerprint>,
     /// The recipe the host was made from. Kept as a name rather than a copy:
     /// tunnels and the host's details read the recipe as it is now.
     pub recipe: String,
@@ -1754,6 +1768,19 @@ type KindAndBindingColumns = (
     Option<String>,
 );
 
+impl TensorlakeBinding {
+    /// Whether both describe the same recorded creation. A status check can
+    /// record a key at any time, which changes nothing about the sandbox, so
+    /// it must not invalidate a setup offer the user is still reading.
+    pub(crate) fn same_creation(&self, other: &Self) -> bool {
+        *self
+            == Self {
+                key: self.key.clone(),
+                ..other.clone()
+            }
+    }
+}
+
 /// One `hosts` row's columns, read positionally by [`HelmStore::list_hosts`]
 /// before the fallible [`HostKind::from_columns`] decode — mirrors the
 /// supervisor store's `SessionColumns` two-stage split (a rusqlite row
@@ -1805,6 +1832,8 @@ type RawHostRow = (
     // Schema 113: the cause paired with the completion time above.
     Option<String>,
     // Schema 116: who this helm knows to manage the host.
+    Option<String>,
+    // Schema 117: a key known to reach the Tensorlake sandbox.
     Option<String>,
 );
 
@@ -2785,7 +2814,8 @@ pub enum HostStoreError {
     /// [`HelmStore::remove_host_row`] was asked to forget an environment host
     /// without proof that its resource was deleted. Reaching this is a bug in
     /// the caller, not a user error: every user-facing removal of such a
-    /// host deletes the sandbox first.
+    /// host deletes the sandbox first or records the user's choice to forget it
+    /// (R-SQ5AE).
     #[error(
         "host {0} owns an environment; Farhelm removes it only after confirmed environment deletion"
     )]
@@ -3042,14 +3072,47 @@ fn alias_collision(
     Ok(unaliased_local.map(|()| local_name))
 }
 
+/// What lets a removal drop the row of an environment host, whose row is
+/// Farhelm's only record of a machine that may cost money (R-SQ5AE). A plain
+/// SSH host needs none.
+#[derive(Clone, Copy)]
+enum RemovalPermit {
+    /// Nothing: an environment row stays.
+    None,
+    /// The provider's proof that this row's machine is gone.
+    Destroyed,
+    /// The user's choice to forget a Tensorlake sandbox that no saved key can
+    /// confirm (R-ZSN74). Never good for a container, which has its own way out
+    /// ([`HelmStore::forget_container_host`]).
+    ForgottenSandbox,
+}
+
+impl RemovalPermit {
+    /// Whether this lets the row of an environment host of `kind` go.
+    fn covers(self, kind: HostKind) -> bool {
+        match self {
+            Self::None => false,
+            Self::Destroyed => true,
+            Self::ForgottenSandbox => match kind {
+                HostKind::Tensorlake => true,
+                HostKind::Podman | HostKind::Ssh | HostKind::Local => false,
+            },
+        }
+    }
+}
+
 /// The end of every host removal: refuse a host that may not go, delete its row
-/// with everything filed under it, and commit. `proven` says that the caller
-/// holds the proof an environment row needs ([`HelmStore::remove_host_row`]).
+/// with everything filed under it, and commit. `permit` is what the caller holds
+/// that lets an environment row go ([`HelmStore::remove_host_row`]).
 ///
 /// Whatever still refers to the host as a container host refuses it here, so a
 /// caller that means to drop those references deletes them first, in this same
 /// transaction.
-fn delete_host(tx: rusqlite::Transaction<'_>, host: HostId, proven: bool) -> anyhow::Result<()> {
+fn delete_host(
+    tx: rusqlite::Transaction<'_>,
+    host: HostId,
+    permit: RemovalPermit,
+) -> anyhow::Result<()> {
     let kind: Option<(String, Option<String>, Option<String>)> = tx
         .query_row(
             "SELECT kind, tensorlake_sandbox, environment_provider FROM hosts WHERE id = ?1",
@@ -3066,7 +3129,7 @@ fn delete_host(tx: rusqlite::Transaction<'_>, host: HostId, proven: bool) -> any
     match kind {
         None => Err(anyhow::Error::new(HostStoreError::HostNotFound(host))),
         Some(HostKind::Local) => Err(anyhow::Error::new(HostStoreError::LocalHostImmutable)),
-        Some(HostKind::Tensorlake | HostKind::Podman) if !proven => {
+        Some(kind @ (HostKind::Tensorlake | HostKind::Podman)) if !permit.covers(kind) => {
             Err(anyhow::Error::new(HostStoreError::SandboxNotDeleted(host)))
         }
         Some(HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman) => {
@@ -3719,6 +3782,7 @@ pub struct HelmStore {
 ///   connection writes or removes both credential files once (R-FZTH7).
 /// - 116: `hosts.managed_by`, who this helm knows to manage each host. See
 ///   [`MANAGED_BY_COLUMN`] and [`MARK_KNOWN_MANAGERS_SQL`].
+/// - 117: which Tensorlake key reaches each sandbox host, unknown on upgrade. See [`TENSORLAKE_KEY_COLUMN`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4075,7 +4139,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 116;",
+              PRAGMA user_version = 117;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -4106,6 +4170,9 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // After the suspend cause, matching schema 116's migration order.
         add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
             .context("adding who manages each host")?;
+        // Last among the host columns, matching schema 117's migration.
+        add_missing_host_columns(&tx, &[TENSORLAKE_KEY_COLUMN])
+            .context("adding the key fingerprint of Tensorlake hosts")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -6304,6 +6371,17 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("migrating helm.db to schema version 116")?;
         version = 116;
     }
+    if version == 116 {
+        // Existing sandboxes start without a fingerprint, which means that
+        // the key is unknown. The key saved now proves nothing about them:
+        // it may have replaced the one they were created with. The first
+        // answer about each sandbox records its key (R-ATE0W).
+        add_missing_host_columns(&tx, &[TENSORLAKE_KEY_COLUMN])
+            .context("adding the key fingerprint of Tensorlake hosts")?;
+        tx.execute_batch("PRAGMA user_version = 117;")
+            .context("migrating helm.db to schema version 117")?;
+        version = 117;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -6518,6 +6596,7 @@ fn tensorlake_binding(
     recipe: Option<String>,
     resources: Option<String>,
     pending_create_at: Option<i64>,
+    key: Option<String>,
 ) -> anyhow::Result<Option<TensorlakeBinding>> {
     let Some(sandbox) = sandbox else {
         return Ok(None);
@@ -6529,6 +6608,7 @@ fn tensorlake_binding(
         sandbox,
         sandbox_id,
         pending_create_at,
+        key: key.map(crate::tensorlake::reach::KeyFingerprint::stored),
         recipe,
         resources: resources.and_then(|json| serde_json::from_str(&json).ok()),
     }))
@@ -8332,7 +8412,7 @@ impl HelmStore {
                      tensorlake_sandbox, tensorlake_sandbox_id, tensorlake_recipe, \
                      tensorlake_resources, environment_suspended_at, tensorlake_pending_create_at, own_sessions_without_asking, session_owned \
                      , environment_provider, place_host, podman_container_id, podman_user, podman_home, podman_uid,
-                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed, environment_suspend_cause, managed_by FROM hosts ORDER BY id ASC",
+                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed, environment_suspend_cause, managed_by, tensorlake_key_fingerprint FROM hosts ORDER BY id ASC",
                 )
                 .context("preparing host list query")?;
                     let raw: Vec<RawHostRow> = stmt
@@ -8374,6 +8454,7 @@ impl HelmStore {
                                 r.get(33)?,
                                 r.get(34)?,
                                 r.get(35)?,
+                                r.get(36)?,
                             ))
                         })
                         .context("querying hosts")?
@@ -8418,6 +8499,7 @@ impl HelmStore {
                                 sign_in_needed,
                                 environment_suspend_cause,
                                 managed_by,
+                                tensorlake_key,
                             )| {
                                 let host_kind =
                                     HostKind::from_columns(&kind, tensorlake_sandbox.as_deref(), environment_provider.as_deref())?;
@@ -8435,6 +8517,7 @@ impl HelmStore {
                                     tensorlake_recipe,
                                     tensorlake_resources,
                                     tensorlake_pending_create_at,
+                                    tensorlake_key,
                                 )?;
                                 Ok(HostRow {
                                     id,
@@ -8668,7 +8751,8 @@ impl HelmStore {
     /// is the record of what Farhelm is about to create (P3), so it is
     /// written before anything billed happens. Forgetting the row later requires
     /// proof that the sandbox and the snapshots that go with it (R-ZSN74) are
-    /// gone ([`Self::remove_host_row`]).
+    /// gone ([`Self::remove_host_row`]), or the user's choice to forget it
+    /// ([`Self::forget_host_row`]).
     ///
     /// One transaction refuses a destination that is already an entry and a
     /// name another host displays as ([`new_entry_conflict`], the same
@@ -8746,23 +8830,26 @@ impl HelmStore {
 
     /// Record Tensorlake's id when a create answers or an operation recovers an outstanding create.
     /// Later mutations use the saved id so retries can find the same sandbox and its snapshots.
-    /// Saving the id also settles any outstanding create in the same write.
+    /// Saving the id also settles any outstanding create in the same write, and records `key`, which
+    /// the answer proved to reach the sandbox.
     /// Returns whether a Tensorlake row was there to update.
     pub(crate) async fn set_tensorlake_sandbox_id(
         &self,
         host: HostId,
         sandbox_id: &str,
+        key: &crate::tensorlake::reach::KeyFingerprint,
     ) -> anyhow::Result<bool> {
         let sandbox_id = sandbox_id.to_string();
+        let key = key.as_str().to_string();
         self.conn
             .call(
                 "set Tensorlake sandbox id task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<bool> {
                     let changed = conn
                         .execute(
-                            "UPDATE hosts SET tensorlake_sandbox_id = ?2, tensorlake_pending_create_at = NULL \
-                             WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake')",
-                            rusqlite::params![host, sandbox_id],
+                            "UPDATE hosts SET tensorlake_sandbox_id = ?2, tensorlake_pending_create_at = NULL, \
+                             tensorlake_key_fingerprint = ?3 WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake')",
+                            rusqlite::params![host, sandbox_id, key],
                         )
                         .context("recording the Tensorlake sandbox id")?;
                     Ok(changed == 1)
@@ -8771,20 +8858,48 @@ impl HelmStore {
             .await
     }
 
-    /// Mark an outstanding create before sending it, or clear it after a
-    /// definite refusal or a settled missing lookup. Host provisioning and
+    /// Remember that `key` reaches the sandbox with `sandbox_id`, after
+    /// Tensorlake answered about it. Bound to the ID, so an answer about
+    /// another sandbox, or one that arrives after the row changed, records
+    /// nothing. `replace` says whether it may take the place of another key.
+    /// Only a caller that read the row's key before it asked has reason to:
+    /// a late answer about an unknown key must not undo a newer record.
+    /// Returns whether the key was recorded.
+    pub(crate) async fn note_tensorlake_key(
+        &self,
+        host: HostId,
+        sandbox_id: &str,
+        key: &crate::tensorlake::reach::KeyFingerprint,
+        replace: bool,
+    ) -> anyhow::Result<bool> {
+        let (sandbox_id, key) = (sandbox_id.to_string(), key.as_str().to_string());
+        self.conn
+            .call("record a Tensorlake key fingerprint task panicked", move |conn| {
+                Ok(conn.execute(
+                    "UPDATE hosts SET tensorlake_key_fingerprint = ?3 \
+                     WHERE id = ?1 AND tensorlake_sandbox_id = ?2 AND tensorlake_sandbox IS NOT NULL \
+                     AND (?4 OR tensorlake_key_fingerprint IS NULL)",
+                    rusqlite::params![host, sandbox_id, key, replace],
+                )? == 1)
+            })
+            .await
+    }
+
+    /// Mark an outstanding create before sending it, with the key that sends
+    /// it, or clear both after a definite refusal or a settled missing lookup. Host provisioning and
     /// deletion serialize through the existing per-host provision lock.
     pub(crate) async fn set_tensorlake_pending_create(
         &self,
         host: HostId,
-        sent: Option<i64>,
+        sent: Option<(i64, crate::tensorlake::reach::KeyFingerprint)>,
     ) -> anyhow::Result<bool> {
+        let (sent, key) = sent.map(|(at, key)| (at, key.as_str().to_string())).unzip();
         self.conn.call("set Tensorlake pending create task panicked", move |conn| {
             Ok(conn.execute(
-                "UPDATE hosts SET tensorlake_pending_create_at = ?2, \
+                "UPDATE hosts SET tensorlake_pending_create_at = ?2, tensorlake_key_fingerprint = ?3, \
                  tensorlake_prepared_install_json = CASE WHEN ?2 IS NULL THEN NULL ELSE tensorlake_prepared_install_json END \
                  WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake')",
-                rusqlite::params![host, sent],
+                rusqlite::params![host, sent, key],
             )? == 1)
         }).await
     }
@@ -8799,15 +8914,17 @@ impl HelmStore {
         &self,
         host: HostId,
         sent: i64,
+        key: &crate::tensorlake::reach::KeyFingerprint,
         facts: &crate::tensorlake::prepared::PreparedInstallFacts,
     ) -> anyhow::Result<bool> {
+        let key = key.as_str().to_string();
         let json = serde_json::to_string(facts).context("encoding prepared installation facts")?;
         self.conn.call("record prepared Tensorlake create task panicked", move |conn| {
             Ok(conn.execute(
-                "UPDATE hosts SET tensorlake_pending_create_at = ?2, tensorlake_prepared_install_json = ?3 \
+                "UPDATE hosts SET tensorlake_pending_create_at = ?2, tensorlake_prepared_install_json = ?3, tensorlake_key_fingerprint = ?4 \
                  WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake') \
                    AND tensorlake_sandbox_id IS NULL AND remote_farhelm IS NULL AND remote_state_dir IS NULL",
-                rusqlite::params![host, sent, json],
+                rusqlite::params![host, sent, json, key],
             )? == 1)
         }).await
     }
@@ -10291,16 +10408,18 @@ impl HelmStore {
     /// (PLAN_M6.md item 4) — and [`HostStoreError::HostNotFound`] for an
     /// id nothing currently holds.
     ///
-    /// A Tensorlake host is forgotten only with `deleted`, the teardown's
+    /// A Tensorlake host is removed here only with `deleted`, the teardown's
     /// proof ([`crate::environment::Destroyed`]) that its sandbox
     /// and the snapshots that go with it (R-ZSN74) are gone, for this very row;
     /// without one it is refused with [`HostStoreError::SandboxNotDeleted`].
+    /// The user's choice to forget it goes through [`Self::forget_host_row`]
+    /// (R-SQ5AE).
     /// The row is Farhelm's only record that the sandbox exists (D6, P3),
     /// so forgetting it first would leave the sandbox billing with nothing
     /// in Farhelm pointing at it. Kept in the store rather than at each
     /// caller so that no removal path, present or future, can get it wrong.
-    /// The one other way out is [`Self::forget_container_host`], for a container
-    /// host whose machine is gone, where the user gives up on that proof.
+    /// [`Self::forget_container_host`] is for a container host whose machine is
+    /// gone, where the user gives up on that proof.
     /// Removal also revokes the row's grants: full sync keeps a power loss
     /// from restoring that authority after the user was told it was removed.
     pub(crate) async fn remove_host_row(
@@ -10308,14 +10427,36 @@ impl HelmStore {
         host: HostId,
         deleted: Option<&crate::environment::Destroyed>,
     ) -> anyhow::Result<()> {
-        let proven = deleted.is_some_and(|proof| proof.host() == host);
+        let permit = match deleted {
+            Some(proof) if proof.host() == host => RemovalPermit::Destroyed,
+            _ => RemovalPermit::None,
+        };
+        self.delete_host_row(host, permit).await
+    }
+
+    /// Delete a Tensorlake host's row because the user chose to forget a
+    /// sandbox that no saved key can confirm (R-ZSN74), and everything filed
+    /// under it. Not a proof that the sandbox is gone: it may still exist and
+    /// cost money, which the user was warned about. The choice holds for the
+    /// host it was made for, and for no other kind of environment.
+    pub(crate) async fn forget_host_row(
+        &self,
+        choice: &crate::environment::ForgottenByUser,
+    ) -> anyhow::Result<()> {
+        self.delete_host_row(choice.host(), RemovalPermit::ForgottenSandbox)
+            .await
+    }
+
+    /// The one deletion behind [`Self::remove_host_row`] and
+    /// [`Self::forget_host_row`], which differ only in what permits it.
+    async fn delete_host_row(&self, host: HostId, permit: RemovalPermit) -> anyhow::Result<()> {
         self.conn
             .call_full_sync_if(
                 true,
                 "remove host task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<()> {
                     let tx = conn.transaction().context("beginning host removal")?;
-                    delete_host(tx, host, proven)
+                    delete_host(tx, host, permit)
                 },
             )
             .await
@@ -13006,6 +13147,53 @@ mod tests {
             migrated.creation_build().await.unwrap().as_deref(),
             Some("0.43.0")
         );
+    }
+
+    /// A database from before Farhelm recorded keys opens with every sandbox's
+    /// key unknown. It must not take the key saved now for the sandbox's own:
+    /// the user may have replaced it before upgrading, and "not found" under
+    /// it would then end the record of a sandbox that still costs money
+    /// (R-ATE0W).
+    ///
+    /// Specifically: a schema-116 database with a saved key and a sandbox host
+    /// migrates to a table like a fresh one, with the rest of the host
+    /// unchanged and no fingerprint.
+    #[farhelm_testtrace::test]
+    async fn schema_117_leaves_the_key_of_existing_sandboxes_unknown() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("helm.db");
+        crate::tensorlake::accounts::save_key(&store, Some("tl_saved")).await;
+        let host = store
+            .register_tensorlake_host(sandbox_registration("upgraded"))
+            .await
+            .unwrap();
+        let key = crate::tensorlake::reach::fingerprint_of("tl_saved");
+        assert!(
+            store
+                .set_tensorlake_sandbox_id(host, "sbx-1", &key)
+                .await
+                .unwrap()
+        );
+        let mut expected = store.list_hosts().await.unwrap();
+        let schema = schema_objects(&store.conn.lock());
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint; PRAGMA user_version = 116;",
+            )
+            .unwrap();
+        drop(store);
+
+        let migrated = HelmStore::open(&path).await.unwrap();
+        assert_eq!(migrated.schema_version, SCHEMA_VERSION);
+        assert_eq!(schema_objects(&migrated.conn.lock()), schema);
+        let forgotten: Vec<_> = expected
+            .iter_mut()
+            .filter_map(|row| row.tensorlake.as_mut()?.key.take())
+            .collect();
+        assert_eq!(forgotten, [key], "premise: the key was recorded before");
+        assert_eq!(migrated.list_hosts().await.unwrap(), expected);
     }
 
     /// Schema 84 is what the stable release of the time (v0.39.0) created
@@ -20045,8 +20233,10 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN managed_by;
-                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str =
+        "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+             ALTER TABLE hosts DROP COLUMN managed_by;
+             ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
              ALTER TABLE hosts DROP COLUMN tunnels_json;
              ALTER TABLE hosts DROP COLUMN credentials_json;
              ALTER TABLE hosts DROP COLUMN sign_in_needed;
@@ -20070,7 +20260,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN managed_by;
+                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
@@ -20130,7 +20321,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN managed_by;
+                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
@@ -20230,7 +20422,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN managed_by;
+                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
@@ -20663,6 +20856,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
@@ -20854,7 +21048,8 @@ mod tests {
         {
             let conn = store.conn.lock();
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN managed_by;
+                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
             )
@@ -21546,7 +21741,7 @@ mod tests {
     /// enough. The result has a fresh database's schema, and a later open marks nothing again.
     #[farhelm_testtrace::test]
     async fn schema_116_marks_the_hosts_this_helm_has_connected_to() {
-        /// The later columns a schema-107 database lacks, on top of the one a schema-115 one does.
+        /// The later columns a schema-107 database lacks, on top of the two a schema-115 one does.
         const TO_107: &str = "
             ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
             ALTER TABLE preferences DROP COLUMN voice_preamble;
@@ -21583,6 +21778,7 @@ mod tests {
                 .lock()
                 .execute_batch(&format!(
                     "UPDATE hosts SET tensorlake_credential_delivery = '{{}}' WHERE id IN ({used}, {unreached});
+                     ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                      ALTER TABLE hosts DROP COLUMN managed_by;
                      {rewind}
                      PRAGMA user_version = {from};"
@@ -22223,11 +22419,18 @@ mod tests {
             .unwrap();
         store.set_yolo_without_asking(owned, false).await.unwrap();
         store
-            .set_tensorlake_pending_create(owned, Some(42))
+            .set_tensorlake_pending_create(
+                owned,
+                Some((42, crate::tensorlake::reach::fingerprint_of("k"))),
+            )
             .await
             .unwrap();
         store
-            .set_tensorlake_sandbox_id(owned, "sandbox-id")
+            .set_tensorlake_sandbox_id(
+                owned,
+                "sandbox-id",
+                &crate::tensorlake::reach::fingerprint_of("k"),
+            )
             .await
             .unwrap();
         store
@@ -22296,7 +22499,10 @@ mod tests {
             .await
             .unwrap();
         store
-            .set_tensorlake_pending_create(host, Some(42))
+            .set_tensorlake_pending_create(
+                host,
+                Some((42, crate::tensorlake::reach::fingerprint_of("k"))),
+            )
             .await
             .unwrap();
         store
@@ -22323,7 +22529,14 @@ mod tests {
             .record_create_history(host, "kept", &session("kept-session", 123))
             .await
             .unwrap();
-        let rows = store.list_hosts().await.unwrap();
+        let mut rows = store.list_hosts().await.unwrap();
+        // Schema 117 added the key's fingerprint, so an upgraded create is one
+        // whose key is unknown. Everything else must survive.
+        for row in &mut rows {
+            if let Some(binding) = &mut row.tensorlake {
+                binding.key = None;
+            }
+        }
         let cached = store.cached_sessions(host).await.unwrap();
         let history = history_counts(&store, host, "kept");
         let seen = store
@@ -22486,7 +22699,12 @@ mod tests {
         );
         assert!(
             store
-                .set_tensorlake_prepared_create(host, 42, &facts)
+                .set_tensorlake_prepared_create(
+                    host,
+                    42,
+                    &crate::tensorlake::reach::fingerprint_of("k"),
+                    &facts
+                )
                 .await
                 .unwrap()
         );
@@ -22511,7 +22729,11 @@ mod tests {
         );
         assert!(
             store
-                .set_tensorlake_sandbox_id(host, "owned-clone")
+                .set_tensorlake_sandbox_id(
+                    host,
+                    "owned-clone",
+                    &crate::tensorlake::reach::fingerprint_of("k")
+                )
                 .await
                 .unwrap()
         );
@@ -22560,7 +22782,12 @@ mod tests {
         );
         assert!(
             !store
-                .set_tensorlake_prepared_create(host, 43, &facts)
+                .set_tensorlake_prepared_create(
+                    host,
+                    43,
+                    &crate::tensorlake::reach::fingerprint_of("k"),
+                    &facts
+                )
                 .await
                 .unwrap(),
             "a later Rerun cannot turn an admitted host into another initial create"

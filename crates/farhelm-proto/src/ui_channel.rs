@@ -283,6 +283,9 @@ pub enum HelmMarker {
     /// [`crate::http::RECIPE_IN_USE_HEADER`]: recipe Delete refused because
     /// hosts use the recipe. The body lists them.
     RecipeInUse,
+    /// [`crate::http::TENSORLAKE_FORGET_HEADER`]: a Delete no saved
+    /// Tensorlake key can confirm. The app may offer to forget the entry.
+    TensorlakeForget,
     /// [`crate::http::STOP_AND_SUSPEND_TIMEOUT_HEADER`]: the helm's wait for
     /// Stop and suspend elapsed. The host state can still change.
     StopAndSuspendReplyBound,
@@ -298,7 +301,7 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 13] = [
+    pub const ALL: [HelmMarker; 14] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -308,6 +311,7 @@ impl HelmMarker {
         HelmMarker::EnvironmentUnasked,
         HelmMarker::RecipeCaptureConfirmation,
         HelmMarker::RecipeInUse,
+        HelmMarker::TensorlakeForget,
         HelmMarker::StopAndSuspendReplyBound,
         HelmMarker::StopAndSuspendSuspendFailed,
         HelmMarker::StopAndSuspendCleanupIncomplete,
@@ -343,6 +347,10 @@ impl HelmMarker {
                 http::RECIPE_CAPTURE_CONFIRMATION_REQUIRED,
             ),
             HelmMarker::RecipeInUse => (http::RECIPE_IN_USE_HEADER, http::RECIPE_IN_USE),
+            HelmMarker::TensorlakeForget => (
+                http::TENSORLAKE_FORGET_HEADER,
+                http::TENSORLAKE_FORGET_OFFERED,
+            ),
             HelmMarker::StopAndSuspendReplyBound => (
                 http::STOP_AND_SUSPEND_TIMEOUT_HEADER,
                 http::STOP_AND_SUSPEND_REPLY_BOUND,
@@ -2012,6 +2020,12 @@ mod tests {
                 "x-farhelm-recipe-in-use",
                 "hosts-listed",
                 "recipe_in_use",
+            ),
+            (
+                HelmMarker::TensorlakeForget,
+                "x-farhelm-tensorlake-forget",
+                "deletion-unconfirmed",
+                "tensorlake_forget",
             ),
             (
                 HelmMarker::StopAndSuspendReplyBound,

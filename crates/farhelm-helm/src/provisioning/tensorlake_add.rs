@@ -20,11 +20,12 @@ use crate::store::{NewHostEntry, NewTensorlakeHost};
 use crate::tensorlake::api::{CreateSandbox, Resources};
 use crate::tensorlake::{
     Tensorlake,
-    api::{SandboxSource, TensorlakeError},
+    api::SandboxSource,
     build::SnapshotTooLarge,
     config::helm_tag,
-    hosts::{FailedWithNextStep, SandboxSuspended},
+    hosts::{FailedWithNextStep, SandboxSuspended, unsettled_setup},
     prepared::PreparedInstallFacts,
+    reach::{find_recorded, may_still_appear},
 };
 use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::provisioning::SetupConsent;
@@ -1211,7 +1212,7 @@ impl ProvisioningService {
                         && plan
                             .recovery
                             .as_ref()
-                            .is_none_or(|expected| expected == binding)
+                            .is_none_or(|expected| expected.same_creation(binding))
                         && row.session_owned == (plan.scope.ownership == CreationOwnership::Session)
                 })
             })
@@ -1416,6 +1417,7 @@ impl ProvisioningService {
                     host,
                     &host_write,
                     RunTask::Detach,
+                    crate::environment::OnUnconfirmed::Keep,
                 )
                 .await;
                 drop(host_write);
@@ -1474,22 +1476,13 @@ impl ProvisioningService {
             .tensorlake
             .as_ref()
             .ok_or_else(|| refused("the host is no longer a Tensorlake sandbox"))?;
-        let sandbox_exists = match plan
-            .tensorlake
-            .api()
-            .get_sandbox(&key, binding.sandbox_id.as_deref().unwrap_or(&plan.sandbox))
+        let sandbox_exists = find_recorded(plan.tensorlake.api(), &key, binding)
             .await
-        {
-            Ok(_) => true,
-            Err(TensorlakeError::NotFound { .. }) => false,
-            Err(error) => return Err(error.into()),
-        };
+            .map_err(|unsettled| unsettled_setup(&plan.sandbox, unsettled))?
+            .is_some();
         // A pending create's 404 does not yet prove absence. Keep the same
         // settle window as creation/deletion, before starting any billed build.
-        let pending_create = binding.pending_create_at.is_some_and(|sent| {
-            crate::environment::recipes::now_secs()
-                < sent + crate::environment::build::CREATE_SETTLE_SECS
-        });
+        let pending_create = binding.pending_create_at.is_some_and(may_still_appear);
         let needs_snapshot = !sandbox_exists && binding.sandbox_id.is_none() && !pending_create;
         if needs_snapshot && !plan.scope.allow_build {
             return Err(FailedWithNextStep {

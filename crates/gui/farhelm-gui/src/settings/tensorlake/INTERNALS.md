@@ -7,7 +7,7 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
 **Tensorlake key and SSH key**
 
 - R-6Z0H7: Settings holds one Tensorlake account context for both key forms; the forms share only acknowledged metadata,
-  discovery revisions and request serialization, never drafts or outcomes.
+  discovery revisions, request serialization and whether a key check or its question is open, never drafts or outcomes.
 - R-KC8WE: After Create SSH key is refused because a generation is still running (R-T4BR0), Settings reads the account
   once and does not poll for the key.
 
@@ -32,11 +32,12 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
 
 Beyond R-1TKV9: The Settings dialog owns one Tensorlake account context above both mounted panels (Credentials and
 Tensorlake; `crates/gui/farhelm-gui/src/settings/tensorlake_key.rs`). The key editors share only acknowledged metadata,
-key and test discovery revisions, and the serialization of key requests. Each editor's secret draft and its outcomes
-stay local to that editor.
+key and test discovery revisions, the serialization of key requests, and whether a key check or its question is open.
+Each editor's secret draft and its outcomes stay local to that editor.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::the_other_key_form_waits_for_the_check_and_its_question
 
 ### R-KC8WE: One account read after a refused Create SSH key
 

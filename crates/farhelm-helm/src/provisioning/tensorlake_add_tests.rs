@@ -389,7 +389,11 @@ impl Fixture {
         assert!(
             self.harness
                 .store
-                .set_tensorlake_sandbox_id(host, &created.sandbox_id)
+                .set_tensorlake_sandbox_id(
+                    host,
+                    &created.sandbox_id,
+                    &crate::tensorlake::reach::fingerprint_of("fixture-key")
+                )
                 .await
                 .unwrap()
         );
@@ -3057,7 +3061,11 @@ async fn prepared_create_recovers_its_exact_install_facts_after_restart() {
             assert!(
                 f.harness
                     .store
-                    .set_tensorlake_sandbox_id(host, &created.sandbox_id)
+                    .set_tensorlake_sandbox_id(
+                        host,
+                        &created.sandbox_id,
+                        &crate::tensorlake::reach::fingerprint_of("fixture-key")
+                    )
                     .await
                     .unwrap()
             );
@@ -3929,6 +3937,111 @@ async fn rerun_does_not_build_while_a_sandbox_is_unsettled_or_recorded_gone() {
     }
 }
 
+/// Spec: when the saved key is not the one the host's sandbox was asked for
+/// with, setup starts no build and creates nothing. It fails with advice to
+/// save that key or delete the host. That holds for a create whose answer was
+/// lost long ago and for a sandbox whose ID is known, with another key on
+/// record or none.
+///
+/// Why: "not found" under another project's key says nothing about the sandbox,
+/// which may still run. Setup used to take it as proof, and then paid for a
+/// build and a second sandbox, or told the user that the first one was gone.
+#[farhelm_testtrace::test]
+async fn rerun_under_another_key_builds_nothing_and_asks_for_the_first_key() {
+    for (recorded, first_key) in [
+        (false, Some("another-key")),
+        (false, None),
+        (true, Some("another-key")),
+        (true, None),
+    ] {
+        let case = format!("recorded: {recorded}, first key: {first_key:?}");
+        let f = fixture(false).await;
+        let host = f.legacy_host().await;
+        f.rerun(host).await;
+        assert_eq!(f.finish(host).await.status, RunStatus::Completed, "{case}");
+        // The saved key's project has no such sandbox.
+        let mut model = f.model();
+        model.sandboxes.clear();
+        std::fs::write(
+            f.root.path().join("api/state.json"),
+            serde_json::to_vec(&model).unwrap(),
+        )
+        .unwrap();
+        f.harness
+            .store
+            .update_tensorlake_recipe_state("test-recipe", |_, state| *state = Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        let fingerprint = first_key.map(crate::tensorlake::reach::fingerprint_of);
+        // Old enough that waiting for the create to settle is not the reason.
+        let sent = (!recorded).then(|| {
+            crate::environment::recipes::now_secs()
+                - crate::environment::build::CREATE_SETTLE_SECS
+                - 1
+        });
+        f.harness
+            .store
+            .conn()
+            .call("plant a sandbox of another key", move |conn| {
+                conn.execute(
+                    "UPDATE hosts SET tensorlake_key_fingerprint = ?2, tensorlake_pending_create_at = ?3,
+                         tensorlake_sandbox_id = CASE WHEN ?3 IS NULL THEN tensorlake_sandbox_id END
+                     WHERE id = ?1",
+                    rusqlite::params![host, fingerprint.as_ref().map(|key| key.as_str()), sent],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let binding = || async {
+            f.harness
+                .store
+                .list_hosts()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == host)
+                .unwrap()
+                .tensorlake
+                .unwrap()
+        };
+        let before = binding().await;
+        assert_eq!(before.sandbox_id.is_some(), recorded, "premise, {case}");
+
+        let ProbeResponse::TensorlakeProvisionable { probe_id, .. } =
+            f.probe(ProbeDestination::TensorlakeHost { host }).await
+        else {
+            panic!("rerun plan, {case}")
+        };
+        f.service.start_add(answered(probe_id)).await.unwrap();
+        let view = f.finish(host).await;
+        assert_eq!(view.status, RunStatus::Failed, "{case}");
+        assert_eq!(
+            view.message.unwrap(),
+            format!(
+                "The saved Tensorlake API key can't see sandbox {}. \
+                 Save the key this sandbox was created with, or another key that can see it, in Settings → \
+                 Tensorlake, or delete this host",
+                before.sandbox
+            ),
+            "{case}"
+        );
+        let events = std::fs::read_to_string(f.root.path().join("api/events.jsonl")).unwrap();
+        assert!(
+            !events
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .any(|event| event["op"] == "create_sandbox"),
+            "neither a host nor a builder create may be sent, {case}"
+        );
+        assert!(
+            binding().await.same_creation(&before),
+            "the record of the sandbox stays, {case}"
+        );
+    }
+}
+
 /// New hosts from a migrated image or snapshot definition need the same built
 /// snapshot as Ubuntu recipes. The base starts the builder; only its result
 /// starts the host, so agents and package layers cannot be bypassed.
@@ -4457,7 +4570,13 @@ async fn settled_absence_and_definite_refusal_allow_delete() {
                 - crate::environment::build::CREATE_SETTLE_SECS;
             f.harness
                 .store
-                .set_tensorlake_pending_create(row.id, Some(settled))
+                .set_tensorlake_pending_create(
+                    row.id,
+                    Some((
+                        settled,
+                        crate::tensorlake::reach::fingerprint_of("fixture-key"),
+                    )),
+                )
                 .await
                 .unwrap();
         }

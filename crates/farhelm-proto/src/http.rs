@@ -119,9 +119,16 @@ pub const ENVIRONMENT_UNASKED: &str = "nothing-decided";
 pub const RECIPE_CAPTURE_CONFIRMATION_HEADER: &str = "x-farhelm-recipe-capture-confirmation";
 /// The recipe Delete may forget that capture only with explicit consent.
 pub const RECIPE_CAPTURE_CONFIRMATION_REQUIRED: &str = "confirmation-required";
+/// Marks the 409 of a host or recipe Delete that no saved Tensorlake key can
+/// confirm, so that the app may offer to forget the entry (R-V61JM, R-ZSN74).
+/// A host's reply has the reason as plain text, a recipe's has a
+/// [`crate::tensorlake::UnconfirmedCleanup`].
+pub const TENSORLAKE_FORGET_HEADER: &str = "x-farhelm-tensorlake-forget";
+/// The one value of [`TENSORLAKE_FORGET_HEADER`].
+pub const TENSORLAKE_FORGET_OFFERED: &str = "deletion-unconfirmed";
 /// Marks a recipe Delete refused because hosts use the recipe. The body is a
 /// [`crate::recipes::RecipeInUse`] that lists all of them. The marker tells
-/// this 409 apart from the route's others, whose bodies are prose (R-S8BCN).
+/// this 409 apart from the route's others (R-S8BCN).
 pub const RECIPE_IN_USE_HEADER: &str = "x-farhelm-recipe-in-use";
 /// The one value of [`RECIPE_IN_USE_HEADER`].
 pub const RECIPE_IN_USE: &str = "hosts-listed";

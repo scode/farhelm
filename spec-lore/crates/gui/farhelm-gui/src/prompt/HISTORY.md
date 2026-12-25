@@ -57,6 +57,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-BW9DK): the bulk question for Restart/Replace, which the maintainer decided on that day, can be reworded
   in place like the others. Source: triage outcome `trailing-bulk-replace-skipped-confirm-closes-tabs.md`, executed by
   the `always-ask-before-hidden-loss` plan.
+- 2026-12-24 (R-GYPW2): the maintainer approved that a refused host removal that offers to forget the entry is replaced
+  by that question. Until then only the import question could give way after a failed answer. Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all, and remember which key each sandbox belongs
+  to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-TRBNN): follows from the same decision. The host remove confirmation used to show every refusal itself.
+  One that offers to forget the entry now replaces it with that question. If the user has moved on, the first question
+  stays, because a late result may open nothing then (R-V4P1S). Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
 
 ## Earlier behavior
 

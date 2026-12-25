@@ -1183,6 +1183,232 @@ impl ProviderUi {
     }
 }
 
+// ---- What no saved Tensorlake key can confirm ------------------------------------------------------------------------
+
+/// The words of the three questions about Tensorlake entries a key can't see: the Hosts question that offers to forget
+/// a sandbox (`hosts::remove`), a recipe Delete's own offer (`settings::recipes`), and the question before a new key is
+/// saved (`settings::tensorlake_key`).
+///
+/// They share how an entry is named. The user has to find it in the Tensorlake account, so a sandbox goes by its exact
+/// name there and a snapshot by its ID (R-3YMM2, R-C9QCN).
+pub(crate) mod tensorlake_unconfirmed {
+    use farhelm_proto::tensorlake::{
+        MachineRecord, MachineRole, RecordedEntry, UnconfirmedCleanup,
+    };
+
+    use crate::host_text::{self, HostSentence, HostText};
+
+    /// The Hosts question's title, ahead of the host's name, and its answer.
+    pub(crate) const FORGET: &str = "Forget sandbox";
+    pub(crate) const FORGET_HELP: &str = "Try deleting the sandbox once more, then remove this host from Farhelm even if deletion can't be confirmed";
+    pub(crate) const KEEP_HOST_HELP: &str = "Keep this host in Farhelm";
+    /// The recipe question's answer.
+    pub(crate) const FORGET_RECIPE: &str = "Delete anyway";
+    pub(crate) const FORGET_RECIPE_HELP: &str =
+        "Try the deletion once more, then delete the recipe even if deletion can't be confirmed";
+    /// The key question's answers.
+    pub(crate) const SAVE_KEY: &str = "Save anyway";
+    pub(crate) const SAVE_KEY_HELP: &str =
+        "Save this key even though Farhelm couldn't confirm it can see everything above";
+    pub(crate) const KEEP_KEY_HELP: &str = "Keep editing without saving this key";
+    /// What the form says while the check is out, which can take 20 seconds.
+    pub(crate) const CHECKING: &str =
+        "Checking which of Farhelm's sandboxes and snapshots this key can see…";
+    /// Why the buttons of the form that did not ask wait. They name the page where the key was typed. The first two are
+    /// for the check, which has nothing to press yet, and the others for its question, whose answers they name.
+    pub(crate) const CHECKING_IN_CREDENTIALS: &str =
+        "Checking a new key in Settings → Credentials…";
+    pub(crate) const CHECKING_IN_TENSORLAKE: &str = "Checking a new key in Settings → Tensorlake…";
+    pub(crate) const ASKING_IN_CREDENTIALS: &str = "A new key in Settings → Credentials is waiting for your answer. Choose Save anyway or Cancel there.";
+    pub(crate) const ASKING_IN_TENSORLAKE: &str = "A new key in Settings → Tensorlake is waiting for your answer. Choose Save anyway or Cancel there.";
+
+    /// The Hosts question's body: `reason` is the helm's, and says what stood in the way (no saved key, a rejected
+    /// one, or one that can't see the sandbox).
+    pub(crate) fn forget_host(
+        id: &'static str,
+        sandbox: &HostText,
+        reason: &HostText,
+    ) -> HostSentence {
+        HostSentence::new(id)
+            .text("Forget ")
+            .host(sandbox)
+            .text("? ")
+            .host(reason)
+            .text(host_text::sentence_gap(reason))
+            .text(
+                "Farhelm can't confirm that this sandbox and its snapshots were deleted. If you save a key that can \
+                 see it, Farhelm can delete it. Forget sandbox tries the deletion once more with the currently saved \
+                 key. If that still can't be confirmed, Farhelm forgets this host and its sessions, and the sandbox \
+                 and its snapshots may still exist and cost money. Check your Tensorlake account.",
+            )
+    }
+
+    /// The recipe question, for everything `cleanup` lists. One question covers them all, and its answer covers
+    /// nothing else (R-MSEN9).
+    pub(crate) fn forget_with_recipe(
+        id: &'static str,
+        recipe: &str,
+        cleanup: &UnconfirmedCleanup,
+    ) -> HostSentence {
+        let reason = HostText::from_host(cleanup.reason.as_str());
+        let sentence = HostSentence::new(id)
+            .text("Delete recipe ")
+            .host(&HostText::from_host(recipe))
+            .text(" anyway? ")
+            .host(&reason)
+            .text(host_text::sentence_gap(&reason));
+        if let [entry] = cleanup.entries.as_slice() {
+            return name_entry(sentence.text("Farhelm can't confirm that "), entry).text(
+                " was deleted. If you save a key that can see it, Farhelm can delete it. Delete anyway tries the \
+                 deletion once more with the currently saved key. If deletion still can't be confirmed, Farhelm \
+                 forgets it with the recipe, and it may still exist and cost money. Check your Tensorlake account.",
+            );
+        }
+        name_entries(
+            sentence.text("Farhelm can't confirm that these were deleted: "),
+            &cleanup.entries,
+        )
+        .text(
+            ". If you save a key that can see them, Farhelm can delete them. Delete anyway tries the deletion once \
+             more with the currently saved key. Anything that still can't be confirmed is forgotten with the recipe, \
+             and may still exist and cost money. Check your Tensorlake account.",
+        )
+    }
+
+    /// The recipe row's words for a refusal that came after the editor closed, when nothing is left to ask in. The
+    /// recipe's Delete checks again and can then ask, so they send the user there.
+    pub(crate) fn recipe_kept_on_row(recipe: &str, cleanup: Option<&UnconfirmedCleanup>) -> String {
+        let reason = cleanup.map_or_else(String::new, |cleanup| {
+            let reason = HostText::from_host(cleanup.reason.as_str());
+            format!("{}{}", cleanup.reason, host_text::sentence_gap(&reason))
+        });
+        let left = match cleanup.map_or(&[][..], |cleanup| &cleanup.entries) {
+            [] => ALL_DELETED.to_owned(),
+            [entry] => format!("{} was deleted", entry_words(entry)),
+            entries => {
+                let named: Vec<String> = entries.iter().map(entry_words).collect();
+                format!("these were deleted: {}", named.join(", "))
+            }
+        };
+        format!(
+            "Recipe {recipe} was not deleted. {reason}Farhelm can't confirm that {left}. To try again, use Edit, then \
+             Delete."
+        )
+    }
+
+    /// The open editor's words when it cannot ask, because the helm's list can't be read. The editor has a Delete of
+    /// its own and no Edit, unlike the row.
+    pub(crate) fn recipe_kept_in_editor(recipe: &str) -> String {
+        format!(
+            "Recipe {recipe} was not deleted. Farhelm can't confirm that {ALL_DELETED}. Try Delete again."
+        )
+    }
+
+    /// What a refusal without a list could not confirm.
+    const ALL_DELETED: &str = "all of its Tensorlake sandboxes and snapshots were deleted";
+
+    /// The question before a key is saved that was not confirmed to see `entries`.
+    pub(crate) fn save_key(id: &'static str, entries: &[RecordedEntry]) -> HostSentence {
+        let sentence = HostSentence::new(id);
+        if let [entry] = entries {
+            return name_entry(
+                sentence.text("Farhelm couldn't confirm that this key can see "),
+                entry,
+            )
+            .text(
+                ". If you save this key, Farhelm keeps it on record, but may not be able to manage or delete it, and \
+                 it may keep costing money.",
+            );
+        }
+        name_entries(
+            sentence.text("Farhelm couldn't confirm that this key can see: "),
+            entries,
+        )
+        .text(
+            ". If you save this key, Farhelm keeps them on record, but may not be able to manage or delete them. They \
+             may keep costing money.",
+        )
+    }
+
+    /// `sentence` with every entry named, separated by commas.
+    fn name_entries(mut sentence: HostSentence, entries: &[RecordedEntry]) -> HostSentence {
+        for (index, entry) in entries.iter().enumerate() {
+            if index > 0 {
+                sentence = sentence.text(", ");
+            }
+            sentence = name_entry(sentence, entry);
+        }
+        sentence
+    }
+
+    /// `sentence` with `entry` named.
+    fn name_entry(sentence: HostSentence, entry: &RecordedEntry) -> HostSentence {
+        parts(entry)
+            .into_iter()
+            .fold(sentence, |sentence, part| match part {
+                Part::Ours(words) => sentence.text(words),
+                Part::Named(name) => sentence.host(&HostText::from_host(name)),
+            })
+    }
+
+    /// One entry as plain words, for a place that takes a string and escapes it whole.
+    fn entry_words(entry: &RecordedEntry) -> String {
+        parts(entry)
+            .into_iter()
+            .map(|part| match part {
+                Part::Ours(words) => words,
+                Part::Named(name) => name,
+            })
+            .collect()
+    }
+
+    /// The app's own words, or a stored name, which is drawn escaped.
+    enum Part<'a> {
+        Ours(&'static str),
+        Named(&'a str),
+    }
+
+    /// How an entry reads: "sandbox NAME", "build sandbox NAME (ID) for recipe RECIPE", "snapshot ID for recipe
+    /// RECIPE". A recipe's machines reuse one name, so two of them can differ only in their ID; one whose create got no
+    /// answer has none, which is worth saying since it may not exist at all.
+    fn parts(entry: &RecordedEntry) -> Vec<Part<'_>> {
+        use Part::{Named, Ours};
+        match entry {
+            RecordedEntry::HostSandbox { name } => vec![Ours("sandbox "), Named(name)],
+            RecordedEntry::Machine {
+                recipe,
+                role,
+                name,
+                record,
+            } => {
+                let role = match role {
+                    MachineRole::Build => "build sandbox ",
+                    MachineRole::Preparation => "preparation sandbox ",
+                };
+                let mut parts = vec![Ours(role), Named(name)];
+                match record {
+                    MachineRecord::Id { id } => {
+                        parts.extend([Ours(" ("), Named(id), Ours(")")]);
+                    }
+                    MachineRecord::Create { .. } => {
+                        parts.push(Ours(" (may not have been created)"))
+                    }
+                }
+                parts.extend([Ours(" for recipe "), Named(recipe)]);
+                parts
+            }
+            RecordedEntry::Snapshot { recipe, id } => {
+                vec![
+                    Ours("snapshot "),
+                    Named(id),
+                    Ours(" for recipe "),
+                    Named(recipe),
+                ]
+            }
+        }
+    }
+}
+
 // ---- A session's own environment: its marks, its lifecycle words and its suspended card -------------------------------
 //
 // The session list's and the session view's words for a session that runs in a disposable environment of its own

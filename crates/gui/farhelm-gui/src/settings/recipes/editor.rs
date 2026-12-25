@@ -403,10 +403,13 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let name = self.saved.clone().expect("the golden has a saved recipe");
-        let forget_missing_captures =
-            matches!(question, crate::settings::SavedRecipeQuestion::DeleteAnyway);
+        let asked = if matches!(question, crate::settings::SavedRecipeQuestion::DeleteAnyway) {
+            leaving::DeleteQuestion::Captures
+        } else {
+            leaving::DeleteQuestion::First
+        };
         let mark = crate::focus::Mark::take(cx);
-        self.ask_recipe_delete(name, forget_missing_captures, &mark, window, cx);
+        self.ask_recipe_delete(name, asked, Default::default(), &mark, window, cx);
         assert!(
             self.delete_question
                 .as_ref()

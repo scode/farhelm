@@ -135,6 +135,8 @@ mod tensorlake_sandbox_tests;
 mod tensorlake_sandboxes;
 #[cfg(test)]
 pub(crate) use tensorlake_sandboxes::cleanup_key_refusal_for_golden;
+#[cfg(test)]
+mod tensorlake_key_tests;
 mod tensorlake_ssh_key;
 #[cfg(test)]
 mod tensorlake_tests;
@@ -2112,9 +2114,12 @@ impl Render for SettingsDialog {
         if let Some(scroll) = self.close_scroll.take()
             && !searching
         {
-            // The bottom first, applied as this frame lays the page out; the reveal then runs once this frame is on
-            // screen, when the refused control has recorded where it is drawn ([`editing::CloseScroll`]).
-            self.page_scroll.scroll_to_bottom();
+            // The page's end first, applied as this frame lays the page out; the reveal then runs once this frame is
+            // on screen, when the refused control has recorded where it is drawn ([`editing::CloseScroll`]).
+            match scroll.from() {
+                editing::PageEnd::Top => self.page_scroll.set_offset(gpui::Point::default()),
+                editing::PageEnd::Bottom => self.page_scroll.scroll_to_bottom(),
+            }
             if let Some(reveal) = scroll.reveal() {
                 window.defer(cx, move |window, cx| {
                     if let Some(control) = reveal.control() {

@@ -3241,20 +3241,29 @@ impl ProvisioningService {
     /// Detached sign-in checks are cancelled after commit. Discovery can finish on its own schedule because its
     /// registration transaction checks the identity of the host it probed.
     ///
-    /// `deleted` is the proof a Tensorlake host's sandbox is gone, without
-    /// which the store refuses to forget such a host
-    /// ([`crate::store::HelmStore::remove_host_row`]); `None` for every
-    /// other kind.
+    /// `cleared` is why an environment host may be forgotten: the proof that
+    /// its machine is gone, or the user's choice to forget it unconfirmed.
+    /// Without one the store refuses
+    /// ([`crate::store::HelmStore::remove_host_row`]). `None` for every other
+    /// kind.
     pub(crate) async fn delete_registered_host(
         &self,
         host: HostId,
         run_task: RunTask,
-        deleted: Option<&crate::environment::Destroyed>,
+        cleared: Option<&crate::environment::Cleared>,
     ) -> anyhow::Result<bool> {
         let row = self.host_row(host).await?;
         let destination = self.lock_tailscale_destination(&row).await?;
         let serialized = self.manager.host_write_lock(host).await;
-        self.store.remove_host_row(host, deleted).await?;
+        match cleared {
+            None => self.store.remove_host_row(host, None).await?,
+            Some(crate::environment::Cleared::Destroyed(proof)) => {
+                self.store.remove_host_row(host, Some(proof)).await?;
+            }
+            Some(crate::environment::Cleared::Forgotten(choice)) => {
+                self.store.forget_host_row(choice).await?;
+            }
+        }
         let stopped = self.forget_deleted_host_locked(host, run_task).await;
         drop(serialized);
         if let Some(files) = destination {

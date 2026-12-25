@@ -90,8 +90,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-3RFY3: An unanswered status lookup dials anyway for Tensorlake once setup has recorded the install locations
   (R-W601X), showing the API error only if that dial fails, and retries later for Podman.
 - R-HMJBJ: Destruction returns provider-confirmed cleanup evidence before the store forgets a resource row; a missing
-  resource counts as destroyed. Forgetting a gone container host (R-S6JK2) is not destruction and claims no such
-  evidence.
+  resource counts as destroyed, for Tensorlake only when a key known to reach it says so. Forgetting a sandbox that no
+  saved key can confirm (R-ZSN74), or a gone container host (R-S6JK2), is not destruction and claims no such evidence.
 - R-VD530: A rootless Podman environment runs its supervisor inside the container, and its sessions and terminals use
   ordinary host paths.
 
@@ -241,7 +241,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 **Removing an environment host**
 
-- R-TDZ5G: Removing a Tensorlake host without an API key is refused with 409 rather than falling back to forgetting it.
+- R-TDZ5G: Removing a Tensorlake host without an API key is refused with 409; the entry is forgotten only if the user
+  then chooses that in a second question (R-ZSN74), never as a fallback.
 - R-91NWJ: The panel's uninstall of a sandbox host is refused with a "delete the sandbox instead" remedy, and an agent's
   host remove is refused before any card.
 
@@ -350,12 +351,14 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_
 Changing and the unknown state each carry a reason. Suspending means the provider reports a suspension in progress.
 Suspended carries any resume failure. Tensorlake's Suspended and resume-failed both read as Suspended, while Suspending
 stays Suspending. Missing and not found both carry the deletion remedy. Tensorlake answers Missing for a terminated
-sandbox, and not found when it has no such sandbox, which settles nothing while a create is outstanding (R-689P5).
+sandbox, and not found when it has no such sandbox, which settles nothing while a create is outstanding (R-689P5). A
+Tensorlake “not found” under a key not known to reach the sandbox is not Missing but an unanswered lookup (R-98BXK).
 Podman answers Missing for a recorded container that is gone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_translation_preserves_every_state,
-test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status
+test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::the_status_check_reads_not_found_by_the_key
 
 ### R-JKZVP: Whether an environment is running
 
@@ -396,7 +399,7 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decid
 
 ### R-3RFY3: An unanswered status lookup
 
-Beyond R-MB905 (when Tensorlake cannot answer at all, Farhelm dials anyway): the choice is a consumed exhaustive
+Beyond R-MB905 (when Tensorlake cannot settle the status, Farhelm dials anyway): the choice is a consumed exhaustive
 provider-kind method, `ProviderKind::when_status_unanswered` (`DialAnyway` for Tensorlake, `RetryLater` for Podman). An
 environment without recorded install locations is never dialed (for a sandbox, R-W601X). A sandbox may still be asked
 for its status then (R-W601X), but a container is neither checked nor started.
@@ -413,7 +416,8 @@ Beyond R-KWVGX: the evidence is the row-specific `Destroyed` proof the provider 
 removes the sandbox's snapshots, except any that a recipe uses as its base (R-ZSN74).
 
 enforced_by: test:podman/tests.rs::status_and_deletion_preserve_stopped_paused_and_confirmed_absence,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_deletion_no_saved_key_can_confirm_keeps_the_host
 
 ### R-VD530: Podman environments are ordinary environments
 
@@ -1021,10 +1025,12 @@ enforced_by: review
 
 ### R-TDZ5G: Removal needs the API key
 
-Beyond R-ZSN74 (a removal made without a saved API key leaves the host listed with the reason): the refusal's status is
-409.
+Beyond R-ZSN74 (a removal made without a saved API key leaves the host listed with the reason): the refusal's status
+is 409.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::hosts_offers_to_forget_a_sandbox_and_does_it_on_consent,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed, review
 
 ### R-91NWJ: Uninstall and agent removal of sandbox hosts
 
@@ -1094,9 +1100,10 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in
 
 The body is `RecipeInUse` in `farhelm-proto`: each host's id and display name, in registry order. It is never cut short,
 since the user has to delete every one. The marker (`HelmMarker::RecipeInUse`) tells it apart from the route's other
-409s: a capture to confirm, cleanup that failed, a Delete already running, a configuration import that holds recipe
-admission closed or that committed while the Delete was being admitted (R-DRTZS). The early check refuses before
-anything is cancelled or cleaned up (R-469ZQ). A refusal at the final check can follow finished cleanup.
+409s: a capture to confirm, a Tensorlake deletion that no saved key can confirm, cleanup that failed, a Delete already
+running, a configuration import that holds recipe admission closed or that committed while the Delete was being admitted
+(R-DRTZS). The early check refuses before anything is cancelled or cleaned up (R-469ZQ). A refusal at the final check
+can follow finished cleanup.
 
 enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::refusals_map_to_statuses,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_delete_waits_for_registration_before_checking_for_users,

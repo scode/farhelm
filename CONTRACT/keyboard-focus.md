@@ -79,11 +79,12 @@ the test in R-8E0C9.
 - R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and
   permanent trash deletion start on the confirming button, or on Cancel when it is disabled; host setup, uninstalling
   Farhelm from a host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable
-  sandbox or container host or a saved credential, replacing the configuration through an import, or **Forget this
-  host** (R-4PAGG).
+  sandbox or container host or a saved credential, replacing the configuration through an import, **Forget this host**,
+  or forgetting what no saved Tensorlake key can confirm (R-4PAGG).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
-  container host or a saved credential, replace the active configuration through an import, or forget a container host
-  with everything Farhelm tracks on it (**Forget this host**, R-S6JK2), start on Cancel.
+  container host or a saved credential, replace the active configuration through an import, forget a container host with
+  everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
+  (R-ZSN74, R-G6YCY), start on Cancel.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -469,14 +470,19 @@ test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everyt
 An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
 deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
 whose answer irreversibly replaces this Farhelm's active configuration (R-D49ES). Deleting a saved credential starts on
-Cancel too (R-RW2E7). So does **Forget this host**: the machine may only be switched off (R-S6JK2).
+Cancel too (R-RW2E7). So does **Forget this host**: the machine may only be switched off (R-S6JK2). The question before
+a Tensorlake key is saved is a warning of an unexpected risk (R-QAZZH).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::enter_on_the_import_question_keeps_the_configuration,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmations_skipped,
-test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel, review
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_recipe_is_forgotten_only_with_the_entries_the_question_named,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_key_that_may_lose_sandboxes_is_saved_only_after_the_question,
+review
 
 ### R-VHSJ2: Restart with starts on Cancel
 

@@ -21,13 +21,13 @@
 //!   inspection's SHA-256, frozen into the question, and accepts a version mismatch only from the question that warned
 //!   about it. The operation store runs the request on its key ([`OpKey::config_import`]) as [`Work::ImportConfig`],
 //!   so the launcher refuses a launch meanwhile (R-0762X) and the key is freed when the request ends even if this
-//!   page is gone; an import is in turn refused while a launch, a host-registry change, another Settings save, or
-//!   a leftover list's Delete question or Delete is out (R-818J3). An import that did, or may have, replaced the
-//!   configuration resets every lazily loaded Settings section ([`SettingsDialog::configuration_replaced`]), so each
-//!   reads what the helm now holds the next time it shows, and closes the question; only a refusal given before
-//!   anything changed keeps it open. The line under the buttons records every outcome, so it survives a cancelled
-//!   question. Settings stays open until a request that is out has settled, so only a reset can lose one's outcome,
-//!   and the notice about the lost connection covers that.
+//!   page is gone; an import is in turn refused while a launch, a host-registry change, another Settings save, an
+//!   unanswered Tensorlake key question, or a leftover list's Delete question or Delete is out (R-818J3). An import
+//!   that did, or may have, replaced the configuration resets every lazily loaded Settings section
+//!   ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next time it shows, and
+//!   closes the question; only a refusal given before anything changed keeps it open. The line under the buttons
+//!   records every outcome, so it survives a cancelled question. Settings stays open until a request that is out has
+//!   settled, so only a reset can lose one's outcome, and the notice about the lost connection covers that.
 //!
 //! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
@@ -58,7 +58,7 @@ use gpui::{
 use super::{Section, SettingsDialog, card, choices, editing};
 use crate::components::{Button, Checkbox, HoverHelp, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Subject};
 use crate::notices::{self, DroppedTransfer, Notice};
 use crate::operations::{NotStarted, OpKey, Work};
@@ -715,9 +715,9 @@ impl Transfer {
 ///
 /// Settings can stay usable behind the panel, so the user may have moved to another page or to search since. Choosing
 /// the file is their latest action, so the page comes back for it. It does not come back over something they still have
-/// to answer: with a question, dialog or menu open over Settings, or a leftover list's Delete waiting or running, the
-/// import stops here. A notice says so, since a line on this page could be out of view, and could go with Settings
-/// once that question is answered.
+/// to answer: with a question, dialog or menu open over Settings, an unanswered Tensorlake key question, or a leftover
+/// list's Delete waiting or running, the import stops here. A notice says so, since a line on this page could be out of
+/// view, and could go with Settings once that question is answered.
 ///
 /// The top layer is compared, not the layers opened from Settings: a dialog opened from an approval card covers
 /// Settings but belongs to no layer.
@@ -727,7 +727,10 @@ fn come_back(page: &Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool
         return false;
     };
     let settings = dialog.read(cx);
-    if layers::top_layer(window, cx) != settings.layer || settings.leftover_delete_active(cx) {
+    if layers::top_layer(window, cx) != settings.layer
+        || settings.leftover_delete_active(cx)
+        || settings.key_question_open(cx)
+    {
         page.update(cx, |page, cx| page.idle(cx));
         notices::post(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
         return false;
@@ -789,7 +792,7 @@ fn imported(
             HostSentence::new(OUTCOME_ID)
                 .text("The import may have replaced this Farhelm's configuration: ")
                 .host(&reason(error))
-                .text(after(&reason(error)))
+                .text(host_text::sentence_gap(&reason(error)))
                 .text("Review your current settings before trying again."),
             Tone::Failed,
         ),
@@ -828,9 +831,10 @@ fn transfers(cx: &App) -> Option<Transfers> {
 /// flight acts on, so it is refused while that work is out rather than racing it: another Settings save, Test, Clear or Delete (whose
 /// form the import would reset under it), a launch, or a host-registry change (R-0762X).
 ///
-/// A leftover list's Delete question or running Delete (Containers, Tensorlake) refuses it too (R-818J3): the import
-/// drops those pages, which would dismiss the question unanswered while the container or sandbox it asks about is still
-/// there (R-2805S), and lose a failed Delete's reason, the same harm a closing Save waits on them for (R-56SP9).
+/// An unanswered Tensorlake key question, or a leftover list's Delete question or running Delete (Containers,
+/// Tensorlake), refuses it too (R-818J3): the import drops those pages, which would dismiss the question unanswered
+/// while the container or sandbox it asks about is still there (R-2805S), and lose a failed Delete's reason, the same
+/// harm a closing Save waits on them for (R-56SP9).
 fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'static str> {
     let dialog = dialog.upgrade();
     if dialog
@@ -839,6 +843,13 @@ fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'sta
     {
         Some(
             "Not imported: Settings is still saving a change. Wait for it to finish, then import again.",
+        )
+    } else if dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.read(cx).key_question_open(cx))
+    {
+        Some(
+            "Not imported: a new Tensorlake key is waiting for your answer. Save it or cancel, then import again.",
         )
     } else if dialog
         .as_ref()
@@ -894,16 +905,6 @@ fn reason(error: &TransferError) -> HostText {
         ),
         other => other.to_string(),
     })
-}
-
-/// What follows `reason` before another sentence: a full stop unless the helm's words already end with one, so a
-/// message like "Could not reconnect." does not read "reconnect..".
-fn after(reason: &HostText) -> &'static str {
-    if reason.raw().trim_end().ends_with(['.', '!', '?']) {
-        " "
-    } else {
-        ". "
-    }
 }
 
 /// The line for a press with no helm to send to.

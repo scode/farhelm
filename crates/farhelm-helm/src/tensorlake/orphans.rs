@@ -486,7 +486,13 @@ mod tests {
             super::super::hosts::test_support::plant(&store, "owned", &owned, "saved", None).await;
         assert!(
             store
-                .set_tensorlake_pending_create(host, Some(crate::environment::recipes::now_secs()))
+                .set_tensorlake_pending_create(
+                    host,
+                    Some((
+                        crate::environment::recipes::now_secs(),
+                        crate::tensorlake::reach::fingerprint_of("test-key")
+                    ))
+                )
                 .await
                 .unwrap()
         );

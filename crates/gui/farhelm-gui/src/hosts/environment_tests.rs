@@ -14,8 +14,8 @@ use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::ui_channel::{
-    Collection, CollectionState, HostStateView, HostView, KeyedEntry, PREFERENCES_KEY, RefreshView,
-    SessionList,
+    Collection, CollectionState, HelmMarker, HostStateView, HostView, KeyedEntry, PREFERENCES_KEY,
+    RefreshView, SessionList,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -405,6 +405,122 @@ fn a_deletion_the_helm_answers_at_its_bound_shows_in_the_question(cx: &mut TestA
     assert_eq!(
         label(cx, "host-remove-refused"),
         Some(format!("Couldn't remove this host: {words}"))
+    );
+}
+
+/// The helm's reason in a refusal that offers to forget `gpubox`'s sandbox.
+const NOT_SEEN: &str = "The saved Tensorlake API key can't see sandbox farhelm-host-k7q2";
+
+/// Refuse the Delete out for `gpubox` with the offer to forget its sandbox. Returns the path it went out on.
+fn offer_to_forget(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
+    let commands = helm.commands();
+    assert_eq!(commands.len(), 1, "one Delete is out: {commands:?}");
+    assert_eq!(commands[0].method, Method::Delete);
+    helm.reply_marked(
+        commands[0].id,
+        409,
+        vec![HelmMarker::TensorlakeForget],
+        Some(json!(NOT_SEEN)),
+    );
+    settle(cx);
+    commands[0].path.clone()
+}
+
+/// Why this matters: a sandbox made with a key that is gone for good could otherwise never leave the list, and one that
+/// may still cost money must not leave it without a warning (R-ZSN74). A held or repeated Enter from the first answer
+/// must not give the second.
+///
+/// Specified: the marked refusal of Delete sandbox puts "Forget sandbox · gpubox" in the first question's place, with
+/// the sandbox's name, the helm's reason, the way out and the warning, and focus on Cancel. Enter there keeps the host,
+/// sends nothing and gives focus back to the row's toggle, where it was before the first question. Asked again, Forget
+/// sandbox repeats the Delete with the consent. If that fails for another reason, the question stays with it.
+#[gpui::test]
+fn a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    for forget in [false, true] {
+        click(cx, "host-menu-toggle-4");
+        click(cx, "host-menu-delete");
+        click(cx, "prompt-confirm");
+        assert_eq!(offer_to_forget(&mut helm, cx), "/api/hosts/4");
+        assert_eq!(
+            label(cx, "prompt").as_deref(),
+            Some("Forget sandbox · gpubox")
+        );
+        assert_eq!(answers(cx), ["Cancel", "Forget sandbox"]);
+        assert_eq!(
+            label(cx, "host-remove-explanation"),
+            Some(format!(
+                "Forget farhelm-host-k7q2? {NOT_SEEN}. Farhelm can't confirm that this sandbox and its snapshots were \
+                 deleted. If you save a key that can see it, Farhelm can delete it. Forget sandbox tries the deletion \
+                 once more with the currently saved key. If that still can't be confirmed, Farhelm forgets this host \
+                 and its sessions, and the sandbox and its snapshots may still exist and cost money. Check your \
+                 Tensorlake account."
+            ))
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert_eq!(work(cx, "4"), None, "nothing is out while it asks");
+        if !forget {
+            keys(cx, "enter");
+            assert!(!any_open(cx), "Enter is Cancel here");
+            assert!(helm.commands().is_empty(), "and keeps the host");
+            assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-4"));
+        }
+    }
+    click(cx, "prompt-confirm");
+    let (id, body) = one_command(
+        &mut helm,
+        Method::Delete,
+        "/api/hosts/4?forget_tensorlake=true",
+    );
+    assert_eq!(body, Value::Null);
+    assert_eq!(work(cx, "4"), Some(Work::RemoveHost));
+    helm.reply(id, 503, Some(json!("Tensorlake did not answer")));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Forget sandbox · gpubox"),
+        "an outage does not end the question"
+    );
+    assert_eq!(
+        label(cx, "host-remove-refused").as_deref(),
+        Some("Couldn't remove this host: Tensorlake did not answer")
+    );
+}
+
+/// Why this matters: a result that arrives after the user moved on may open nothing (R-DJG9G), or their next Enter
+/// would answer a question about money they never read. The offer must still be reachable.
+///
+/// Specified: Shift-Tab while Delete sandbox is out, then the marked refusal: the first question stays, with the
+/// helm's reason and focus where the user put it. Pressing Delete sandbox again gets the same refusal and now asks.
+#[gpui::test]
+fn the_offer_to_forget_waits_for_a_user_who_moved_on(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-delete");
+    click(cx, "prompt-confirm");
+    keys(cx, "shift-tab");
+    let put = focused_id(cx);
+    offer_to_forget(&mut helm, cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Delete sandbox · gpubox"),
+        "the first question stays"
+    );
+    assert_eq!(
+        label(cx, "host-remove-refused"),
+        Some(format!("Couldn't remove this host: {NOT_SEEN}"))
+    );
+    assert_eq!(focused_id(cx), put, "focus stays where the user put it");
+
+    click(cx, "prompt-confirm");
+    assert_eq!(
+        offer_to_forget(&mut helm, cx),
+        "/api/hosts/4",
+        "the retry carries no consent"
+    );
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Forget sandbox · gpubox")
     );
 }
 

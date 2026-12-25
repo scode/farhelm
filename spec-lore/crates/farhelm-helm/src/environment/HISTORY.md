@@ -19,6 +19,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   container's row without proof that the container is gone. It was kept out of host removal's own path, which still
   demands that proof, rather than passing it a made-up one. The maintainer approved the wording of the first three;
   source: the `containers-leave-nothing-behind` plan.
+- 2026-12-24 (R-TDZ5G, R-HMJBJ, R-K6QAM, R-3RFY3, R-25N6W): the maintainer decided that a Tensorlake "not found" proves
+  a deletion only under a key known to reach the sandbox, and that the user may forget what no saved key can confirm.
+  Before, a missing resource always counted as destroyed, and a removal without a key had no way out. The maintainer
+  approved the wording of these rules (R-SMCM7). Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all, and remember which key each sandbox belongs
+  to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-S8BCN, R-KHSX4): the wording follows from the decision above and was not submitted for approval.
+  Tensorlake used to be cleaned before Podman. Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-865W8, R-A4G88): the maintainer decided that Resume on a suspending sandbox is refused at once. That
   takes one status read, and the refusal has no busy header although waiting clears it: a launch retries by itself on
   that header, which the decision rules out. Source: triage outcome

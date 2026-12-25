@@ -75,7 +75,8 @@ pub(crate) mod activity;
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
 use crate::diagnostic::CommandFailure;
 use crate::environment::{
-    ConnectedResources, EnvironmentBinding, EnvironmentStatus, Providers, StatusUnanswered,
+    AskAgain, ConnectedResources, EnvironmentBinding, EnvironmentStatus, Providers,
+    StatusUnanswered,
 };
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
 use crate::store::{
@@ -4465,7 +4466,7 @@ fn environment_gate(
             | EnvironmentStatus::NotFound(reason)
             | EnvironmentStatus::Unknown(reason),
         ) => EnvironmentGate::Refuse(reason),
-        Err(StatusUnanswered(reason, _)) => match when_unanswered {
+        Err(StatusUnanswered(reason, _, _)) => match when_unanswered {
             WhenStatusUnanswered::DialAnyway => EnvironmentGate::Dial {
                 unanswered: Some(reason),
             },
@@ -6033,7 +6034,7 @@ impl HostActor {
         let command = observed
             .as_ref()
             .err()
-            .and_then(|unanswered| unanswered.1.clone());
+            .and_then(|unanswered| unanswered.1.as_deref().cloned());
         let gate = environment_gate(observed, binding.provider().when_status_unanswered());
         if progress.active
             && matches!(gate, EnvironmentGate::Dial { .. })
@@ -6092,9 +6093,10 @@ impl HostActor {
 
     /// What a status answer means before setup recorded where Farhelm is
     /// installed. No answer leads to a dial, because the copied-state check has
-    /// not passed (R-W601X). Two things are worth showing: a suspension, so that
-    /// Hosts offers Resume, and a saved machine that is gone, which setup cannot
-    /// continue on. Everything else ends in the advice to run setup again.
+    /// not passed (R-W601X). Three things are worth showing: a suspension, so
+    /// that Hosts offers Resume, a saved machine that is gone, and a key that is
+    /// not known to reach the machine. Setup cannot continue on the last two.
+    /// Everything else ends in the advice to run setup again.
     fn unfinished_outcome(
         &self,
         incarnation: u64,
@@ -6129,7 +6131,10 @@ impl HostActor {
                 | EnvironmentStatus::NotFound(_)
                 | EnvironmentStatus::Unknown(_),
             )
-            | Err(_) => setup_refusal(binding),
+            | Err(StatusUnanswered(_, _, AskAgain::Later)) => setup_refusal(binding),
+            Err(StatusUnanswered(reason, command, AskAgain::WithAnotherKey)) => {
+                status_refusal(reason, command.map(|command| *command))
+            }
         }
     }
 
@@ -18385,7 +18390,11 @@ mod tests {
                 );
             }
         }
-        let unanswered = Err(StatusUnanswered("could not ask".into(), None));
+        let unanswered = Err(StatusUnanswered(
+            "could not ask".into(),
+            None,
+            AskAgain::Later,
+        ));
         assert_eq!(
             environment_gate(
                 unanswered.clone(),
@@ -18632,6 +18641,7 @@ mod tests {
         source.answer(Err(StatusUnanswered(
             "scripted unanswered read".into(),
             None,
+            AskAgain::Later,
         )));
         // The outer failure transition runs after the retry ladder settles.
         // A retry nudge during the ladder could bypass that transition.
@@ -19203,7 +19213,13 @@ mod tests {
                 "farhelm-host-k7q2-gpu-dev-m3x9",
             ))
         };
-        let unanswered = || Err(StatusUnanswered("could not ask".into(), None));
+        let unanswered = || {
+            Err(StatusUnanswered(
+                "could not ask".into(),
+                None,
+                AskAgain::Later,
+            ))
+        };
         for (case, saved, pending, last, advice, observed) in [
             (
                 "no create",
@@ -19247,7 +19263,13 @@ mod tests {
                     if pending {
                         assert!(
                             store
-                                .set_tensorlake_pending_create(host, Some(1))
+                                .set_tensorlake_pending_create(
+                                    host,
+                                    Some((
+                                        1,
+                                        crate::tensorlake::reach::fingerprint_of("tl_test_key")
+                                    ))
+                                )
                                 .await
                                 .unwrap()
                         );
@@ -19478,7 +19500,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(observation(), Some(EnvironmentStatus::Running));
-        source.answer(Err(StatusUnanswered("provider unavailable".into(), None)));
+        source.answer(Err(StatusUnanswered(
+            "provider unavailable".into(),
+            None,
+            AskAgain::Later,
+        )));
         manager.wait_for_state(host, |state| {
             matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("provider unavailable"))
         }).await.unwrap();

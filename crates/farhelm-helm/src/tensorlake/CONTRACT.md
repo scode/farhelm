@@ -2,7 +2,7 @@
 summary = "The Tensorlake provider: write-only account and API client, Farhelm's own SSH key, adding Tensorlake hosts (row before billed work, pending-create settle window), per-attempt status, Suspend/Resume, unowned sandbox listing and deletion; and recipe snapshot builds and prepared snapshots (billed-resource bookkeeping, build steps, lineage and staleness)."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["tensorlake-hosts","environments-recipes","security","environments-sandbox-sessions","host-operation-waits","environments-credentials","harness-cursor","harness-grok","environments-containers","hosts-connection"]
-implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE","R-MSEN9"]
+implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE","R-MSEN9","R-K8ZS0"]
 mixed = ["crates/farhelm-helm/src/tensorlake"]
 
 [[owns]]
@@ -16,7 +16,17 @@ tag = "move"
 reason = "Tensorlake Add orchestration (plus the shared environment launch task, to split)"
 
 [[owns]]
+path = "crates/farhelm-helm/src/tensorlake/accounts.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
 path = "crates/farhelm-helm/src/tensorlake/api.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/build_key_tests.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
 
@@ -46,6 +56,11 @@ tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
 
 [[owns]]
+path = "crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
 path = "crates/farhelm-helm/src/tensorlake/hosts_tests.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
@@ -57,6 +72,11 @@ reason = "stays in crates/farhelm-helm/src/tensorlake"
 
 [[owns]]
 path = "crates/farhelm-helm/src/tensorlake/http.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/key_check.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
 
@@ -82,6 +102,16 @@ reason = "stays in crates/farhelm-helm/src/tensorlake"
 
 [[owns]]
 path = "crates/farhelm-helm/src/tensorlake/prepared.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/reach.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/records.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
 
@@ -145,11 +175,18 @@ bound, counted from the handler's start.
   bytes) replaces, `clear_api_key` removes, both together are refused.
 - R-XYBNE: A save is resolved against the stored row in one database operation, so saves of different fields cannot undo
   each other.
+- R-A9HEB: For each recorded Tensorlake sandbox, build and snapshot the helm keeps a one-way fingerprint of a key known
+  to reach it, or of the key that sent a creation not yet confirmed, never the key. An entry from before this was
+  recorded has none until a key reaches it. The fingerprint stays after that key is replaced or cleared, until the entry
+  goes, and appears in no reply, log or configuration export.
 - R-BVBT7: Tensorlake account refusals, malformed JSON included, use fixed messages.
 - R-Z2Z2D: POST `/api/tensorlake/test` lists all sandbox pages with the stored key and answers the count, 400 without a
   key, or 502; it stops at the 20-second host reply bound (known gap in detail).
 - R-E34X2: Tensorlake settings routes answer within the host reply bound from handler start; the key Test answers 502
   when Tensorlake does not answer (in detail).
+- R-VT9RJ: The check takes a typed key and answers, within the host reply bound, with the recorded sandboxes, builds and
+  snapshots that this key was not confirmed to reach. It saves and returns no key. It records which entries the saved
+  key reaches, and nothing about the typed key.
 - R-19M02: A production helm that cannot build its HTTPS client (no CA certificates) answers every Tensorlake call with
   a reason saying so.
 
@@ -201,6 +238,10 @@ bound, counted from the handler's start.
 
 - R-PDTPC: A sandbox host updates like ssh, is remote for links and tunnels, has no panel uninstall or editable
   destination, uses Farhelm's key, and its removal deletes the machine.
+- R-V61JM: A host or recipe Delete that ends within the host reply bound because no saved key can confirm it answers 409
+  with a helm-only marker header, and only a repeated request that carries the user's consent forgets the entry, after
+  trying the deletion again, which the question says. A recipe's consent carries the list that was shown and covers
+  nothing else.
 - R-Z0ZFC: Tensorlake Suspend and Resume are `POST /api/hosts/{id}/suspend` and `/resume`, run on helm-owned tasks.
 - R-4KYSS: Suspend or Resume with neither a saved sandbox ID nor an outstanding create is refused with 409 before
   checking the key or holding the actor.
@@ -234,8 +275,9 @@ bound, counted from the handler's start.
   sweep of that builder (known gap).
 - R-4PAYJ: A recipe Delete answers within the host reply bound: local refusals come at once; a running deletion replies
   it carries on, and a failed cleanup leaves the recipe listed until deleted again.
-- R-YY269: A name lookup that finds nothing settles a pending builder create only 15 minutes after it was sent; until
-  then recipe delete is refused with "try again in a few minutes".
+- R-YY269: A name lookup that finds nothing settles a pending builder create only 15 minutes after it was sent and only
+  under the key that sent it. Until 15 minutes have passed, recipe delete is refused with "try again in a few minutes";
+  after that, a create whose key is another one or unknown needs the user's consent to forget (R-G6YCY).
 - R-3DFT8: The recipes view adds defaulted `prepared` and `preparation` fields; `snapshot` and `build` keep their
   meaning.
 - R-JKZ38: Preparation reports the phases Creating, Starting, Installing, Snapshotting and Finishing.
@@ -286,6 +328,14 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::saves_keep_replac
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::saves_keep_replace_and_clear_the_key_explicitly
 
+### R-A9HEB: What is remembered about a key
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_machine_of_unknown_key_is_settled_by_the_first_answer,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_unknown_key_is_recorded_by_the_first_answer,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_without_credentials_carries_no_secret_or_identity_bytes,
+test:crates/farhelm-helm/src/store.rs::schema_117_leaves_the_key_of_existing_sandboxes_unknown
+
 ### R-BVBT7: Fixed refusal messages
 
 The messages carry no secret data or parser detail.
@@ -309,12 +359,25 @@ test:crates/farhelm-helm/src/tensorlake/tests.rs::test_answers_at_the_reply_boun
 
 The Tensorlake settings routes wait on Tensorlake's API rather than on a host, and still answer within the host reply
 bound, counted from their handler's start. The API key's Test stops listing and answers 502 when Tensorlake does not
-answer. Sandboxes not on this helm returns the discovery error and the current cleanup snapshot. A leftover sandbox's
-Delete, once its cleanup is recorded as running, replies that the cleanup carries on, which that list then shows.
+answer. The check before a key save stops at the same bound and names what it could not check with the rest. Sandboxes
+not on this helm returns the discovery error and the current cleanup snapshot. A leftover sandbox's Delete, once its
+cleanup is recorded as running, replies that the cleanup carries on, which that list then shows.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::test_answers_at_the_reply_bound_while_tensorlake_stalls,
 test:crates/farhelm-helm/src/tensorlake/tests.rs::the_leftover_list_answers_at_the_reply_bound_and_keeps_unfinished_cleanup,
-test:crates/farhelm-helm/src/tensorlake/tests.rs::deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes
+test:crates/farhelm-helm/src/tensorlake/tests.rs::deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_ends_at_the_reply_bound
+
+### R-VT9RJ: The check before a key save
+
+It accepts and refuses keys as a save does. With nothing recorded, or the saved key typed again, it makes no call. The
+app asks; the helm does not require the check, since a key saved without it loses no record.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_lists_what_a_typed_key_does_not_reach,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_asks_nothing_without_a_need,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_settles_old_entries_with_the_saved_key,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_ends_at_the_reply_bound
 
 ### R-19M02: No HTTPS client
 
@@ -514,6 +577,17 @@ and its removal deletes the machine.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_kind_predicates_decide_for_sandboxes
 
+### R-V61JM: The offer to forget
+
+One that ends later keeps the entry, and deleting again asks. A host entry that records no sandbox and no pending create
+never gets the offer, and a pending create only once its 15 minutes are over.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::hosts_offers_to_forget_a_sandbox_and_does_it_on_consent,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::deleting_a_recipe_offers_everything_unconfirmed_at_once,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::consent_covers_only_what_the_question_named
+
 ### R-Z0ZFC: Suspend and Resume routes
 
 Why: a closed tab cannot strand a hold.
@@ -649,7 +723,8 @@ ten-minute create bound plus margin.
 Why: Tensorlake makes a sandbox durable, and so findable by name, before it waits for capacity.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_create_set_aside_is_found_only_by_its_own_key
 
 ### R-3DFT8: The recipes view's preparation fields
 

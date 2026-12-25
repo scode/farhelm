@@ -3103,6 +3103,7 @@ impl EnvironmentProvider for HookGate {
         Err(StatusUnanswered(
             "fixture asks the supervisor directly".into(),
             None,
+            crate::environment::AskAgain::Later,
         ))
     }
 

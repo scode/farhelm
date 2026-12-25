@@ -14,6 +14,7 @@
 //! [`whole_environment_delete_carries_on`], [`retry_environment_delete`]).
 
 use super::*;
+use crate::environment::OnUnconfirmed;
 use crate::environment::lifecycle::{self, LifecycleOp};
 use farhelm_proto::{
     HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopSessionResult,
@@ -341,7 +342,7 @@ pub(super) async fn delete_environment_session(
         Ok(Ok((farhelm_proto::SealOutcome::Sealed, _notice))) => {
             // A notice from the supervisor here is about cleanup inside an
             // environment that is now destroyed with everything in it.
-            finish_seal_locked(state, key.host, provisioning).await?;
+            finish_seal_locked(state, key.host, provisioning, OnUnconfirmed::Keep).await?;
             Ok(farhelm_proto::SessionDeleteOutcome::default())
         }
     }
@@ -383,22 +384,27 @@ async fn finish_pending_seal(state: &AppState, host: store::HostId) -> anyhow::R
     if !state.manager.seal_is_pending(host) {
         return Ok(false);
     }
-    finish_seal_locked(state, host, provisioning)
+    finish_seal_locked(state, host, provisioning, OnUnconfirmed::Keep)
         .await
         .map(|()| true)
 }
 
 /// Share the seal attempt across the user's Delete, Retry and the finisher. Keeping the lock through recording
 /// the outcome prevents the finisher from taking over the seal between a failed provider call and its Retry state.
+///
+/// Only **Delete sandbox** in Hosts can pass [`OnUnconfirmed::Forget`]. Retry
+/// carries no consent (R-4S0RT).
 pub(crate) async fn finish_seal_locked(
     state: &AppState,
     host: store::HostId,
     provisioning: crate::manager::ProvisionLockGuard,
+    on_unconfirmed: OnUnconfirmed,
 ) -> anyhow::Result<()> {
     // Recorded before the attempt: the record is what shows the host as being
     // deleted (and, afterwards, a failure's reason until Retry).
     state.manager.sealed_attempt(host);
-    let result = crate::hosts::finish_sealed_environment(state, host, &provisioning).await;
+    let result =
+        crate::hosts::finish_sealed_environment(state, host, &provisioning, on_unconfirmed).await;
     state.manager.sealed_outcome(
         host,
         result.as_ref().err().map(|error| format!("{error:#}")),
@@ -458,7 +464,7 @@ async fn retry_failed_seal(state: &AppState, host: store::HostId) -> anyhow::Res
     let Some(provisioning) = provisioning else {
         return Err(anyhow::Error::new(lifecycle::HostBusy));
     };
-    finish_seal_locked(state, host, provisioning).await
+    finish_seal_locked(state, host, provisioning, OnUnconfirmed::Keep).await
 }
 
 /// The text of the 504 [`retry_environment_delete`] answers when its attempt

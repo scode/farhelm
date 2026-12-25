@@ -651,6 +651,7 @@ fn a_close_save_does_not_send_a_token_typed_after_the_question(cx: &mut TestAppC
         "the premise: the question lists both drafts: {question}"
     );
     click(cx, "prompt-confirm");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (key_save, method, path, _) = one_command(&mut helm);
     assert_eq!(
         (method, path.as_str()),
@@ -1517,6 +1518,7 @@ fn a_refused_editor_save_comes_back_in_front_of_the_key_form(cx: &mut TestAppCon
 
     click(cx, "settings-close");
     click(cx, "prompt-confirm");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (key_save, method, path, _) = one_command(&mut helm);
     assert_eq!(
         (method, path.as_str()),
@@ -1533,6 +1535,7 @@ fn a_refused_editor_save_comes_back_in_front_of_the_key_form(cx: &mut TestAppCon
 
     click(cx, "settings-close");
     click(cx, "prompt-confirm");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (key_save, _, path, _) = one_command(&mut helm);
     assert_eq!(path, "/api/tensorlake");
     helm.reply(key_save, 200, Some(account(true)));
@@ -1626,6 +1629,7 @@ fn the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata(cx: &mut T
     fill(cx, "tensorlake-key", "fictional-tensorlake-key");
     reach(cx, super::tests::CREDENTIALS_SAVE);
     keys(cx, "space");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (id, method, path, body) = one_command(&mut helm);
     assert_eq!((method, path.as_str()), (Method::Put, "/api/tensorlake"));
     assert_eq!(body, json!({ "api_key": "fictional-tensorlake-key" }));
@@ -1695,6 +1699,7 @@ fn the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata(cx: &mut T
     fill(cx, "tensorlake-key", "fictional-bad-key");
     reach(cx, super::tests::CREDENTIALS_SAVE);
     keys(cx, "space");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (id, _, _, _) = one_command(&mut helm);
     helm.reply(id, 400, Some(json!("the key is not valid")));
     settle(cx);
@@ -1703,6 +1708,7 @@ fn the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata(cx: &mut T
         Some("the key is not valid")
     );
     keys(cx, "space");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let (_, _, _, body) = one_command(&mut helm);
     assert_eq!(
         body,

@@ -998,6 +998,7 @@ async fn recipe_delete_waits_for_registration_before_checking_for_users() {
         RecipeDeleteQuery {
             forget_missing_captures: false
         },
+        Vec::new(),
     ));
     assert!(futures_util::poll!(delete.as_mut()).is_pending());
     let host = crate::environment::ProviderHandle::register_session(
@@ -1074,6 +1075,7 @@ async fn an_import_committed_while_a_delete_is_checked_refuses_the_delete() {
             RecipeDeleteQuery {
                 forget_missing_captures: false,
             },
+            Vec::new(),
         )
     };
 
@@ -1396,7 +1398,7 @@ async fn in_use(response: Response) -> RecipeInUse {
 ///
 /// Why: the user has to delete each host first, so a list cut short would
 /// send them back for another refusal. The desktop app reads the body as that
-/// list only because of the marker; the route's other 409s are prose.
+/// list only because of the marker (R-S8BCN).
 #[farhelm_testtrace::test]
 async fn refusals_map_to_statuses() {
     for (refusal, status) in [

@@ -42,6 +42,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-S8F1D): the maintainer accepted that containers dropped by **Forget this host** keep their delivered
   credentials, perhaps for good. Farhelm cannot reach a machine that is gone, and the question says to revoke them where
   they came from. Source: planning of `containers-leave-nothing-behind`.
+- 2026-12-25 (R-S8F1D): a sandbox the user forgets without a confirmed deletion (R-ZSN74) keeps its delivered
+  credentials too. This follows from the decision to offer that; the wording was not submitted to the maintainer.
+  Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
 
 ## Protocol and schema changes
 

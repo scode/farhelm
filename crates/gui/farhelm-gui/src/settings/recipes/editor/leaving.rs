@@ -41,7 +41,11 @@
 //!   already says how many hosts the app knows of, but leaves Delete available: that count can lag, and the helm's own
 //!   check decides ([`super::users`]). If the editor closed before that answer came, the recipe's row names the hosts.
 //!   An absent image from an unanswered capture has its own refusal marker. The editor asks again in the footer before
-//!   letting the helm forget the capture, because the image may still appear afterwards.
+//!   letting the helm forget the capture, because the image may still appear afterwards. Tensorlake entries that no
+//!   saved key can confirm as deleted have another marker, whose body lists them. That question names them all, and its
+//!   answer sends the list back as the consent, which covers nothing else: if something new can't be confirmed, the
+//!   question comes again (R-MSEN9, R-G6YCY). If both questions come up, the last request carries both answers. If the
+//!   editor closed meanwhile, the recipe's row says in words what could not be confirmed and names Delete.
 //! - **The words outlive the recipe on its key, harmlessly.** Once the recipe leaves the list its key keeps the 504's
 //!   words, drawn under no row. A recipe created again under that name cannot show them: every create in this app goes
 //!   through the editor's Save on the same key, and a start on a key clears its refusal. So nothing forgets the key
@@ -49,14 +53,16 @@
 //!   a recipe that left while Settings was closed).
 
 use farhelm_helm_client::Method;
+use farhelm_proto::tensorlake::{ForgetEntries, RecordedEntry, UnconfirmedCleanup};
 use gpui::{App, AppContext as _, Context, Window};
 
 use super::{Editor, Problem, path, users};
 use crate::components::{HoverHelp, Tier};
+use crate::environment_ui::tensorlake_unconfirmed;
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostText, Line};
 use crate::layers::Dismissal;
-use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Work};
+use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::{self, Answer, Question};
 use crate::session;
 
@@ -72,6 +78,50 @@ const CARRIES_ON: u16 = 504;
 pub(crate) enum Departure {
     Back,
     Close,
+}
+
+/// What the user agreed to lose with a recipe, collected over the questions its Delete asked. A repeated Delete carries
+/// all of it, since the helm keeps nothing between two requests.
+#[derive(Clone, Default)]
+pub(super) struct DeleteConsent {
+    /// Container images whose capture got no answer.
+    missing_captures: bool,
+    /// The Tensorlake entries the last question named. They cover nothing else (R-MSEN9).
+    tensorlake: Vec<RecordedEntry>,
+}
+
+/// Which of a recipe Delete's questions to ask.
+pub(super) enum DeleteQuestion {
+    /// Whether to delete the recipe at all.
+    First,
+    /// A container image may still finish saving.
+    Captures,
+    /// No saved key can confirm the deletion of these Tensorlake entries.
+    Tensorlake(UnconfirmedCleanup),
+}
+
+impl DeleteQuestion {
+    /// The question a refusal of the Delete leads to, or `None` for one that only has words to show.
+    fn after(refusal: &Refusal, given: &DeleteConsent) -> Option<Self> {
+        if let Some(cleanup) = unconfirmed(refusal) {
+            Some(Self::Tensorlake(cleanup))
+        } else if refusal.has(HelmMarker::RecipeCaptureConfirmation) && !given.missing_captures {
+            Some(Self::Captures)
+        } else {
+            None
+        }
+    }
+}
+
+/// The entries a marked refusal lists. The marker decides, not the words, which could quote anything. A marked body
+/// this build can't read is `None`, and nobody shows it: it is data, not words.
+fn unconfirmed(refusal: &Refusal) -> Option<UnconfirmedCleanup> {
+    if !refusal.has(HelmMarker::TensorlakeForget) {
+        return None;
+    }
+    serde_json::from_str(refusal.words.raw())
+        .inspect_err(|error| tracing::debug!(?error, "an unconfirmed cleanup could not be read"))
+        .ok()
 }
 
 /// One answer's button.
@@ -205,15 +255,24 @@ impl Editor {
             return;
         }
         let mark = Mark::take(cx);
-        self.ask_recipe_delete(name, false, &mark, window, cx);
+        self.ask_recipe_delete(
+            name,
+            DeleteQuestion::First,
+            DeleteConsent::default(),
+            &mark,
+            window,
+            cx,
+        );
     }
 
-    /// Both Delete questions start on Cancel. Only an answer to the second
-    /// can authorize forgetting a capture whose image is still absent.
+    /// Every Delete question starts on Cancel. Only an answer to the second kind can authorize forgetting something
+    /// that may still exist: a capture whose image is absent, or Tensorlake entries no saved key can confirm. `given`
+    /// is what earlier questions of this Delete already settled, and goes out again with this answer's.
     pub(super) fn ask_recipe_delete(
         &mut self,
         name: String,
-        forget_missing_captures: bool,
+        asked: DeleteQuestion,
+        mut given: DeleteConsent,
         mark: &Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -221,40 +280,56 @@ impl Editor {
         // A build may finish while the editor stays open, so the words warn about every place's cleanup whatever the
         // row showed: only Farhelm-built artifacts belong to the recipe, and containers can still keep its images in
         // use.
-        let (words, confirm) = if forget_missing_captures {
-            (
-                format!(
-                    "Delete recipe {name} anyway? Farhelm couldn't confirm whether a container image finished saving, \
-                     so an extra image may be left behind on a container host and need manual cleanup."
-                ),
-                answer(
-                    "Delete anyway",
-                    "Delete this recipe without waiting for the unfinished container image",
-                    Tier::Danger,
-                ),
-            )
-        } else {
-            (
+        let (words, confirm): (Line, Answer) = match asked {
+            DeleteQuestion::Captures => {
+                given.missing_captures = true;
+                (
+                    format!(
+                        "Delete recipe {name} anyway? Farhelm couldn't confirm whether a container image finished \
+                         saving, so an extra image may be left behind on a container host and need manual cleanup."
+                    )
+                    .into(),
+                    answer(
+                        "Delete anyway",
+                        "Delete this recipe without waiting for the unfinished container image",
+                        Tier::Danger,
+                    ),
+                )
+            }
+            DeleteQuestion::Tensorlake(cleanup) => {
+                let words =
+                    tensorlake_unconfirmed::forget_with_recipe("recipe-forget", &name, &cleanup);
+                given.tensorlake = cleanup.entries;
+                (
+                    words.into(),
+                    answer(
+                        tensorlake_unconfirmed::FORGET_RECIPE,
+                        tensorlake_unconfirmed::FORGET_RECIPE_HELP,
+                        Tier::Danger,
+                    ),
+                )
+            }
+            DeleteQuestion::First => (
                 format!(
                     "Delete recipe {name}? {}Any running builds will be cancelled, and snapshots and images built for \
                      this recipe will be deleted. If a container is still using an image, delete that container first.",
                     users::warning(&name, cx).map_or_else(String::new, |hosts| format!("{hosts} ")),
-                ),
+                )
+                .into(),
                 answer("Delete", "Delete this recipe", Tier::Danger),
-            )
+            ),
         };
         // Starts on Cancel: deleting cancels the recipe's builds and deletes its snapshots and images, which only a
-        // billed rebuild brings back. No rule names this question's start; it follows R-4PAGG's start for deleting a
-        // disposable sandbox or container host, the nearest irreversible deletion the spec names.
+        // billed rebuild brings back. R-4PAGG names the Tensorlake question's start. No rule names the other two's;
+        // they follow its start for deleting a disposable sandbox or container host, the nearest irreversible deletion
+        // the spec names.
         let question = Question::new(words, confirm, name).starts_on_cancel();
         let editor = cx.weak_entity();
         let inline = prompt::ask_inline(
             question,
             mark,
             move |name, _, cx| {
-                let _ = editor.update(cx, |editor, cx| {
-                    editor.delete(name, forget_missing_captures, cx)
-                });
+                let _ = editor.update(cx, |editor, cx| editor.delete(name, given, cx));
             },
             window,
             cx,
@@ -263,13 +338,13 @@ impl Editor {
         cx.notify();
     }
 
-    /// The confirmed delete of the recipe `name` (the module docs).
-    fn delete(&mut self, name: String, forget_missing_captures: bool, cx: &mut Context<Self>) {
+    /// The confirmed delete of the recipe `name` (the module docs), with everything its questions agreed to lose.
+    fn delete(&mut self, name: String, given: DeleteConsent, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
         let path = path(Some(&name)).and_then(|path| {
-            if forget_missing_captures {
+            if given.missing_captures {
                 path.with_query(&[("forget_missing_captures", "true")])
             } else {
                 Ok(path)
@@ -286,7 +361,14 @@ impl Editor {
             return;
         };
         let shown = format!("DELETE {}", path.as_str());
-        let command = Command::new(Work::Save, Method::Delete, path, None, shown);
+        // No body is a Delete without consent. The entries cannot fail to encode; if they ever did, the request would
+        // go without the consent, and the helm would ask again.
+        let body = (!given.tensorlake.is_empty())
+            .then(|| ForgetEntries {
+                forget: given.tensorlake.clone(),
+            })
+            .and_then(|consent| serde_json::to_value(consent).ok());
+        let command = Command::new(Work::Save, Method::Delete, path, body, shown);
         let key = OpKey::recipe(&name);
         let settling = key.clone();
         let recipe = name.clone();
@@ -307,14 +389,12 @@ impl Editor {
                         return;
                     }
                 };
-                let shown = if refusal.has(HelmMarker::RecipeCaptureConfirmation)
-                    && !forget_missing_captures
-                {
+                let shown = if let Some(asked) = DeleteQuestion::after(refusal, &given) {
                     cx.update_window(window, |_, window, cx| {
                         editor
                             .update(cx, |editor, cx| {
                                 editor.set_deleting(false, cx);
-                                editor.ask_recipe_delete(name, true, &mark, window, cx);
+                                editor.ask_recipe_delete(name, asked, given, &mark, window, cx);
                             })
                             .is_ok()
                     })
@@ -324,7 +404,14 @@ impl Editor {
                         .update(cx, |editor, cx| {
                             editor.set_deleting(false, cx);
                             let draft = editor.draft(cx);
-                            editor.error = Some((Problem::of(refusal), draft));
+                            let problem = if refusal.has(HelmMarker::TensorlakeForget) {
+                                Problem::Words(HostText::from_host(
+                                    tensorlake_unconfirmed::recipe_kept_in_editor(&recipe),
+                                ))
+                            } else {
+                                Problem::of(refusal)
+                            };
+                            editor.error = Some((problem, draft));
                             cx.notify();
                         })
                         .is_ok()
@@ -341,6 +428,14 @@ impl Editor {
                         // holds the reply's body, which is data here rather than words.
                         let words = HostText::from_host(hosts.reason(&recipe));
                         operations.note_recipe_users(&settling, words, hosts.into_hosts(), cx);
+                    } else if refusal.has(HelmMarker::TensorlakeForget) {
+                        // The same for entries no key can confirm. Nothing may ask here, so the words lead to the
+                        // recipe's Delete, which checks again and can.
+                        let words = tensorlake_unconfirmed::recipe_kept_on_row(
+                            &recipe,
+                            unconfirmed(refusal).as_ref(),
+                        );
+                        operations.note(&settling, Work::Save, HostText::from_host(words), cx);
                     }
                 });
             })

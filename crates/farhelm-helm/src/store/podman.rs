@@ -479,7 +479,7 @@ impl HelmStore {
     /// Forget a container host whose machine cannot be cleaned up, with every
     /// container and recipe image recorded there (**Forget this host**,
     /// R-S6JK2). Nothing on the machine is touched, and nothing here claims that
-    /// its containers are gone: an environment row otherwise leaves only with a
+    /// its containers are gone: a container's row otherwise leaves only with a
     /// [`crate::environment::Destroyed`] proof ([`Self::remove_host_row`]), and
     /// this takes none because there is none to be had.
     ///
@@ -524,7 +524,7 @@ impl HelmStore {
                             )?;
                         }
                     }
-                    super::delete_host(tx, host, false)
+                    super::delete_host(tx, host, super::RemovalPermit::None)
                 },
             )
             .await
@@ -1688,6 +1688,7 @@ mod tests {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE migration_sentinel (host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE, payload TEXT);
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  -- Both CHECKs name environment_provider.

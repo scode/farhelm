@@ -133,7 +133,8 @@ Tensorlake hosts in the tensorlake-hosts part.
   started from it keep running.
 - R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
 - R-0JKHE: Every builder and snapshot is recorded before anything else happens; leftovers are deleted by the next build
-  or recipe deletion, never at helm start, and the row says when something awaits deletion.
+  or recipe deletion, never at helm start, except that one the saved Tensorlake key cannot confirm stays recorded
+  (detail); the row says when something awaits deletion.
 - R-8T4SM: Changing a recipe's base keeps the built snapshot until a successful rebuild replaces it.
 - R-9ANMT: A recipe cannot use any recorded snapshot Farhelm built for a recipe (its own included) as its base; that
   save is refused (known gap in detail).
@@ -147,8 +148,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 **Deleting a recipe**
 
 - R-G6YCY: Deleting a recipe first cancels its build and deletes its builder and snapshots; if any of that is refused or
-  a recent build sandbox may still appear, the recipe stays with the reason. Attribute remaining cleanup to its
-  provider.
+  a recent build sandbox may still appear, the recipe stays with the reason. What no saved Tensorlake key can confirm is
+  forgotten only if the user agrees after a warning that it may still exist and cost money. Attribute remaining cleanup
+  to its provider.
 - R-KF51V: A recipe deletion still running after 20 seconds says it carries on; a later failure keeps the recipe and
   logs the reason only to the helm's log.
 - R-6ZTX0: Until a recipe deletion ends, saving or building that recipe is refused.
@@ -678,12 +680,15 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_
 ### R-0JKHE: Everything billed is recorded first
 
 Whatever a failed deletion or a helm stopping mid-build leaves behind is therefore deleted by the next build or by
-deleting the recipe.
+deleting the recipe, as long as the saved Tensorlake key can confirm it. A build or preparation machine that this key
+cannot confirm stays recorded without stopping a build or preparation. So does a request for one whose outcome is still
+unknown after 15 minutes, and so does a retired snapshot. Later builds and the recipe's deletion try them again.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_found_by_name_is_recorded_before_it_is_terminated,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_leftover_of_another_account_is_set_aside_and_deleted_later,
 review
 
 ### R-8T4SM: A base change keeps the snapshot
@@ -736,13 +741,18 @@ enforced_by: review
 
 Deleting a recipe cancels its running build and deletes its builder and snapshots first. If cleanup fails, name the
 provider or providers with work left and keep the recipe with the reason for retry. Keep it too if a build sandbox
-requested within the last 15 minutes may still appear. For late failures see R-KF51V.
+requested within the last 15 minutes may still appear. If the only work left is what no saved Tensorlake key can
+confirm, a second question names it and warns that it may still exist and cost money. The recipe is deleted only if the
+user then agrees to forget it. An outage never leads to that question. For late failures see R-KF51V.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
 test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::final_recipe_delete_names_remaining_providers,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::deleting_a_recipe_offers_everything_unconfirmed_at_once,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::an_ordinary_failure_of_a_recipe_delete_offers_nothing,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_recipe_is_forgotten_only_with_the_entries_the_question_named
 
 ### R-KF51V: A slow recipe deletion
 

@@ -99,6 +99,85 @@ pub struct TestResult {
     pub sandboxes: u64,
 }
 
+/// Something this helm recorded at Tensorlake, named so that the user can find
+/// it in their account: a sandbox by its exact name, a snapshot by its ID.
+///
+/// The question before a key is saved and the ones that offer to forget
+/// something show these, and the consent to forget a recipe's entries sends
+/// them back. So two entries are equal only if they are the same record. That
+/// is why a create without an answer carries the time it was sent: a consent
+/// for one create must not cover a later one of the same name.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RecordedEntry {
+    /// The sandbox behind a host.
+    HostSandbox { name: String },
+    /// A build or preparation machine of a recipe.
+    Machine {
+        recipe: String,
+        role: MachineRole,
+        name: String,
+        record: MachineRecord,
+    },
+    /// A snapshot Farhelm built for a recipe.
+    Snapshot { recipe: String, id: String },
+}
+
+/// What a recipe's machine is for. Each role has its own fixed sandbox name.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineRole {
+    /// Builds the recipe's software snapshot.
+    Build,
+    /// Installs Farhelm on a copy of that snapshot.
+    Preparation,
+}
+
+/// How a recipe's machine is known to the helm.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum MachineRecord {
+    /// Tensorlake answered with this sandbox ID.
+    Id { id: String },
+    /// A create was sent at this time (Unix seconds) and its outcome is
+    /// unknown.
+    Create { sent_at: i64 },
+}
+
+/// The body of `POST /api/tensorlake/check-key`: a key the user is about to
+/// save. Debug is deliberately absent, as on [`SaveSettings`].
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckKey {
+    pub api_key: String,
+}
+
+/// What the checked key was not confirmed to reach, whether Tensorlake said
+/// "not found", refused or did not answer. Empty means nothing to ask about.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct KeyCheck {
+    pub unconfirmed: Vec<RecordedEntry>,
+}
+
+/// The body of a recipe Delete's 409 that carries
+/// [`crate::http::TENSORLAKE_FORGET_HEADER`]: no saved key can confirm the
+/// deletion of `entries`, for `reason`. The app may ask the user whether to
+/// forget exactly these.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct UnconfirmedCleanup {
+    pub reason: String,
+    pub entries: Vec<RecordedEntry>,
+}
+
+/// The optional body of a recipe Delete: the entries the user agreed to
+/// forget after a question that named them. It covers nothing else, so an
+/// entry missing here is refused again instead of forgotten.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetEntries {
+    pub forget: Vec<RecordedEntry>,
+}
+
 /// A reserved-name sandbox no host or recipe on this helm owns. IDs keep
 /// deletion retries possible after termination releases the name.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -144,6 +223,50 @@ pub enum OrphanCleanup {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The app returns the entries it was shown as the consent to forget them, and the helm compares them with its
+    /// records. Each kind therefore has to survive the round trip, and two creates of one name must stay different.
+    #[test]
+    fn a_consent_names_exactly_the_records_that_were_shown() {
+        let machine = |record| RecordedEntry::Machine {
+            recipe: "dev".into(),
+            role: MachineRole::Build,
+            name: "farhelm-build-ab12-dev".into(),
+            record,
+        };
+        let shown = ForgetEntries {
+            forget: vec![
+                RecordedEntry::HostSandbox {
+                    name: "farhelm-host-ab12-x".into(),
+                },
+                machine(MachineRecord::Id { id: "sbx-1".into() }),
+                machine(MachineRecord::Create { sent_at: 42 }),
+                RecordedEntry::Snapshot {
+                    recipe: "dev".into(),
+                    id: "snap-1".into(),
+                },
+            ],
+        };
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(
+            json["forget"][2],
+            json!({
+                "kind": "machine",
+                "recipe": "dev",
+                "role": "build",
+                "name": "farhelm-build-ab12-dev",
+                "record": { "by": "create", "sent_at": 42 },
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<ForgetEntries>(json).unwrap(),
+            shown
+        );
+        assert_ne!(
+            shown.forget[2],
+            machine(MachineRecord::Create { sent_at: 43 })
+        );
+    }
 
     /// An empty cleanup snapshot authorizes the app to retire old cleanup rows even during an outage.
     /// A reply that omits the snapshot provides no such evidence.
