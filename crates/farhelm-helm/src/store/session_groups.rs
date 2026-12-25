@@ -135,6 +135,34 @@ pub(super) fn inherit(
     )? != 0)
 }
 
+/// Put `key` back in `group`, whose last member may have left since it was read.
+///
+/// A group that is gone returns under its old ID, which the table never gives
+/// to another one, so a collapse still on its way finds it. If a new group has
+/// taken the name meanwhile, the session joins that one, since two groups cannot
+/// share a name. No room is asked for in the roster: the group had its place
+/// there a moment ago, and failing would cost Replace the whole copy.
+pub(super) fn restore(
+    tx: &Transaction<'_>,
+    key: &SessionKey,
+    group: &SessionGroup,
+) -> anyhow::Result<()> {
+    let (name, folded) = name_parts(&group.name)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO session_groups (id, name, folded_name, position, collapsed)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![group.id, name, folded, group.position, group.collapsed],
+    )?;
+    let id = tx.query_row(
+        "SELECT id FROM session_groups WHERE id = ?1 OR folded_name = ?2
+         ORDER BY id != ?1 LIMIT 1",
+        params![group.id, folded],
+        |row| row.get(0),
+    )?;
+    assign(tx, key, Some(id))?;
+    Ok(())
+}
+
 /// One roster for the list and its move menus. Membership counts include
 /// rows outside the selected host or status filter.
 pub(super) fn roster(conn: &Connection) -> anyhow::Result<Vec<SessionGroup>> {

@@ -128,6 +128,7 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 **Replace and Delete**
 
 - R-GBQAC: Replace copies an active mute, the pin and group membership in one transaction before deleting the original.
+  What an original that has already left the list has lost of them is copied as it was when Replace began.
 - R-5PSB5: Replace copies the source pin and position to the new id before requesting the source's deletion; ties are
   ordered by (position, host_id, session_id).
 - R-4NS6X: Replace holds a per-session deletion mark from the viewer-state copy through cleanup, so no viewer write
@@ -572,10 +573,18 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::session_groups_forget_depart
 ### R-GBQAC: Replace copies viewer state first
 
 Beyond R-AVVY5 (Replace and Replace with carry the mute to the new session, deadline included). Only active mute state
-is copied.
+is copied. Replace reads all three before its create, and starts nothing if it cannot. If the source has left the helm's
+list before the copy, for example because an agent deleted it during the create, whatever it has lost of the three by
+then is copied as that reading had it. What it still has is copied as it is now. An unpin, unmute or ungroup made during
+the create cannot be told from that loss, so it can be undone. A group that went with the source comes back under its
+old ID, or the replacement joins a group that has taken its name since.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::mute_deadlines_hold_order_and_copy_with_pins,
-test:crates/farhelm-helm/src/store.rs::session_pins_round_trip_and_replacement_inheritance
+test:crates/farhelm-helm/src/store.rs::session_pins_round_trip_and_replacement_inheritance,
+test:crates/farhelm-helm/src/store.rs::an_earlier_reading_counts_only_for_an_original_that_left_the_list,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replacement_keeps_the_group_pin_and_mute_of_an_original_deleted_meanwhile,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_host_without_an_identity_tells_a_deleted_original_from_an_unpinned_one,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_that_cannot_read_the_viewer_state_starts_nothing
 
 ### R-5PSB5: Replace and the pin
 

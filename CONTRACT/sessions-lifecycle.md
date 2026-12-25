@@ -116,7 +116,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched; if the following removal
   fails, the reply (past the reply deadline, the notice in the notices bell) names both sessions and the user resolves
-  it by hand (accepted gap in detail).
+  it by hand (accepted gap in detail). A source already gone by then counts as removed.
 - R-2RVX3: Replace is offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or
   declared Cursor (R-HPYP7) or old Grok offers only Replace with.
 - R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
@@ -504,7 +504,8 @@ review
 
 Replace, plain or with an override, runs the create before the delete. If the create succeeds and the removal that
 follows fails, the reply names both sessions. Past the reply deadline, the notice in the notices bell names them instead
-(R-CP3RF).
+(R-CP3RF). If the host answers that the source no longer exists, there is nothing left to remove and Replace succeeds,
+on every kind of host.
 
 Accepted gap: whether the source is still there after a failed removal depends on how the removal failed; the user
 checks or removes it by hand. Replace never rolls the create back, which would kill an agent the caller just asked for,
@@ -513,7 +514,8 @@ and never claims success, which would hide a session or an uncertainty the calle
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_create_fails_leaves_the_source_untouched,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_whose_original_is_gone_by_its_removal_succeeds
 
 ### R-2RVX3: Where Replace is offered
 

@@ -1109,6 +1109,75 @@ pub(crate) struct GroupProjection {
     pub(crate) roster: Vec<farhelm_proto::ui_channel::SessionGroup>,
 }
 
+/// The group, pin and mute that Replace's original had when Replace began.
+///
+/// Somebody else's Delete can finish while the replacement still starts, and it
+/// clears all three (a list refresh clears only the group). The copy to the
+/// replacement would then find nothing, although the replacement must have them
+/// (R-0X06T, R-CPW3S, R-AVVY5). [`HelmStore::inherit_viewer_state`] uses this
+/// reading for whatever the original has lost by then.
+///
+/// The default holds nothing.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OriginalState {
+    /// The whole group, since it goes with its last member.
+    group: Option<farhelm_proto::ui_channel::SessionGroup>,
+    pin: Option<i64>,
+    mute: Option<session_mutes::MuteEntry>,
+}
+
+impl OriginalState {
+    /// Write to `source` whatever it no longer has of this reading. Returns what
+    /// was written, for [`Self::take_off`] in the same transaction.
+    fn put_back(
+        mut self,
+        tx: &rusqlite::Transaction<'_>,
+        source: &SessionKey,
+    ) -> anyhow::Result<Self> {
+        if session_groups::group_of(tx, source)?.is_some() {
+            self.group = None;
+        }
+        if let Some(group) = &self.group {
+            session_groups::restore(tx, source, group)?;
+        }
+        if let Some(position) = self.pin {
+            let written = tx.execute(
+                "INSERT OR IGNORE INTO session_pins (host_id, session_id, position) \
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![source.host, source.session_id, position],
+            )?;
+            if written == 0 {
+                self.pin = None;
+            }
+        }
+        if let Some(entry) = self.mute
+            && !session_mutes::restore(tx, source, entry)?
+        {
+            self.mute = None;
+        }
+        Ok(self)
+    }
+
+    /// Remove what [`Self::put_back`] wrote, and the group with it if nobody else
+    /// is in it.
+    fn take_off(self, tx: &rusqlite::Transaction<'_>, source: &SessionKey) -> anyhow::Result<()> {
+        if self.group.is_some() {
+            session_groups::assign(tx, source, None)?;
+            session_groups::prune_empty(tx)?;
+        }
+        if self.pin.is_some() {
+            tx.execute(
+                "DELETE FROM session_pins WHERE host_id = ?1 AND session_id = ?2",
+                rusqlite::params![source.host, source.session_id],
+            )?;
+        }
+        if self.mute.is_some() {
+            session_mutes::remove(tx, source)?;
+        }
+        Ok(())
+    }
+}
+
 /// The paired lookup in both the list and detail projections.
 const SESSION_PLACEMENTS: &str = "
     SELECT host_id, session_id, position, group_id FROM requested
@@ -8066,14 +8135,57 @@ impl HelmStore {
             .await
     }
 
+    /// Read what Replace carries over from `original`, for
+    /// [`Self::inherit_viewer_state`].
+    ///
+    /// Call it before the check that the host still has the original. A Delete
+    /// clears these rows only once the host has none, so a reading before that
+    /// check is known to be from before any clearing.
+    pub(crate) async fn original_state(
+        &self,
+        original: &SessionKey,
+    ) -> anyhow::Result<OriginalState> {
+        let key = std::slice::from_ref(original);
+        let GroupProjection {
+            mut placements,
+            roster,
+        } = self.session_group_projection(key).await?;
+        let placement = placements.remove(original);
+        let group = placement.as_ref().and_then(|placement| placement.group);
+        Ok(OriginalState {
+            group: roster.into_iter().find(|entry| Some(entry.id) == group),
+            pin: placement.and_then(|placement| placement.pin_position),
+            mute: self.session_mutes(key).await?.remove(original),
+        })
+    }
+
     /// Give a replacement the source's membership, pin and active mute before
     /// destroying the source. These choices commit together. When the source
     /// remains after a failed delete, both sessions can hold the same pin
     /// position and deadline. A replacement's own choices take precedence.
-    pub async fn inherit_viewer_state(
+    ///
+    /// `before` is what the source had when Replace began. It counts only if the
+    /// source has left the stored list since, normally because something else
+    /// removed it. What the source lost is then written back for the length of
+    /// this transaction, so that the copy finds what it would have found without
+    /// that removal. While the source is listed, what it has now is the user's
+    /// choice, an unpin during the create included, and `before` is ignored.
+    ///
+    /// Once the source has left, an unpin, unmute or ungroup made since `before`
+    /// was read can't be told from that loss, so it can be undone: a group that the
+    /// user dissolved during the create returns, for example. A source that left
+    /// only because the list is full (`eviction_victim`) is treated the same way.
+    /// Both need two rare things at once, and telling them apart would take a
+    /// record of every clearing. What the source still has is copied as it is now.
+    ///
+    /// NOTE: the stored list never has the sessions of a host without an
+    /// identity. The caller must pass the default for one that such a host still
+    /// has, or an unpin would be undone.
+    pub(crate) async fn inherit_viewer_state(
         &self,
         source: &SessionKey,
         replacement: &SessionKey,
+        before: OriginalState,
     ) -> anyhow::Result<bool> {
         let source = source.clone();
         let replacement = replacement.clone();
@@ -8082,6 +8194,24 @@ impl HelmStore {
                 "replacement viewer state task panicked",
                 move |conn: &mut Connection| {
                     let tx = conn.transaction()?;
+                    // A host entry that is gone as well has no rows to write to.
+                    let source_left = tx
+                        .query_row(
+                            "SELECT NOT EXISTS(SELECT 1 FROM session_cache \
+                 WHERE host_id = ?1 AND session_id = ?2) FROM hosts WHERE id = ?1",
+                            rusqlite::params![source.host, source.session_id],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .context("checking whether the original is still listed")?
+                        .unwrap_or(false);
+                    let put_back = if source_left {
+                        before
+                            .put_back(&tx, &source)
+                            .context("restoring what the original had")?
+                    } else {
+                        OriginalState::default()
+                    };
                     let copied_group = session_groups::inherit(&tx, &source, &replacement)
                         .context("copying replacement group")?;
                     let copied_pin = tx
@@ -8110,6 +8240,9 @@ impl HelmStore {
                     }
                     let copied_mute = session_mutes::inherit_mute(&tx, &source, &replacement)
                         .context("copying replacement mute")?;
+                    // The source is gone, and nothing would ever clear a row left
+                    // for it if its removal is not answered.
+                    put_back.take_off(&tx, &source)?;
                     tx.commit()?;
                     Ok(copied_group || copied_pin || copied_mute)
                 },
@@ -17660,7 +17793,7 @@ mod tests {
         assert!(store.set_pinned(&key, true).await.unwrap());
         assert!(
             store
-                .inherit_viewer_state(&key, &replacement)
+                .inherit_viewer_state(&key, &replacement, OriginalState::default())
                 .await
                 .unwrap()
         );
@@ -18087,8 +18220,18 @@ mod tests {
             .expect("grouping preserved the pin");
         assert_eq!(view.placements[&a].group, Some(group));
 
-        assert!(store.inherit_viewer_state(&a, &replacement).await.unwrap());
-        assert!(!store.inherit_viewer_state(&a, &replacement).await.unwrap());
+        assert!(
+            store
+                .inherit_viewer_state(&a, &replacement, OriginalState::default())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .inherit_viewer_state(&a, &replacement, OriginalState::default())
+                .await
+                .unwrap()
+        );
         store.set_pinned(&a, false).await.unwrap();
         store.forget_session_group(a).await.unwrap();
         store.forget_session_group(b).await.unwrap();
@@ -18162,6 +18305,124 @@ mod tests {
                 .unwrap()
                 .roster
                 .is_empty()
+        );
+    }
+
+    /// What an original had before its replacement's create stands in only for an
+    /// original that something else removed. Used for one that is still listed, it
+    /// would undo what the user did during the create. The rest of the list can
+    /// have changed as well: two groups cannot share a name, an ID that is still
+    /// in use names the same group, and a group without members must not stay.
+    ///
+    /// Specified:
+    /// - a listed original that was unpinned and ungrouped after the reading passes
+    ///   on neither;
+    /// - one that left the list passes on its group under the group's present name
+    ///   while others are in it, and the group that took the name once it is gone;
+    /// - a replacement that already has a group keeps it, and the original's group
+    ///   does not come back empty.
+    #[farhelm_testtrace::test]
+    async fn an_earlier_reading_counts_only_for_an_original_that_left_the_list() {
+        use farhelm_proto::session_requests::{
+            SessionGroupMembership, SessionGroupTarget, UpdateSessionGroup,
+        };
+
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "originals@host", "originals").await;
+        let key = |id: &str| SessionKey::new(host, id);
+        let list = async |ids: &[&str]| {
+            let rows = ids.iter().map(|id| session(id, 100)).collect();
+            store
+                .replace_host_sessions(host, "originals", admitted_rows(host, rows), false)
+                .await
+                .unwrap();
+        };
+        let group_of = async |id: &str| {
+            let keys = [key(id)];
+            let view = store.session_group_projection(&keys).await.unwrap();
+            view.placements
+                .get(&keys[0])
+                .and_then(|placed| placed.group)
+        };
+        let names = async || {
+            let view = store.session_group_projection(&[]).await.unwrap();
+            view.roster
+                .into_iter()
+                .map(|group| group.name)
+                .collect::<Vec<_>>()
+        };
+
+        list(&["original", "other"]).await;
+        let original = key("original");
+        store.set_pinned(&original, true).await.unwrap();
+        let group = store
+            .create_session_group("Projects".into(), vec![original.clone(), key("other")])
+            .await
+            .unwrap();
+        let before = store.original_state(&original).await.unwrap();
+
+        // Still listed: the user's own changes since the reading hold.
+        store.set_pinned(&original, false).await.unwrap();
+        let ungrouped = SessionGroupMembership {
+            target: SessionGroupTarget::Ungrouped,
+            pin_source: None,
+        };
+        store
+            .set_session_group(original.clone(), ungrouped)
+            .await
+            .unwrap();
+        let inherits = async |replacement: &str| {
+            store
+                .inherit_viewer_state(&original, &key(replacement), before.clone())
+                .await
+                .unwrap()
+        };
+        assert!(!inherits("listed").await);
+        assert!(
+            store
+                .pinned_sessions(&[key("listed")])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Gone, with the group renamed and still in use by another session.
+        list(&["other"]).await;
+        let renamed = UpdateSessionGroup {
+            name: Some("Work".into()),
+            collapsed: None,
+        };
+        store.update_session_group(group, renamed).await.unwrap();
+        assert!(inherits("in-use").await);
+        assert_eq!(group_of("in-use").await, Some(group));
+        assert_eq!(names().await, ["Work"]);
+
+        // Gone, with the group. Its name belongs to a new one.
+        store.ungroup_sessions(group).await.unwrap();
+        let namesake = store
+            .create_session_group("PROJECTS".into(), vec![key("other")])
+            .await
+            .unwrap();
+        assert!(inherits("namesake").await);
+        assert_eq!(group_of("namesake").await, Some(namesake));
+        assert_eq!(names().await, ["PROJECTS"]);
+
+        // Gone, with the group, for a replacement that has its own.
+        store.ungroup_sessions(namesake).await.unwrap();
+        let own = store
+            .create_session_group("Own".into(), vec![key("grouped")])
+            .await
+            .unwrap();
+        assert!(inherits("grouped").await, "the pin is still copied");
+        assert_eq!(group_of("grouped").await, Some(own));
+        assert_eq!(names().await, ["Own"]);
+        assert!(
+            store
+                .pinned_sessions(std::slice::from_ref(&original))
+                .await
+                .unwrap()
+                .is_empty(),
+            "nothing stays behind for the original"
         );
     }
 
@@ -18257,7 +18518,11 @@ mod tests {
         // Replace notifies the window only when this reports a copy.
         assert!(
             store
-                .inherit_viewer_state(&viewer_key(&store, "source"), &viewer_key(&store, "new"))
+                .inherit_viewer_state(
+                    &viewer_key(&store, "source"),
+                    &viewer_key(&store, "new"),
+                    OriginalState::default()
+                )
                 .await
                 .unwrap()
         );
@@ -18269,7 +18534,11 @@ mod tests {
         );
         assert!(
             !store
-                .inherit_viewer_state(&viewer_key(&store, "tail"), &ids[1])
+                .inherit_viewer_state(
+                    &viewer_key(&store, "tail"),
+                    &ids[1],
+                    OriginalState::default()
+                )
                 .await
                 .unwrap()
         );
@@ -18294,7 +18563,8 @@ mod tests {
             !store
                 .inherit_viewer_state(
                     &viewer_key(&store, "absent"),
-                    &viewer_key(&store, "not-pinned")
+                    &viewer_key(&store, "not-pinned"),
+                    OriginalState::default()
                 )
                 .await
                 .unwrap()
@@ -19330,8 +19600,18 @@ mod tests {
             .await
             .unwrap();
         let replacement = SessionKey::new(first, "replacement");
-        assert!(store.inherit_viewer_state(&a, &replacement).await.unwrap());
-        assert!(!store.inherit_viewer_state(&a, &replacement).await.unwrap());
+        assert!(
+            store
+                .inherit_viewer_state(&a, &replacement, OriginalState::default())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .inherit_viewer_state(&a, &replacement, OriginalState::default())
+                .await
+                .unwrap()
+        );
         assert!(
             !store
                 .pinned_sessions(&[SessionKey::new(second, "replacement")])

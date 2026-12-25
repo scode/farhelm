@@ -251,16 +251,40 @@ impl HelmStore {
         self.conn
             .call(
                 "mute cleanup task panicked",
-                move |conn: &mut Connection| {
-                    conn.execute(
-                        "DELETE FROM session_mutes WHERE host_id = ?1 AND session_id = ?2",
-                        params![key.host, key.session_id],
-                    )?;
-                    Ok(())
-                },
+                move |conn: &mut Connection| Ok(remove(conn, &key)?),
             )
             .await
     }
+}
+
+/// Drop the session's row, whether it is a mute or only an order hold.
+pub(super) fn remove(conn: &Connection, key: &SessionKey) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM session_mutes WHERE host_id = ?1 AND session_id = ?2",
+        params![key.host, key.session_id],
+    )?;
+    Ok(())
+}
+
+/// Write back an entry read earlier, unless the session has a row again.
+/// Returns whether it was written.
+pub(super) fn restore(
+    conn: &Connection,
+    key: &SessionKey,
+    entry: MuteEntry,
+) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "INSERT OR IGNORE INTO session_mutes \
+         (host_id, session_id, until_ms, frozen_work_start, work_start_at_unmute) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            key.host,
+            key.session_id,
+            entry.until,
+            entry.frozen_work_start,
+            entry.work_start_at_unmute
+        ],
+    )? != 0)
 }
 
 /// Prepare the replacement before deleting the source. An expired hold is

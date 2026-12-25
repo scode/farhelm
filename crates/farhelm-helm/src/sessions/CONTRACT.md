@@ -115,9 +115,9 @@ The merged list and the viewer marks are the session list module's.
   before any bookkeeping.
 - R-WBB7X: If Delete fails after Replace creates, name both sessions by ID. A refused or unsent Delete leaves both.
   After a lost or unclear reply, say the replacement exists and the original must be checked before another Delete or
-  retry. Never roll back creation or claim success. A failure the helm reports after the replacement exists, a failed
-  copy of the source's group, pin or mute included, carries the helm-only marker saying so; a host timeout does not
-  (R-JEEEJ).
+  retry. Never roll back creation or claim success. A supervisor's answer that the original no longer exists is no
+  failure: Replace succeeds. A failure the helm reports after the replacement exists, a failed copy of the source's
+  group, pin or mute included, carries the helm-only marker saying so; a host timeout does not (R-JEEEJ).
 - R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is.
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
   absent, it is exactly plain Replace.
@@ -397,12 +397,15 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_create_reply_that_replays_the_
 ### R-WBB7X: A delete failing after Replace's create
 
 Beyond R-5ET5A (the reply names both sessions; whether the source is still there depends on how the removal failed): an
-explicit supervisor refusal, or a delete that never reached the wire, is definite: the source was not removed, and the
-reply names both ids and says both sessions still exist. A delete that reached the wire and then lost its answer (the
-connection dying after the frame was sent, or any other post-send ending the client cannot interpret) is not definite,
-since the supervisor may have completed it: the reply says the replacement exists and the source's fate is unknown and
-must be checked before deleting it again or retrying. Neither shape rolls the create back (killing an agent the caller
-just asked for) or claims success (hiding a session or an uncertainty the caller needs to see).
+explicit supervisor refusal other than not-found, or a delete that never reached the wire, is definite: the source was
+not removed, and the reply names both ids and says both sessions still exist. A delete that reached the wire and then
+lost its answer (the connection dying after the frame was sent, or any other post-send ending the client cannot
+interpret) is not definite, since the supervisor may have completed it: the reply says the replacement exists and the
+source's fate is unknown and must be checked before deleting it again or retrying. Neither shape rolls the create back
+(killing an agent the caller just asked for) or claims success (hiding a session or an uncertainty the caller needs to
+see). The supervisor's own not-found answer means that the source went by another route, on any kind of host. Nothing is
+left to remove, so Replace succeeds and forgets the source. The replacement keeps the source's group, pin and mute all
+the same (R-GBQAC).
 
 The marker comes from the helm's own typed error, never from a supervisor's words (R-K9Q1A). The reply bound covers the
 create and the removal together, so a slow removal can end the wait after the replacement exists: that reply is the
@@ -412,7 +415,8 @@ enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcome,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exists,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_create_refusal_leaves_the_source_listed
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_refusal_leaves_the_source_listed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_whose_original_is_gone_by_its_removal_succeeds
 
 ### R-APG16: Replace carries the Delete's notice
 

@@ -142,7 +142,8 @@ behind these promises are in this module's INTERNALS.
 - R-Z0BR3: If admission exceeds its budget the busy environment gets a "nothing was deleted" `Conflict`; lookup,
   preflight and the seal decision come after that bound.
 - R-YNYEV: A sealed supervisor answers `Sealed` to any such request; an unsealed one that lacks the session answers
-  `NotFound`, read as an earlier session-only delete.
+  `NotFound`, read as an earlier session-only delete. An ordinary Delete answers `NotFound` only when the supervisor has
+  no such session.
 - R-5HNEH: After the read-only preflight, one transaction counts the other session rows in any state and sets
   `supervisor_meta.sealed` when there are none.
 - R-51R52: A failed seal write is an error before anything destructive; the in-memory seal is set after the commit and
@@ -576,10 +577,15 @@ A supervisor already sealed answers `Sealed` to any such request, whether or not
 one that does not find the session answers `NotFound`, which the helm reads as an earlier attempt having deleted only
 that session.
 
+An ordinary Delete (`DeleteSession`) answers `NotFound` only when the supervisor has no such session, and before it
+touches anything. Every other refusal or failure uses another kind, because Replace takes `NotFound` as proof that its
+source is gone (`crates/farhelm-helm/src/sessions/CONTRACT.md`, R-WBB7X).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_missing_session_on_an_unsealed_supervisor_is_not_found,
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_repeat_during_post_seal_cleanup_answers_sealed_at_once,
-test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run,
+review
 
 ### R-5HNEH: The seal decision
 

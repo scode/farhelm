@@ -5809,8 +5809,9 @@ pub struct Supervisor {
     /// transaction and the map removal that mirrors it, the one window in a
     /// takeover where a rename can interleave (before it the session is not
     /// on the map yet, after it no longer is, and rename answers `NotFound`
-    /// like stop and delete do); it is released well before the launch's
-    /// terminal work (see `Supervisor::launch_reserved`). When the retry's
+    /// like stop does; a delete waits for directory admission instead,
+    /// R-7B71B); it is released well before the launch's terminal work
+    /// (see `Supervisor::launch_reserved`). When the retry's
     /// validation instead retains a refusal, it covers that refusal's
     /// durable settlement and publication, which a rename of the existing
     /// entry could otherwise race. Separately, a
@@ -12081,7 +12082,7 @@ impl Supervisor {
             // the claim held it either commits entirely BEFORE the takeover
             // — where the transaction preserves its title and hands it back
             // — or finds the entry already gone and answers `NotFound`, the
-            // same way stop and delete do for the rest of this launch.
+            // same way stop does for the rest of this launch.
             // Without it a rename could land in between: committed to
             // SQLite and to the map, and then erased from the map by the
             // removal below, leaving the durable title and every list this
@@ -12110,14 +12111,13 @@ impl Supervisor {
                     .context("taking over the interrupted attempt's reservation")?;
                 if matches!(claim, RetryClaim::Acquired { .. }) {
                     // The in-memory mirror follows the row it mirrors, and
-                    // it is also what serializes this relaunch against
-                    // `StopSession` and `DeleteSession`: both resolve the
-                    // session through this map, so while a relaunch is in
-                    // flight they answer `NotFound` rather than tearing down
-                    // a launch that is half-built. The residual window — a
-                    // delete that read the map just before this removal — is
-                    // closed at the other end, where the confirmation below
-                    // finds its row already gone.
+                    // it is also what keeps `StopSession` off this relaunch:
+                    // Stop resolves the session through this map, so while a
+                    // relaunch is in flight it answers `NotFound` rather than
+                    // tearing down a launch that is half-built. A Delete
+                    // never sees the gap: it waits for directory admission,
+                    // which this create holds until its launch settles
+                    // (R-YNYEV).
                     self.sessions.lock().await.remove(&id);
                     self.hint_sessions_changed();
                 }
@@ -12979,15 +12979,14 @@ impl Supervisor {
             )
             .await;
         if let Ok(None) = confirmed {
-            // The row is GONE: a `DeleteSession` for this id resolved its
-            // entry before this launch removed it from the map and then
-            // committed while the launch was mid-flight. The delete won —
-            // it was a deliberate user action against a session that
-            // existed when it was issued — so this launch tears its own
-            // work back down rather than leaving a terminal host and an
-            // agent behind with no row that knows about them. Reported as
-            // Conflict because this attempt lost to Delete. A keyed retry
-            // is now fresh regardless of the deleted claim's legacy scope.
+            // The row is GONE. A Delete cannot do that while this create
+            // holds directory admission (R-7B71B), so this guards against
+            // anything else that removes it. The missing row wins: this
+            // launch tears its own work back down rather than leaving a
+            // terminal host and an agent behind with no row that knows
+            // about them. Reported as Conflict, the answer of an attempt
+            // that lost to a Delete. A keyed retry is now fresh regardless
+            // of the deleted claim's legacy scope.
             let retry_advice = match &reserved {
                 Reserved::Unkeyed(_) => "",
                 Reserved::New { .. } | Reserved::Retry(_) => "; its intent key is reusable",
@@ -14266,7 +14265,8 @@ impl Supervisor {
     ///
     /// From the generation claim to the republication, this span leaves the
     /// session in states nothing else can resolve: a durable `Launching`
-    /// row, no in-memory entry (so stop and delete answer `NotFound`), and
+    /// row, no in-memory entry (stop and delete never see that, because they
+    /// wait for the lifecycle claim this task holds), and
     /// possibly a freshly spawned agent. The connection's request handlers
     /// are tracked in a `JoinSet` that `handle_connection` ABORTS at
     /// shutdown (`HANDLER_SHUTDOWN_TIMEOUT`), so a client that disconnects
@@ -32791,24 +32791,20 @@ exit 1
     }
 
     /// While a relaunch is in flight its session is absent from the
-    /// session map, which is what serializes it against `StopSession` and
-    /// `DeleteSession`.
+    /// session map, which is what keeps `StopSession` off it.
     ///
-    /// Both handlers resolve their target through that map and reply
-    /// `NotFound` when it has no entry (their own arms in `handle_control`
-    /// do the lookup first), so this absence is not an implementation
-    /// detail — it is the mechanism that keeps a stop or a delete from
-    /// tearing down a launch that is half-built, with no lock held across
-    /// the multi-second work either of them does. The window at the other
-    /// end, where a delete resolved its entry just BEFORE the relaunch
-    /// removed it, is closed by the vanished-row check that
-    /// `a_delete_that_lands_mid_launch_wins_and_the_create_tears_down`
-    /// pins.
+    /// Stop resolves its target through that map and replies `NotFound`
+    /// when it has no entry, so this absence is not an implementation
+    /// detail: it keeps a stop from tearing down a launch that is
+    /// half-built, with no lifecycle claim held across the launch. A delete
+    /// does not depend on it. It waits for directory admission, which the
+    /// create holds until its launch settles (R-7B71B), so it never answers
+    /// `NotFound` for a session that still exists (R-YNYEV).
     ///
     /// Observed from inside the launch through the create-lifecycle seam,
     /// because that is the only instant the property is about.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
-    async fn a_relaunch_hides_its_session_from_stop_and_delete_until_it_completes() {
+    async fn a_relaunch_hides_its_session_from_stop_until_it_completes() {
         let state = StateDir::new();
         let seen: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
         let handle: Arc<std::sync::OnceLock<std::sync::Weak<Supervisor>>> = Arc::default();
@@ -32913,7 +32909,7 @@ exit 1
             *seen.lock().expect("seen mutex"),
             Some(false),
             "mid-relaunch, the session must not be resolvable — that is what makes a \
-             concurrent stop or delete answer NotFound instead of racing the launch"
+             concurrent stop answer NotFound instead of racing the launch"
         );
         assert!(
             sup.sessions.lock().await.contains_key("stranded"),
