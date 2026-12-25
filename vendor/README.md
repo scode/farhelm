@@ -7,7 +7,7 @@ patch file together.
 The supervisor's terminal emulator (`crates/farhelm-terminal-emulator/`) runs on `alacritty_terminal` 0.26.0 and its
 parser `vte` 0.15.0. Both are used as published on crates.io except for a few small patches: accessors that snapshot and
 restore need, caps on what hostile program output can make them store, two history counters for the grid stream, one
-more query for the handler to answer, nine bug fixes, emoji variation widths following Ghostty, and one mode change (the
+more query for the handler to answer, ten bug fixes, emoji variation widths following Ghostty, and one mode change (the
 UTF-8 and SGR mouse encodings as separate modes, which upstream, like xterm, makes exclusive). The root `Cargo.toml`
 swaps these trees in for the crates.io versions with `[patch.crates-io]`.
 
@@ -293,7 +293,7 @@ records" after the records).
 - Patch hunks: alacritty `Cargo.toml` `@@ -33,6 +35,9 @@` (feature); `term/mod.rs` `@@ -327,6 +396,14 @@` (field),
   `@@ -441,15 +518,18 @@` (default), `@@ -953,6 +1033,235 @@` (switch, policy and helper, shared with restore accessors
   and extra storage), `@@ -1056,10 +1397,132 @@` (eligibility, gated hook, input dispatch), and tests
-  `@@ -3299,4 +3832,1060 @@`; vte `ansi.rs` `@@ -505,6 +538,16 @@` (default hook), `@@ -1288,8 +1337,12 @@` (conditional
+  `@@ -3299,4 +3835,1087 @@`; vte `ansi.rs` `@@ -505,6 +538,16 @@` (default hook), `@@ -1288,8 +1337,12 @@` (conditional
   REP update) and tests `@@ -2437,6 +2504,105 @@`.
 - Tests: the `term::tests::emoji_selector*` / `emoji_selectors*` / `emoji_text_selector*` tests cover targets, widths,
   cursor, wrap, eligibility, styles, hyperlinks, insert/overwrite cleanup, both exceptions, storage exhaustion and the
@@ -444,7 +444,7 @@ records" after the records).
 - Upstream code: `alacritty_terminal/src/term/cell.rs`, `Cell::push_zerowidth`.
 - Patch hunks (`alacritty_terminal`, `term/cell.rs`): `@@ -36,6 +43,18 @@` (`MAX_ZEROWIDTH_CHARS`, which the extra
   storage's `CELL_EXTRA_COST` is sized by) and `@@ -162,6 +365,10 @@` (`push_zerowidth`); the test in `term/mod.rs`
-  `@@ -3299,4 +3832,1060 @@`.
+  `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::zerowidth_characters_per_cell_are_capped` (vendored);
   `a_combining_character_flood_is_capped_per_cell` (`farhelm-terminal-emulator`, `tests/hostile.rs`).
 - Upstream status: fixed upstream, differently. Checked against alacritty `aecf0f6` on 2026-11-03: commit
@@ -471,8 +471,8 @@ records" after the records).
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::set_hyperlink`.
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -41,6 +53,63 @@`, its `MAX_HYPERLINK_URI_BYTES` and
   `MAX_HYPERLINK_ID_BYTES` (the hunk's other constants belong to the extra storage and title records);
-  `@@ -1873,7 +2366,26 @@`, its first statement, the `filter` (the reuse and extra storage records own the rest); the
-  test in `@@ -3299,4 +3832,1060 @@`.
+  `@@ -1873,7 +2369,26 @@`, its first statement, the `filter` (the reuse and extra storage records own the rest); the
+  test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::hyperlink_uri_and_id_lengths_are_capped` (vendored);
   `too_long_hyperlink_ends_active_link_at_either_layer` (`pair-tests`); `long_hyperlinks_are_not_stored`
   (`farhelm-terminal-emulator`, `tests/hostile.rs`).
@@ -502,8 +502,8 @@ records" after the records).
   return, `ExtraStorage::link` finds no room for the repeated link and `set_hyperlink` gets `None`, so a program that
   merely repeated its link would lose it.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::set_hyperlink`.
-- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1873,7 +2366,26 @@`, its `if let` that returns early (the
-  length caps and extra storage records own the rest); the test in `@@ -3299,4 +3832,1060 @@`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1873,7 +2369,26 @@`, its `if let` that returns early (the
+  length caps and extra storage records own the rest); the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::repeated_hyperlink_is_shared` (vendored) pins the sharing, not this hunk: with the early return
   removed in a scratch copy, it and all 151 of the crate's library tests still pass (recorded run `1f62884b`, local,
   2026-11-03), because the extra storage's check gives the same sharing. Missing is a check that tells the two apart:
@@ -527,7 +527,7 @@ records" after the records).
   status detection reads the title, which must not be split inside a character.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::set_title`.
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -41,6 +53,63 @@`, its `MAX_TITLE_BYTES`;
-  `@@ -2221,6 +2740,20 @@` (`set_title`); the test in `@@ -3299,4 +3832,1060 @@`.
+  `@@ -2221,6 +2743,20 @@` (`set_title`); the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::title_length_is_capped` (vendored); `titles_are_capped` (`farhelm-terminal-emulator`,
   `tests/hostile.rs`).
 - Upstream status: not yet reported. The value is Farhelm policy. An upstream-friendly version could instead lower
@@ -548,7 +548,7 @@ records" after the records).
 - Why Farhelm needs it: the grid stream sends scrollback to viewers as appended ranges.
 - Upstream code: `alacritty_terminal/src/grid/mod.rs`, `Grid::scroll_up` and `Grid::clear_history`.
 - Patch hunks (`alacritty_terminal`): every hunk of `grid/mod.rs` (`@@ -135,6 +139,20 @@`, `@@ -147,9 +165,44 @@`,
-  `@@ -270,6 +323,11 @@`, `@@ -381,6 +439,9 @@`); the tests in `term/mod.rs` `@@ -3299,4 +3832,1060 @@`.
+  `@@ -270,6 +323,11 @@`, `@@ -381,6 +439,9 @@`); the tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::history_counters`, `term::tests::history_counters_clear_and_reset` (vendored).
 - Upstream status: not yet reported. Upstreamable as is: additive. Checked against alacritty `aecf0f6` on 2026-11-03:
   still missing.
@@ -569,7 +569,7 @@ records" after the records).
   size of the host's pty rather than widening itself, so any program's output could panic the supervisor's task.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::input` (the `Handler` implementation).
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1080,7 +1543,17 @@`, its one-column check (its
-  `push_zerowidth` change is the extra storage record's); the test in `@@ -3299,4 +3832,1060 @@`, shared with the reflow
+  `push_zerowidth` change is the extra storage record's); the test in `@@ -3299,4 +3835,1087 @@`, shared with the reflow
   record.
 - Tests: `term::tests::a_one_column_grid_drops_wide_characters` (vendored);
   `a_one_column_terminal_drops_wide_characters`, `a_zero_size_becomes_one_cell` and
@@ -591,7 +591,7 @@ records" after the records).
 - Why Farhelm needs it: a viewer can resize a terminal to one column while it shows wide text.
 - Upstream code: `alacritty_terminal/src/grid/resize.rs`, `Grid::shrink_columns`.
 - Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -286,6 +289,17 @@`; the test in `term/mod.rs`
-  `@@ -3299,4 +3832,1060 @@`, shared with the previous record.
+  `@@ -3299,4 +3835,1087 @@`, shared with the previous record.
 - Tests: `term::tests::a_one_column_grid_drops_wide_characters` (vendored, its resize half, on a timed thread);
   `resizing_to_one_column_with_wide_characters` and `narrow_terminals_survive_any_output` (`tests/narrow.rs`, each
   bounded to 10 seconds).
@@ -677,7 +677,7 @@ records" after the records).
 - Fix: the condition is `cursor.line > 0`. An off-by-one; Farhelm needs it because it reads agents' screens from this
   grid and stale text would stay there.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::clear_screen`.
-- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1757,8 +2240,10 @@`; the test in `@@ -3299,4 +3832,1060 @@`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1757,8 +2243,10 @@`; the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::erase_above_from_the_second_line_clears_the_first` (vendored). Until 2026-11 also the
   supervisor's comparison with a live tmux, scenario "erase operations" (since removed).
 - Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-11-03: still
@@ -747,7 +747,7 @@ records" after the records).
   removed.
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1112,8 +1585,12 @@` (no flag for a wide character dropped with
   autowrap off) and `@@ -1130,9 +1607,13 @@` (no flag for a last-column write with autowrap off); the test in
-  `@@ -3299,4 +3832,1060 @@`.
+  `@@ -3299,4 +3835,1087 @@`.
 - Upstream status: not yet reported. Arguable upstream: it makes the flag mean what the crate documents, but xterm and
   xterm.js both keep a wrap pending through a last-column write with autowrap off (above), so upstream can point at
   either for its current behavior; the case for the change is tmux and the crate's own documentation. The hunk for the
@@ -774,7 +774,7 @@ records" after the records).
 - Why Farhelm needs it: the erased character changes the screen status detection reads, and the status readers were
   written against the screens Farhelm's terminals showed before terminal hosts, which keep it.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::clear_screen`.
-- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1774,7 +2259,15 @@`; the test in `@@ -3299,4 +3832,1060 @@`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1774,7 +2262,15 @@`; the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::erase_below_with_a_wrap_pending_keeps_the_last_column` (vendored: written with autowrap on, off,
   off then on, on then off, and on then a wide character dropped with autowrap off). Until 2026-11 also the supervisor's
   comparison with a live tmux 3.7c, scenarios "erase operations" and "autowrap off at the last column: reports and
@@ -783,6 +783,24 @@ records" after the records).
   does the opposite for both, so upstream may prefer xterm's behavior. On its own, without the wrap-flag fix, it would
   also keep a character written with autowrap off, which tmux erases (and xterm.js keeps). Checked against alacritty
   `aecf0f6` on 2026-11-03: still present.
+
+#### alacritty_terminal: deleting past the edge keeps the text before the cursor
+
+- Upstream today: `Term::delete_chars` (DCH, `CSI Ps P`) caps the count at the row's width, moves the rest of the line
+  left and then blanks the row's last `count` cells. When the cursor's column plus the count passes the right edge, that
+  range starts left of the cursor, and as many cells before the cursor are blanked as the count goes past the edge.
+- Reproduction (10x1): `abcdefghij ESC [ 1 ; 9 H ESC [ 5 P`. Observed row: `abcde     `. Expected: `abcdefgh  `.
+- xterm caps the count at the columns from the cursor to the right margin (`util.c`, `DeleteChar`), tmux at those to the
+  screen's edge (`screen-write.c`, `screen_write_deletecharacter`). xterm.js blanks from the cursor to the edge when the
+  count reaches past it (`src/common/buffer/BufferLine.ts`, `deleteCells`).
+- Fix: the count is capped at the columns from the cursor to the edge, as upstream's own `insert_blank` does.
+- Why Farhelm needs it: a program that asks for more than is left on the line, to clear the rest of it, would lose text
+  that xterm, tmux and xterm.js keep, on the screen, in the scrollback and in what the user copies.
+- Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::delete_chars`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1541,7 +2024,10 @@`; the test in `@@ -3299,4 +3835,1087 @@`.
+- Tests: `term::tests::deleting_past_the_edge_keeps_the_text_before_the_cursor` (vendored; fails without the fix).
+- Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-12-25: still
+  present.
 
 #### alacritty_terminal: relative vertical moves stop at the scroll margins
 
@@ -804,7 +822,7 @@ records" after the records).
   `move_down_and_cr`.
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1017,6 +1328,36 @@` (`vertical_move`, which the CHA record
   uses too), `@@ -1215,18 +1698,18 @@` (`move_up`, `move_down`), `@@ -1349,16 +1832,16 @@` (`move_down_and_cr`,
-  `move_up_and_cr`); the test in `@@ -3299,4 +3832,1060 @@`.
+  `move_up_and_cr`); the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::relative_vertical_moves_stop_at_the_scroll_margins` (vendored). Until 2026-11 also the
   supervisor's comparison with a live tmux, scenario "scroll regions" and generated streams (since removed).
 - Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-11-03: still
@@ -824,7 +842,7 @@ records" after the records).
   session was checked for origin mode; the comparison with a live tmux, since removed, covered this case.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::goto_col`.
 - Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1180,7 +1661,9 @@`, which needs `vertical_move` from
-  `@@ -1017,6 +1328,36 @@` (the relative moves record); the test in `@@ -3299,4 +3832,1060 @@`.
+  `@@ -1017,6 +1328,36 @@` (the relative moves record); the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::cha_in_origin_mode_keeps_the_line` (vendored). Until 2026-11 also the supervisor's comparison
   with a live tmux, scenario "scroll regions" (since removed).
 - Upstream status: not yet reported. Upstreamable as is together with the relative moves fix; filed alone, it would
@@ -843,7 +861,7 @@ records" after the records).
   cursor was rather than at the top left, on the screen status detection reads and viewers see. As for CHA, no recorded
   agent session was checked for origin mode; the comparison with a live tmux, since removed, covered it.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::unset_private_mode`.
-- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -2031,7 +2545,12 @@`; the test in `@@ -3299,4 +3832,1060 @@`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -2031,7 +2548,12 @@`; the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::resetting_origin_mode_homes_the_cursor` (vendored). Until 2026-11 also the supervisor's
   comparison with a live tmux on generated streams (since removed).
 - Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-11-03: still
@@ -877,7 +895,7 @@ records" after the records).
   and then also for UTF-8 keeps getting SGR reports, as it always did in Farhelm's terminals; without the patch the
   emulator would switch it to UTF-8 coordinates. DECRQM reports each mode from its own bit too.
 - Upstream code: `alacritty_terminal/src/term/mod.rs`, `Term::set_private_mode`.
-- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1968,15 +2484,13 @@`; the test in `@@ -3299,4 +3832,1060 @@`.
+- Patch hunks (`alacritty_terminal`, `term/mod.rs`): `@@ -1968,15 +2487,13 @@`; the test in `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::utf8_and_sgr_mouse_encodings_are_independent` (vendored: both orders, one sequence with both, and
   resetting either); `mouse_modes_replace_one_another_but_encodings_combine` (`farhelm-terminal-emulator`,
   `tests/modes.rs`); `both_mouse_encodings_set_round_trip` (`tests/snapshot.rs`); and the encoder's
@@ -940,8 +958,8 @@ records" after the records).
   test in `@@ -297,6 +511,21 @@`; in `term/mod.rs`, `@@ -1,23 +1,35 @@` (the import), `@@ -41,6 +53,63 @@`, its
   `MAX_EXTRA_STORAGE_BYTES`, `CELL_EXTRA_COST` and `HYPERLINK_COST`, `@@ -327,6 +396,14 @@` and `@@ -441,15 +518,18 @@`
   (the field), `@@ -953,6 +1033,235 @@`, its last accessor, `extra_storage()`, `@@ -998,7 +1307,9 @@`
-  (`write_at_cursor`), `@@ -1080,7 +1543,17 @@`, its `push_zerowidth` change, `@@ -1873,7 +2366,26 @@`, its last two
-  statements, `@@ -1881,15 +2393,19 @@` (`terminal_attribute`); the tests in `@@ -3299,4 +3832,1060 @@`.
+  (`write_at_cursor`), `@@ -1080,7 +1543,17 @@`, its `push_zerowidth` change, `@@ -1873,7 +2369,26 @@`, its last two
+  statements, `@@ -1881,15 +2396,19 @@` (`terminal_attribute`); the tests in `@@ -3299,4 +3835,1087 @@`.
   `ExtraStorage`'s setters also return early when nothing changes, the same check as the next record's, at this layer.
 - Tests: `term::cell::tests::a_charged_hyperlink_discards_unused_uri_capacity`,
   `term::tests::hyperlinks_are_bounded_by_the_extra_storage`,
@@ -1010,7 +1028,7 @@ records" after the records).
   restored terminal differ from the original after the next clear (the snapshot round-trip test found it).
 - Upstream code: `alacritty_terminal/src/grid/row.rs`, `Row::grow`.
 - Patch hunks (`alacritty_terminal`): `grid/row.rs` `@@ -62,6 +65,14 @@`; the test in `term/mod.rs`
-  `@@ -3299,4 +3832,1060 @@`.
+  `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::clearing_after_a_resize_clears_every_cell` (vendored; fails without the fix).
 - Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-11-03: still
   present (`Row::grow` unchanged; only `Row::new` changed in that file).
@@ -1097,12 +1115,12 @@ one record (and every file's header hunk to all of that file's records).
 - `term/mod.rs` `@@ -1017,6 +1328,36 @@`: `vertical_move`, for the relative moves and CHA records.
 - `term/mod.rs` `@@ -1080,7 +1543,17 @@`: the extra storage's `push_zerowidth` call and the one-column wide character
   check.
-- `term/mod.rs` `@@ -1873,7 +2366,26 @@` (`Term::set_hyperlink`): the length filter (hyperlink length), the early return
+- `term/mod.rs` `@@ -1873,7 +2369,26 @@` (`Term::set_hyperlink`): the length filter (hyperlink length), the early return
   (hyperlink reuse) and the last two statements (extra storage). Upstream's version of either of the first two keeps
   upstream's `self.grid.cursor.template.set_hyperlink(...)` as the last line.
 - The test hunks, one per crate file: vte `ansi.rs` `@@ -2437,6 +2504,105 @@` (the overflow report's, XTVERSION's and
   emoji-width REP-policy tests), vte `lib.rs` `@@ -1539,4 +1634,172 @@` (the parser state, split UTF-8, OSC limit and
-  overflow report tests) and `alacritty_terminal` `term/mod.rs` `@@ -3299,4 +3832,1060 @@` (every other test, and
+  overflow report tests) and `alacritty_terminal` `term/mod.rs` `@@ -3299,4 +3835,1087 @@` (every other test, and
   `fed_term`, the helper they all use). Each test belongs to one record, except
   `a_one_column_grid_drops_wide_characters`, shared by the two one-column records. Some lean on another record's code:
   `erase_below_with_a_wrap_pending_keeps_the_last_column` assumes the wrap-flag fix for its autowrap-off cases,
@@ -1122,11 +1140,11 @@ skipped by serde and left out of `Grid`'s `PartialEq`, so serialized grids and g
 
 ### Bug fixes
 
-Three of the nine upstream bugs the patches fix: the two that ordinary program output reaches on a one-column terminal
-or across reads, and clearing a row after it grew; each fix is a few lines in the place the bug is. The other six are
-described only in their per-patch records above (the two erase fixes, the wrap-flag fix, and the cursor-movement, CHA
-and origin-mode fixes). The independent mouse encodings are not counted among them: upstream's behavior there follows
-xterm on purpose, and the patch chooses tmux's instead (its record).
+Three of the ten upstream bugs the patches fix: the two that ordinary program output reaches on a one-column terminal or
+across reads, and clearing a row after it grew; each fix is a few lines in the place the bug is. The other seven are
+described only in their per-patch records above (the two erase fixes, the wrap-flag fix, the character-deletion fix, and
+the cursor-movement, CHA and origin-mode fixes). The independent mouse encodings are not counted among them: upstream's
+behavior there follows xterm on purpose, and the patch chooses tmux's instead (its record).
 
 - A wide character on a grid one column wide. A wide character needs two cells, and upstream's `Term::input` writes its
   spacer cell into the second column even when there is none, which panics with an index out of bounds; and
@@ -1221,11 +1239,11 @@ To upgrade to a new version:
   and its dispatch and `advance_partial_utf8` in `vte/src/lib.rs`, `Processor` and the CSI dispatch in
   `vte/src/ansi.rs`, `Cell::push_zerowidth`, `Cell`'s setters and `CellExtra`, `Hyperlink` and `HyperlinkInner`,
   `Term::input` (and every reader of `Cursor::input_needs_wrap`, whose upstream code the wrap-flag fix relies on),
-  `Term::clear_screen`, `Term::set_private_mode`, `Term::unset_private_mode`, the `Term` cursor moves,
-  `Term::set_hyperlink`, `Term::terminal_attribute`, `Term::set_title`, `Grid::scroll_up`, `Grid::shrink_columns`,
-  `Grid::clear_history` and `Row::grow`. A cap that upstream now enforces itself may make a hunk unnecessary; a moved
-  field may need the hunk rewritten. The combining character cap is one already: alacritty's master has its own since
-  2026-08 (that record's upstream status).
+  `Term::delete_chars`, `Term::clear_screen`, `Term::set_private_mode`, `Term::unset_private_mode`, the `Term` cursor
+  moves, `Term::set_hyperlink`, `Term::terminal_attribute`, `Term::set_title`, `Grid::scroll_up`,
+  `Grid::shrink_columns`, `Grid::clear_history` and `Row::grow`. A cap that upstream now enforces itself may make a hunk
+  unnecessary; a moved field may need the hunk rewritten. The combining character cap is one already: alacritty's master
+  has its own since 2026-08 (that record's upstream status).
 - Unpack the new crate twice in the scratch directory, as `a/<name>` (left as published, minus `tests/` for
   `alacritty_terminal`) and `b/<name>`, and apply the old patch to `b` with `patch -p1 -d b`. Fix rejected hunks by
   hand, keeping each hunk small and marked `Farhelm patch`.
