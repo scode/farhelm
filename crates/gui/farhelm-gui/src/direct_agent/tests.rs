@@ -26421,6 +26421,57 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
     h.assert_clear_waits_to_be_shown(at, "/");
 }
 
+/// Why: after a reconnect the conversation is often drawn first under the reconnect card, whose scrim hides it, with the
+/// menu in the same frame. That frame used to count as the user having seen the conversation, so a click begun just as
+/// the card went away discarded prompts nobody had seen (R-51AQN). The press is what has to wait. One accepted here
+/// would clear on a release that comes after the conversation is up, though the user pressed before seeing it.
+///
+/// Spec: with `/` typed and the menu shown, the link drops, and a new attachment's snapshot is shown under the reconnect
+/// card for longer than [`ASK_GUARD`]. The catch-up ends without moving the menu, and before another frame is shown the
+/// user presses on `/clear`. That press is not recorded, so releasing it once the uncovered conversation is shown sends
+/// nothing and keeps the draft and the menu. A click begun after that asks for a new conversation.
+#[gpui::test]
+fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+    h.attach(working());
+    h.choose();
+    h.type_in("/");
+    test_support::show_next_frame(h.cx);
+    let before = h.read(|view, _| view.connection());
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(working());
+    h.present();
+    assert!(
+        h.read(|view, _| view.reconnecting() && view.connection() != before),
+        "the premise: the new conversation was shown under the card"
+    );
+    // The card's coming can have moved the menu, which holds a press back by itself for this long.
+    h.menu_stands_still();
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.is_live() && view.slash_rows_shown()),
+        "the premise: live, with the rows where the screen has them"
+    );
+    let at = h.row_center("direct-agent-slash-clear");
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(
+        !h.read(|view, _| view.slash_press_on_record()),
+        "the press does not count"
+    );
+    test_support::show_next_frame(h.cx);
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+    assert!(h.menu_open(), "the menu stays open");
+    h.assert_clear_runs(at);
+}
+
 /// How the user has `/clear` ready for Enter in the tests of a conversation not on screen yet. Each way to run it takes
 /// another path to the one dispatch, and a reconnect leaves all three as they were.
 #[derive(Clone, Copy, Debug)]
