@@ -3369,10 +3369,6 @@ consequences.
   `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
   version 0, where every OMP token is refused, so three assertions are vacuous.
 
-- [`narrow-claude-question-reads-idle.md`](narrow-claude-question-reads-idle.md) — `ClaudeReader::read` looks for 'esc
-  to cancel' in each footer row separately (`screen_reader.rs:950`), so at about 39 to 48 columns a wrapped or clipped
-  question footer reads idle and no waiting alert comes.
-
 - [`agent-command-hangs-on-dead-link.md`](agent-command-hangs-on-dead-link.md) — `owning_helm_link`
   (`service/agent_relay.rs:683`) falls back to a dead older connection once the newest one ends, so `farhelm agent`
   commands hang for up to 39.5 minutes instead of being refused as not connected.

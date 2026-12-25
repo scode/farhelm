@@ -893,8 +893,31 @@ fn is_muse_working_line(line: &str) -> bool {
 struct ClaudeReader;
 
 /// How far from the bottom a Claude dialog's key-hint footer may sit.
-/// Dialogs put it on the last line; the slack covers a wrapped footer.
+/// Dialogs put it on the last line; the slack covers a wrapped footer,
+/// whose phrases [`claude_footer`] reads across the break.
 const CLAUDE_FOOTER_LINES: usize = 2;
+
+/// How far from the bottom the `/model` picker's own key hint may sit. Its
+/// footer is the longest and takes three rows in the narrowest panes. Read
+/// over two, it would lose the hint that names the picker while keeping the
+/// "esc to cancel" of a question, and an open picker would read as one.
+const CLAUDE_PICKER_FOOTER_LINES: usize = 3;
+
+/// The last `rows` rows as one lowercased line with single spaces, for
+/// matching a dialog's or viewer's key hints.
+///
+/// The screen text keeps one line per terminal row, so in a narrow pane a
+/// break can fall inside a hint ("Esc to" / "cancel"). Matched row by row,
+/// neither half would be recognized, and an unanswered question would read
+/// idle after a few quiet samples.
+fn claude_footer(lines: &[&str], rows: usize) -> String {
+    last_lines(lines, rows)
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
 
 /// How far above the input box's top rule a timed spinner may sit.
 /// Claude puts notices (a connector warning, a tip, and, where Claude
@@ -923,9 +946,10 @@ impl ScreenReader for ClaudeReader {
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
+        let footer = claude_footer(&lines, CLAUDE_FOOTER_LINES);
         claude_input_box_rule(&lines).is_none()
-            && any_contains(last_lines(&lines, CLAUDE_FOOTER_LINES), "enter to confirm")
-            && any_contains(last_lines(&lines, CLAUDE_FOOTER_LINES), "esc to cancel")
+            && footer.contains("enter to confirm")
+            && footer.contains("esc to cancel")
             && joined.contains("is this a project you created or one you trust?")
             && joined.contains("yes, i trust this folder")
             && joined.contains("no, exit")
@@ -941,13 +965,15 @@ impl ScreenReader for ClaudeReader {
             // Every dialog and viewer replaces the input box, so footers are
             // only looked for when the box is gone; with the box drawn, the
             // same words could be the user's own unsent draft.
-            let footer = last_lines(&lines, CLAUDE_FOOTER_LINES);
+            let footer = claude_footer(&lines, CLAUDE_FOOTER_LINES);
             // Menus and viewers the user opened. Checked before the dialog
             // footer because the model picker ends in "Esc to cancel" too.
-            if any_contains(footer, "showing detailed transcript") || claude_model_picker(footer) {
+            if footer.contains("showing detailed transcript")
+                || claude_model_picker(&claude_footer(&lines, CLAUDE_PICKER_FOOTER_LINES))
+            {
                 return Reading::anchored(ScreenState::Unknown);
             }
-            if any_contains(footer, "esc to cancel") {
+            if footer.contains("esc to cancel") {
                 return Reading::anchored(ScreenState::Waiting);
             }
             return generic_reading(counts);
@@ -975,9 +1001,13 @@ impl ScreenReader for ClaudeReader {
 /// the new spelling is recognized by; "enter to save" is not used, because
 /// it is the kind of hint another dialog could show, and an unrecognized
 /// dialog ending in "esc to cancel" should keep reading Waiting.
-fn claude_model_picker(footer: &[&str]) -> bool {
-    any_contains(footer, "enter to set as default")
-        || any_contains(footer, "s to use this session only")
+///
+/// `footer` is [`claude_footer`]'s line over [`CLAUDE_PICKER_FOOTER_LINES`].
+/// In it the rows above can run into the footer, which is harmless here: both
+/// phrases start at a key hint, and neither can be made up by the join alone
+/// unless a row ends in the hint's first words.
+fn claude_model_picker(footer: &str) -> bool {
+    footer.contains("enter to set as default") || footer.contains("s to use this session only")
 }
 
 /// The index of the horizontal rule that opens Claude's input box: the
@@ -1435,6 +1465,78 @@ mod tests {
             read(AgentKind::Claude, &other_dialog, ""),
             Reading::anchored(ScreenState::Waiting),
             "{other_dialog}"
+        );
+    }
+
+    /// In a narrow pane Claude's key hints can break across two rows, and a
+    /// pending question then read idle after three quiet samples: no waiting
+    /// mark, sound or phone alert (R-X67KB). No capture shows Claude this
+    /// narrow, so the screens are the captured ones with their footer broken by
+    /// hand at a word (R-554ZY); whether Claude wraps there or clips the footer
+    /// is not known. Specified: the question reads anchored Waiting with its
+    /// footer broken inside "Esc to cancel", as a terminal 45 columns wide would
+    /// break it; the trust question is still recognized with "Enter to confirm"
+    /// broken; the 2.1.341 model picker, whose footer also ends in "esc to
+    /// cancel", still reads Unknown with its only hint broken over two rows,
+    /// and with its footer over three rows and "esc to cancel" broken too; and
+    /// "Esc to cancel" on the last row of a draft in the input box, within the
+    /// rows a footer is looked for in, leaves the idle screen idle.
+    #[test]
+    fn claude_footers_are_recognized_across_a_row_break() {
+        let broken = |captured: &str, whole: &str, rows: &str| {
+            let screen = captured.replace(whole, rows);
+            assert_ne!(
+                screen, captured,
+                "fixture premise: the footer reads {whole:?}"
+            );
+            screen
+        };
+        let question = broken(
+            include_str!("../../tests/fixtures/screens/claude/2.1.319/waiting-question.txt"),
+            "Enter to select · ↑/↓ to navigate · Esc to cancel",
+            "Enter to select · ↑/↓ to navigate · Esc to\ncancel",
+        );
+        assert_eq!(
+            read(AgentKind::Claude, &question, ""),
+            Reading::anchored(ScreenState::Waiting),
+            "{question}"
+        );
+        let trust = broken(
+            include_str!("../../tests/fixtures/screens/claude/2.1.319/waiting-trust.txt"),
+            "Enter to confirm",
+            "Enter to\n confirm",
+        );
+        assert!(
+            reader_for(AgentKind::Claude).trust_prompt(&trust),
+            "{trust}"
+        );
+        for footer in [
+            "  ↑/↓ to navigate · s to use this session\n  only · enter to save · esc to cancel",
+            "  ↑/↓ to navigate · s to use this\n  session only · enter to save · esc to\n  cancel",
+        ] {
+            let picker = format!("  Select model\n\n  ○ Low effort ←/→ to adjust\n\n{footer}");
+            assert_eq!(
+                read(AgentKind::Claude, &picker, ""),
+                Reading::anchored(ScreenState::Unknown),
+                "{picker}"
+            );
+        }
+        let draft = [
+            "● Done.",
+            "────────────────────────",
+            "❯ tell me",
+            "  what Esc to cancel does",
+            "────────────────────────",
+        ]
+        .join("\n");
+        assert!(
+            claude_footer(&content_lines(&draft), CLAUDE_FOOTER_LINES).contains("esc to cancel"),
+            "premise: only the input box keeps the draft from reading as a footer"
+        );
+        assert_eq!(
+            read(AgentKind::Claude, &draft, ""),
+            Reading::anchored(ScreenState::Idle),
+            "{draft}"
         );
     }
 
