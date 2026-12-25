@@ -1804,10 +1804,16 @@ pub async fn checkout_config_cli(
         }
         CheckoutConfigAction::SetPostClone { command } => {
             store.set_checkout_post_clone(host, &command).await?;
-            let described = if command.is_empty() {
-                "set post-clone override to empty (disables the hook for this host)".to_string()
-            } else {
-                format!("set post-clone command: {command}")
+            // An empty command turns the hook off for what the scope covers. The global one covers every host without
+            // its own command, so its confirmation must not say "this host".
+            let described = match (command.is_empty(), host) {
+                (true, Some(_)) => {
+                    "set post-clone override to empty (disables the hook for this host)".to_string()
+                }
+                (true, None) => "set post-clone command to empty (disables the hook for hosts \
+                                 without their own command)"
+                    .to_string(),
+                (false, _) => format!("set post-clone command: {command}"),
             };
             after_write(&store, host, &scope, &described).await
         }
@@ -4135,6 +4141,59 @@ mod tests {
                     "scope: host {host}\nroot: /global/root (inherited from global)\n\
                      post-clone: disabled by host override\nrevision: 2\n"
                 )
+            );
+        }
+    }
+
+    /// The confirmation is all the operator sees after turning the hook off, and an empty command means different things
+    /// by scope: for a host, disabled there (R-QCSJ1); globally, disabled for the hosts that inherit (R-TA02J).
+    /// Specified: an empty command with a host says the hook is disabled for this host; without one it says the hook is
+    /// disabled for hosts without their own command, and never "this host"; a non-empty command is echoed in either
+    /// scope.
+    #[tokio::test]
+    async fn checkout_cli_says_which_hosts_an_empty_post_clone_command_covers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = HelmStore::open(&dir.path().join("helm.db"))
+            .await
+            .expect("fixture db");
+        let host = ssh_host(&store, "render.example").await;
+        for (scope, command, expected) in [
+            (
+                Some(host),
+                "",
+                format!(
+                    "host {host}: set post-clone override to empty (disables the hook for this host)\n"
+                ),
+            ),
+            (
+                None,
+                "",
+                "global: set post-clone command to empty (disables the hook for hosts without their own command)\n"
+                    .to_owned(),
+            ),
+            (
+                None,
+                "make setup",
+                "global: set post-clone command: make setup\n".to_owned(),
+            ),
+            (
+                Some(host),
+                "make setup",
+                format!("host {host}: set post-clone command: make setup\n"),
+            ),
+        ] {
+            let printed = checkout_config_cli(
+                Some(dir.path().to_owned()),
+                scope,
+                CheckoutConfigAction::SetPostClone {
+                    command: command.to_owned(),
+                },
+            )
+            .await
+            .expect("the write succeeds");
+            assert!(
+                printed.starts_with(&expected),
+                "{scope:?} {command:?}: {printed}"
             );
         }
     }
