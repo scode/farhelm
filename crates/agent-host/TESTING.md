@@ -108,8 +108,10 @@ would send SIGHUP or SIGKILL to a single process id instead of the child's proce
 `cargo mutants -p agent-host --list` that the exclusion still matches exactly those two and no other `kill` line. They
 were left out as a precaution the plan for this baseline set: a systemd scope caps a run and stops it as a whole, but
 does not limit which processes it can signal, and once the child is gone its id can belong to any process of the same
-user. Whether the tests would catch them is not known. `replace kill_child_group with ()` stays in: it only leaves a
-child unsignalled, which stopping the scope ends.
+user. `ending_the_host_hangs_up_the_child` is there to catch the one in `Host::hang_up`, and
+`an_abandoned_start_ends_the_childs_process_group` the one in `kill_child_group`: each needs a second process in the
+child's group to end. The exclusion stays because of what such a mutant could signal, not because a test is missing.
+`replace kill_child_group with ()` stays in: it only leaves a child unsignalled, which stopping the scope ends.
 
 ### Equivalent mutants
 

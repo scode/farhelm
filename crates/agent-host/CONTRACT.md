@@ -399,7 +399,8 @@ enforced_by: test:tests/host_lifecycle.rs::shutdown_ends_the_host_and_closes_the
 test:tests/host_lifecycle.rs::sigterm_ends_the_host, test:tests/host_lifecycle.rs::shutdown_does_not_wait_for_the_child,
 test:tests/host_lifecycle.rs::ending_the_host_hangs_up_the_child,
 test:tests/host_lifecycle.rs::a_shutdown_sent_just_before_closing_still_ends_the_host,
-test:tests/host_lifecycle.rs::a_host_killed_with_sigkill_closes_its_childs_pipes, review
+test:tests/host_lifecycle.rs::a_host_killed_with_sigkill_closes_its_childs_pipes,
+test:tests/host_lifecycle.rs::ending_the_host_spares_the_group_of_a_reaped_child, review
 
 ### R-G7KCV: Journal
 

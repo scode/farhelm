@@ -989,36 +989,71 @@ fn shutdown_does_not_wait_for_the_child() {
     assert!(running(child), "premise: the child outlived its pipes");
 }
 
-/// `Shutdown` and SIGTERM hang up the child: a program that ignores end of
-/// file on stdin, but not SIGHUP, ends with its host.
+/// The pid a process of a test's own recorded in `path`, once it has.
+///
+/// The process must write the file whole, by a rename, so that a read never
+/// sees half a number.
+fn recorded_pid(path: &std::path::Path) -> u32 {
+    let mut recorded = None;
+    eventually(&format!("a pid is recorded in {}", path.display()), || {
+        recorded = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|pid| pid.trim().parse::<u32>().ok());
+        recorded.is_some()
+    });
+    let pid = recorded.expect("just read");
+    assert!(pid > 1, "implausible pid {pid}");
+    pid
+}
+
+/// The process group `pid` is in.
+fn group_of(pid: u32) -> libc::pid_t {
+    // SAFETY: getpgid only reads the process's group.
+    unsafe { libc::getpgid(pid as libc::pid_t) }
+}
+
+/// `Shutdown` and SIGTERM hang up the child's process group: a program that
+/// ignores end of file on stdin, but not SIGHUP, ends with its host, and so
+/// does a helper it left running in its group.
 ///
 /// Why: closing the pipes reaches only a program that reads its stdin or
 /// writes its output; one waiting on something else (a timer, a network
 /// call) would otherwise outlive its host with nobody serving it, where a
-/// terminal host's child gets SIGHUP from its closing pty (CONTRACT.md,
-/// "Ending"). Spec: with a child that records its pid and then sleeps
-/// without reading or writing, ending the host by `Shutdown`, and in a
-/// second run by SIGTERM, ends the child within the usual wait.
+/// terminal host's child gets SIGHUP from its closing pty (R-QKWRB). A
+/// signal to the child's pid alone would leave its helpers behind, which a
+/// child without any cannot show. Spec: with a child that starts a
+/// background job in its own process group (as a shell without job control
+/// does), records both pids and then sleeps, neither of them reading or
+/// writing a pipe of the host's, ending the host by `Shutdown`, and in a
+/// second run by SIGTERM, ends both within the usual wait.
 #[test]
 fn ending_the_host_hangs_up_the_child() {
     for by_signal in [false, true] {
-        let files = tempfile::tempdir().expect("fixture: a directory for the pid file");
-        let pid_file = files.path().join("child.pid");
-        let _child = KillByPidFile(pid_file.clone());
+        let files = tempfile::tempdir().expect("fixture: a directory for the pid files");
+        let child_file = files.path().join("child.pid");
+        let job_file = files.path().join("job.pid");
+        let _child = KillByPidFile(child_file.clone());
+        let _job = KillByPidFile(job_file.clone());
         let script = format!(
-            "echo $$ > '{0}.tmp'; mv '{0}.tmp' '{0}'; exec /bin/sleep 1000",
-            pid_file.display()
+            "/bin/sleep 1000 > /dev/null 2>&1 & \
+             echo $! > '{job}.tmp'; mv '{job}.tmp' '{job}'; \
+             echo $$ > '{child}.tmp'; mv '{child}.tmp' '{child}'; \
+             exec /bin/sleep 1000",
+            job = job_file.display(),
+            child = child_file.display(),
         );
         let host = start(&spec(&["/bin/sh", "-c", &script]));
-        let mut child = None;
-        eventually("the child records its pid", || {
-            child = std::fs::read_to_string(&pid_file)
-                .ok()
-                .and_then(|pid| pid.trim().parse::<u32>().ok());
-            child.is_some()
-        });
-        let child = child.expect("just read");
-        assert!(running(child), "premise: the child runs");
+        let child = recorded_pid(&child_file);
+        let job = recorded_pid(&job_file);
+        assert!(
+            running(child) && running(job),
+            "premise: the child and its job run"
+        );
+        assert_eq!(
+            group_of(job),
+            child as libc::pid_t,
+            "premise: the job is in the child's process group"
+        );
         if by_signal {
             assert!(host.pid > 1, "implausible host pid {}", host.pid);
             // SAFETY: signalling the host this test started.
@@ -1030,7 +1065,67 @@ fn ending_the_host_hangs_up_the_child() {
         }
         eventually("the host exits", || !running(host.pid));
         eventually("the child is hung up", || !running(child));
+        eventually("the child's job is hung up", || !running(job));
     }
+}
+
+/// Ending the host signals nothing once the child is reaped, even while a
+/// helper of the child lives on in its process group.
+///
+/// Why: the group's number is certain to be the child's only until the
+/// child is reaped; after that it can come to belong to processes the host
+/// never started, and a hangup would end those (R-QKWRB). Whether a helper
+/// that outlives the child should end is the client's business (R-W8GJX).
+/// Spec: a child starts a helper in its own process group, which holds none
+/// of the host's pipes, and exits. With the exit reported and the helper
+/// still in the child's group (the premise, and what makes this safe to run
+/// against a host that signals wrongly: a group with a member keeps its
+/// number), `Shutdown` ends the host; the helper, released only then,
+/// writes its marker file. The marker is what counts: a helper merely seen
+/// running just after the host exited could still have a hangup on its way.
+#[test]
+fn ending_the_host_spares_the_group_of_a_reaped_child() {
+    let files = tempfile::tempdir().expect("fixture: a directory for the helper's files");
+    let go = files.path().join("go");
+    make_fifo(&go);
+    let helper_file = files.path().join("helper.pid");
+    let marker = files.path().join("survived");
+    let _helper = KillByPidFile(helper_file.clone());
+    // A shell of its own rather than a subshell, whose `$$` would name the
+    // child instead of the helper.
+    let helper_script = format!(
+        "echo $$ > '{pid}.tmp'; mv '{pid}.tmp' '{pid}'; read x < '{go}'; : > '{marker}'",
+        pid = helper_file.display(),
+        go = go.display(),
+        marker = marker.display(),
+    );
+    let host = start(&spec(&[
+        "/bin/sh",
+        "-c",
+        "/bin/sh -c \"$1\" > /dev/null 2>&1 & exit 0",
+        "sh",
+        &helper_script,
+    ]));
+    let mut client = host.connect(false);
+    client.read_all();
+    client.until(|m| matches!(m, HostMessage::Exited { .. }));
+    let child = client.info().child_pid;
+    let helper = recorded_pid(&helper_file);
+    assert_eq!(
+        group_of(helper),
+        child as libc::pid_t,
+        "premise: the helper lives on in the exited child's process group"
+    );
+    client.send(&ClientMessage::Shutdown);
+    client.until(|m| matches!(m, HostMessage::Goodbye));
+    eventually("the host exits", || !running(host.pid));
+    // Only for a clearer failure: a hangup still on its way passes here, and
+    // the marker below catches it.
+    assert!(running(helper), "the helper was hung up with its host");
+    release(&go);
+    eventually("the helper goes on after its host ended", || {
+        marker.exists()
+    });
 }
 
 /// After its child exits, the host lives on and leaves no zombie.
