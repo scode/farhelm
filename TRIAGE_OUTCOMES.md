@@ -3605,31 +3605,6 @@
   child tests. About 15 lines, tests included.
 - Execution: planned in `plans/queue/tests-end-to-end.md`
 
-## startup-refuses-supervisor-still-sweeping.md
-
-- Outcome: `fix code`
-- Assessment: You open Farhelm on a machine where a lot of leftover data has to be tidied first. The background service
-  is busy and does not answer in time, so the app says it cannot start and closes, although waiting a little longer
-  would have worked. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-desktop/src/lib.rs about 1510-1543, await_managed_supervisor_serving: a probe error leaves the wait at
-  once through `?` instead of being retried until the deadline. One probe is bounded at 15 s
-  (crates/farhelm-helm/src/provisioning/backend.rs:21, about 2877). The supervisor binds its socket and then sweeps
-  before it accepts (crates/farhelm-supervisor/src/service/core.rs about 9015-9070; R-XDD1K says the same), so a probe
-  can connect and time out. await_own_supervisor_answering (lib.rs about 1003-1034) does tolerate probe errors. The
-  wait's tests (3346-3410) never return an error. Not verified: How often the startup sweeps take over 15 seconds on a
-  real machine. Bucket: `other`. `other` holds because long sweeps look rare; `high` fits if they prove common. Not
-  `highest`: opening the app again may work.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: Keep polling after a probe error until the overall deadline, bound each probe by the time left,
-  and report the last error when the wait runs out. Test it with a probe that fails first. About 45 lines, tests
-  included.
-- Execution: planned in `plans/queue/app-starts-and-explains.md`
-
 ## supervisor-exit-reason-only-in-log.md
 
 - Outcome: `fix code`

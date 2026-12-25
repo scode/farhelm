@@ -49,7 +49,7 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 - R-DQ15M: A discovery that fails outright counts as not answering only for the app's own supervisor; a foreign one is
   never replaced.
 - R-CDH7S: An own supervisor running the current program that does not answer gets `MANAGED_SUPERVISOR_SERVING_WAIT` to
-  answer before it is treated as wedged.
+  answer before it is treated as wedged. One this launch started gets the same wait before the app refuses to open.
 - R-M2ZZ2: The app stops an old supervisor with SIGTERM, kills it only after `ORDERLY_STOP_GRACE`, removes its record
   once it is confirmed gone, and then starts the new one.
 - R-XQ8JT: A stopped supervisor counts as gone only when none of its threads can run; stops and launches wait for that,
@@ -227,13 +227,19 @@ enforced_by: test:src/lib.rs::a_failed_discovery_counts_as_not_answering_only_fo
 
 ### R-CDH7S: A silent supervisor may still be starting
 
-Not answering covers both nothing listening and a failed hello. The app reuses the supervisor if it answers within the
-wait. Treating it as wedged afterwards, and so interrupting it, relies on its startup work surviving a kill (R-XDD1K).
+Not answering covers nothing listening, a failed hello and a check that does not finish; none of them ends the wait
+early. The app reuses the supervisor if it answers within the wait. Treating it as wedged afterwards, and so
+interrupting it, relies on its startup work surviving a kill (R-XDD1K). For a supervisor this launch started, the
+refusal gives the last error a check met, if any, and the supervisor's own exit ends the wait once the check under way
+returns.
 
 Why: before binding its socket a supervisor waits for the state directory or migrates its database, and after binding it
 runs startup sweeps (the launch directory, the repository cache, attachment reconciliation) before it accepts.
 
-enforced_by: test:src/lib.rs::waiting_for_the_apps_own_silent_supervisor_ends_on_answer_exit_or_deadline
+enforced_by: test:src/lib.rs::waiting_for_the_apps_own_silent_supervisor_ends_on_answer_exit_or_deadline,
+test:src/lib.rs::waiting_for_the_managed_supervisor_goes_on_after_a_failed_check,
+test:src/lib.rs::waiting_for_the_managed_supervisor_gives_up_after_the_wait,
+test:src/lib.rs::waiting_for_the_managed_supervisor_reports_its_exit
 
 ### R-M2ZZ2: Stopping the old supervisor
 

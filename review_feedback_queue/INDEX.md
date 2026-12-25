@@ -1872,10 +1872,6 @@ consequences.
   copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
   about 79 of 128 trace slots in every passing recorded run.
 
-- [`startup-refuses-supervisor-still-sweeping.md`](startup-refuses-supervisor-still-sweeping.md) —
-  `await_managed_supervisor_serving` (`farhelm-desktop/src/lib.rs:1532`) gives up on the first probe error instead of
-  waiting its full time, so the app refuses to open when startup cleanup takes over 15 seconds.
-
 - [`supervisor-exit-reason-only-in-log.md`](supervisor-exit-reason-only-in-log.md) — Startup errors for a supervisor
   that exits (`farhelm-desktop/src/lib.rs:1530`, 1475) give only its status, neither the reason nor `supervisor.log`, so
   after a downgrade every launch fails unexplained (`R-0GZCQ`).
