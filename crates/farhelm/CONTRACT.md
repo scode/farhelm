@@ -51,6 +51,8 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
   in its hello; released helms read it from newer hosts, so the format stays.
 - R-S4XJZ: `farhelm supervisor run` can be told to run Linux sessions without systemd scopes only in a build with debug
   assertions; release, `dist` and devbuild binaries do not contain the switch.
+- R-99TQH: When `farhelm supervisor run` ends with an error, the last thing it writes to stderr is that error: a line
+  starting with `Error: `, then its causes if it has any. The desktop app quotes it (R-WEQAE).
 
 **The stdio proxy**
 
@@ -113,6 +115,15 @@ says so in its log.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_startup_scope_opt_out_turns_scopes_off,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::the_scope_opt_out_reaches_a_real_supervisor_process, review
+
+### R-99TQH: How a failed supervisor reports its error
+
+This is how Rust prints an error that `main` returns, with a backtrace after it when `RUST_BACKTRACE` asks for one. The
+desktop app finds the error in the supervisor's log by this form. Another form, or an exit that bypasses the return,
+would leave its refusal with only the log's name.
+
+enforced_by:
+test:crates/farhelm/tests/supervisor_tether.rs::supervisor_startup_failure_is_not_held_open_by_the_stdin_tether, review
 
 ### R-H2BKR: The connected marker
 

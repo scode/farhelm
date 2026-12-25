@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read as _, Seek as _, Write};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -653,10 +653,10 @@ impl DesktopBootstrap {
             }),
             found,
         );
-        // The child is held only while startup runs, so a supervisor this
-        // launch started that exits early is reported. It runs detached and
-        // outlives the app: the handle is dropped without waiting for it, and
-        // nothing stops it when the app quits.
+        // The child is held only while startup runs, so that a supervisor
+        // this launch started that exits early is reported, with its reason.
+        // It runs detached and outlives the app: the handle is dropped without
+        // waiting for it, and nothing stops it when the app quits.
         let mut supervisor = match plan {
             SupervisorPlan::Reuse => None,
             SupervisorPlan::Spawn => {
@@ -694,9 +694,9 @@ impl DesktopBootstrap {
             }
         };
         ensure_managed_supervisor_running(&mut supervisor)?;
-        if let Some(child) = &mut supervisor {
+        if let Some(supervisor) = &mut supervisor {
             runtime.block_on(await_managed_supervisor_serving(
-                child,
+                supervisor,
                 MANAGED_SUPERVISOR_SERVING_WAIT,
                 || local_supervisor_answers(&farhelm, &state_dir),
             ))?;
@@ -1404,9 +1404,11 @@ impl SpawnInputs<'_> {
     /// not the app's own: reused while it answers, and not replaced on an
     /// update until it exits. A record that cannot be written is logged and
     /// has the same effect.
-    fn spawn(&self, log: File) -> anyhow::Result<Child> {
+    fn spawn(&self, log: File) -> anyhow::Result<StartedSupervisor> {
         use farhelm_supervisor::service::SESSION_START_PATH_ENV;
         let log = rotated_supervisor_log(self.state_dir, log);
+        // Of the log it writes to, so read only once a full one is moved aside.
+        let log_start = log.metadata().ok().map(|metadata| metadata.len());
         let mut command = Command::new(self.farhelm);
         command
             .args(["supervisor", "run", "--state-dir"])
@@ -1458,7 +1460,123 @@ impl SpawnInputs<'_> {
                 "recording the supervisor this launch started; later launches will treat it as not the app's own"
             );
         }
-        Ok(child)
+        Ok(StartedSupervisor {
+            child,
+            log: self.state_dir.join(SUPERVISOR_LOG),
+            log_start,
+        })
+    }
+}
+
+/// How much of the end of the supervisor's log is searched for the error it
+/// ended with ([`StartedSupervisor::last_error`]). Many times what a refusal
+/// shows of it, and small enough to read at once.
+const SUPERVISOR_LOG_TAIL: u64 = 16 * 1024;
+
+/// The supervisor this launch started, held while startup runs, and where to
+/// find what it had to say if it exits meanwhile (R-WEQAE).
+struct StartedSupervisor {
+    child: Child,
+    /// The log its stderr goes to.
+    log: PathBuf,
+    /// The log's length when it started: what comes before is about earlier
+    /// supervisors. `None` when the length could not be read, and then nothing
+    /// in the log can be told to be this one's.
+    log_start: Option<u64>,
+}
+
+impl StartedSupervisor {
+    /// Refuse startup if this supervisor has exited, with the error it wrote
+    /// if there is one, and its log's place in any case. The app may have been
+    /// opened without a terminal, and the log sits in a hidden folder, so a
+    /// bare exit status would leave the user with nothing to go on.
+    fn ensure_running(&mut self) -> anyhow::Result<()> {
+        let Some(status) = self
+            .child
+            .try_wait()
+            .context("monitoring the managed supervisor child during desktop startup")?
+        else {
+            return Ok(());
+        };
+        let exited = format!("the managed local supervisor exited during startup ({status})");
+        let log = self.log.display();
+        match self.last_error() {
+            Some(error) => {
+                // An error that already ends its sentence, or was cut, gets no second period.
+                let end = if error.ends_with(['.', '…']) {
+                    ""
+                } else {
+                    "."
+                };
+                bail!("{exited} — {error}{end} Log: {log}")
+            }
+            None => bail!("{exited}. Log: {log}"),
+        }
+    }
+
+    /// The error this supervisor ended with, as one line fit for a refusal: the
+    /// message, then its causes, each after a colon, as `{:#}` would print it.
+    ///
+    /// `farhelm supervisor run` ends by printing its error as `Error: ` and
+    /// the causes on the lines after it (R-99TQH), so everything from the last
+    /// such line on is the error. The log lines before it are progress with terminal
+    /// color codes, and are not worth quoting: `None` then, and also when the
+    /// error is empty or the log cannot be read. An earlier supervisor still closing down can write
+    /// to the same file in the meantime; its error is quoted only if it comes
+    /// last (accepted).
+    fn last_error(&self) -> Option<String> {
+        let log_start = self.log_start?;
+        let mut log = File::open(&self.log).ok()?;
+        let start = log
+            .seek(io::SeekFrom::End(0))
+            .ok()?
+            .saturating_sub(SUPERVISOR_LOG_TAIL)
+            .max(log_start);
+        log.seek(io::SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        log.take(SUPERVISOR_LOG_TAIL).read_to_end(&mut tail).ok()?;
+        let tail = String::from_utf8_lossy(&tail);
+        // A tail that starts later than this supervisor did starts inside
+        // some line, whose rest could pass for the start of an error.
+        let cut_line = usize::from(start > log_start);
+        let lines: Vec<&str> = tail.lines().skip(cut_line).collect();
+        let last = lines.iter().rposition(|line| line.starts_with("Error: "))?;
+        let mut error = String::new();
+        // The number the next listed cause has, once the causes have begun.
+        // Several causes are numbered and a single one is not.
+        let mut next_cause = None;
+        let mut separator = "";
+        for (index, line) in lines[last..].iter().enumerate() {
+            let line = if index == 0 {
+                &line["Error: ".len()..]
+            } else {
+                line
+            }
+            .trim();
+            match line {
+                "" => continue,
+                // `RUST_BACKTRACE` in the app's environment adds one at the end.
+                "Stack backtrace:" => break,
+                "Caused by:" if next_cause.is_none() => {
+                    next_cause = Some(0);
+                    separator = ": ";
+                    continue;
+                }
+                _ => {}
+            }
+            let numbered = next_cause.and_then(|number| line.strip_prefix(&format!("{number}: ")));
+            if numbered.is_some() {
+                next_cause = next_cause.map(|number| number + 1);
+                separator = ": ";
+            }
+            if !error.is_empty() {
+                error.push_str(separator);
+            }
+            error.push_str(numbered.unwrap_or(line));
+            // Further lines of the same message or cause.
+            separator = " ";
+        }
+        (!error.is_empty()).then(|| login_path::excerpt(&error))
     }
 }
 
@@ -1466,19 +1584,12 @@ impl SpawnInputs<'_> {
 ///
 /// A successful readiness probe must not accidentally bless a rival process
 /// that won the local socket after our discovery-first spawn lost a race.
-fn ensure_managed_supervisor_running(supervisor: &mut Option<Child>) -> anyhow::Result<()> {
-    supervisor.as_mut().map_or(Ok(()), ensure_child_running)
-}
-
-/// Refuse startup if `child`, the supervisor this launch started, has exited.
-fn ensure_child_running(child: &mut Child) -> anyhow::Result<()> {
-    if let Some(status) = child
-        .try_wait()
-        .context("monitoring the managed supervisor child during desktop startup")?
-    {
-        bail!("the managed supervisor child exited during desktop startup with {status}");
-    }
-    Ok(())
+fn ensure_managed_supervisor_running(
+    supervisor: &mut Option<StartedSupervisor>,
+) -> anyhow::Result<()> {
+    supervisor
+        .as_mut()
+        .map_or(Ok(()), StartedSupervisor::ensure_running)
 }
 
 /// How long startup waits for the supervisor child it just spawned to start
@@ -1520,7 +1631,7 @@ const LAUNCH_LOCK_WAIT: Duration = farhelm_helm::HELM_LOCK_WAIT;
 /// a probe reports as an error. The refusal at the deadline gives the last such
 /// error, the only hint it has of what was wrong (R-CDH7S).
 async fn await_managed_supervisor_serving<P, F>(
-    child: &mut Child,
+    supervisor: &mut StartedSupervisor,
     wait: Duration,
     mut answers: P,
 ) -> anyhow::Result<()>
@@ -1535,7 +1646,7 @@ where
         let answered = tokio::time::timeout_at(deadline, answers()).await;
         // The child comes before what the probe found: if it has exited, an
         // answer comes from another supervisor, and its exit is what to report.
-        ensure_child_running(child)?;
+        supervisor.ensure_running()?;
         match answered {
             Ok(Ok(true)) => return Ok(()),
             Ok(Ok(false)) => {}
@@ -1547,7 +1658,7 @@ where
         if tokio::time::Instant::now() >= deadline {
             // It may have exited during the pause, which explains more than
             // the time that ran out.
-            ensure_child_running(child)?;
+            supervisor.ensure_running()?;
             let cause = last_error.map_or_else(String::new, |error| {
                 format!(". The last error while checking it: {error:#}")
             });
@@ -1703,7 +1814,7 @@ async fn await_local_supervisor(
     base: &str,
     state_dir: &Path,
     secret: &str,
-    supervisor: &mut Option<Child>,
+    supervisor: &mut Option<StartedSupervisor>,
 ) -> anyhow::Result<()> {
     await_local_supervisor_until(
         base,
@@ -1724,7 +1835,7 @@ async fn await_local_supervisor_until(
     base: &str,
     state_dir: &Path,
     secret: &str,
-    supervisor: &mut Option<Child>,
+    supervisor: &mut Option<StartedSupervisor>,
     deadline: tokio::time::Instant,
 ) -> anyhow::Result<()> {
     let client = loopback_client()?;
@@ -1890,7 +2001,6 @@ fn native_refusal_commands(title: &str, message: &str) -> Vec<Vec<String>> {
 mod tests {
     use super::*;
 
-    use std::io::Read as _;
     use std::net::TcpListener;
     use std::time::Instant;
 
@@ -3042,8 +3152,9 @@ mod tests {
     }
 
     /// Spawn a stand-in for the managed supervisor: `script` under `sh`,
-    /// and confirm it is running before the test acts on it.
-    fn stand_in_child(script: &str) -> Child {
+    /// and confirm it is running before the test acts on it. It has no log;
+    /// [`exiting_supervisor`] is for tests about that.
+    fn stand_in_supervisor(script: &str) -> StartedSupervisor {
         let mut child = Command::new("sh")
             .args(["-c", script])
             .stdin(Stdio::null())
@@ -3054,7 +3165,38 @@ mod tests {
             child.try_wait().expect("poll the stand-in").is_none(),
             "fixture: the stand-in must still be running before the test acts on it"
         );
-        child
+        StartedSupervisor {
+            child,
+            log: PathBuf::from("/nonexistent/supervisor.log"),
+            log_start: None,
+        }
+    }
+
+    /// Spawn a stand-in supervisor that runs `script` under `sh`, with its
+    /// stderr on the log in `state`, and then exits with status 3. What the log
+    /// already holds counts as from before this start, as with
+    /// [`SpawnInputs::spawn`].
+    fn exiting_supervisor(state: &Path, script: &str) -> StartedSupervisor {
+        let log = open_supervisor_log(state).expect("fixture: the log opens");
+        let log_start = Some(log.metadata().expect("fixture: the log's length").len());
+        let child = Command::new("sh")
+            .args(["-c", &format!("{script}\nexit 3")])
+            .stdin(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("fixture: spawning the stand-in");
+        StartedSupervisor {
+            child,
+            log: state.join(SUPERVISOR_LOG),
+            log_start,
+        }
+    }
+
+    /// Wait until a supervisor that exits with status 3 has done so.
+    fn exited(mut supervisor: StartedSupervisor) -> StartedSupervisor {
+        let status = supervisor.child.wait().expect("fixture: the stand-in ends");
+        assert_eq!(status.code(), Some(3), "fixture: the script ran to its end");
+        supervisor
     }
 
     /// End a stand-in a test is done with.
@@ -3440,12 +3582,12 @@ mod tests {
     /// answer and returns on the first answer, with the child still running.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_returns_once_it_answers() {
-        let mut child = stand_in_child("exec sleep 60");
+        let mut supervisor = stand_in_supervisor("exec sleep 60");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let probes = std::cell::Cell::new(0);
         runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_secs(60),
                 || {
                     probes.set(probes.get() + 1);
@@ -3456,33 +3598,165 @@ mod tests {
             .expect("an answering supervisor ends the wait");
         assert_eq!(probes.get(), 3, "the wait ends on the first answer");
         assert!(
-            child.try_wait().expect("poll the stand-in").is_none(),
+            supervisor
+                .child
+                .try_wait()
+                .expect("poll the stand-in")
+                .is_none(),
             "the child is still running"
         );
-        end(child);
+        end(supervisor.child);
     }
 
     /// A child that dies while startup waits for it must be reported as the
-    /// failure it is, not waited out to the deadline. Pinned: the error names
-    /// the child's exit while nothing ever answers.
+    /// failure it is, not waited out to the deadline. Pinned: a child that was
+    /// still running at the first check and exits after the second ends the
+    /// wait, with an error that names its exit and its reason, while nothing
+    /// ever answers.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_reports_its_exit() {
-        let mut child = Command::new("sh")
-            .args(["-c", "exit 3"])
-            .stdin(Stdio::null())
-            .spawn()
-            .expect("spawn the stand-in supervisor");
+        let state = tempfile::tempdir().expect("state");
+        let go = state.path().join("go");
+        // Bounded, so that a failed test leaves nothing running for long.
+        let mut supervisor = exiting_supervisor(
+            state.path(),
+            &format!(
+                "n=0; while [ ! -e '{}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n\
+                 echo 'Error: out of luck' >&2",
+                go.display()
+            ),
+        );
+        let probes = std::cell::Cell::new(0);
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let error = runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_secs(60),
-                || async { Ok(false) },
+                || {
+                    probes.set(probes.get() + 1);
+                    if probes.get() == 2 {
+                        std::fs::write(&go, "").expect("fixture: telling the stand-in to exit");
+                    }
+                    async { Ok(false) }
+                },
             ))
             .expect_err("an exited child must fail startup");
         assert!(
-            format!("{error:#}").contains("exited during desktop startup"),
-            "{error:#}"
+            probes.get() >= 2,
+            "a running child does not end the wait at the first check"
+        );
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("exited during startup (exit status: 3) — out of luck. Log: "),
+            "{text}"
+        );
+    }
+
+    /// A supervisor that exits during startup is reported with the reason it
+    /// wrote and with its log.
+    ///
+    /// Why: its stderr goes to a file in a hidden folder, so the refusal used
+    /// to give an exit status and nothing else, on every launch, while the log
+    /// held the whole explanation (a database from a newer release, say).
+    /// Spec: the refusal names the status and the log file, and quotes the
+    /// error the supervisor ended with: the last line that begins with
+    /// `Error: ` and all that follows it, on one line, with its causes after
+    /// colons and without the numbers and heading they are printed with, control
+    /// characters spelled out, and with one period at its end. Without such a line
+    /// in what this start wrote, or with nothing after the marker, it names only
+    /// the log; an error of an earlier start is never quoted, nor is a line
+    /// that merely contains the marker. A backtrace after the error is left
+    /// out, a long error is shortened, and one that starts further back than is
+    /// read is left out. A log moved aside at this start does not hide what the
+    /// supervisor writes to the new one.
+    #[farhelm_testtrace::test]
+    fn an_exited_supervisor_is_reported_with_its_error_and_its_log() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let state = tempfile::tempdir().expect("state");
+        let refusal = |script: &str| {
+            let supervisor = exited(exiting_supervisor(state.path(), script));
+            ensure_managed_supervisor_running(&mut Some(supervisor))
+                .expect_err("an exited supervisor refuses startup")
+                .to_string()
+        };
+        let log_path = state.path().join(SUPERVISOR_LOG);
+        let quoting = |error: &str| {
+            format!(
+                "the managed local supervisor exited during startup (exit status: 3) — {error} \
+                 Log: {}",
+                log_path.display()
+            )
+        };
+        let named = format!(
+            "the managed local supervisor exited during startup (exit status: 3). Log: {}",
+            log_path.display()
+        );
+
+        assert_eq!(
+            refusal(
+                "printf 'INFO starting\\nError: not this one\\nError: first\\n\\nCaused by:\\n    a \\033[31mcause\\n\\nStack backtrace:\\n   0: main\\n' >&2"
+            ),
+            quoting("first: a <U+001B>[31mcause.")
+        );
+        assert_eq!(
+            refusal(
+                "printf 'Error: first\\n  2: more of it\\n\\nCaused by:\\n    0: second\\n       and more\\n    1: third.\\n' >&2"
+            ),
+            quoting("first 2: more of it: second and more: third.")
+        );
+        assert_eq!(refusal("printf 'Error: \\n' >&2"), named);
+        // The error above is in the log now, from before the next starts.
+        assert_eq!(
+            refusal("printf 'INFO no Error: here\\n  Error: nor here\\n' >&2"),
+            named
+        );
+        assert_eq!(refusal(":"), named);
+
+        let long = refusal("printf 'Error: %02000d\\n' 7 >&2");
+        let (before, after) = long.split_once("000").expect("a long error is quoted");
+        assert!(
+            before.ends_with(" — ")
+                && after.len() < 1100 + log_path.as_os_str().len()
+                && after.contains("0… Log: "),
+            "{long}"
+        );
+
+        // One line so long that the part that is read starts inside it, right
+        // at its second marker (the line break counts as read, too).
+        let read = SUPERVISOR_LOG_TAIL as usize;
+        let marker = "Error: ";
+        let line = format!("{marker}{marker}{}", "x".repeat(read - 1 - marker.len()));
+        assert!(
+            line[line.len() + 1 - read..].starts_with(marker),
+            "fixture: the part that is read starts at a marker"
+        );
+        assert_eq!(refusal(&format!("echo '{line}' >&2")), named);
+
+        // Through the real start, which moves a full log aside.
+        let log = open_supervisor_log(state.path()).expect("fixture: the log opens");
+        log.set_len(SUPERVISOR_LOG_ROTATE_AT)
+            .expect("fixture: a full log");
+        let farhelm = state.path().join("farhelm");
+        std::fs::write(
+            &farhelm,
+            "#!/bin/sh\necho 'Error: in the new log' >&2\nexit 3\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&farhelm, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let started = SpawnInputs {
+            farhelm: &farhelm,
+            absolute: &farhelm,
+            program: &ProgramFile::read(&farhelm).expect("the fixture program"),
+            state_dir: state.path(),
+            session_start_path: OsStr::new("/bin"),
+        }
+        .spawn(log)
+        .expect("the fixture program starts");
+        assert_eq!(
+            ensure_managed_supervisor_running(&mut Some(exited(started)))
+                .expect_err("an exited supervisor refuses startup")
+                .to_string(),
+            quoting("in the new log.")
         );
     }
 
@@ -3496,12 +3770,12 @@ mod tests {
     /// then answers ends the wait successfully on the third check.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_goes_on_after_a_failed_check() {
-        let mut child = stand_in_child("exec sleep 60");
+        let mut supervisor = stand_in_supervisor("exec sleep 60");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let probes = std::cell::Cell::new(0);
         runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_secs(60),
                 || {
                     probes.set(probes.get() + 1);
@@ -3514,7 +3788,7 @@ mod tests {
             ))
             .expect("a failed check is followed by another");
         assert_eq!(probes.get(), 3);
-        end(child);
+        end(supervisor.child);
     }
 
     /// A child that neither serves nor exits must not hold startup forever,
@@ -3529,7 +3803,7 @@ mod tests {
     /// deadline. The clock is paused, so how many checks fit is exact.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_gives_up_after_the_wait() {
-        let mut child = stand_in_child("exec sleep 60");
+        let mut supervisor = stand_in_supervisor("exec sleep 60");
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .start_paused(true)
@@ -3537,7 +3811,7 @@ mod tests {
             .expect("runtime");
         let error = runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_millis(200),
                 || async { Ok(false) },
             ))
@@ -3550,7 +3824,7 @@ mod tests {
         let probes = std::cell::Cell::new(0);
         let error = runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_millis(600),
                 || {
                     probes.set(probes.get() + 1);
@@ -3574,7 +3848,7 @@ mod tests {
         let started = now();
         let error = runtime
             .block_on(await_managed_supervisor_serving(
-                &mut child,
+                &mut supervisor,
                 Duration::from_millis(300),
                 std::future::pending::<anyhow::Result<bool>>,
             ))
@@ -3588,10 +3862,14 @@ mod tests {
             "a check that never finishes stretched the wait"
         );
         assert!(
-            child.try_wait().expect("poll the stand-in").is_none(),
+            supervisor
+                .child
+                .try_wait()
+                .expect("poll the stand-in")
+                .is_none(),
             "the child is still running"
         );
-        end(child);
+        end(supervisor.child);
     }
 
     /// A helm stop requester dropped without `request` still marks the stop

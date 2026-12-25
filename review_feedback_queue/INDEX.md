@@ -1872,10 +1872,6 @@ consequences.
   copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
   about 79 of 128 trace slots in every passing recorded run.
 
-- [`supervisor-exit-reason-only-in-log.md`](supervisor-exit-reason-only-in-log.md) — Startup errors for a supervisor
-  that exits (`farhelm-desktop/src/lib.rs:1530`, 1475) give only its status, neither the reason nor `supervisor.log`, so
-  after a downgrade every launch fails unexplained (`R-0GZCQ`).
-
 - [`update-installs-after-automatic-updates-off.md`](update-installs-after-automatic-updates-off.md) — The updater
   checks the automatic-updates setting for the last time before the install step (`updater.rs:1192`), so an update
   already downloading in the background is still fetched and installed after the user turns updates off.

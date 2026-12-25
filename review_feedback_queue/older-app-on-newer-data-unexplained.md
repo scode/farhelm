@@ -5,10 +5,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 A user who goes back to an earlier Farhelm, which the website describes, or who opens an old copy of the app, gets an
-alert and no window. The alert talks about database version numbers, or gives only an exit status. It does not say that
-this copy is older than the data, that nothing is damaged, or that installing the newer version again fixes it. The
-attempt also stops the background service that was running. Agents keep running, but the user can reach none of them, on
-this computer or on remote ones.
+alert and no window. The alert talks about database version numbers. It does not say that this copy is older than the
+data, that nothing is damaged, or that installing the newer version again fixes it. The attempt also stops the
+background service that was running. Agents keep running, but the user can reach none of them, on this computer or on
+remote ones.
 
 ## Details
 
@@ -16,9 +16,8 @@ The two refusals are at `crates/farhelm-helm/src/store.rs:6108-6111` and
 `crates/farhelm-supervisor/src/store.rs:2858-2861`. Both read
 `... has schema version N, but this build only understands version M; refusing to open it rather than risk misreading it`.
 The helm's text reaches the alert whole (`crates/farhelm-desktop/src/lib.rs:741`, `:220`, `:1794-1828`). The
-supervisor's text goes to `supervisor.log`, and the alert shows an exit status. That half is the queue entry
-`supervisor-exit-reason-only-in-log.md`. Its planned fix quotes the sentence above, so the user would still not learn
-what to do.
+supervisor's text goes to `supervisor.log`, and the alert quotes it and names that file (R-WEQAE). In both cases the
+user still does not learn what to do.
 
 Order at startup: `plan_local_supervisor` (`crates/farhelm-desktop/src/lib.rs:958-973`) answers Replace when the app's
 own supervisor runs another program. Startup checks that the older program runs at all, stops the newer supervisor and

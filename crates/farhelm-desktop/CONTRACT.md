@@ -75,7 +75,7 @@ reason = "stays in crates/farhelm-desktop/src"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "36 rule summaries come to 6.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "36 rule summaries come to 6.6 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
