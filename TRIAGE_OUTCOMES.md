@@ -2826,28 +2826,6 @@
   file system stand-in, and require that a ninth is refused until that save finishes. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## download-abort-untested.md
-
-- Outcome: `fix code`
-- Assessment: When a user cancels a file download, the host stops reading the file. That works today. If cancelling
-  broke, each cancelled download would keep its file open on the host until the connection ended, and the tests would
-  stay green. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  paused_download_allows_control_and_abort_allows_a_fresh_read (file_downloads.rs:64-131) aborts channel 7 and starts
-  channel 8, which can_begin_stream (channels.rs:122-128) admits whether or not 7 still runs.
-  queued_download_bytes_cannot_enter_a_reused_channel (199-309) tolerates data and an end for 7. No other
-  supervisor-side test sends an abort. The production path drops the route (channels.rs:114-116), whose Drop aborts the
-  task (service/downloads.rs:28-32), and an ack for a dropped download is ignored (connection.rs:739-741), so the
-  suggested probe is safe. Not verified: No mutation was run. Bucket: `other`. other is right: test gap over correct
-  code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: After cancelling, grant the old download more room and require that no further data or end
-  arrives for it, using a later reply as the boundary; or check directly that its task ends. About 30 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
 ## drift-refusal-after-turn-could-not-run.md
 
 - Outcome: `fix code`
