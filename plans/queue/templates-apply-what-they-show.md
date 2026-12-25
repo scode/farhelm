@@ -592,3 +592,95 @@ Checklist:
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 990ccb).
+
+### In short
+
+The work is finished: eight draft pull requests, with passing tests and every other review done. One required step is
+left, the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
+signed out on the machine this plan ran on. The repository's rules allow no other model for it.
+
+### What the plan is about
+
+A template fills the session launcher with what it says, and a template shortcut starts a template. In eleven cases
+found by a code review, templates did something else, got stuck, or said something untrue, or a message about a host
+setting did. For example, applying several templates in one go could raise an agent's permission without the red
+warning, and a rename that stopped partway could not be finished. You decided during triage on 2026-12-24 that all
+eleven are fixed.
+
+### The question
+
+How should the wording get its review? The options:
+
+1. **The landing monitor runs the review on its own machine and puts the findings in the answer** (recommended). It did
+   this for earlier plans, because it was signed in there. The range is
+   `ba75af6ef1e67a4dabc4b3ca51869f7a5c2b14a1..a2221cdaf6ab913597c5471bba395134d1a3060e`. If the monitor is still signed
+   in, nobody has to do anything. Nothing is waived. The cost is one more pass through the queue.
+2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+   arguments and follow the sign-in. Any executor can pick the plan up again, so each machine that runs one needs it.
+   Later plans that change app text then won't stop there for this reason.
+3. **Judge the wording yourself, from the list below, and waive the review for this plan.** There are only a few
+   sentences. The risk is help text that stays clumsy. Name any change you want in your answer.
+
+### The new wording
+
+"⌘P" is the quick-launch shortcut on macOS. On Linux the app shows "Ctrl+Shift+P" instead.
+
+In the session launcher:
+
+- The red banner, when several templates applied together end on a more dangerous permission although the final agent
+  supports the earlier one: "Permissions changed: Approve → YOLO - applying these templates together didn't keep
+  Approve." The names vary. The other form, "… - Codex doesn't support Approve.", is unchanged.
+- When a shortcut, or a name completed with Tab, belongs to a template that no longer exists: "Template old project is
+  no longer available". The app already used this sentence elsewhere.
+- When you pick several templates in one quick-launch sequence and one of the keys, or ⚡, has no template: "A shortcut
+  in this sequence isn't assigned". Before, it went on "or its template is missing", which the sentence above now
+  covers.
+
+In Templates, the help on the ⚡ mark:
+
+- On a template that is marked but can't start by itself: "⌘P opens the session launcher with this template applied,
+  since it can't launch on its own. Only one template can be marked ⚡. Click to turn off."
+- On one that isn't marked and can't be: "Can't mark for quick launch yet. An agent template needs a built-in or
+  registered custom agent, a command template a command. ⌘P uses the template that is marked ⚡. Only one template can
+  be marked."
+
+In Templates, the help on a number key now has "Only one template can hold each key." after the part that says what the
+key does. For example: "Starts this template right away without opening the session launcher. Only one template can hold
+each key. Click to give this template a number key."
+
+In the template editor, the line about quick launch:
+
+- On a marked template that can't start by itself: "⚡ Marked for quick launch, but it can't launch on its own yet. ⌘P
+  opens the session launcher with it applied."
+- On an unmarked one that can't be marked yet: "Can't be used for quick launch yet. An agent template needs a built-in
+  or registered custom agent, a command template a command."
+
+On the command line, after the command that runs in every new checkout has been set to nothing for all hosts:
+
+- "global: set post-clone command to empty (disables the hook for hosts without their own command)". Before, it said
+  "for this host", which was wrong.
+
+### Where the work stands
+
+- [#6292](https://github.com/scode/farhelm/pull/6292/changes): a template that puts a new sandbox or container in its
+  home folder replaces a repository chosen before.
+- [#6293](https://github.com/scode/farhelm/pull/6293/changes): templates applied together that raise the permission show
+  the red banner.
+- [#6294](https://github.com/scode/farhelm/pull/6294/changes): a second template's name for a new checkout starts
+  without a number.
+- [#6295](https://github.com/scode/farhelm/pull/6295/changes): a template name completed with Tab starts exactly that
+  template, or is refused.
+- [#6296](https://github.com/scode/farhelm/pull/6296/changes): Save finishes a template rename that stopped partway.
+- [#6297](https://github.com/scode/farhelm/pull/6297/changes): four small fixes in Templates: a failed Undo says why,
+  the two help texts, and holding Enter in Save as template.
+- [#6298](https://github.com/scode/farhelm/pull/6298/changes): the switcher's Quick launch row starts the template it
+  names.
+- [#6299](https://github.com/scode/farhelm/pull/6299/changes): the message for a post-clone command turned off on all
+  hosts.
+
+After the review, the next executor applies its findings, updates the tests, pictures and rules that quote the wording,
+writes the report and delivers.
