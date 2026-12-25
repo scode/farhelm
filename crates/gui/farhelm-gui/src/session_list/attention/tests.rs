@@ -36,7 +36,9 @@ use crate::host_text::tests::{SPOOFING_CORPUS, paints_isolated};
 use crate::hosts::identity::tests::listed_environment;
 use crate::hosts::progress::tests::step;
 use crate::hosts::status::{Activity, HostStatus, Live, Steps, Urgency};
-use crate::hosts::tests::{aliased, connected, host, hosts, progress, run, skew};
+use crate::hosts::tests::{
+    aliased, connected, host, hosts, progress, run, skew, skew_managed_elsewhere,
+};
 use crate::main_view::MainView;
 use crate::session_list::environment_tests::{
     Provider, changing, deleting, environment_host, suspended_at,
@@ -419,6 +421,46 @@ fn rows_group_problems_then_work_then_updates_in_registry_order() {
     assert!(
         rows[2].warning,
         "show the unresolved warning beside progress"
+    );
+}
+
+/// Why this matters: the colored edge says that a host waits for a decision about whose it is or who signs in. A host
+/// on another protocol version needs an update first, also when another Farhelm manages it, and that decision can only
+/// come after it. An edge would send the user looking for a Take over that isn't there. Specified: with another Farhelm
+/// managing it, a host on a newer protocol is a problem row and one on an older protocol a required Update row, neither
+/// with a cue or a warning; a host another Farhelm owns on this very protocol keeps its cue.
+#[test]
+fn a_skewed_host_managed_elsewhere_has_its_ordinary_row_without_an_edge() {
+    let owned = HostStateView::OwnedElsewhere {
+        host_identity: "id-4".into(),
+        suspending_observed_at: None,
+        owner: farhelm_proto::HelmOwnerRefusal {
+            tag: "ab12".into(),
+            owner_revision: "owner-1".into(),
+            connected: true,
+            last_connected_at: 1,
+        },
+    };
+    let listed = [
+        (remote(2, "newer", skew_managed_elsewhere(30, 29)), idle()),
+        (
+            remote(3, "older", skew_managed_elsewhere(28, 29)),
+            behind(Urgency::Required),
+        ),
+        (remote(4, "owned", owned), idle()),
+    ];
+    let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
+    let shape: Vec<(i64, Kind, bool, bool)> = rows
+        .iter()
+        .map(|row| (row.host.id, row.kind, row.cue.is_some(), row.warning))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (2, Kind::Problem, false, false),
+            (4, Kind::Problem, true, false),
+            (3, Kind::Update { required: true }, false, false),
+        ]
     );
 }
 

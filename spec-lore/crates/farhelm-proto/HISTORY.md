@@ -290,6 +290,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   part rather than a field of the diff, so checkpoints and the stream keep their shape; one part serves the whole call,
   since a part for each diff would upset every count of parts. Source: triage outcome
   `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.
+- 2026-12-24 (R-GC02T): the maintainer decided that a supervisor reports its owner even when it refuses a helm for its
+  protocol version. The hello already had the field, and helms before this ignore it there, so no new protocol version
+  was needed. A bad helm or owner value is ignored in that case, because refusing the hello over it would lose the
+  version refusal, which is what offers the update. Source: the triage outcome of
+  `older-protocol-host-hides-other-owner.md`, plan `hosts-reconnect-with-reasons`.
 
 retired: R-8R7K7
 

@@ -558,6 +558,20 @@ fn unavailable(cause: &str) -> AgentOutcome {
     }
 }
 
+/// What to tell a helm that isn't `owner`, or `None` for the owner itself.
+fn owner_refusal(
+    owner: &crate::store::StoredHelmOwner,
+    hello: &HelmHello,
+    links: &[Arc<HelmLink>],
+) -> Option<HelmOwnerRefusal> {
+    (owner.id != hello.identity.id).then(|| HelmOwnerRefusal {
+        tag: owner.tag.clone(),
+        owner_revision: owner.revision.clone(),
+        connected: !links.is_empty(),
+        last_connected_at: owner.last_connected_at,
+    })
+}
+
 impl Supervisor {
     /// Decide ownership and routing under the same lock. Every registered
     /// link belongs to the one persisted owner, so a takeover drains them
@@ -568,29 +582,24 @@ impl Supervisor {
         notify: mpsc::Sender<Frame>,
         shutdown: tokio::sync::watch::Sender<bool>,
     ) -> anyhow::Result<Result<Option<Arc<HelmLink>>, HelmOwnerRefusal>> {
-        let expected = hello.expected_host_identity.as_deref();
         let connects = hello.answers_agent_requests;
         anyhow::ensure!(
-            !(connects && hello.take_over.is_some() && expected.is_none()),
+            !(connects && hello.take_over.is_some() && hello.expected_host_identity.is_none()),
             "a takeover hello must name the expected host identity"
         );
-        if expected.is_some() && expected != self.host_identity.as_deref() {
+        if self.expected_elsewhere(&hello) {
             // Answer with this installation's actual identity and leave the
             // caller's Adopt path to handle the mismatch.
             return Ok(Ok(None));
         }
         let mut links = self.helm_links.lock().await;
         let owner = self.store.read_helm_owner().await?;
-        if let Some(owner) = &owner
-            && owner.id != hello.identity.id
-            && !(connects && hello.take_over.as_deref() == Some(owner.revision.as_str()))
+        if let Some(refusal) = owner
+            .as_ref()
+            .and_then(|owner| owner_refusal(owner, &hello, &links))
+            && !(connects && hello.take_over.as_deref() == Some(refusal.owner_revision.as_str()))
         {
-            return Ok(Err(HelmOwnerRefusal {
-                tag: owner.tag.clone(),
-                owner_revision: owner.revision.clone(),
-                connected: !links.is_empty(),
-                last_connected_at: owner.last_connected_at,
-            }));
+            return Ok(Err(refusal));
         }
         if !connects {
             return Ok(Ok(None));
@@ -615,6 +624,44 @@ impl Supervisor {
         let link = self.new_helm_link(notify, shutdown);
         links.push(Arc::clone(&link));
         Ok(Ok(Some(link)))
+    }
+
+    /// Whether the helm is looking for another installation than this one.
+    /// Its question about the owner is then about a host that isn't here.
+    fn expected_elsewhere(&self, hello: &HelmHello) -> bool {
+        hello
+            .expected_host_identity
+            .as_deref()
+            .is_some_and(|expected| Some(expected) != self.host_identity.as_deref())
+    }
+
+    /// The other helm that owns this host, for a helm refused over its
+    /// protocol version (R-TNCXY).
+    ///
+    /// Only reads: the refused helm claims nothing, and its take-over request
+    /// is ignored. `None` proves nothing. It also covers an owner record that
+    /// can't be read, which is only logged: the version refusal has to reach
+    /// the helm in every case, since it is what offers the Update (R-3SF5E).
+    pub(crate) async fn owner_refusal_for_skewed_helm(
+        &self,
+        hello: &HelmHello,
+    ) -> Option<HelmOwnerRefusal> {
+        if self.expected_elsewhere(hello) {
+            return None;
+        }
+        // Held across the read, as admission does, so the owner and whether
+        // it is connected belong together.
+        let links = self.helm_links.lock().await;
+        match self.store.read_helm_owner().await {
+            Ok(owner) => owner_refusal(&owner?, hello, &links),
+            Err(error) => {
+                warn!(
+                    error = %format!("{error:#}"),
+                    "could not read who owns this host for a helm on another protocol version"
+                );
+                None
+            }
+        }
     }
 
     /// Synthetic upward link for tests of routing without a wire client. It

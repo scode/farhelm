@@ -1220,31 +1220,6 @@
   tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/app-starts-and-explains.md`
 
-## older-protocol-host-hides-other-owner.md
-
-- Outcome: `fix code`
-- Assessment: Two of your computers run Farhelm, and one of them manages a remote machine. The other, newer one also
-  lists that machine. Because the versions differ too much to talk, the newer one can't see who manages it and updates
-  it on its own. The first computer is then locked out of the machine until you update it too. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. On a protocol difference the supervisor answers before it
-  looks at ownership (crates/farhelm-supervisor/src/service/connection.rs:179-201), and the version mismatch carries no
-  owner (crates/farhelm-proto/src/io.rs:562). require_update_trusted and known_owner_refusal allow that state
-  (crates/farhelm-helm/src/provisioning/service.rs:3666-3757). Automatic updates treat an older protocol as eligible
-  (automatic.rs:173-184). Add host registers such a machine without the Take over question (service.rs:1336-1372). Not
-  verified: Not run. For a host that was already known to belong to another Farhelm, that the first connection after an
-  app update settles as a version mismatch. Bucket: `high`. `other` fits better: Farhelm is designed for one owner per
-  host, and nothing is lost. It is not a security issue by R-QEC6R.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Never update automatically a host that this Farhelm has never connected to, and remember on the
-  host entry that another Farhelm manages it. Also reporting the owner across protocol versions, which only helps with
-  later releases, is part of the estimate. About 140 lines, tests included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## update-installs-on-unverified-silent-host.md
 
 - Outcome: `fix spec`

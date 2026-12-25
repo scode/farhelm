@@ -309,9 +309,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
 **Protocol skew and Update's refusals**
 
 - R-36WYV: A supervisor that answers the hello with a different protocol version is a distinct discovery outcome
-  (present, build known, no identity exchanged), not a probe failure.
-- R-DMXPN: On protocol skew, Add registers the host as discovered with an unknown identity; Update proceeds, carrying
-  the recorded identity forward unverified.
+  (present, build known, identity never confirmed), not a probe failure.
+- R-DMXPN: On protocol skew, Add registers the host as discovered with an unknown identity; the user's Update proceeds,
+  carrying the recorded identity forward unverified (automatic updates: R-39HEM).
 - R-Z1TY7: The desktop's local discovery treats a protocol-skewed supervisor as answering: an ownership boundary,
   whatever its version.
 - R-0AYHN: Any peer can send a wrong-protocol hello and so skip Update's identity checks; that cost is accepted within
@@ -711,8 +711,10 @@ test:/crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supe
 
 ### R-36WYV: A skewed hello is its own discovery outcome
 
-Presence is proven (only a live supervisor sends a hello) and the skew payload names its build, but nothing after the
-refusal, in particular no identity, was exchanged.
+Presence is proven (only a live supervisor sends a hello). The skew payload names the build, the host identity the peer
+reports and, from supervisors that report it, another helm that owns the host (R-FS03P). Discovery leaves out the owner
+and the identity; only the connection manager uses them. Nothing after the refusal was exchanged. The reported identity
+is never recorded or trusted; it only holds back automatic updates when it differs from the recorded one (R-39HEM).
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_skewed_hello_is_a_positive_supervisor_observation
 
@@ -721,12 +723,13 @@ enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_skewed_hello_is_a_
 Add registers such a host as discovered (identity unknown), so it surfaces with the manager's version-skew state and the
 update action.
 
-Why: demanding an identity the old peer can never transmit would make exactly the host Update exists for permanently
-un-updatable.
+Why: a skewed peer may be too old to report an identity, and one it does report proves nothing (R-0AYHN), so demanding
+proof would make exactly the host Update exists for permanently un-updatable.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::probe_registers_a_skewed_supervisor_for_update,
 test:/crates/farhelm-helm/src/provisioning.rs::update_plans_and_executes_against_a_skewed_supervisor,
-test:/crates/farhelm-helm/src/provisioning.rs::add_confirmation_registers_a_supervisor_that_turned_skewed
+test:/crates/farhelm-helm/src/provisioning.rs::add_confirmation_registers_a_supervisor_that_turned_skewed,
+test:/crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_that_another_farhelm_manages
 
 ### R-Z1TY7: Local discovery and a skewed supervisor
 
@@ -740,13 +743,16 @@ peer gains is bounded, and these bounds must hold:
 
 - the update pushes payloads to it (it learns nothing from the helm beyond the binaries) at paths it named;
 - ssh host-key verification is not weakened anywhere in this flow;
+- an owner it reports is kept as a checked four-character tag on that host's own entry, where it only holds back
+  automatic updates and is named where Farhelm explains the version difference (R-SRMYE); an identity it reports is only
+  compared with the recorded one, and a difference holds back automatic updates too;
 - adoption after the update still runs the full hello, so a wrong identity freezes the host as identity-mismatch and
   fails the run at attach rather than being taken over.
 
 Why: the alternative, demanding identity proof an old peer cannot give, is not a mitigation; it is the bug the skew
 outcome exists to fix.
 
-enforced_by: review
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it, review
 
 ### R-7CJSB: Update refuses a newer database schema
 

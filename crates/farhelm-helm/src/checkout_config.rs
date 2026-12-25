@@ -3664,6 +3664,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN yolo_without_asking;
                  ALTER TABLE hosts DROP COLUMN links_without_asking;
                  ALTER TABLE hosts DROP COLUMN local_links_without_asking;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  -- Both CHECKs name the environment columns dropped below.
                  ALTER TABLE hosts DROP COLUMN tunnels_json;

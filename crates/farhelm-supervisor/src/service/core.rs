@@ -29480,6 +29480,9 @@ exit 1
             our_protocol: farhelm_proto::PROTOCOL_VERSION,
             our_build: farhelm_proto::BUILD_VERSION.to_string(),
             peer_database_schema: None,
+            peer_helm: None,
+            peer_owner_refusal: None,
+            peer_host_identity: None,
         });
         assert!(
             !StateDirOwnership::dropped_before_hello(&skew),

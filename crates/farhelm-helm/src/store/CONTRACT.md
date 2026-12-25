@@ -73,6 +73,9 @@ what it holds, and how durable a write is once it returns.
 - R-GRY51: Append `hosts.tunnels_json` without rebuilding `hosts`. Require NULL (no tunnels) except for valid JSON on
   ordinary SSH hosts. Unreadable lists appear empty in Hosts. On connection they report an error and open no ports.
   Saves check the identity at commit and adoption clears the list atomically (detail).
+- R-F3K7T: One nullable `hosts` column records what this helm knows about who manages the host: nothing (NULL), this
+  helm since it connected, or another helm's tag. Writes match the dialed configuration; a change of the connection
+  settings (see detail for paths that Update fills in), adoption and import clear it; exports leave it out.
 
 **Configuration bundles**
 
@@ -195,6 +198,31 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::schema_112_adds_empty_ssh_ho
 test:crates/farhelm-helm/src/store.rs::host_tunnels_are_bound_to_the_recorded_identity,
 test:crates/farhelm-helm/src/store.rs::unreadable_host_tunnels_fail_closed_but_do_not_break_the_listing, review
 
+### R-F3K7T: Who manages a host
+
+R-39HEM and R-QPEP8 say what the record decides. The column is appended without rebuilding `hosts`. A write is refused
+if the row does not match the configuration that was dialed, as for identity (R-S5F87). A change to that configuration
+(destination, remote program, remote state directory or Tailscale mode) clears it in the same write, whichever route
+makes the change. When an Update starts and the host's supervisor answers through the entry's own settings, storing a
+program or state directory that the entry left out is no such change: it names the supervisor that the entry already
+reached, and clearing the record there would end automatic updates (R-39HEM) once the first one fails. If nothing
+answers then, storing the plan's paths clears the record like any other change. Adoption clears it in its own
+transaction (R-NQMYN). An import writes NULL itself, also for a bundle from an older version. Ordinary writes use NORMAL
+sync: ownership is not a security boundary (R-QEC6R).
+
+The schema step marks a row as connected to only where it holds signs of an earlier connection: an identity, and on an
+ordinary SSH host also a credential delivery record, which a first connection writes and no import carries (R-HK5RP). An
+identity alone is no sign, because imports carry identities (R-YQD2C), except in a database that was below schema 108
+when the upgrade began: it recorded no delivery for ordinary SSH hosts and predates imports.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::who_manages_a_host_survives_reopen_and_goes_with_a_connection_edit,
+test:crates/farhelm-helm/src/store.rs::a_sandboxs_new_install_paths_clear_who_manages_it,
+test:crates/farhelm-helm/src/store/podman.rs::a_containers_new_install_paths_clear_who_manages_it,
+test:crates/farhelm-helm/src/store.rs::schema_116_marks_the_hosts_this_helm_has_connected_to,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
+test:crates/farhelm-helm/src/provisioning.rs::a_failed_first_update_keeps_who_manages_the_host,
+test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it, review
+
 ### R-YDKKK: What a configuration bundle holds
 
 The manifest names the format (`farhelm-config-bundle`, layout version 1), the exporting build's version, the schema
@@ -203,13 +231,13 @@ exporting machine's own host. Both members are regular files at mode 0600.
 
 Never exported: the registry namespace, the creation build, entry UUIDs, the exporting machine's own host identity and
 permission grants, credential incarnations, sign-in, session, viewer-state, launch, folder and environment history,
-Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, and the
-per-install preferences (last selection, visit history, last container host, What's new baseline, welcome, the retired
-workspace-trust memory, pinned voice input device and tunnel consent). SSH hosts keep their identities, so the importing
-helm verifies each and offers Take over. A template bound to an environment host is bound to the unmatchable
-`host-not-exported`. App-level files and the Tensorlake SSH key are never part of a bundle. An export this version could
-not import again is refused: one over the import caps, or one whose scrubbed copy fails the import's own checks
-(R-XQSR9).
+Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, what this
+helm knows about who manages each host, and the per-install preferences (last selection, visit history, last container
+host, What's new baseline, welcome, the retired workspace-trust memory, pinned voice input device and tunnel consent).
+SSH hosts keep their identities, so the importing helm verifies each and offers Take over. A template bound to an
+environment host is bound to the unmatchable `host-not-exported`. App-level files and the Tensorlake SSH key are never
+part of a bundle. An export this version could not import again is refused: one over the import caps, or one whose
+scrubbed copy fails the import's own checks (R-XQSR9).
 
 Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
 This leaves the mappings in recipes alone.

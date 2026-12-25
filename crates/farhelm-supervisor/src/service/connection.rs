@@ -189,8 +189,17 @@ where
         Ok(ControlMsg::Hello { auth, helm, .. }) => (auth, helm),
         Ok(_) => unreachable!("read_hello accepts only a hello"),
         Err(error) => {
-            if farhelm_proto::io::VersionSkew::cause_of(&error).is_some() {
-                // Older peers also use our hello for their Update decision.
+            if let Some(skew) = farhelm_proto::io::VersionSkew::cause_of(&error) {
+                // A helm on another protocol version also uses our hello for its
+                // Update decision, and only there can it learn that another helm
+                // owns this host (R-FS03P, R-TNCXY).
+                if let Some(helm) = &skew.peer_helm
+                    && let ControlMsg::Hello {
+                        helm_owner_refusal, ..
+                    } = &mut reply
+                {
+                    *helm_owner_refusal = sup.owner_refusal_for_skewed_helm(helm).await;
+                }
                 writer.write_control(&reply).await?;
                 report_hello_skew(&mut writer, &error).await;
             }
@@ -2517,6 +2526,156 @@ mod tests {
         assert_ne!(stale.refusal().unwrap().owner_revision, owner.revision);
         stale.close().await;
         back.close().await;
+    }
+
+    /// Say hello as `helm` on the next protocol version, and return the
+    /// owner the supervisor's own hello names. The connection must end after
+    /// the version refusal, whatever was asked.
+    async fn skewed_helm_is_told(
+        sup: &Arc<Supervisor>,
+        helm: HelmHello,
+    ) -> Option<HelmOwnerRefusal> {
+        let (client_side, server_side) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(handle_connection(Arc::clone(sup), server_side));
+        let (r, w) = tokio::io::split(client_side);
+        let mut reader = FrameReader::new(r);
+        let mut writer = FrameWriter::new(w);
+        let mut hello = ControlMsg::hello("helm");
+        let ControlMsg::Hello {
+            protocol_version,
+            helm: said,
+            ..
+        } = &mut hello
+        else {
+            unreachable!("hello constructor");
+        };
+        *protocol_version += 1;
+        *said = Some(helm);
+        writer.write_control(&hello).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let reply = reader.read_frame().await.unwrap().expect("a hello");
+            let ControlMsg::Hello {
+                protocol_version,
+                helm_owner_refusal,
+                ..
+            } = parse_control(&reply).unwrap()
+            else {
+                panic!("the version refusal starts with the supervisor's hello");
+            };
+            assert_eq!(protocol_version, farhelm_proto::PROTOCOL_VERSION);
+            while reader.read_frame().await.unwrap().is_some() {}
+            assert!(task.await.unwrap().is_err(), "the helm was not served");
+            helm_owner_refusal
+        })
+        .await
+        .expect("the version refusal must arrive and end the connection")
+    }
+
+    /// Why: a helm that keeps its hosts up to date has to leave one alone
+    /// that another Farhelm manages, and a version difference is exactly when
+    /// it would update (R-39HEM). It can only learn the owner from the hello
+    /// that refuses it, and asking must not change anything, since neither
+    /// side can hold the other to a protocol they don't share.
+    ///
+    /// Specified (R-TNCXY): on another protocol version, a helm asking an
+    /// unowned host is told nothing and claims nothing. Asking a host that
+    /// another helm owns, it is told that owner; its take-over request is
+    /// ignored, and the owner stays connected. The owner itself, a helm that
+    /// expects another installation and a helm whose own values are invalid
+    /// are told nothing. An owner record that can't be read leaves the
+    /// version refusal as it was, and one with a bad tag still reaches the
+    /// helm, whose own check drops it.
+    #[farhelm_testtrace::test]
+    async fn a_helm_on_another_protocol_is_told_the_owner_and_changes_nothing() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        assert!(
+            sup.owns_state_dir(),
+            "fixture must be able to claim ownership"
+        );
+        let host_identity = hello_host_identity_over_a_fresh_connection(&sup).await;
+        let owner = HelmHello {
+            identity: HelmIdentity {
+                id: "a".repeat(64),
+                tag: "ab12".into(),
+            },
+            answers_agent_requests: true,
+            expected_host_identity: None,
+            take_over: None,
+        };
+        let asking = HelmHello {
+            identity: HelmIdentity {
+                id: "b".repeat(64),
+                tag: "cd34".into(),
+            },
+            ..owner.clone()
+        };
+        assert_eq!(skewed_helm_is_told(&sup, asking.clone()).await, None);
+        assert!(sup.store.read_helm_owner().await.unwrap().is_none());
+
+        let connected = HelmPeer::dial(&sup, owner.clone()).await;
+        assert!(connected.refusal().is_none());
+        let stored = sup.store.read_helm_owner().await.unwrap().unwrap();
+        let expected = HelmOwnerRefusal {
+            tag: "ab12".into(),
+            owner_revision: stored.revision.clone(),
+            connected: true,
+            last_connected_at: stored.last_connected_at,
+        };
+        let taking_over = HelmHello {
+            take_over: Some(stored.revision.clone()),
+            expected_host_identity: Some(host_identity),
+            ..asking.clone()
+        };
+        for hello in [asking.clone(), taking_over] {
+            assert_eq!(
+                skewed_helm_is_told(&sup, hello).await,
+                Some(expected.clone())
+            );
+        }
+        let mut elsewhere = asking.clone();
+        elsewhere.expected_host_identity = Some("another-installation".into());
+        let mut invalid = asking.clone();
+        invalid.identity.tag = "not a tag".into();
+        for hello in [owner, elsewhere, invalid] {
+            assert_eq!(skewed_helm_is_told(&sup, hello).await, None);
+        }
+        let after = sup.store.read_helm_owner().await.unwrap().unwrap();
+        assert_eq!(
+            (after.id, after.revision),
+            (stored.id.clone(), stored.revision.clone())
+        );
+        assert!(
+            sup.owning_helm_link().await.is_some(),
+            "asking must not displace the connected owner"
+        );
+        connected.close().await;
+
+        let database = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+        let store_tag = |value: &str| {
+            let changed = database
+                .execute(
+                    &format!("UPDATE supervisor_meta SET helm_owner_tag = {value}"),
+                    [],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "fixture edits the one owner record");
+        };
+        store_tag("'NOT A TAG'");
+        assert_eq!(
+            skewed_helm_is_told(&sup, asking.clone())
+                .await
+                .map(|refusal| refusal.tag),
+            Some("NOT A TAG".into())
+        );
+        store_tag("CAST(x'ff' AS TEXT)");
+        assert!(
+            sup.store.read_helm_owner().await.is_err(),
+            "premise: the record can't be read"
+        );
+        assert_eq!(skewed_helm_is_told(&sup, asking).await, None);
     }
 
     /// The other half of the shape the RESTART test above deliberately

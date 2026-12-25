@@ -188,6 +188,8 @@ mod tests {
                 our_protocol: ours,
                 our_build: "0.9.0".into(),
                 remediation: String::new(),
+                known_manager: None,
+                identity_unexpected: false,
             };
             let text = unusable_host(&state, None).unwrap();
             assert!(text.contains(&peer_text(build)), "{text}");

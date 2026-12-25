@@ -22,7 +22,7 @@ use crate::host_text::tests::SPOOFING_CORPUS;
 use crate::hosts::LAUNCH_IN_FLIGHT;
 use crate::hosts::tests::{
     aliased, connected_with, host, hosts, open_panel_in_column, progress, reference_hosts, run,
-    skew,
+    skew, skew_managed_elsewhere,
 };
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
@@ -531,7 +531,8 @@ fn the_inline_update_shows_on_an_older_remote_host_and_starts_the_update(cx: &mu
 /// older protocol required, and a current, newer, equal-protocol, newer-protocol or unconnected host has none; the
 /// optional hover names the host's build, this build and "update optional", the required one both builds with their
 /// protocols and "update required", both ending in "click to update this host to the helm's version"; every spoofing
-/// value is escaped in the hover's text.
+/// value is escaped in the hover's text. A required one on a host that another Farhelm manages names that Farhelm and
+/// the protocol it must run to connect afterwards, before the call to click: the update can lock it out.
 #[test]
 fn the_hover_names_both_builds_the_urgency_and_the_action() {
     assert_eq!(urgency(&old("0.15.0")), Some(Urgency::Optional));
@@ -559,6 +560,14 @@ fn the_hover_names_both_builds_the_urgency_and_the_action() {
     assert_eq!(
         required,
         "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Update required — click to update."
+    );
+    let elsewhere = skew_managed_elsewhere(1, 2);
+    assert_eq!(urgency(&elsewhere), Some(Urgency::Required));
+    assert_eq!(
+        hover(&elsewhere).unwrap().accessible_name(),
+        "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Another Farhelm (ab12) manages this \
+         host. After the update, that Farhelm can only connect if it also runs protocol 2. Update required — click to \
+         update."
     );
     for (raw, shown) in SPOOFING_CORPUS {
         let named = hover(&old(raw)).unwrap().accessible_name();

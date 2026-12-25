@@ -31,7 +31,7 @@
 
 use crate::environment::EnvironmentStatus;
 use crate::manager::{HostState, RefreshHealth, UnreachableCause};
-use crate::store::{HostId, HostKind, HostRow, HostStoreError};
+use crate::store::{HostId, HostKind, HostRow, HostStoreError, KnownManager};
 use crate::{AppState, http_error};
 use anyhow::Context as _;
 use axum::extract::{Path as AxPath, State};
@@ -137,12 +137,19 @@ impl From<&HostState> for HostStateView {
                 our_protocol,
                 our_build,
                 remediation,
+                known_manager,
+                // Only automatic updates read it.
+                identity_unexpected: _,
             } => HostStateView::VersionSkew {
                 peer_protocol: *peer_protocol,
                 peer_build: peer_build.clone(),
                 our_protocol: *our_protocol,
                 our_build: our_build.clone(),
                 remediation: remediation.clone(),
+                other_manager: known_manager
+                    .as_ref()
+                    .and_then(KnownManager::other)
+                    .map(str::to_owned),
             },
             HostState::IdentityMismatch { recorded, reported } => HostStateView::IdentityMismatch {
                 recorded: recorded.clone(),
@@ -2307,7 +2314,9 @@ pub(crate) async fn enable_lingering(
 
 #[cfg(test)]
 mod tests {
-    use super::{HostStateView, RefreshView, registry_row, unrecorded_machine_message};
+    use super::{
+        HostStateView, KnownManager, RefreshView, registry_row, unrecorded_machine_message,
+    };
 
     /// A Tailscale host whose name no longer matches can't be reached to delete its containers. Without a recorded
     /// machine its address can't be corrected either, so the refusal has to name the way out.
@@ -2430,6 +2439,7 @@ mod tests {
                 our_protocol: 2,
                 our_build: "0.0.1".to_string(),
                 remediation: "upgrade".to_string(),
+                other_manager: None,
             },
             HostStateView::IdentityMismatch {
                 recorded: "a".to_string(),
@@ -2601,6 +2611,44 @@ mod tests {
                 "suspending_observed_at": 42,
             })
         );
+    }
+
+    /// The app names another Farhelm that manages a host before the user
+    /// updates it (R-B6TC1), and can only do so from this field. Specified: a
+    /// version refusal carries the other Farhelm's tag, and leaves the field
+    /// out both for this Farhelm's own host and when nothing is known.
+    #[farhelm_testtrace::test]
+    fn a_version_refusal_names_only_another_farhelm() {
+        for (known_manager, expected) in [
+            (None, None),
+            (Some(KnownManager::ThisFarhelm), None),
+            (Some(KnownManager::Other("ab12".into())), Some("ab12")),
+        ] {
+            let state = super::HostState::VersionSkew {
+                peer_protocol: 1,
+                peer_build: "1.0.0".into(),
+                our_protocol: 2,
+                our_build: "2.0.0".into(),
+                remediation: "update the host".into(),
+                known_manager,
+                identity_unexpected: true,
+            };
+            let mut json = serde_json::json!({
+                "phase": "version-skew",
+                "peer_protocol": 1,
+                "peer_build": "1.0.0",
+                "our_protocol": 2,
+                "our_build": "2.0.0",
+                "remediation": "update the host",
+            });
+            if let Some(tag) = expected {
+                json["other_manager"] = tag.into();
+            }
+            assert_eq!(
+                serde_json::to_value(HostStateView::from(&state)).unwrap(),
+                json
+            );
+        }
     }
 
     /// Explicit lifecycle intent must survive projection without suspension

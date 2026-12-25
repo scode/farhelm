@@ -691,6 +691,7 @@ pub(super) fn session_unavailable_cards(
                 our_protocol: 8,
                 our_build: "0.40.0".into(),
                 remediation: "Update the host so it runs this helm's Farhelm 0.40.0".into(),
+                other_manager: None,
             },
         ),
         (

@@ -6,7 +6,9 @@
 //! transport" true in practice. Kept separate from the codec so the codec
 //! stays IO-free and golden-testable.
 
-use crate::{ControlMsg, ErrorKind, Frame, HelmHello, PROTOCOL_VERSION, SessionAuth};
+use crate::{
+    ControlMsg, ErrorKind, Frame, HelmHello, HelmOwnerRefusal, PROTOCOL_VERSION, SessionAuth,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -338,6 +340,19 @@ pub struct VersionSkew {
     /// protocol can still send it, and Update reads it here because a
     /// skewed host is the one Update most often replaces.
     pub peer_database_schema: Option<i64>,
+    /// Who the peer says it is, when it is a helm. The supervisor compares it
+    /// with its owner, without admitting anyone.
+    ///
+    /// Like the two fields below, this is a claim out of a hello that was
+    /// refused, so absent proves nothing. A helm or owner value that fails the
+    /// hello's own checks is absent too (R-GC02T).
+    pub peer_helm: Option<HelmHello>,
+    /// The other helm that owns the peer's host, if the peer is a supervisor
+    /// new enough to say so (R-TNCXY).
+    pub peer_owner_refusal: Option<HelmOwnerRefusal>,
+    /// The installation the peer says it is. Never confirmed, since the
+    /// connection ends here.
+    pub peer_host_identity: Option<String>,
 }
 
 impl std::fmt::Display for VersionSkew {
@@ -526,32 +541,13 @@ pub async fn read_hello<R: AsyncRead + Unpin>(
         )?;
         check_hello_length("auth.token", &auth.token, MAX_SESSION_AUTH_TOKEN_BYTES)?;
     }
+    let helm_checked = helm.as_ref().map_or(Ok(()), check_helm_hello);
+    let refusal_checked = helm_owner_refusal
+        .as_ref()
+        .map_or(Ok(()), check_owner_refusal);
     if *protocol_version == PROTOCOL_VERSION {
-        if let Some(helm) = helm {
-            let id = &helm.identity.id;
-            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(std::io::Error::other("invalid helm id in hello"));
-            }
-            check_helm_tag(&helm.identity.tag)?;
-            if let Some(identity) = &helm.expected_host_identity {
-                check_hello_length(
-                    "helm.expected_host_identity",
-                    identity,
-                    MAX_HOST_IDENTITY_BYTES,
-                )?;
-            }
-            if let Some(revision) = &helm.take_over {
-                check_hello_length("helm.take_over", revision, MAX_HOST_IDENTITY_BYTES)?;
-            }
-        }
-        if let Some(refusal) = helm_owner_refusal {
-            check_helm_tag(&refusal.tag)?;
-            check_hello_length(
-                "helm_owner_refusal.owner_revision",
-                &refusal.owner_revision,
-                MAX_HOST_IDENTITY_BYTES,
-            )?;
-        }
+        helm_checked?;
+        refusal_checked?;
         return Ok(msg);
     }
     // Both versions are captured structurally, not just formatted into a
@@ -565,8 +561,46 @@ pub async fn read_hello<R: AsyncRead + Unpin>(
         our_protocol: PROTOCOL_VERSION,
         our_build: crate::BUILD_VERSION.to_string(),
         peer_database_schema: *database_schema,
+        // Another protocol version may fill these differently. Refusing the
+        // hello over one would lose the version refusal, which is what says
+        // which side to update (R-7H7DZ).
+        peer_helm: helm.clone().filter(|_| helm_checked.is_ok()),
+        peer_owner_refusal: helm_owner_refusal
+            .clone()
+            .filter(|_| refusal_checked.is_ok()),
+        peer_host_identity: host_identity.clone(),
     };
     Err(std::io::Error::other(skew))
+}
+
+/// The checks a helm's own part of the hello must pass (R-GC02T).
+fn check_helm_hello(helm: &HelmHello) -> std::io::Result<()> {
+    let id = &helm.identity.id;
+    if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(std::io::Error::other("invalid helm id in hello"));
+    }
+    check_helm_tag(&helm.identity.tag)?;
+    if let Some(identity) = &helm.expected_host_identity {
+        check_hello_length(
+            "helm.expected_host_identity",
+            identity,
+            MAX_HOST_IDENTITY_BYTES,
+        )?;
+    }
+    if let Some(revision) = &helm.take_over {
+        check_hello_length("helm.take_over", revision, MAX_HOST_IDENTITY_BYTES)?;
+    }
+    Ok(())
+}
+
+/// The checks a supervisor's word about another owner must pass (R-GC02T).
+fn check_owner_refusal(refusal: &HelmOwnerRefusal) -> std::io::Result<()> {
+    check_helm_tag(&refusal.tag)?;
+    check_hello_length(
+        "helm_owner_refusal.owner_revision",
+        &refusal.owner_revision,
+        MAX_HOST_IDENTITY_BYTES,
+    )
 }
 
 /// The tag can reach the UI without retaining arbitrary peer text.
@@ -688,6 +722,9 @@ mod tests {
                     our_protocol: PROTOCOL_VERSION,
                     our_build: crate::BUILD_VERSION.to_string(),
                     peer_database_schema: Some(42),
+                    peer_helm: None,
+                    peer_owner_refusal: None,
+                    peer_host_identity: None,
                 }
             );
             assert_eq!(
@@ -695,6 +732,117 @@ mod tests {
                 skew.to_string(),
                 "the text the peer is told must remain exactly the payload's own rendering"
             );
+        }
+    }
+
+    /// A hello on another protocol version still says who sent it, and nothing in it can hide the version refusal.
+    ///
+    /// Why: a host's Update is offered from the version refusal, and automatic updates leave a host alone that another
+    /// Farhelm manages. Both facts arrive in the one hello that gets refused, possibly from a build that fills these
+    /// fields differently.
+    ///
+    /// Specified: valid helm, owner and host identity values reach the refusal's payload. A helm or owner value that
+    /// fails the hello's checks (R-GC02T) is absent there, with both versions still named, while on this very protocol
+    /// version the same values refuse the hello.
+    #[farhelm_testtrace::test]
+    async fn a_version_refusal_keeps_the_owner_and_ignores_malformed_ones() {
+        async fn read(
+            protocol_version: u32,
+            helm: Option<HelmHello>,
+            helm_owner_refusal: Option<HelmOwnerRefusal>,
+        ) -> std::io::Error {
+            let mut bytes = Vec::new();
+            FrameWriter::new(&mut bytes)
+                .write_control(&ControlMsg::Hello {
+                    protocol_version,
+                    build_version: "9.9.9".into(),
+                    role: "peer".into(),
+                    host_identity: Some("their-host".into()),
+                    auth: None,
+                    database_schema: None,
+                    helm,
+                    helm_owner_refusal,
+                })
+                .await
+                .unwrap();
+            read_hello(&mut FrameReader::new(bytes.as_slice()))
+                .await
+                .unwrap_err()
+        }
+        let helm = HelmHello {
+            identity: crate::HelmIdentity {
+                id: "a".repeat(64),
+                tag: "ab12".into(),
+            },
+            answers_agent_requests: true,
+            expected_host_identity: Some("host".into()),
+            take_over: Some("revision".into()),
+        };
+        let owner = HelmOwnerRefusal {
+            tag: "cd34".into(),
+            owner_revision: "revision".into(),
+            connected: true,
+            last_connected_at: 7,
+        };
+        let other = PROTOCOL_VERSION + 1;
+
+        let error = read(other, Some(helm.clone()), Some(owner.clone())).await;
+        let skew = VersionSkew::cause_of(&error).unwrap();
+        assert_eq!(skew.peer_helm, Some(helm.clone()));
+        assert_eq!(skew.peer_owner_refusal, Some(owner.clone()));
+        assert_eq!(skew.peer_host_identity.as_deref(), Some("their-host"));
+
+        let long = "x".repeat(MAX_HOST_IDENTITY_BYTES + 1);
+        let bad_helms = [
+            HelmHello {
+                identity: crate::HelmIdentity {
+                    id: "short".into(),
+                    ..helm.identity.clone()
+                },
+                ..helm.clone()
+            },
+            HelmHello {
+                identity: crate::HelmIdentity {
+                    tag: "AB12".into(),
+                    ..helm.identity.clone()
+                },
+                ..helm.clone()
+            },
+            HelmHello {
+                expected_host_identity: Some(long.clone()),
+                ..helm.clone()
+            },
+            HelmHello {
+                take_over: Some(long.clone()),
+                ..helm.clone()
+            },
+        ];
+        for bad in bad_helms {
+            let error = read(other, Some(bad.clone()), Some(owner.clone())).await;
+            let skew = VersionSkew::cause_of(&error).expect("the versions must survive");
+            assert_eq!(skew.peer_protocol, other);
+            assert_eq!(skew.peer_helm, None, "{bad:?}");
+            assert_eq!(skew.peer_owner_refusal, Some(owner.clone()));
+            let error = read(PROTOCOL_VERSION, Some(bad.clone()), None).await;
+            assert!(VersionSkew::cause_of(&error).is_none(), "{bad:?}");
+        }
+        let bad_owners = [
+            HelmOwnerRefusal {
+                tag: "cd-4".into(),
+                ..owner.clone()
+            },
+            HelmOwnerRefusal {
+                owner_revision: long,
+                ..owner
+            },
+        ];
+        for bad in bad_owners {
+            let error = read(other, Some(helm.clone()), Some(bad.clone())).await;
+            let skew = VersionSkew::cause_of(&error).expect("the versions must survive");
+            assert_eq!(skew.peer_owner_refusal, None, "{bad:?}");
+            assert_eq!(skew.peer_helm, Some(helm.clone()));
+            let error = read(PROTOCOL_VERSION, None, Some(bad.clone())).await;
+            assert!(VersionSkew::cause_of(&error).is_none(), "{bad:?}");
         }
     }
 

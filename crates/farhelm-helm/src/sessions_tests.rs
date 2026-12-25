@@ -11028,6 +11028,8 @@ fn refusal_text_names_every_non_connected_state() {
                 our_protocol: 8,
                 our_build: "0.0.1".to_string(),
                 remediation: "update this helm".to_string(),
+                known_manager: None,
+                identity_unexpected: false,
             },
             "version-skew",
             "update this helm",

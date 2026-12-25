@@ -4,7 +4,7 @@ depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client"]
 exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials","environments-sandbox-sessions","environments-containers","direct-agents","sessions-lifecycle","process-cleanup","session-creation","agent-cli-environments","terminal-tabs"]
-implements_rules = ["R-RSKP3","R-ZKTPS","R-20VZQ","R-NDD3T","R-C7QWK"]
+implements_rules = ["R-RSKP3","R-ZKTPS","R-20VZQ","R-NDD3T","R-39HEM","R-C7QWK"]
 mixed = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/grid_stream"]
 
 [[owns]]
@@ -101,8 +101,9 @@ this module implements.
 
 - R-3SF5E: The supervisor reads the peer's hello before replying, and still sends its actual protocol and build on a
   version mismatch.
-- R-TNCXY: With the same protocol, a supervisor refusing a different helm returns `helm_owner_refusal` with the owner's
-  tag, whether it is connected, its last accepted host hello's time and an opaque ownership revision.
+- R-TNCXY: A supervisor that refuses a different helm returns `helm_owner_refusal` with the owner's tag, whether it is
+  connected, its last accepted host hello's time and an opaque ownership revision. When it refuses for the protocol
+  version, it does so only where it can tell (see detail), so a missing field there proves nothing.
 - R-0FP2B: The supervisor database (since schema 36) holds the owner record, left empty on upgrade; provisioning probes
   never populate it.
 - R-J9RA4: A known host's helm includes the recorded host identity in its hello; a takeover hello must match both that
@@ -196,8 +197,13 @@ Beyond R-FS03P (the supervisor refuses a different helm and reports who owns it 
 refusal rides in the hello as `helm_owner_refusal`, with the connected flag and the ownership revision. The host
 identity and schema remain in the hello. After a takeover, the previous owner sees the refusal on its next dial.
 
+On a protocol difference the supervisor only reads the owner record: it claims nothing and accepts no takeover. It
+leaves the field out when the helm's identity is missing or fails the hello's checks (R-GC02T), when the hello expects
+another host identity, or when the owner can't be read. Its hello goes out in every case (R-3SF5E).
+
 enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
-test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_reports_the_owners_identity_to_a_claimless_reader
+test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_reports_the_owners_identity_to_a_claimless_reader,
+test:crates/farhelm-supervisor/src/service/connection.rs::a_helm_on_another_protocol_is_told_the_owner_and_changes_nothing
 
 ### R-0FP2B: The owner record
 

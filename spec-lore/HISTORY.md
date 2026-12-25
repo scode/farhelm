@@ -1608,6 +1608,14 @@ retired: R-976QA
 - 2026-12-24 (R-SD8RV): the maintainer accepted that SSH's own words, and the names suggested for an ambiguous Tailscale
   name, can show the address of a host that has an alias, also to agents; source: triage outcome
   `ssh-destination-shown-behind-alias.md`, planned in `ssh-sign-in-completes`.
+- 2026-12-24 (R-QPEP8, R-NEN0F, R-FS03P, R-B6TC1, R-XJVWX): the maintainer decided that Farhelm remembers on the host
+  entry that another Farhelm manages it, and that a supervisor reports its owner even when it refuses a helm for its
+  protocol version. Until then a helm learned of the owner only on its own protocol version and forgot it at every
+  start. Asked whether the user's own Update should still work on such a host when the two versions can't talk, the
+  maintainer chose "Keep Update as it is": taking over is impossible there, so refusing would leave no way forward.
+  Hosts and the button's hover name the other Farhelm instead. Source: the triage outcome of
+  `older-protocol-host-hides-other-owner.md`, plan `hosts-reconnect-with-reasons` and its planning question on updating
+  a host that another Farhelm manages.
 
 ## Host setup and provisioning
 
@@ -1698,6 +1706,14 @@ retired: R-976QA
   both said only that the supervisor starts at login instead of at boot, which hid that closing the app could end the
   sessions there. The plan leaves the command out of the question, since nothing has been refused yet then; source:
   triage outcome `refused-linger-setup-hides-session-loss.md`, "Always show it or say so".
+- 2026-12-24 (R-39HEM, R-1JVBZ, R-V0PFN, R-67TBP): the maintainer decided that a host on another protocol version is
+  never updated automatically unless this Farhelm has connected to it, and not once another Farhelm is known to manage
+  it. Until then an older protocol alone made a host eligible, so one Farhelm could replace the software on another
+  one's host without a click and lock that one out until it was updated too. Asked whether the remote hosts already in
+  use may go on being updated when the release with this rule first starts, the maintainer chose "Yes, keep updating
+  them". That accepts that a host which another Farhelm took over before then can still be updated once. The user's own
+  Update was kept (R-QPEP8). Source: the triage outcome of `older-protocol-host-hides-other-owner.md`, plan
+  `hosts-reconnect-with-reasons` and its planning questions.
 
 ## Local install and uninstall
 

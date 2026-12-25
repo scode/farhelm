@@ -1027,6 +1027,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         our_protocol: 8,
         our_build: "0.40.0".into(),
         remediation: "Update the host to this helm's build".into(),
+        other_manager: None,
     };
     let (heading, explanation, _) = words_for(skew);
     assert_eq!(heading, "Session unavailable — host needs update");

@@ -90,7 +90,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   is refused with a clear error at connect.
 - R-GC02T: Every retained free-text field of the hello is length-capped at handshake decode (in detail), refused rather
   than truncated, with only length (never shape) checked; the helm's id and display tags are checked by fixed length and
-  character class, and the unretained role is uncapped.
+  character class, and the unretained role is uncapped. On a protocol difference, helm and owner values that fail are
+  ignored instead; later protocol versions neither add, remove nor rename a required field of either object, nor change
+  the type of any field in them, so that each side still decodes the other's.
 - R-V2WEV: The hello rejects a supervisor older than protocol 84, which would accept the trust selection and start
   Claude without applying it.
 - R-AM8G7: The hello rejects a supervisor older than protocol 106, which would start a Codex launch without the
@@ -289,12 +291,19 @@ The length-capped fields are `build_version`, `host_identity`, `helm.expected_ho
 `auth.token` (128 bytes). The helm's `helm.id` must be 64 ASCII hex characters and its display tags (`helm.tag`,
 `helm_owner_refusal.tag`) 4 lowercase ASCII letters or digits. `role` is not capped, because nothing retains it.
 
+When the protocol versions differ, a `helm` or `helm_owner_refusal` value that fails these checks counts as absent, so
+that the refusal still names both versions (R-7H7DZ). Only a value that decodes can be ignored: if a later protocol
+version added, removed or renamed a required field of either object, or changed the type of any field in them, one side
+could not decode the other's hello, and the version refusal would be lost.
+
 Why: the peer's counterpart retains these for the connection's whole life, so an unbounded one is a memory cost a peer
 chooses for the other side on every reconnect; a shortened identity would map two distinct hosts onto one claim; a host
 identity is opaque to every consumer, so a format check would invent a compatibility rule nothing else has.
 
 enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_over_long_hello_fields,
-test:crates/farhelm-proto/src/io.rs::handshake_accepts_ordinary_hello_field_lengths, review
+test:crates/farhelm-proto/src/io.rs::handshake_accepts_ordinary_hello_field_lengths,
+test:crates/farhelm-proto/src/io.rs::a_version_refusal_keeps_the_owner_and_ignores_malformed_ones,
+test:crates/farhelm-proto/src/lib.rs::helm_hello_claim_and_refusal_are_structured, review
 
 ### R-V2WEV: The workspace-trust floor
 

@@ -145,7 +145,7 @@ itself in the session-list part.
 **The attention list: the amber cue**
 
 - R-XJVWX: An attention row has an amber left edge while SSH needs an answer or retry, setup or update failed, or the
-  host has an identity or ownership problem.
+  host has an identity or ownership problem (another owner on a different protocol version gives none: see detail).
 - R-GE1TY: When such a condition first appears in a visible row, an amber light travels from the window centre and
   flashes the row (about 1 s, no focus or input; reduced motion in detail).
 - R-FAQTN: Ordinary connection retries get neither the cue nor the amber edge.
@@ -490,7 +490,9 @@ On a remote host with Update available, an outlined `↑ Update` button accompan
 `Needs update`): amber for an optional compatible-build update, red for a required update when the host's protocol is
 lower. The dot keeps its color and the accessible status keeps its words. Hover names both builds (and both protocols
 for a skew), says whether updating is optional or required, and explains that clicking updates the host to the helm's
-version. Clicking starts the menu's Update without confirmation, and inline progress replaces the button.
+version. When this helm knows that another one manages a host it can't talk to, hover says so, and that the other helm
+can connect after the update only if it runs this protocol version too. Clicking starts the menu's Update without
+confirmation, and inline progress replaces the button.
 
 Exceptions: local hosts, hosts whose update options are still loading, and hosts occupied by setup or another run keep
 the plain words with no button.
@@ -720,7 +722,13 @@ test:crates/gui/farhelm-gui/src/hosts/tests.rs::reveal_focuses_a_far_rows_toggle
 An attention row keeps an amber left edge while SSH needs an answer or retry, a setup or update failure needs attention,
 or a host has an identity or ownership problem.
 
-enforced_by: review
+Another helm's ownership of a host on a different protocol version gives no edge. On a lower protocol with its Update on
+offer, the host is a required Update row (R-X9NQB), and the Update button's hover names the other helm (R-B6TC1).
+Otherwise it is a problem row for the protocol difference (R-JPHQX).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_skewed_host_managed_elsewhere_has_its_ordinary_row_without_an_edge,
+review
 
 ### R-GE1TY: The arrival cue
 

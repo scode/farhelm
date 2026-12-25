@@ -1187,6 +1187,7 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
     )
     .unwrap();
     for column in [
+        "managed_by",
         "tensorlake_sandbox",
         "tensorlake_sandbox_id",
         "tensorlake_recipe",

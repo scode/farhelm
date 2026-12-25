@@ -1629,6 +1629,7 @@ fn local_supervisor_refusal(
             our_protocol,
             our_build,
             remediation,
+            ..
         } => {
             // Our build and the local remedy are app-authored on this path.
             // Their original line breaks belong to the native alert's structure.
@@ -2425,6 +2426,7 @@ mod tests {
                 our_protocol: 10,
                 our_build: "new-build".into(),
                 remediation: "update the supervisor".into(),
+                other_manager: None,
             },
         )]})
         .to_string();
@@ -2503,6 +2505,7 @@ mod tests {
             our_protocol: 10,
             our_build: "new-build".into(),
             remediation: "update the supervisor".into(),
+            other_manager: None,
         };
 
         let refusal = local_supervisor_refusal(&[host("local", skew.clone())], dir, false)
@@ -2642,6 +2645,7 @@ mod tests {
                         our_protocol: 10,
                         our_build: "new build\u{200B}\nlocal build detail".into(),
                         remediation: "update the supervisor\nthen relaunch".into(),
+                        other_manager: None,
                     },
                 )],
                 dir,

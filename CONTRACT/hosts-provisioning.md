@@ -77,11 +77,12 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   off before automatic updates became the default; turning it off after that saves a persistent opt-out.
 - R-CST9V: The switch's help says the helm updates remote hosts as soon as updates are available while Farhelm is open
   and never updates its own machine this way; the choice survives helm restarts and takes effect at once.
-- R-1JVBZ: While on, the helm starts the same authorized Update for every host the update badge marks, protocol updates
-  included, while Farhelm is open, even in the background.
+- R-1JVBZ: While on, the helm starts the same authorized Update for every host the update badge marks, except those
+  R-39HEM skips, protocol updates included, while Farhelm is open, even in the background.
 - R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds, hosts running a development
-  build and, until Farhelm restarts, hosts whose latest run is a failed Uninstall; busy hosts are reconsidered when
-  their work finishes.
+  build, hosts on another protocol version that this helm hasn't connected to with the entry's current connection
+  settings, that report another identity than the entry records, or that this helm knows another helm manages and, until
+  Farhelm restarts, hosts whose latest run is a failed Uninstall; busy hosts are reconsidered when their work finishes.
 - R-6WP69: Automatic update progress and failure are the ordinary Update progress and failure in Hosts; there is no
   separate automatic failure surface.
 - R-ZXJSR: A failed automatic attempt or planning refusal is not retried until the host's connection incarnation changes
@@ -274,7 +275,7 @@ started again (R-N565P) and a missing program is put back. A connection that fai
 time, stops the Update instead, because it says nothing about the installed version.
 
 Accepted gap: while nothing answers, Update checks neither the host's database version (R-XFK4F) nor the upgrade floor
-(R-KFY6N), and it can't see an owner this helm doesn't already know about (R-QPEP8).
+(R-KFY6N), and it refuses because of another owner only while Hosts still shows Take over (R-QPEP8).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_running_a_newer_farhelm,
 test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_stopped_host_with_a_newer_farhelm,
@@ -327,15 +328,17 @@ test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_sha
 
 It makes the same authorized request as each host's own Update. A host's Update is available when it is a remote host
 with nothing running or in flight on it that does not run a newer Farhelm. A host that another Farhelm owns has no
-available Update (R-QPEP8). Nor does a sandbox or container on which setup has not yet recorded where Farhelm is
-installed (for a sandbox, R-RHMWC), or one that is suspended, stopped, changing state, being deleted or shown with a
-failed deletion (R-C4QBW, R-WP8W5). A host already busy with setup or another run is skipped rather than queued, so an
-add in flight cannot turn the click into a delayed update after its setup finishes. Each remote host keeps its own
-validation, progress and result, so one failure does not hide or delay the others.
+available Update, except on an older protocol version, or when nothing answers there and Hosts doesn't show Take over
+(R-QPEP8). Nor does a sandbox or container on which setup has not yet recorded where Farhelm is installed (for a
+sandbox, R-RHMWC), or one that is suspended, stopped, changing state, being deleted or shown with a failed deletion
+(R-C4QBW, R-WP8W5). A host already busy with setup or another run is skipped rather than queued, so an add in flight
+cannot turn the click into a delayed update after its setup finishes. Each remote host keeps its own validation,
+progress and result, so one failure does not hide or delay the others.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::an_unfinished_setup_is_offered_again_without_a_run,
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_updates_every_available_remote_host_and_skips_the_rest,
-test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_lets_each_host_keep_its_own_result
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_lets_each_host_keep_its_own_result,
+test:crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_that_another_farhelm_manages
 
 ### R-TJ142: Automatic updates start on
 
@@ -364,15 +367,30 @@ A busy host is reconsidered even if it became busy during planning. A host whose
 user starts another setup, Update or Uninstall there, so that an automatic update doesn't undo the removal. Retrying the
 connection or editing the host doesn't end the skip.
 
+On another protocol version, a host says who manages it only if its supervisor has the release that added this, or a
+later one (R-FS03P). So this helm must have connected to the host before, and not have learned since that another helm
+manages it. Changing the entry's connection settings (destination, Tailscale, program or state folder), adopting another
+identity and importing settings each start this over. A host that reports another identity than the entry records is a
+different installation (R-NEN0F), so it is skipped too.
+
 Accepted gap: Farhelm forgets the failed Uninstall when it restarts.
 
+Accepted gap: an entry from before Farhelm kept this record counts as connected to if it holds signs of an earlier
+connection. If the first contact after that release is on another protocol version, a host that another helm took over
+earlier can still be updated automatically once. An SSH host last reached before v0.47.0 can lack such signs; if it then
+answers on another protocol version, it waits for the user's Update.
+
 Why: for development builds, a devbuild under test put that build there, and the user's own Update can still put a
-release back.
+release back. An automatic update of a host that another helm manages can lock that helm out.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals,
 test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_leave_a_host_alone_after_a_failed_uninstall,
 test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading,
-test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away,
+test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it,
+test:crates/farhelm-helm/src/store.rs::who_manages_a_host_survives_reopen_and_goes_with_a_connection_edit,
+test:crates/farhelm-helm/src/store.rs::schema_116_marks_the_hosts_this_helm_has_connected_to,
+test:crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_that_another_farhelm_manages
 
 ### R-6WP69: No separate failure surface
 
