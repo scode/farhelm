@@ -163,3 +163,166 @@ Skipped, with the reason:
   nine. Five and half of a sixth were taken, among them the container message. The rest asked the deletion questions to
   say "the key it was created with, or another key that can see it" instead of "a key that can see it", which the
   monitor's answer had already settled, or to change lines the first review had accepted.
+
+### Landing
+
+#### What else landed
+
+Fifteen plans landed together in this round.
+
+- After it: `host-commands-do-not-wait` (#6441 to #6449 and #6521); `tools-spec-lookup` (#6429 to #6431);
+  `tests-end-to-end` (#6461 to #6467); `tests-supervisor-sessions` (#6468 to #6476); `tests-agent-requests` (#6483 to
+  #6488); `voice-stops-and-sends` (#6477 to #6482); `keyboards-type-their-letters` (#6497 to #6501);
+  `terminal-scrolls-and-draws` (#6512 to #6520); `tests-real-agents` (#6489 to #6496); `tests-installer-and-app` (#6502
+  to #6506); `tests-host-setup` (#6522 to #6528); `tests-gui-hosts-and-settings` (#6507 to #6511);
+  `tests-launcher-and-templates` (#6529 to #6535); `tests-helm-store` (#6536 to #6539, #6541, #6543 and #6545).
+
+Two of the other plans meet this one:
+
+- `host-commands-do-not-wait` changes the Remove question and the Tensorlake key form too. I merged both by hand, in
+  that plan's #6446 and #6449, with both plans' behavior kept. A deletion that still runs after 20 seconds now closes
+  its question, and your offer to forget a sandbox still comes only after a refusal. While one of the two forms for the
+  key tests, clears or saves it, the other one waits.
+- `tests-helm-store` tests the same Tensorlake cleanup. Its tests were fitted to the key that Farhelm now remembers for
+  each sandbox.
+
+Main had also gained work since this plan was built, and I read it against this plan. Two parts met it:
+
+- **What launches say** (`launch-answers-tell-the-truth`). A test there expected the older words for a launch whose new
+  container could not be cleaned up. It now expects this plan's words (#6352).
+- **Reconnecting and uninstalling** (`hosts-reconnect-with-reasons` and `host-uninstall-is-complete`). Both this plan
+  and main had added something to what Farhelm stores for a host, and both changed what happens when a host is deleted.
+  I merged the two by hand (#6432), with both kept.
+
+The rest doesn't conflict with this plan. Main had gained ready checkouts (#6328 to #6332) and the twelve plans of the
+round before this one, on what launches say, the message box, SSH sign-in, uninstalling, reconnecting, host settings,
+how the app starts, app updates, the release tools and three sets of tests (#6301 to #6459, with gaps). Otherwise main
+gained only bookkeeping: plans, and entries in the TODO.md list of decisions to revisit.
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read all fifteen plans and what main gained against each other. They worked by reading. They found no
+broken rule, no bug, and nothing that needs a decision from you before landing. One point is for you: the report's first
+open question, about a forgotten sandbox that keeps its credentials. The rules now state that (R-42X20, R-S8F1D), and
+you haven't been asked whether you accept it. The reviewers saw no reason to hold the landing for it, because the rules
+only say what is so.
+
+I made three small corrections (#6432): two comments, and one test that now also checks that Farhelm deletes a leftover
+machine before it asks for a new one. Three more reviewers, who had not seen the first reviews, read the fixes of the
+whole round. They found that my first version of that check was wrong and would have failed. I corrected it the way they
+proposed, and the test passes. No words on screen changed at landing, so the wording review was not repeated.
+
+#### What changed in the report
+
+- "Test, Clear and Save" of the key now hold each other in both forms, and a slow deletion closes its question. Both
+  come from `host-commands-do-not-wait`.
+- The PRs are no longer drafts. The test results in the report are from before the landing's rebase onto a newer main.
+  The results below are from after it.
+
+#### Leftovers
+
+The executor's two questions and two recommendations still stand, with the reasons given in the report. Farhelm works
+without an answer. If you want the credentials sentence or the sentence about a recipe that is partly deleted, ask for a
+follow-up.
+
+From the landing's reviewers. I left these alone:
+
+- **After an outage during a recipe's Delete, the recipe can need a new build.** If the deletion fails for an ordinary
+  reason, such as an outage, a good snapshot stays marked for deletion, and you have to build again if you keep the
+  recipe. It was so before this plan, which repairs only the case of its new question.
+- **Checking a new key can take slightly longer than 20 seconds**, because Farhelm still writes down what it learned
+  after the limit. That does no harm.
+- **A failed setup's message can have a period and a semicolon in a row (".; run setup again to continue").** This
+  happens when Tensorlake's own text ends with a period. I left it because it is older than this plan and only looks
+  untidy.
+
+#### Checks
+
+Checks run now, on the fifteen plans of this round together. What lands is the content of commit 4c05e318. Merging gives
+the commits new ids. "The fixes" below are the landing's own, which the notes of these plans describe. They change
+tests, comments, a note for developers about key mapping, the text of two rules and six open review findings, and
+nothing that the product does.
+
+On the test worker (Linux on arm64):
+
+- On commit 4c05e318: the helm's unit tests, `cargo nextest run --locked -p farhelm-helm --lib`; 2615 passed, and 2 are
+  ignored by design (run f1775559-e625-4229-a3fd-d70027a0a030). The corrected test of leftover Tensorlake machines also
+  passed by itself (run 5b8bd20e-d721-4c7b-ac16-da474a0d2bc9).
+  `cargo clippy --locked -p farhelm-helm -p farhelm-gui --all-targets -- -D warnings` passed.
+- On commit fa623a29, which differs from 4c05e318 only in comments, open review findings and one test of the helm:
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` passed. So did all unit tests of the desktop app,
+  `cargo nextest run --locked -p farhelm-gui --lib`; 5929 passed, and the 19 others are ignored by design (run
+  8d54142b-2b49-4050-add9-f85bd370827b). The tests around most of the fixes outside the app passed as well, 69 of 69
+  (run fe7de3b8-4094-4bf4-aad7-bbdaab9b0e78). That selection was meant to include the corrected test of leftover
+  Tensorlake machines and missed it, which the reviewers noticed. The run above covers it.
+- On commit abd4010b, before the last fixes: the app's unit tests; 5928 passed and one failed, with 19 ignored by design
+  (run 15f9c514-993c-48c5-b190-efffb6f9f57c). That is the test about the two forms for the Tensorlake key, which the
+  notes of `host-commands-do-not-wait` explain. I corrected the test, and it passed in the later run above.
+- Also on abd4010b: the unit tests of the supervisor (the part of Farhelm on each host) and of the code they share; 3101
+  passed, and 13 are ignored by design (run c9e4076b-f8b1-496a-b3e9-f9abf2a34b05).
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. These results still count: in this code the later
+  fixes change only comments and one test, which is among the 69 above.
+- The two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`, on commit 6cf66b85,
+  before the last fixes: of 49 steps in the first, 48 passed, and the one that pastes is always skipped on Linux (run
+  930e6a37-426f-478c-98d8-21c19a566307). Every step of the second passed (run 89721dee-3135-40e3-afb5-490033be0b37).
+
+On a rented cloud machine (Linux on x86_64), before the last fixes. The end-to-end tests and "all other test programs"
+ran on commit abd4010b, the first run of the helm's tests on an earlier state, and the rest on commit 6cf66b85. The
+later changes to what these runs cover are only to tests, comments, documentation and the text of rules, so the results
+still count:
+
+- All end-to-end tests except the one that builds a real container image,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'not test(/^podman_environments::/)'`; 665 passed, and the 114
+  others are ignored by design or left out by that selection (run 3a6d1425-0b54-4c78-9c19-f4fa3df2d106). One of the 665
+  checked nothing, because it needs zsh and the machine had none.
+- That container test, `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^podman_environments::/)'`, passed
+  (run ac2c4a0b-6d89-4c39-80a2-6c381dededa1).
+- All other test programs, among them those of the two small programs that keep agents and terminals running:
+  `cargo nextest run --locked --workspace` without the end-to-end tests, the app, the desktop program and the unit tests
+  of the helm, the supervisor and the shared code; 1022 passed, and the 52 others are ignored by design or left out on
+  purpose, as said (run 9dd0e115-a568-4c9e-a873-576dc650aa62).
+- The desktop program around the app, `cargo nextest run --locked -p farhelm-desktop`, 202 of 202 (run
+  f9f9302f-2336-42a2-ac0e-4f47045efaf4), and its lints, with and without the feature that lets agents drive it.
+- The tests of the outside code that Farhelm carries with changes of its own, the terminal emulator and the window
+  toolkit, all passed (runs 5276e7bb-2607-428a-97b1-7e89c7a7b397, 12da6ab7-e0be-4829-8941-8e73a54a9bfc,
+  44ab9b1c-b477-479f-b281-d4c85f56224b, fa96bc3b-8c0d-4d92-904f-32766f8a9d44 and f0e668ad-14f6-462a-99ef-de90eb2a3cc6).
+- While I fitted the plans to main, a first run of 121 of the helm's tests had one failure (run
+  7e196384-fb7f-48c0-92fd-9a652d6562ff). I had written the wrong word into a test that I adapted. It is fixed, and
+  passed in the later run of the helm's tests.
+
+On a Mac hosted by GitHub, started for this landing because several plans change code that only a Mac runs:
+
+- On commit fa623a29, which differs from 4c05e318 only in comments, open review findings and one test of the helm: the
+  tests of the app, of the desktop program around it, of the terminal's text model and of the key mapping,
+  `cargo nextest run --locked -p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping`; 6299
+  passed, and the 19 others are ignored by design. The tests of the window toolkit's Mac part,
+  `cargo test --locked -p gpui_platform_macos --lib`; 23 passed, and one is ignored because it needs someone logged in
+  at the Mac. Both are in GitHub's run 51847653919.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on commit 2c911ec3, before the last fixes.
+  Nothing differs from the plans' own new pictures (run cd2b2ffd-cffa-4c0f-a31d-d451bafd135c). The fixes don't change
+  how anything is drawn.
+- These passed on 4c05e318: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all --check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- The tests of the project's own tools that this round changes: the rule lookup, `python3 scripts/test-spec-for.py`, 234
+  passed (run 5fb5f8a9-7ad5-444b-879b-f7ff37f0dbad); the runner of the checks with real agents,
+  `python3 scripts/test-run-harness-drift.py`, 35 passed (run 2050201d-a661-4018-a8bb-c44d6ce62c49); and
+  `python3 scripts/test-gui-agent.py`.
+- `dprint check` (Markdown formatting) on the changed files names only files that main already had unformatted.
+
+Skipped:
+
+- Trying the changes by hand on a Mac, because none was available.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- A real Tensorlake account and a Mac that can be restarted, for the plans about them. Tests imitate the first.
+- Trying the changes by hand in the running app. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- Repeating the deliberate mistakes with which the plans showed that their new tests can fail. Those runs are from
+  before the rebase. The reviewers judged only by reading that the tests can still fail.
+- The project's own on-demand CI. Landing does not require it. The run on a hosted Mac above was a separate one, made
+  for this landing.
