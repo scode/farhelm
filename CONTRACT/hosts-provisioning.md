@@ -79,8 +79,9 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   and never updates its own machine this way; the choice survives helm restarts and takes effect at once.
 - R-1JVBZ: While on, the helm starts the same authorized Update for every host the update badge marks, protocol updates
   included, while Farhelm is open, even in the background.
-- R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds and hosts running a development
-  build; busy hosts are reconsidered when their work finishes.
+- R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds, hosts running a development
+  build and, until Farhelm restarts, hosts whose latest run is a failed Uninstall; busy hosts are reconsidered when
+  their work finishes.
 - R-6WP69: Automatic update progress and failure are the ordinary Update progress and failure in Hosts; there is no
   separate automatic failure surface.
 - R-ZXJSR: A failed automatic attempt or planning refusal is not retried until the host's connection incarnation changes
@@ -88,7 +89,7 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-8R68W: If an SSH host needs sign-in before an automatic update, the attention row offers **Answer** without taking
   focus, and other hosts still update.
 - R-NNKM3: When a user-started Update or Uninstall shares that sign-in question, the user's action gets the answer
-  first, and the automatic update waits for that run or 30 seconds.
+  first, and the automatic update waits for that run or 30 seconds (after a failed Uninstall it stays away: R-39HEM).
 - R-6F85B: A cancelled, expired or failed sign-in counts as a failed automatic update; reconnecting or an explicit retry
   can give a fresh attempt, periodic probes cannot.
 - R-VCJH0: Turning automatic updates off stops new automatic starts, planning in flight included, and cancels sign-ins
@@ -353,13 +354,19 @@ test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_wake_for_a_newly
 
 ### R-39HEM: What automatic updates skip
 
-A busy host is reconsidered even if it became busy during planning.
+A busy host is reconsidered even if it became busy during planning. A host whose Uninstall failed is skipped until the
+user starts another setup, Update or Uninstall there, so that an automatic update doesn't undo the removal. Retrying the
+connection or editing the host doesn't end the skip.
+
+Accepted gap: Farhelm forgets the failed Uninstall when it restarts.
 
 Why: for development builds, a devbuild under test put that build there, and the user's own Update can still put a
 release back.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals,
-test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading
+test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_leave_a_host_alone_after_a_failed_uninstall,
+test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away
 
 ### R-6WP69: No separate failure surface
 
@@ -386,7 +393,8 @@ test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_automatic_setup_question_ke
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::manual_update_uses_a_shared_answer_before_automatic_update,
-test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_shared_uninstall_answer_defers_automatic_update_until_expiry
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_shared_uninstall_answer_defers_automatic_update_until_expiry,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away
 
 ### R-6F85B: A failed sign-in is a failed attempt
 

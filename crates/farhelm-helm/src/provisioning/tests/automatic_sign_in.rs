@@ -1116,6 +1116,66 @@ async fn a_shared_uninstall_answer_defers_automatic_update_until_expiry() {
     assert_eq!(fixture.launches(), 1);
 }
 
+/// When the Uninstall that got the shared answer is confirmed and fails, the automatic update stays away, also once the
+/// 30 seconds an unconfirmed action gets are over.
+///
+/// Why it matters: the answered sign-in made the host reachable for the automatic update too, which then put back what
+/// the failed Uninstall had removed.
+#[farhelm_testtrace::test]
+async fn a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away() {
+    let fixture = Fixture::new(false, false).await;
+    fixture
+        .backend
+        .repeat_probe
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .dial_farhelm = fixture.root.path().join("lib/farhelm");
+    *fixture.backend.fail.lock().unwrap() = Some("stop-supervisor".into());
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    fixture.join_question("uninstall", &question).await;
+    fixture
+        .reply(
+            &question,
+            serde_json::json!({"action":"send","answer":"fixture-code"}),
+        )
+        .await;
+    assert_eq!(
+        fixture.completion(&question.attempt).await,
+        SshSignInOutcome::Ready
+    );
+    let (status, body) = fixture.host_post("uninstall", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let planned: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let (status, body) = fixture
+        .host_post(
+            "uninstall",
+            Some(serde_json::json!({"probe_id": planned["probe_id"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let failed = wait_finished(&fixture.service, fixture.host).await;
+    assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+
+    fixture.scan_after_wake().await;
+    tokio::time::pause();
+    // sleep-ok: cross the handoff deadline an unconfirmed Uninstall would have had.
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    fixture.scan_after_wake().await;
+    assert!(
+        matches!(
+            fixture.harness.manager.state(fixture.host),
+            Some(HostState::Connected { build_version, .. }) if build_version == "1.0.0"
+        ),
+        "premise: the host is connected and still needs an update"
+    );
+    let shown = fixture.service.view(fixture.host).await.unwrap();
+    assert_eq!(shown.run_id, failed.run_id, "{shown:?}");
+}
+
 /// The editor retires an automatic-only question and awaits its reader. A question already
 /// shared with Update remains available to answer while the same edit waits its turn.
 #[farhelm_testtrace::test]

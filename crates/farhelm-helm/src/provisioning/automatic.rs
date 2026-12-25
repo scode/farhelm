@@ -7,6 +7,9 @@
 //! is waiting for exactly that. A host whose sign-in check succeeds (normally on the user's
 //! answer) does not wait for that release: its update starts beside the slot's holder
 //! (R-R4XDT's exception).
+//!
+//! A host whose latest run is a failed Uninstall is left alone until the user starts something
+//! else there (R-39HEM); that later run's end wakes the scan like any other.
 
 use super::super::setup_sign_in::{AutomaticSignIn, Pending, SetupSettlement, SignInIntent};
 use super::{
@@ -213,7 +216,7 @@ pub(super) async fn scan(
                     && eligible(
                         host.kind,
                         &host.state,
-                        memory.busy.contains(id) || memory.manual_ssh_handoff_active(*id),
+                        memory.busy.contains(id) || memory.yields_to_user(*id),
                         &helm_build,
                     ),
             )
@@ -238,7 +241,7 @@ pub(super) async fn scan(
         let (busy, failed) = {
             let memory = service.memory.lock().await;
             (
-                memory.busy.contains(&host.id) || memory.manual_ssh_handoff_active(host.id),
+                memory.busy.contains(&host.id) || memory.yields_to_user(host.id),
                 memory
                     .automatic_runs
                     .get(&host.id)
@@ -305,7 +308,7 @@ async fn eligible_memory<'a>(
     let memory = service.memory.lock().await;
     Ok((host.kind.panel_updates()
         && !memory.busy.contains(&host.id)
-        && !memory.manual_ssh_handoff_active(host.id)
+        && !memory.yields_to_user(host.id)
         && service.automatic_connection_matches(host.id, &host.entry_uuid, host.incarnation))
     .then_some(memory))
 }

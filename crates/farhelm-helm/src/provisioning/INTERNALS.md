@@ -434,11 +434,12 @@ test:tests/automatic_sign_in.rs::stopping_the_listener_cancels_its_automatic_set
 
 The reservation holds even if Ready arrives before the explicit reply, and the question gains manual ownership when the
 pending reply is published. A fresh automatic attempt waits for the explicit run to settle or for 30 seconds without a
-confirmation; that expiry wakes the ordinary fleet scan. A failed shared check still consumes the automatic attempt for
-that connection.
+confirmation; that expiry wakes the ordinary fleet scan. If the explicit run was an Uninstall and failed, the host stays
+skipped (R-39HEM). A failed shared check still consumes the automatic attempt for that connection.
 
 enforced_by: test:tests/automatic_sign_in.rs::manual_update_uses_a_shared_answer_before_automatic_update,
-test:tests/automatic_sign_in.rs::a_shared_uninstall_answer_defers_automatic_update_until_expiry
+test:tests/automatic_sign_in.rs::a_shared_uninstall_answer_defers_automatic_update_until_expiry,
+test:tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away
 
 ### R-6V7AK: A devbuild never updates hosts on its own
 
