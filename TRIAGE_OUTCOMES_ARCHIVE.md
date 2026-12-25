@@ -76688,3 +76688,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 18 lines, tests included.
 - Execution: Fixed as decided. Change `pupoqxoovuux`, bookmark `plan/tests-host-setup/02-release-file-tests`,
   [#6523](https://github.com/scode/farhelm/pull/6523/changes).
+
+## uninstall-different-identity-untested.md
+
+- Outcome: `fix code`
+- Assessment: Uninstall must refuse if the machine now holds a different Farhelm installation than the one you added. If
+  that check broke, it could remove someone else's installation, and no test would notice. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The check is `if host_identity != row.host_identity` in
+  crates/farhelm-helm/src/provisioning/service.rs (about :2500). The test in provisioning.rs (about :9182-9230) tries
+  only a missing identity (:9209); :9279 uses another identity for a host that has none saved;
+  uninstall_refuses_a_host_with_an_identity_problem (about :8996) is refused earlier. No test has two different
+  non-empty identities. R-G0382 states the promise. Not verified: The code itself looks correct; no fault was injected.
+  Bucket: `other`. Fits `other` as a test gap; the behaviour it guards is destructive.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a case with a different non-empty identity to the existing test and cite it from the rule.
+  About 14 lines, tests included.
+- Execution: Fixed as decided. Change `zswusokltlwl`, bookmark `plan/tests-host-setup/03-uninstall-identity-test`,
+  [#6524](https://github.com/scode/farhelm/pull/6524/changes).

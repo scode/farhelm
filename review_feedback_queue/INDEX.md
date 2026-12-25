@@ -2330,10 +2330,6 @@ consequences.
   `tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift` (`provisioning.rs:8248`) covers only connected
   hosts, so the peer check of a disconnected retry (`service.rs:2558`) could be lost unnoticed (`R-HMDVC`).
 
-- [`uninstall-different-identity-untested.md`](uninstall-different-identity-untested.md) — Test gap: no uninstall test
-  has the fresh probe report an identity different from the recorded one (`provisioning.rs:9182`), the main case of
-  `R-G0382`; checking only that both exist would pass.
-
 - [`remote-update-test-accepts-skipped-install.md`](remote-update-test-accepts-skipped-install.md) — Test gap: the
   remote leg of `real_provisioning_case` (`provisioning.rs:15612`) treats a Completed run as proof of an update, but
   skipped upload and install steps also end Completed, so an update that changes nothing passes.

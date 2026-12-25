@@ -1098,7 +1098,8 @@ test:macos.rs::inspection_reads_the_running_jobs_state_directory, review
 Why: the probe dials the destination again, and uninstall must not act on a machine it has not verified.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_with_an_identity_problem,
-test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_an_identity_reported_for_a_host_with_none_on_record
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_an_identity_reported_for_a_host_with_none_on_record,
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_an_unverified_peer_and_a_foreign_unit
 
 ### R-ESM6M: The loaded service file must be the planned one
 
