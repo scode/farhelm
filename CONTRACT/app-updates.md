@@ -554,7 +554,8 @@ test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_failed_check_can_retry_and
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_late_highlights_answer_leaves_a_newly_focused_prompt_alone,
-test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_late_highlights_answer_stays_hidden_after_the_prompt_closes
+test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_late_highlights_answer_stays_hidden_after_the_prompt_closes,
+test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_late_highlights_answer_stays_hidden_once_the_user_typed
 
 ### R-N7NPB: Closing What's new records it
 

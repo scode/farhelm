@@ -243,19 +243,41 @@ fn announcements_precede_upgrade_highlights(cx: &mut TestAppContext) {
 /// directly with no key or pointer event and only then releases the lookup. Highlights must leave it in front.
 #[gpui::test]
 fn a_late_highlights_answer_leaves_a_newly_focused_prompt_alone(cx: &mut TestAppContext) {
-    late_answer_after_prompt(cx, false);
+    late_answer(cx, Meanwhile::PromptOpen);
 }
 
 /// A startup security-key prompt can take focus and close without any Farhelm input. The lookup must
 /// leave the restored focus and saved release alone even though there is no active prompt when it answers.
 #[gpui::test]
 fn a_late_highlights_answer_stays_hidden_after_the_prompt_closes(cx: &mut TestAppContext) {
-    late_answer_after_prompt(cx, true);
+    late_answer(cx, Meanwhile::PromptClosed);
 }
 
-/// Hold the website's answer across an automatic dialog. Run the same oracle with the dialog still open
-/// and after it closes to distinguish current layer presence from a change in keyboard ownership.
-fn late_answer_after_prompt(cx: &mut TestAppContext, close_before_answer: bool) {
+/// What's new may open by itself only for someone who has not started working (R-8863Y). Specified: with no dialog
+/// open, one key press before the highlights arrive keeps the window closed, leaves focus where it was and records
+/// nothing, so the highlights can still show at a later start.
+#[gpui::test]
+fn a_late_highlights_answer_stays_hidden_once_the_user_typed(cx: &mut TestAppContext) {
+    late_answer(cx, Meanwhile::KeyPressed);
+}
+
+/// What happens in the window while the website's answer is held back.
+#[derive(Clone, Copy, PartialEq)]
+enum Meanwhile {
+    /// An automatic dialog opens and is still open when the answer arrives.
+    PromptOpen,
+    /// An automatic dialog opens and closes again, without any input from the user.
+    PromptClosed,
+    /// The user presses a key, with no dialog open.
+    KeyPressed,
+}
+
+/// Hold the website's answer back while `meanwhile` happens, then let it arrive and check that nothing came of it.
+///
+/// The three cases need the same outcome for different reasons: a dialog is open, the keyboard changed hands, or the
+/// user started working. Each checks that its own reason holds and, where another one could explain the outcome, that
+/// the other does not.
+fn late_answer(cx: &mut TestAppContext, meanwhile: Meanwhile) {
     let answer_ready = Rc::new(Cell::new(false));
     let waiting = Rc::new(Cell::new(None));
     let finished = Rc::new(Cell::new(false));
@@ -289,19 +311,31 @@ fn late_answer_after_prompt(cx: &mut TestAppContext, close_before_answer: bool) 
         .take()
         .expect("the lookup reached the held response");
     let mark = cx.update(|_, cx| Mark::take(cx));
-    let prompt = cx
-        .update(|window, cx| crate::welcome::open(&opener, &mark, window, cx))
-        .expect("the intervening prompt opened");
-    settle(cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("welcome-dialog-start"));
-    if close_before_answer {
-        cx.update(|window, cx| crate::layers::close(prompt, window, cx));
-        settle(cx);
-        assert!(!any_open(cx), "the automatic prompt has closed");
-        assert!(
-            !cx.update(|_, cx| crate::focus::has_moved_on(&mark, cx)),
-            "the prompt opened and closed without user input"
-        );
+    match meanwhile {
+        Meanwhile::KeyPressed => {
+            keys(cx, "a");
+            assert!(
+                cx.update(|_, cx| crate::focus::has_moved_on(&mark, cx)),
+                "the key counts as the user's input"
+            );
+            assert!(!any_open(cx), "the key opened nothing");
+        }
+        Meanwhile::PromptOpen | Meanwhile::PromptClosed => {
+            let prompt = cx
+                .update(|window, cx| crate::welcome::open(&opener, &mark, window, cx))
+                .expect("the intervening prompt opened");
+            settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("welcome-dialog-start"));
+            if meanwhile == Meanwhile::PromptClosed {
+                cx.update(|window, cx| crate::layers::close(prompt, window, cx));
+                settle(cx);
+                assert!(!any_open(cx), "the automatic prompt has closed");
+            }
+            assert!(
+                !cx.update(|_, cx| crate::focus::has_moved_on(&mark, cx)),
+                "the prompt involved no input from the user"
+            );
+        }
     }
     let focused_before_answer = focused_id(cx);
 
