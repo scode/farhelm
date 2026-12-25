@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-7HPJ6): the maintainer decided that Farhelm always uses what the user typed or chose last, so a draft
+  discarded during a closing Save is not saved. The outcome allowed skipping a draft with nothing left to save or
+  counting a discard as an edit. The plan chose to skip, which needs no new meaning for the edit counter. Until then a
+  discarded checkout value or Tensorlake key stopped the closing Save with no reason shown. Source: triage outcome
+  `discard-not-withdrawn-from-close-save.md`, plan `settings-pages-keep-edits`.
 - 2026-12-24 (R-J5VZS): the maintainer decided that a remote host's old news no longer rings at startup, and allowed
   either recording each session's first live status silently or treating a last-known status as unknown. The plan chose
   the first, per host: a host's first session list belongs to the silent startup state. The other would also have

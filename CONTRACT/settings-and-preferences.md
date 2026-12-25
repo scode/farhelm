@@ -96,8 +96,8 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
   closing, two different unsaved Tensorlake keys, or a Tensorlake key whose save has to ask first (R-QAZZH) keep
   Settings open (details).
-- R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; new or changed
-  drafts stay in Settings for a fresh action.
+- R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
+  left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, or an inline Delete
   confirmation or pending Delete in the Tensorlake or Containers leftover lists, is active when closing saves finish,
   Settings stays open (a form's own footer Delete confirmation is not one: R-T2QB1).
@@ -485,10 +485,13 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save
 
 ### R-7HPJ6: Answers apply to the drafts they started with
 
-The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it started with.
+The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it started with. A
+listed draft the user discards before its turn is not sent and stops nothing: the other drafts are still saved, and a
+closing Save then closes Settings unless something else keeps it open.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved
+test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_draft_discarded_during_a_closing_save_is_skipped_and_the_close_goes_on
 
 ### R-56SP9: A newer dialog keeps Settings open
 

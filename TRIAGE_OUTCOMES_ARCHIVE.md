@@ -78418,3 +78418,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ososlplnoymz`, bookmark
   `plan/settings-pages-keep-edits/02-discard-clears-lines`,
   [#6542](https://github.com/scode/farhelm/pull/6542/changes).
+
+## discard-not-withdrawn-from-close-save.md
+
+- Outcome: `fix code`
+- Assessment: You choose to save everything while closing Settings, then press Discard on one page before its turn
+  comes. Closing can stop there without a reason, or, for the file types page, store the default list as if you had
+  chosen it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. components'
+  DraftInput::discard (drafts.rs:317-320) marks the draft untouched but does not count as an edit, and advance_loop in
+  settings/editing.rs only checks the approved revision. The checkout field and the key form then refuse to save, which
+  ends the loop with no error. The file types form has no such check and would save the default text explicitly. Bucket:
+  `other`. other is right: the stored value is the default and nothing typed is lost against the user's wish.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Skip a form with nothing left to save when its turn comes, or count a discard as an edit that
+  withdraws the approval. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `xpxpuxyzvpvk`, bookmark
+  `plan/settings-pages-keep-edits/03-discard-during-close-save`,
+  [#6544](https://github.com/scode/farhelm/pull/6544/changes).

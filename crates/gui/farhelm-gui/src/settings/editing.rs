@@ -520,8 +520,9 @@ pub(super) struct PageAction {
 /// close asked during the loop waits for it ([`PendingClose`]).
 pub(super) struct SaveLoop {
     remaining: VecDeque<ApprovedEdit>,
-    /// For a loop that came from the close question's Save, and closes Settings once every listed draft is saved: that
-    /// answer's press, replaced by any Close or Escape pressed while the loop runs ([`SettingsDialog::ask_to_close`]).
+    /// For a loop that came from the close question's Save, and closes Settings once every listed draft is saved or
+    /// skipped: that answer's press, replaced by any Close or Escape pressed while the loop runs
+    /// ([`SettingsDialog::ask_to_close`]).
     /// Shared with the receipts of the saves the loop sends or joins, so a credential save reads the latest press when
     /// it settles to tell whether the user moved on since ([`SaveReceipt::close_press`]).
     close: Option<Rc<Cell<Mark>>>,
@@ -891,9 +892,12 @@ impl SettingsDialog {
         self.advance_loop(window, cx);
     }
 
-    /// Send the next approved draft that is still loaded, or finish the loop. A draft changed since its approval is
-    /// left in Settings for a fresh action (R-7HPJ6); a close Save shows its page. One that a Test or Clear
-    /// now holds stops the loop and shows its page, since its save could not start.
+    /// Send the next approved draft that is still loaded, or finish the loop. One with nothing left to save
+    /// (discarded before its turn, saved by its own editor or being deleted, say) is skipped without a word, whatever
+    /// version was approved and whatever else its form has out: sending it would save a value nobody asked for, or be
+    /// refused by the form with no reason to show. A draft changed since its approval is left in Settings for a fresh
+    /// action (R-7HPJ6); a close Save shows its page. One that a Test or Clear now holds stops the loop and shows its
+    /// page, since its save could not start.
     fn advance_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(save_loop) = &mut self.save_loop {
             let close = save_loop.close.is_some();
@@ -908,6 +912,9 @@ impl SettingsDialog {
             else {
                 continue;
             };
+            if next.state(cx) == EditState::Clean {
+                continue;
+            }
             if !approval.permits(&next, cx) {
                 if close {
                     self.show_page(next.section(), window, cx);
@@ -984,12 +991,12 @@ impl SettingsDialog {
         self.close_settled(Some(CloseRefusal::edit(edit)), window, cx);
     }
 
-    /// Every approved draft was sent. A close Save closes Settings, unless a credential it saved missed hosts (shown on
-    /// the Credentials overview instead), a draft that changed meanwhile still needs its own action (R-7HPJ6: "New or
-    /// changed drafts stay in Settings for a fresh action"), or work started meanwhile (a switch's save, a Test) is
-    /// still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer draft. A leftover
-    /// list's Delete question or Delete out keeps it open too (R-56SP9), on the page already shown: switching to the
-    /// list's page would move focus and clear a search after the person may have moved on (R-V4P1S).
+    /// Every approved draft was sent or skipped. A close Save closes Settings, unless a credential it saved missed
+    /// hosts (shown on the Credentials overview instead), a draft that changed meanwhile still needs its own action
+    /// (R-7HPJ6: "New or changed drafts stay in Settings for a fresh action"), or work started meanwhile (a switch's
+    /// save, a Test) is still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer
+    /// draft. A leftover list's Delete question or Delete out keeps it open too (R-56SP9), on the page already shown:
+    /// switching to the list's page would move focus and clear a search after the person may have moved on (R-V4P1S).
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
             return;

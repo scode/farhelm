@@ -182,6 +182,30 @@ pub(super) fn open_rail_with<'a>(
     open_rail_serving(cx, preferences, more, None)
 }
 
+/// [`open_rail_with`], with one saved custom agent, "Example Code" (`example-code`), in the helm's first snapshot.
+fn open_rail_with_example_code(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, FocusHandle) {
+    open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection: Collection::CustomAgents,
+            meta: meta(&["example-code"]),
+            entries: vec![KeyedEntry {
+                key: "example-code".into(),
+                value: json!({
+                    "id": "example-code",
+                    "display_name": "Example Code",
+                    "command": "~/bin/example",
+                    "supports_resumption": false,
+                    "supports_reporting": false,
+                }),
+            }],
+        }],
+    )
+}
+
 /// [`open_rail_with`], with the UI session's file transfers sent to `served` (a fake's handle) instead of a helm client,
 /// which the Export & import tests drive (`super::transfer_tests`). They must be served before the first snapshot,
 /// since the UI session takes them when the snapshot makes it.
@@ -5422,6 +5446,51 @@ fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppC
     );
 }
 
+/// R-7HPJ6: a listed draft the user discards before its turn is not sent and stops nothing. The checkout field refuses
+/// to save an unedited draft and gives no reason, so the closing Save used to stop there: the drafts after it stayed
+/// unsaved and Settings stayed open with nothing to explain it. Specified: with drafts in the ntfy form, the post-clone
+/// command and a custom agent, Close and Save send the ntfy settings; Checkouts opened and discarded meanwhile sends
+/// nothing; once the ntfy save is done the custom agent's save is the next command sent, and once that is done Settings
+/// closes.
+#[gpui::test]
+fn a_draft_discarded_during_a_closing_save_is_skipped_and_the_close_goes_on(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail_with_example_code(cx);
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click_nav(cx, "settings-section-custom-example-code");
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    turn_to_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "stored", "default", false),
+    );
+    fill(cx, "ntfy-topic", "edited");
+    click(cx, "settings-footer-close");
+    click(cx, "prompt-confirm");
+    let (alerts, _) = one_put(&mut helm, "/api/ntfy-alerts");
+
+    click_section(cx, Section::Checkouts);
+    assert_eq!(text(cx, Field::PostClone), "make setup", "the premise");
+    click(cx, "settings-footer-discard-checkouts");
+    assert_eq!(text(cx, Field::PostClone), "");
+    assert_eq!(sent(&mut helm), [], "Discard sends nothing");
+
+    helm.reply(
+        alerts,
+        200,
+        Some(ntfy("https://ntfy.sh", "edited", "default", false)),
+    );
+    settle(cx);
+    let (agent, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+    assert_eq!(body["command"], "~/bin/example-v2");
+    helm.reply(agent, 200, Some(body));
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the discarded command was not sent");
+    assert!(!any_open(cx), "every draft is settled, so Settings closed");
+}
+
 // ---- Closing while work is out -------------------------------------------------------------------------------------
 
 /// R-NR1D5: a close waits for the helm's answer, and a switch that saves at once has no draft for the close
@@ -5821,7 +5890,12 @@ fn ntfy(server: &str, topic: &str, priority: &str, token_set: bool) -> Value {
 fn show_notifications(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     open_settings(cx);
     assert_eq!(sent(helm), [], "the premise: Sessions reads nothing");
-    click(cx, section_button(Section::Notifications));
+    turn_to_notifications(helm, cx)
+}
+
+/// From an open Settings that has not shown Notifications yet, show it, returning the id of the one read that sent.
+fn turn_to_notifications(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    click_section(cx, Section::Notifications);
     let reads = sent_reads(helm);
     let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(paths, ["/api/ntfy-alerts"], "one read of the settings");
@@ -5831,6 +5905,14 @@ fn show_notifications(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
 /// Show Notifications and answer its read with `stored`.
 fn show_ntfy(helm: &mut FakeHelm, cx: &mut VisualTestContext, stored: Value) {
     let read = show_notifications(helm, cx);
+    helm.reply(read, 200, Some(stored));
+    settle(cx);
+}
+
+/// [`turn_to_notifications`], with its read answered with `stored`: for tests that come from another page, where
+/// [`show_ntfy`] would try to open Settings again.
+fn turn_to_ntfy(helm: &mut FakeHelm, cx: &mut VisualTestContext, stored: Value) {
+    let read = turn_to_notifications(helm, cx);
     helm.reply(read, 200, Some(stored));
     settle(cx);
 }
