@@ -2082,9 +2082,6 @@ consequences.
   only Retry respawns a retired actor, but `sync_registry` (`manager.rs:2246`) does too, and `R-VW8VG` says Retry writes
   nothing, but it clears the saved sign-in freeze (`:3874`).
 
-- [`flicker-alert-test-uses-quiet-baseline.md`](flicker-alert-test-uses-quiet-baseline.md) — Test gap: in
-  `ntfy_tests.rs:1397` the first wait is the quiet baseline, which never alerts, so the flicker check cannot fail.
-
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
