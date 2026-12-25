@@ -2249,10 +2249,6 @@ consequences.
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
   read; none of these exists, and `R-898GY` rules them out.
 
-- [`confirmed-uninstall-dropped-by-quick-launch.md`](confirmed-uninstall-dropped-by-quick-launch.md) — A quick launch
-  still preparing can start under an open Uninstall question; confirming then closes it and uninstalls nothing
-  (`hosts/uninstall.rs:356`), with the reason only in the closed Hosts panel (`R-0GZCQ`).
-
 - [`add-host-hides-take-over-remedy.md`](add-host-hides-take-over-remedy.md) — If the user presses anything while Add
   host checks a host owned by another Farhelm, the dialog says only that it is managed elsewhere (`hosts/add.rs:1258`),
   not that pressing Add again offers Take over (`R-0GZCQ`).

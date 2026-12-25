@@ -36,8 +36,10 @@
 //!   withdraws what was owed, so a host that later leaves the list some other way never shows it ([`follow`]), and a
 //!   refusal that arrives after an agent or the command line removed the host takes back the notice its leaving showed.
 //! - **During a launch.** Like every host registry change here, Uninstall and its confirmation refuse to start while a
-//!   session launch is in flight ([`super::launch_in_flight`]), saying "Uninstall <name>: not started, …" on the Hosts
-//!   panel's line.
+//!   session launch is in flight ([`super::launch_in_flight`]). The menu's Uninstall says why on the
+//!   Hosts panel's line ([`super::LAUNCH_IN_FLIGHT`]). A confirmed one opens the refusal dialog with the same reason,
+//!   because its question has already closed as if the uninstall went ahead (a launch can start while the question is
+//!   open); the line says it only where the dialog can't open.
 //!
 //! What a notice owes and shows lives in an app global tagged with the operation store's entity id, as the panel's
 //! other lines do, so a reset forgets it, as the old app's reload did. A global rather than a field of the panel because
@@ -336,7 +338,7 @@ fn confirm(plan: Plan, mark: &Mark, window: &mut Window, cx: &mut App) -> Option
         |plan, window, cx| {
             // The mark of this answer, taken after the question closed: a refusal of the confirmation opens through it.
             let mark = Mark::take(cx);
-            submit(plan, mark, window.window_handle(), cx);
+            submit(plan, mark, window, cx);
         },
         window,
         cx,
@@ -353,10 +355,16 @@ pub(crate) fn confirm_for_golden(view: HostView, mark: &Mark, window: &mut Windo
 /// Send `plan`'s confirmation under its host's key, with `mark` the Uninstall answer's, after owing the host its
 /// removal notice. A refusal withdraws the notice and opens the refusal dialog through `mark` (or stays under the row
 /// once the user has moved on); an accepted one needs nothing more here, since the run is already pushed and
-/// [`follow`] shows the notice once the host is gone. Sends nothing while a session launch is in flight.
-fn submit(plan: Plan, mark: Mark, window: AnyWindowHandle, cx: &mut App) {
+/// [`follow`] shows the notice once the host is gone. While a session launch is in flight it sends nothing and says so
+/// in the same dialog, or on the Hosts panel's line where that can't open.
+fn submit(plan: Plan, mark: Mark, window: &mut Window, cx: &mut App) {
+    // The launch can have started while the question was open.
     if super::launch_in_flight(cx) {
-        refuse_during_launch(&plan.view, cx);
+        let reason = HostText::from_host(format!("Uninstall {}", super::LAUNCH_IN_FLIGHT));
+        let refusal = refusal::Refusal::own(ACTION, &plan.view, reason);
+        if refusal::open(refusal, &mark, window, cx).is_none() {
+            refuse_during_launch(&plan.view, cx);
+        }
         return;
     }
     let Some(operations) = session::current_operations(cx) else {
@@ -374,6 +382,7 @@ fn submit(plan: Plan, mark: Mark, window: AnyWindowHandle, cx: &mut App) {
     let key = OpKey::host(&HostView::key(host));
     let confirmed = key.clone();
     let view = plan.view;
+    let window = window.window_handle();
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
             if let Outcome::Refused(refusal) = &settled.outcome {

@@ -435,6 +435,7 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_c
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launch_waits_for_a_host_change,
 test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::host_changes_wait_for_the_whole_environment_create,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_launch_that_starts_under_the_question_refuses_the_confirmed_uninstall_in_a_dialog,
 review
 
 ### R-ETMN8: Suspend and Resume wait for the launch on their host

@@ -1,6 +1,6 @@
 //! Tests of uninstalling a host over the helm client's fake: the menu's Uninstall and what it sends under which key,
 //! the confirmation and its plan, the run in the row, where each refusal shows (the refusal dialog, under the row), the
-//! removal notice and what withdraws it, and the launch refusal before anything is sent.
+//! removal notice and what withdraws it, and the launch refusal before anything is sent and after the confirmation.
 //!
 //! Every test starts from the Hosts panel's harness (`hosts/tests.rs`) in a column of the sidebar's width and a window as
 //! large as the reference screens', and every step ends in one of the shared harness's step helpers, so the focus and
@@ -780,4 +780,48 @@ fn a_launch_in_flight_refuses_uninstall_before_sending(cx: &mut TestAppContext) 
     settle(cx);
     choose_uninstall(&mut helm, cx);
     assert_eq!(label(cx, "hosts-uninstall-not-started"), None);
+}
+
+/// R-0762X and R-0GZCQ: a launch can start while the uninstall question is open, for example a quick launch that was
+/// still being prepared when Uninstall was chosen. The confirmed uninstall is then not sent, but its question has closed
+/// as if it were, and the Hosts panel's line is out of sight when Uninstall was chosen from a host's avatar in the
+/// sidebar. Specified: with the question open, a launch goes out and Uninstall is pressed; nothing is sent, and the
+/// refusal dialog names the host and says that a session is launching, without a Remove and with no line in the panel;
+/// Enter closes it, focus is back on the menu's toggle, and no removal notice is owed when the host leaves the list.
+#[gpui::test]
+fn a_launch_that_starts_under_the_question_refuses_the_confirmed_uninstall_in_a_dialog(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = panel(cx);
+    let plan = choose_uninstall(&mut helm, cx);
+    helm.reply(plan, 200, Some(plan_reply()));
+    settle(cx);
+    assert_eq!(
+        label(cx, "uninstall-title").as_deref(),
+        Some("Uninstall Farhelm · build-box"),
+        "the premise: the question is open"
+    );
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    click(cx, "prompt-confirm");
+    assert_eq!(helm.commands(), [], "nothing was sent");
+    assert_eq!(work(cx), None, "and no uninstall is running");
+    assert_eq!(
+        label(cx, "host-refusal-title").as_deref(),
+        Some("Uninstall Farhelm · build-box")
+    );
+    let reason = format!("Uninstall {LAUNCH_IN_FLIGHT}");
+    assert_eq!(
+        label(cx, "host-refusal-reason").as_deref(),
+        Some(reason.as_str())
+    );
+    assert_eq!(label(cx, "host-refusal-remove"), None, "without a Remove");
+    assert_eq!(label(cx, "hosts-uninstall-not-started"), None);
+
+    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
+    keys(cx, "enter");
+    assert!(!any_open(cx), "Enter closed it");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+    push_forgotten(&mut helm);
+    settle(cx);
+    assert_eq!(label(cx, "uninstall-notice-summary"), None);
 }
