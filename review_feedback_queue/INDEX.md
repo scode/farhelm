@@ -685,6 +685,14 @@ consequences.
   (`service/core.rs:15081`); only an unconditional Delete ends the host, and no client sends one for such a row (R-1P2ZG
   accepts a close neighbor; borderline `high`/`other`).
 
+- [`full-width-opening-bracket-breaks-path-link.md`](full-width-opening-bracket-breaks-path-link.md) — `DELIMITERS`
+  (`farhelm-grid-model/src/paths.rs:66`) lists ASCII brackets only, so a path right after `（` or `「` takes the bracket
+  in and is not clickable (R-E1B0S).
+
+- [`full-width-marks-join-printed-links.md`](full-width-marks-join-printed-links.md) — `URLS` (`links.rs:21`) and
+  `path_tokens` (`paths.rs:143`) don't end at `！`, `？`, `：` or `；`, so a web address with one after it opens wrongly
+  and a path is not clickable (R-N67K8).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -3448,3 +3456,26 @@ consequences.
 - [`pushed-rename-moves-caret-in-rename-field.md`](pushed-rename-moves-caret-in-rename-field.md) — A rename pushed into
   an untouched Rename field moves the caret to its start (`session_list/rename.rs:439`, `drafts.rs:291`), so the next
   letters land there (R-W077Z, R-RBT5F; needs a small decision).
+
+- [`unopened-session-yolo-question-unseen.md`](unopened-session-yolo-question-unseen.md) — `replace_yolo::shown`
+  (`session_list/replace_yolo.rs:148`) draws the YOLO question of a session that isn't open only on its row, so while
+  the row is hidden the question shows nowhere (R-1QBY8; needs a small decision).
+
+- [`ordinary-help-covers-open-menu.md`](ordinary-help-covers-open-menu.md) — `vertical_panels` (`layers.rs:2786`) is
+  empty for ordinary hover help, so the help of a control next to an open menu or select list can cover its choices
+  (R-3Q60E).
+
+- [`launcher-permission-help-cut-before-warning.md`](launcher-permission-help-cut-before-warning.md) — The launcher's
+  `?` beside Permissions uses the short help form (`launcher/view/choices.rs:649`), cut at eight lines, so the closing
+  warning can be missing (R-5TBDD, R-X68AF).
+
+- [`permission-help-names-wrong-docs-section.md`](permission-help-names-wrong-docs-section.md) — `permission_help`
+  (`permission/words.rs:118`) points to "About permission modes" in the docs, where the section is called "Permission
+  modes".
+
+- [`unavailable-card-lowercases-farhelm.md`](unavailable-card-lowercases-farhelm.md) — `Notice::heading`
+  (`session_pane/unavailable.rs:205`) lowers the whole cause, so the card says "host managed by another farhelm".
+
+- [`reset-choices-rule-omits-restart-with.md`](reset-choices-rule-omits-restart-with.md) — R-QGM1Z
+  (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
+  restores the session's own settings (`launcher/draft.rs:1001`), as its help says.
