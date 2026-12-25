@@ -575,10 +575,6 @@ consequences.
   supervisor without removing inherited session markers (`farhelm-desktop/src/lib.rs:1407`), so ending the session it
   was started from makes the sweep signal the supervisor and the app.
 
-- [`output-after-gap-swallowed-by-cut-sequence.md`](output-after-gap-swallowed-by-cut-sequence.md) — `on_gap`
-  (`farhelm-supervisor/src/hosts/terminal.rs:4024`) leaves the parser inside a cut title, link or clipboard sequence, so
-  plain output after the gap vanishes until the next escape (`R-RVW58`; borderline `high`/`other`).
-
 - [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
   whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
   `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by

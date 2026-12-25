@@ -1456,29 +1456,6 @@
   About 30 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/app-starts-and-explains.md`
 
-## output-after-gap-swallowed-by-cut-sequence.md
-
-- Outcome: `fix code`
-- Assessment: A program in a terminal prints so much that Farhelm has to skip some of it. If the skip falls in the
-  middle of a hidden control message, such as one setting the window title, the plain text printed afterwards does not
-  appear until another control code comes along. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/farhelm-supervisor/src/hosts/terminal.rs:4031-4068 (on_gap) marks the gap and asks for a redraw but
-  never resets the terminal parser. vendor/vte/src/lib.rs:448-475 keeps collecting a title-style sequence until BEL,
-  CAN, SUB or ESC. The redraw request (terminal.rs:3989-4010) makes full-screen programs repaint, so they recover
-  quickly; plain output does not. R-RVW58 says the terminal carries on "with the output kept after it". The accepted
-  list in R-32BEC covers only effects of the lost output itself. Not verified: Not run. How often a gap falls inside
-  such a sequence was not measured. Bucket: `high`. `other` is arguable, since it needs a gap at an exact spot and most
-  programs soon send a code that ends it.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: At a gap, drop an unfinished control sequence without acting on it, and test with a title
-  sequence cut by the gap. Sending CAN is not enough, because it acts on the partial title. If this needs a change in
-  the vendored parser, its patch file changes too. About 70 lines, tests included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## trailing-r-pryfd-summary-omits-warning-fields.md
 
 - Outcome: `fix spec`

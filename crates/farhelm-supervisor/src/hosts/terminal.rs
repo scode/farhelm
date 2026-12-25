@@ -265,9 +265,11 @@
 //!   measured; catch-up time and shared load can make a gap possible below
 //!   that rate. The 1 MiB/s case is improved, not guaranteed gap-free.
 //! - **Gaps.** A gap (output the host trimmed before this runtime read it)
-//!   never resets the emulator: a healthy screen is worth more than the
-//!   bytes it missed. The runtime carries on after it, marks the history
-//!   trimmed ([`HostStatus::history_trimmed`]), and asks the program to
+//!   never resets the emulator's screen, history or modes: a healthy screen
+//!   is worth more than the bytes it missed. The runtime draws an open
+//!   synchronized update, drops a control sequence or character the gap cut
+//!   short (R-KWAS6), carries on after the gap, marks the history trimmed
+//!   ([`HostStatus::history_trimmed`]), and asks the program to
 //!   redraw by resizing the terminal one row smaller and back (decided
 //!   during the terminal host's design on 2026-11-02, because Linux sends
 //!   no `SIGWINCH` for a resize to the size in force, checked on Linux 6.8,
@@ -4060,7 +4062,9 @@ impl Runtime {
 
     /// Continue past output the host dropped, keeping the emulator: a gap
     /// never resets a healthy terminal, it only means the bytes in it were
-    /// never interpreted.
+    /// never interpreted. What it cut in half, a control sequence or a
+    /// character, is dropped, so that the text after the gap is not taken
+    /// for the rest of it (R-KWAS6).
     fn on_gap(&mut self, from: u64, to: u64, resizes: u64, size: Size) {
         let resumes = Position {
             offset: to,
@@ -4087,8 +4091,13 @@ impl Runtime {
             self.replay.crossed = true;
         }
         let mode = self.replay.flush_mode(self.position.offset);
-        // Only a gap that changed the size resizes the emulator (and so
-        // flushes an open synchronized update).
+        // Before the resize, which belongs to the output after the gap. A gap
+        // can also be of resizes alone. Then no output is missing, and what
+        // comes next is the rest of whatever is unfinished.
+        if to > self.position.offset {
+            self.lock().skip_lost_output(mode, &mut answers);
+        }
+        // Only a gap that changed the size resizes the emulator.
         if self.lock().size() != emulator_size(size) {
             self.resize_emulator(size, mode, &mut answers);
         }

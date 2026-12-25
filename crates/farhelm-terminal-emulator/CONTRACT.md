@@ -7,6 +7,11 @@ implements = ["terminal-core","terminal-links","durability-and-upgrades"]
 file = "CONTRACT.md"
 kind = "summary"
 reason = "23 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "R-K1786's list of the moments an open synchronized update is drawn, with the tests that check it, takes the file just over 15 KB; the rule belongs with the other rules on interpreting output."
 +++
 
 # Terminal emulator: contract
@@ -32,8 +37,8 @@ in this crate.
 - R-9066H: Keyboard input keeps the legacy xterm encoding: the kitty keyboard protocol stays off and its query
   unanswered; OSC 52 writes are honored and reads never answered.
 - R-K1786: `vte` holds a synchronized update until it ends or its bytes reach its 2 MiB buffer; the terminal runtime
-  must wake at its 150 ms deadline on its own clock to draw it, and also draws an open one on child exit, at replay end
-  and before a resize.
+  must wake at its 150 ms deadline on its own clock to draw it, and also draws an open one on child exit, at replay end,
+  at a gap in the output (R-KWAS6) and before a resize.
 - R-HWSRK: Frames are never drawn half done except deliberately: those draws, `vte`'s own at its buffer limit, and a
   recovering replay's crossings can show a frame the program had not finished (examples in detail).
 
@@ -131,10 +136,12 @@ test:tests/queries.rs::color_and_clipboard_queries, test:tests/side_effects.rs::
 ### R-K1786: Drawing synchronized updates
 
 `vte`'s 150 ms safety deadline is not self-driving: the terminal runtime wakes at the deadline on its own clock and
-draws the update. It also draws one left open when the child exits, when a replay ends and before a resize.
+draws the update. It also draws one left open when the child exits, when a replay ends, at a gap in the output and
+before a resize. What else happens at a gap is R-KWAS6.
 
 enforced_by: test:tests/sync.rs::a_missing_end_marker_is_flushed_at_the_deadline,
 test:tests/sync.rs::a_child_exit_flushes_an_open_update, test:tests/sync.rs::a_resize_flushes_an_open_update_first,
+test:tests/lost_output.rs::an_open_update_is_drawn_at_a_loss_and_its_cut_sequence_dropped,
 test:tests/hostile.rs::an_endless_update_is_bounded_by_the_sync_buffer, review
 
 ### R-HWSRK: Deliberately half-drawn frames
