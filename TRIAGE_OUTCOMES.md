@@ -1890,33 +1890,6 @@
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
-## slow-link-never-opens-long-direct-transcript.md
-
-- Outcome: `fix spec+code`
-- Assessment: You are on hotel Wi-Fi or a phone's hotspot and open an agent in the Farhelm interface that has a long
-  conversation on a remote host. You see only the reconnecting message. Farhelm gives up after 5 seconds, before the
-  conversation has arrived, and starts the download again from the beginning, forever. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. serve() starts the bound when the socket opens
-  (crates/farhelm-helm-client/src/terminal.rs:809-810), restarts it only when the caller took a whole message
-  (terminal.rs:845-847), and otherwise drops the socket as a failed attempt (terminal.rs:928-936). The default is 5 s
-  (channel.rs:81), and only tests set another value. A direct agent's catch-up is one snapshot of up to about 1 MiB
-  (crates/farhelm-supervisor/src/direct_agent/transcript.rs:57, 1055-1095; crates/farhelm-proto/src/grid.rs:417). So a
-  full snapshot needs about 210 KB/s, less the attach round trip. The module documentation says "a slow replay that
-  keeps arriving is never cut off", which is false for a single message. R-48NJ4 also expects a quiet catch-up to go
-  live when the snapshot comes. Not verified: Not measured on a real slow link. Whether bytes left over from an
-  abandoned attempt slow the next one further. Bucket: `high`. `high` is right: a severe failure under an uncommon but
-  ordinary condition, with nothing lost.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-48NJ4.
-- Completion criteria: Smallest: give the wait for the first message of a Farhelm-interface agent a much longer bound,
-  sized for its largest snapshot at the slowest speed served (about 10 s at 110 KB/s, so perhaps 60 s). Or have the helm
-  report that the attach was answered or that data is arriving, and time out only on silence. About 60 lines, tests
-  included. The rule states the behavior.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
-
 ## import-before-takeover-keeps-remote-entry-trust.md
 
 - Outcome: `fix spec+code`

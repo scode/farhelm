@@ -13,8 +13,8 @@
 //! (see the transcript model), then replays events, then goes live. The snapshot must come first and only once: an
 //! event before it, a second one, or the end of the replay marker before it breaks the format, and the view treats it
 //! as a protocol fault (the restart ladder), as it does a message the helm client could not decode (R-6TMK4). A
-//! catch-up that went quiet before its snapshot is not a fault; the view waits for the snapshot and goes live when it
-//! comes.
+//! snapshot that does not come is no fault: the stream gives that attempt up and reconnects by itself, and the view
+//! hears of an attachment only once it has a first message (R-48NJ4).
 //!
 //! ## Startup
 //!
@@ -3648,8 +3648,8 @@ impl DirectAgentView {
     }
 
     /// The current attachment's catch-up is over. `marker` says the helm said so; without it the idle bound ended a
-    /// replay that went quiet. Only the marker can fault, and only by coming before the snapshot; a quiet replay
-    /// before its snapshot goes live once the snapshot comes.
+    /// replay that went quiet, which can only be after its snapshot: an attach that brings none is a failed attempt the
+    /// stream makes again (R-48NJ4). Only the marker can fault, and only by coming before the snapshot.
     fn replay_ended(&mut self, marker: bool, cx: &mut Context<Self>) {
         if self.caught_up || self.attachment.is_none() {
             return;

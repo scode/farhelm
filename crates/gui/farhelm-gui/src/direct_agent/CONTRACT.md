@@ -53,7 +53,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   any count of others first and, while closed, offers neither Up nor re-attaching. No note says that a prompt that had
   only files is in the history or that Up recalls it.
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
-  protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
+  protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. An
+  attach whose snapshot has not come within 60 s is a failed attempt, not a fault, and the stream reconnects.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
   enter the editor escaped. Table content escapes tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
@@ -321,12 +322,18 @@ Beyond R-6A50T (an attach's catch-up is one snapshot, then events): an undecodab
 client, an event before the attachment's snapshot, a second snapshot, or the end-of-replay marker before the snapshot is
 a protocol fault, handled as a terminal handles one (R-13JEK, R-MGAHC): the surface closes the stream and restarts it on
 R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream error" band with
-Reconnect at the seventh fault in a row. A quiet catch-up ended by the stream's idle bound before its snapshot is not a
-fault: the attachment goes live when the snapshot comes.
+Reconnect at the seventh fault in a row. A snapshot that does not come is not a fault. The stream waits up to 60 s for
+an attach's first message, longer than a terminal's 5 s, because that message is the whole snapshot: up to about 1 MiB,
+which takes about 10 s at the 110 KB/s R-1ARWD gives for a slow ssh link. With none by then the attempt failed, and the
+stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Once the snapshot has come, a catch-up that goes
+quiet for 5 s before its end marker is not a fault either: the surface goes live without the marker.
 
 enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream,
 test:tests.rs::undecodable_messages_on_live_attachments_end_in_the_red_band,
-test:tests.rs::undecodable_first_messages_end_in_the_red_band, review
+test:tests.rs::undecodable_first_messages_end_in_the_red_band,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_snapshot_that_takes_long_to_arrive_still_attaches,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wait,
+review
 
 ### R-67S0N: Agent text goes through host text
 

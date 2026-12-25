@@ -7,15 +7,18 @@
 //! surface: its attachment carries the direct-agent stream ([`farhelm_proto::direct_agent`]) instead of the grid, over
 //! the same route with `?stream=direct_agent` (R-4DZA6). Everything this module promises about attaching, the lease,
 //! stamps, the ladder, detach codes, refusals, the bounded feed and the catch-up's idle bound holds for that stream
-//! word for word, so it is the same state machine run over a second codec rather than a copy of it: [`StreamEvent`],
+//! too, so it is the same state machine run over a second codec rather than a copy of it: [`StreamEvent`],
 //! [`StreamHandle`] and [`StreamEvents`] are generic over the messages each way, and the codec (the private `Codec`
-//! trait, with the two markers `Grid` and `DirectAgent`) only decodes output, encodes input, bounds the frame and
-//! says which stream the attach asks for. [`TerminalEvent`], [`TerminalHandle`] and [`TerminalEvents`] are the grid's
-//! names for them, unchanged for every caller; [`DirectAgentEvent`], [`DirectAgentHandle`] and [`DirectAgentEvents`]
-//! are the direct agent's. The two differ in only one capability: a direct-agent stream has no size, so its handle
-//! has no `resize` and its attach asks for none (the helm defaults one the supervisor ignores). In what follows,
-//! "grid message" reads "direct-agent message" for that stream; its replay starts with a
-//! [`farhelm_proto::direct_agent::DirectAgentOutput::Snapshot`] instead of a screen.
+//! trait, with the two markers `Grid` and `DirectAgent`) only decodes output, encodes input, bounds the frame, and says
+//! which stream the attach asks for and how long its first message may take. [`TerminalEvent`], [`TerminalHandle`] and
+//! [`TerminalEvents`] are the grid's names for them, unchanged for every caller; [`DirectAgentEvent`],
+//! [`DirectAgentHandle`] and [`DirectAgentEvents`] are the direct agent's.
+//!
+//! The two differ in two ways. A direct-agent stream has no size, so its handle has no `resize` and its attach asks for
+//! none (the helm defaults one the supervisor ignores). And its replay starts with a
+//! [`farhelm_proto::direct_agent::DirectAgentOutput::Snapshot`] instead of a screen, one message holding the whole
+//! transcript, so an attach waits longer for it ("The catch-up's idle bound"). In what follows, "grid message" reads
+//! "direct-agent message" for that stream.
 //!
 //! Each stream reconnects on its own, independently of the UI channel and of other streams. The rules come from how
 //! the helm and supervisor decide who holds a terminal (R-CQ5K5, R-A2QJ0):
@@ -84,10 +87,13 @@
 //! terminal.js at the reference commit), and the stream keeps its rule and its 5 s ([`ChannelConfig::replay_idle`]):
 //!
 //! - **What it measures.** Silence, not elapsed time: it starts when the socket opens and starts again as the caller
-//!   takes each grid message, so a slow replay that keeps arriving is never cut off. Nothing else counts. A pong, a
-//!   control message this client does not know or a WebSocket ping is no evidence of a replay, and letting one count
-//!   would hand a broken or hostile peer a way to keep a terminal hidden for free (the old app excluded empty frames
-//!   for the same reason; here an empty binary message does not decode, which ends the stream as a protocol fault).
+//!   takes each grid message, so a slow replay whose messages keep arriving is never cut off. Only whole messages show:
+//!   one still on its way looks like silence, and a first one that alone takes longer than the bound never gets through.
+//!   A terminal's is small. A direct agent's is its whole snapshot, so the wait for that one is much longer
+//!   ([`ChannelConfig::first_snapshot`], 60 s). Nothing else counts. A pong, a control message this client does not
+//!   know or a WebSocket ping is no evidence of a replay, and letting one count would hand a broken or hostile peer a
+//!   way to keep a terminal hidden for free (the old app excluded empty frames for the same reason; here an empty
+//!   binary message does not decode, which ends the stream as a protocol fault).
 //!   The bound is paused while the stream waits on its caller, as the watchdog is, because that delay is ours.
 //! - **No grid message at all.** The attach failed: the socket ends as a failed attempt that never attached, so the
 //!   ladder climbs a rung instead of starting over. This is the old app's rule for a reconnect that produced nothing.
@@ -106,6 +112,7 @@
 //! cover the connect: the handshake has its own, the watchdog ([`ChannelConfig::watchdog`], 30 s by default).
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DirectAgentError, DirectAgentInput, DirectAgentOutput,
@@ -377,6 +384,8 @@ pub(crate) trait Codec: 'static {
     const STREAM: StreamKind;
     /// The largest output message this stream's socket accepts.
     const MAX_OUTPUT: usize;
+    /// How long an attach may take to bring its first message before it counts as failed (R-FCWQN).
+    fn first_message_wait(config: &ChannelConfig) -> Duration;
     fn decode(bytes: &[u8]) -> Result<Self::Output, Self::Error>;
     fn encode(input: &Self::Input) -> Result<Vec<u8>, Self::Error>;
 }
@@ -390,6 +399,9 @@ impl Codec for Grid {
     type Error = GridError;
     const STREAM: StreamKind = StreamKind::Grid;
     const MAX_OUTPUT: usize = GRID_MAX_MESSAGE;
+    fn first_message_wait(config: &ChannelConfig) -> Duration {
+        config.replay_idle
+    }
     fn decode(bytes: &[u8]) -> Result<GridOutput, GridError> {
         GridOutput::decode(bytes)
     }
@@ -407,6 +419,9 @@ impl Codec for DirectAgent {
     type Error = DirectAgentError;
     const STREAM: StreamKind = StreamKind::DirectAgent;
     const MAX_OUTPUT: usize = DIRECT_AGENT_MAX_OUTPUT_MESSAGE;
+    fn first_message_wait(config: &ChannelConfig) -> Duration {
+        config.first_snapshot
+    }
     fn decode(bytes: &[u8]) -> Result<DirectAgentOutput, DirectAgentError> {
         DirectAgentOutput::decode(bytes)
     }
@@ -805,9 +820,11 @@ impl<C: Codec> Stream<C> {
         // socket is not read, so a slow caller slows the stream instead of growing this.
         let mut pending: VecDeque<StreamEvent<C::Output>> = VecDeque::new();
         // When the catch-up's idle bound runs out ("The catch-up's idle bound" in the module docs); `None` once this
-        // attachment's replay has ended, by the supervisor's marker or by the bound itself.
+        // attachment's replay has ended, by the supervisor's marker or by the bound itself. The codec sets the wait for
+        // the first message; every later one gets `replay_idle`.
         let replay_idle = self.config.replay_idle;
-        let mut catch_up: Option<Instant> = Some(Instant::now() + replay_idle);
+        let mut catch_up: Option<Instant> =
+            Some(Instant::now() + C::first_message_wait(&self.config));
         let ended = loop {
             let waiting_on_caller = !pending.is_empty();
             let watchdog = async {

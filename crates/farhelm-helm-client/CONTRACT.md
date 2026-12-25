@@ -3,7 +3,7 @@ summary = "The desktop app's connection to its helm: UI channel client (heartbea
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
-implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ"]
+implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ","R-RSRBF"]
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -53,7 +53,8 @@ side of the UI channel is the helm's.
 **Terminal stream reconnects**
 
 - R-FCWQN: Terminal and direct-agent stream reconnects wait 0.5, 1, 2, 4, 8 and 15 s, then probe every 30 s forever; the
-  UI channel keeps its own 1-8 s doubling (exceptions in detail).
+  UI channel keeps its own 1-8 s doubling; an attach whose first message does not come in time is a failed attempt
+  (exceptions in detail).
 - R-GRV1B: The reconnect card is told each wait and attempt: attempt number, the six retries it counts against, the
   phase (retrying or probing) and the next delay.
 - R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
@@ -110,11 +111,11 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::a_silent_gui_is_closed_after_a
 Beyond R-HTCR3 (terminal streams travel on their own connections and a dropped one alone does not reset the window):
 each terminal has its own stream with its own reconnect handling, independent of the UI channel. A directly integrated
 agent's surface has one too, on the same attach route (R-HJEGZ): one state machine carries both, parameterized only by
-the codec that decodes, encodes and names the stream in the attach (`terminal.rs`, "Two codecs, one state machine"). A
-stream's input messages are written in the order they are given, each only on the attachment it was given for: input
-given for an attachment that has since ended is dropped, never written on the next, so the desktop app's prompts and
-retractions reach only the attachment whose state the user acted on
-(`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
+the codec that decodes, encodes and names the stream in the attach and says how long its first message may take
+(R-FCWQN; `terminal.rs`, "Two codecs, one state machine"). A stream's input messages are written in the order they are
+given, each only on the attachment it was given for: input given for an attachment that has since ended is dropped,
+never written on the next, so the desktop app's prompts and retractions reach only the attachment whose state the user
+acted on (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
 
 Why: the supervisor and host behind each terminal can fail independently of the helm.
 
@@ -176,8 +177,10 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::inspect_and_import_send_
 Beyond R-QX3VH (bounded retries, then periodic re-probing): a terminal stream's reconnects climb their own ladder, waits
 of 0.5, 1, 2, 4, 8 and 15 s (six retries), then a probe every 30 s forever. The UI channel keeps its own doubling from 1
 to 8 s. As on the UI channel, only a link that answered a heartbeat reconnects at once, and an attachment starts the
-ladder over. Recovery stops instead of climbing the ladder for a non-5xx attach refusal (R-MSPRF) and for a stream that
-keeps sending unreadable messages (R-13JEK).
+ladder over. An attach that brings no stream message within 5 s, or within 60 s for a directly integrated agent, whose
+first message is its whole snapshot, never became an attachment: it is a failed attempt and climbs the ladder. A pong or
+an unknown control message does not count. Recovery stops instead of climbing the ladder for a non-5xx attach refusal
+(R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK).
 
 enforced_by:
 test:crates/farhelm-helm-client/src/reconnect.rs::the_terminal_ladder_retries_six_times_then_probes_every_30_s,
@@ -185,7 +188,10 @@ test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_ter
 test:crates/farhelm-helm-client/src/reconnect.rs::unproven_breaks_double_the_wait_up_to_the_cap,
 test:crates/farhelm-helm-client/src/terminal/tests.rs::only_an_attachment_that_answered_a_ping_reconnects_at_once,
 test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_starts_the_ladder_over,
-test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder,
+test:crates/farhelm-helm-client/src/terminal/tests/catch_up.rs::a_reattach_that_sends_no_grid_message_climbs_the_ladder,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_snapshot_that_takes_long_to_arrive_still_attaches,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wait
 
 ### R-GRV1B: The card sees every wait and attempt
 

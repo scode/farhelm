@@ -679,5 +679,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   finished file wouldn't go unseen, and the recording's bar shows this one. The maintainer's triage outcome of
   2026-12-24, `dictation-lost-when-agent-exits.md`, keeps the speech to send after a restart. Making no chip for it is
   the executor's design within that outcome, in the `keep-dictated-speech` plan.
+- 2026-12-24 (R-48NJ4): the detail said that a catch-up which went quiet before its snapshot goes live once the snapshot
+  comes. That never happened: the stream gives up an attempt that has brought no message. The detail now says so, with
+  the longer wait a snapshot gets (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Source: triage outcome
+  `slow-link-never-opens-long-direct-transcript.md`, plan `direct-history-survives-restart`.
 
 retired: R-89Q4W

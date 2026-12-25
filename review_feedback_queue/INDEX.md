@@ -644,10 +644,6 @@ consequences.
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.
 
-- [`slow-link-never-opens-long-direct-transcript.md`](slow-link-never-opens-long-direct-transcript.md) — The client
-  gives an attach 5 s to deliver its first whole message (`farhelm-helm-client/src/terminal.rs:810`), but a direct
-  agent's first message can be about 1 MiB, so under about 210 KB/s every attempt restarts forever.
-
 - [`import-before-takeover-keeps-remote-entry-trust.md`](import-before-takeover-keeps-remote-entry-trust.md) —
   `collides_with` (`store/config_bundle.rs:1512`) compares with an identity that is stored only after Take over, so an
   import before it keeps the imported entry's trust and locks this machine's own entry out as a duplicate.

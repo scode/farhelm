@@ -7,6 +7,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-FCWQN): the terminal stream's reconnect ladder (0.5 to 15 s, then a probe every 30 s) is the old app's,
   carried over to the desktop app; source: I0079.1
 
+## Decisions
+
+- 2026-12-24 (R-FCWQN, R-GTBE3): the maintainer decided that one slow thing must not block what is around it ("Fix
+  all"). A directly integrated agent's first message got a terminal's 5 s, so a long conversation could never open over
+  a slow connection. The plan chose a wait of 60 s. Progress reports from the helm were the alternative; they need a new
+  message between the app and the helm. The cost is that an attach the host accepts and then sends nothing for is
+  retried after 60 s instead of 5 s. Source: triage outcome `slow-link-never-opens-long-direct-transcript.md`, plan
+  `direct-history-survives-restart`.
+
 ## Corrections
 
 - 2026-12-11 (R-NVPBC): the summary now names `other` among the detach codes the desktop app reattaches after; it had

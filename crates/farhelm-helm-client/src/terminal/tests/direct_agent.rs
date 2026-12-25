@@ -11,6 +11,7 @@ use super::*;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
@@ -235,6 +236,121 @@ async fn a_snapshot_followed_by_silence_ends_the_catch_up_by_itself() {
         assert_eq!(
             next_input(&mut socket.socket).await,
             DirectAgentInput::CancelTurn
+        );
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// Answer every ping on `socket` until cancelled, counting them in `answered`: a healthy link to a helm that has
+/// nothing whole to pass on yet.
+async fn answer_pings(socket: &mut WebSocketStream<TcpStream>, answered: &AtomicUsize) {
+    while let Some(Ok(message)) = socket.next().await {
+        if matches!(&message, Message::Text(text) if text.as_str() == r#"{"type":"ping"}"#) {
+            socket.send(Message::text(PONG)).await.unwrap();
+            answered.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Why: a direct agent's first message is its whole snapshot. Bounded like a terminal's first message, a long
+/// conversation on a slow connection never opened: each attempt was given up before the snapshot was in, and the next
+/// one started over (R-FCWQN). The connection's own liveness check must not cut the wait short either.
+///
+/// Spec: a snapshot that comes after several of the idle bounds, and after longer than a ping may stay unanswered, on
+/// a link that answers its pings, attaches at the first attempt. After it the ordinary idle bound holds, so silence
+/// ends the catch-up. The default wait is 60 s, against 5 s for a terminal.
+#[tokio::test]
+async fn a_snapshot_that_takes_long_to_arrive_still_attaches() {
+    let default = ChannelConfig::default();
+    assert_eq!(
+        (default.first_snapshot, default.replay_idle),
+        (Duration::from_secs(60), Duration::from_secs(5))
+    );
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (addr, mut accepted) = server().await;
+        let (_handle, mut events) = open_direct_agent(
+            HelmEndpoint::new(addr, "test-secret"),
+            agent_attach("s1"),
+            ChannelConfig {
+                ping_interval: Duration::from_millis(50),
+                watchdog: Duration::from_millis(500),
+                replay_idle: Duration::from_millis(200),
+                // The first message's wait stays at its default, so that giving it to the silence after the snapshot
+                // too would outlast this test.
+                ..default
+            },
+        );
+        let mut socket = accepted.recv().await.unwrap();
+        // Three watchdog periods and more than seven idle bounds.
+        let held = Duration::from_millis(1500);
+        let answered = AtomicUsize::new(0);
+        let answering =
+            tokio::time::timeout(held, answer_pings(&mut socket.socket, &answered)).await;
+        assert!(answering.is_err(), "premise: the link stayed up");
+        assert!(
+            answered.load(Ordering::SeqCst) > 0,
+            "premise: the client checked the link while it waited"
+        );
+        send_output(&mut socket.socket, &snapshot("long")).await;
+        let expected = [
+            DirectAgentEvent::State(StreamState::Attaching),
+            DirectAgentEvent::State(StreamState::Attached(Attachment(1))),
+            DirectAgentEvent::Output(snapshot("long")),
+            DirectAgentEvent::ReplayIdle,
+        ];
+        for want in expected {
+            assert_eq!(next_agent(&mut events).await, want);
+        }
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// Why: the longer wait is still a bound. An attach the helm accepted and then sent nothing for keeps a link that
+/// answers pings, and without an end the view would sit behind its reconnect card until the connection dropped.
+///
+/// Spec: after a working attachment drops, a reattach that answers pings and brings no message ends no sooner than
+/// the wait for the first snapshot, several idle bounds long. It counts as a failed attempt: no `Attached`, and the
+/// ladder's second rung.
+#[tokio::test]
+async fn an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wait() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let first_snapshot = Duration::from_millis(1500);
+        let (_handle, mut events, mut accepted, first) = agent_attached(ChannelConfig {
+            ping_interval: Duration::from_millis(50),
+            terminal_ladder: ladder(&[10, 20], 30),
+            replay_idle: Duration::from_millis(300),
+            first_snapshot,
+            ..ChannelConfig::default()
+        })
+        .await;
+        let dropped = std::time::Instant::now();
+        drop(first);
+        for wait in [Some(10), None] {
+            assert_eq!(
+                next_agent(&mut events).await,
+                agent_reconnecting(1, 2, ReconnectPhase::Retrying, wait)
+            );
+        }
+        let mut silent = accepted.recv().await.unwrap();
+        let answered = AtomicUsize::new(0);
+        let ended = tokio::select! {
+            event = next_agent(&mut events) => event,
+            () = answer_pings(&mut silent.socket, &answered) => next_agent(&mut events).await,
+        };
+        assert!(
+            answered.load(Ordering::SeqCst) > 0,
+            "premise: the silent helm answered pings"
+        );
+        assert_eq!(
+            ended,
+            agent_reconnecting(2, 2, ReconnectPhase::Retrying, Some(20))
+        );
+        assert!(
+            dropped.elapsed() >= first_snapshot,
+            "{:?}",
+            dropped.elapsed()
         );
     })
     .await
