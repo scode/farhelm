@@ -1754,9 +1754,10 @@ fn a_batch_reports_any_switch_and_leaves_an_untouched_notice() {
         applied,
         Applied {
             template: Some("folder".into()),
+            folder_set: true,
             ..Applied::default()
         },
-        "the form records the applied template and leaves the agent notice alone"
+        "the form records the applied template and that it set the folder, and leaves the agent notice alone"
     );
 }
 

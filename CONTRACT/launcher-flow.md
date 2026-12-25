@@ -337,6 +337,7 @@ whole path accessible and shown on hover.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::focusing_the_folder_lists_recent_folders_and_resets,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::recent_folders_filter_only_typed_text_and_keep_eight,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_nobody_typed_does_not_filter_the_next_list,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::labels_keep_the_end_without_splitting_an_escape,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_heading_keeps_focus_and_a_cut_row_shows_its_full_path
 
