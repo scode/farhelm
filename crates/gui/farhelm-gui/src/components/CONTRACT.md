@@ -165,7 +165,8 @@ Exception: terminal grid content keeps its own rendering contract.
 enforced_by:
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::host_text_is_drawn_escaped,
-test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_painted_and_named_escaped, review
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_painted_and_named_escaped,
+test:crates/farhelm/src/render.rs::a_hidden_selector_in_a_cell_is_escaped_and_an_emoji_is_not, review
 
 ### R-3K9DF: Escaped to show, raw to edit
 

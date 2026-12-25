@@ -228,10 +228,6 @@ consequences.
   (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
   (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).
 
-- [`invisible-characters-unescaped-in-approvals.md`](invisible-characters-unescaped-in-approvals.md) —
-  `is_presentation_unsafe` (`farhelm-proto/src/text.rs:86`) leaves out variation selectors and other characters that
-  draw as nothing, so an approval card can hide a difference in a command or folder, against `R-07RYQ`.
-
 - [`startup-sweep-deletes-attachments-after-db-restore.md`](startup-sweep-deletes-attachments-after-db-restore.md) —
   After `supervisor.db` is restored from an older copy or goes missing, the next start deletes the attachments of every
   session it lacks (`attachments.rs:472`), even while their agents run; the app's own message advises such a restore.

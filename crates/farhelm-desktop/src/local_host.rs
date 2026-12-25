@@ -60,7 +60,7 @@ pub(crate) fn display_identity(raw: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use farhelm_proto::text::{escaped_or_placeholder, is_presentation_unsafe};
+    use farhelm_proto::text::{can_be_spelled_out, escaped_or_placeholder};
 
     /// A host row as tests need it: only the kind and connection phase matter to startup, so every other field takes a
     /// fixed placeholder.
@@ -127,16 +127,23 @@ pub(crate) mod tests {
     }
 
     /// Why this matters: startup's refusal asks the user to compare a recorded identity with the one the supervisor
-    /// reports. Two identities that differ only by a character that renders as nothing (a variation selector, which the
-    /// shared list leaves alone for emoji's sake) would look identical. Spec: identities escape every non-ASCII
-    /// character, so such a pair renders differently, while a plain UUID renders as itself; spaces are visible even
-    /// beside ordinary text. Ported from the old GUI's `peer.rs`.
+    /// reports. The shared escaping leaves the selector inside an emoji alone, so two identities that differ only in
+    /// one would look identical (R-ZTSHZ). Spec: identities escape every non-ASCII character, so such a pair renders
+    /// differently, as does a pair that differs in a selector after a digit, while a plain UUID renders as itself;
+    /// spaces are visible even beside ordinary text. Ported from the old GUI's `peer.rs`.
     #[farhelm_testtrace::test]
     fn identities_that_differ_invisibly_render_differently() {
         let recorded = "8f1c2a7e-0000-4000-8000-000000000001";
+        let with_heart = format!("{recorded}\u{2764}");
+        let with_emoji_heart = format!("{with_heart}\u{FE0F}");
+        // Premise: the ordinary peer escaping leaves this selector alone, so it would not tell the two apart.
+        assert_eq!(escaped_or_placeholder(&with_emoji_heart), with_emoji_heart);
+        assert_eq!(display_identity(&with_heart), format!("{recorded}<U+2764>"));
+        assert_eq!(
+            display_identity(&with_emoji_heart),
+            format!("{recorded}<U+2764><U+FE0F>")
+        );
         let reported = format!("{recorded}\u{FE0F}");
-        // Premise: the ordinary peer escaping leaves the selector alone.
-        assert_eq!(escaped_or_placeholder(&reported), reported);
         assert_eq!(display_identity(recorded), recorded);
         assert_ne!(display_identity(recorded), display_identity(&reported));
         assert!(display_identity(&reported).ends_with("<U+FE0F>"));
@@ -202,9 +209,9 @@ pub(crate) mod tests {
     }
 
     /// Peer-supplied text must not be able to lay out the sentence around it: an RLO inside an identity reverses
-    /// everything after it, and two identities that differ only by a zero-width joiner render identically. Every
-    /// presentation-unsafe character shows as an escape, ordinary text is untouched, and strong right-to-left letters
-    /// (legitimate text with no control character) pass through. Ported from the old GUI's `peer.rs`.
+    /// everything after it, and two identities that differ only by a zero-width joiner or a selector render
+    /// identically. Every such character shows as an escape, ordinary text is untouched, and strong right-to-left
+    /// letters (legitimate text with no control character) pass through. Ported from the old GUI's `peer.rs`.
     #[farhelm_testtrace::test]
     fn directional_and_invisible_characters_are_escaped_rather_than_rendered() {
         for hostile in [
@@ -214,9 +221,12 @@ pub(crate) mod tests {
             "id\u{FEFF}bom",
             "id\u{0007}bell",
             "id\u{2028}line-separator",
+            "id\u{FE0F}emoji-selector",
+            "id\u{180B}mongolian-selector",
+            "id\u{E0100}ideographic-selector",
         ] {
             let shown = escaped_or_placeholder(hostile);
-            for ch in hostile.chars().filter(|ch| is_presentation_unsafe(*ch)) {
+            for ch in hostile.chars().filter(|ch| can_be_spelled_out(*ch)) {
                 assert!(
                     !shown.contains(ch),
                     "{hostile:?} must not render {ch:?} literally: {shown}"

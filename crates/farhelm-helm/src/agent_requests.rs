@@ -1311,8 +1311,8 @@ enum ParsedAgentVerb {
 }
 
 /// An agent's `farhelm agent notify` reason as the ntfy alert shows it: every run of whitespace (line breaks
-/// included) one space, characters that must not be shown as themselves removed (the shared presentation list, as for
-/// alert titles), trimmed. Refused when nothing is left, or when it is longer than
+/// included) one space, control and invisible formatting characters removed (variation selectors stay, as in alert
+/// titles; R-7CNC8), trimmed. Refused when nothing is left, or when it is longer than
 /// [`farhelm_proto::AGENT_NOTIFY_REASON_CAP`] characters: the agent is asked for one short sentence, and a refusal
 /// tells it to shorten rather than have the end of its reason silently cut off.
 fn notify_reason(reason: &str) -> Result<String, String> {
@@ -1666,8 +1666,13 @@ async fn resolve_scoped_target(
 /// that are not controls but still change what a reader SEES (bidi overrides
 /// that reorder a line, zero-width characters that make two ids render
 /// identically, line separators some viewers break on). The set is shared with
-/// every other surface that shows peer-supplied text, so none of them can fall
-/// behind the others.
+/// the hook log and with the checks that refuse a value.
+///
+/// NOTE: The app and the command line spell out more than this, variation
+/// selectors among them ([`farhelm_proto::text::shown_chars`]). In the log the
+/// formatter covers those: it writes a string field in its `Debug` form, which
+/// escapes them too (R-RJVZX). So record the result as a field's value, never
+/// with `%` or inside the message.
 pub(crate) fn escape_for_log(id: &str) -> String {
     // The common case is an id with nothing to escape, and the borrow-free
     // early return keeps this off the allocation path for it.
@@ -6538,9 +6543,9 @@ mod tests {
 
     /// The bell and the ntfy alert show an agent's reason as-is, so the helm cleans it at the boundary: an agent can
     /// pass any bytes, including line breaks, and a reordering character could make the alert misread. Specified:
-    /// whitespace runs (line breaks included) become one space and the ends are trimmed; presentation-unsafe
-    /// characters are removed; an empty or whitespace-only reason, and one over the cap, are refused; one at the cap
-    /// is kept.
+    /// whitespace runs (line breaks included) become one space and the ends are trimmed; control and invisible
+    /// formatting characters are removed, while a selector stays, inside an emoji or not (R-7CNC8); an empty or
+    /// whitespace-only reason, and one over the cap, are refused; one at the cap is kept.
     #[test]
     fn a_notify_reason_is_cleaned_and_bounded() {
         assert_eq!(
@@ -6556,6 +6561,11 @@ mod tests {
             notify_reason("a \u{200b} b").as_deref(),
             Ok("a b"),
             "a removed character between spaces leaves one space"
+        );
+        assert_eq!(
+            notify_reason("\u{2764}\u{fe0f} a\u{fe0f}b").as_deref(),
+            Ok("\u{2764}\u{fe0f} a\u{fe0f}b"),
+            "selectors stay"
         );
         assert!(notify_reason(" \n\t ").is_err());
         let cap = farhelm_proto::AGENT_NOTIFY_REASON_CAP;

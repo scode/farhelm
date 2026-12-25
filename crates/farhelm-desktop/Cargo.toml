@@ -38,8 +38,8 @@ farhelm-gui.workspace = true
 farhelm-helm.workspace = true
 # The GPUI app's helm endpoint type, which the desktop builds from the embedded helm's address and credential.
 farhelm-helm-client.workspace = true
-# The shared presentation-unsafe character table, for host text in a startup refusal, and the development-build rule
-# the update readout uses.
+# The shared escaping of hidden characters, for host text in a startup refusal, and the development-build rule the
+# update readout uses.
 farhelm-proto.workspace = true
 farhelm-supervisor.workspace = true
 # The app starts its supervisor in a session of its own (`setsid`), so the supervisor outlives the app and no signal

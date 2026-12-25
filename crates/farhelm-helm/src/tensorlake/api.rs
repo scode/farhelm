@@ -226,7 +226,7 @@ pub(crate) struct SnapshotList {
 
 /// A failed call, classified so callers can tell the cases apart without
 /// parsing text. Server messages are kept for display, bounded and stripped
-/// of characters that must not be shown as themselves, and with the API key
+/// of control and invisible formatting characters, and with the API key
 /// redacted should a server ever echo it.
 ///
 /// The `Display` text is a complete sentence fragment meant for a person;

@@ -837,3 +837,52 @@ fn a_requester_title_is_cut_to_one_line_in_a_narrow_card_with_the_whole_title_on
         "the hover help is the whole title"
     );
 }
+
+/// An approval is only worth something if the card shows what is being approved (R-07RYQ), and a selector draws as
+/// nothing: a folder or command holding one would look exactly like the ordinary folder or command it is not.
+///
+/// Specified: a command launch whose folder ends in an emoji selector after a letter, whose command holds a Mongolian
+/// selector and a second emoji selector after an emoji's own, and whose first message holds a text selector paints each
+/// of them as `<U+...>`; the folder's row gives assistive technology the same spelling. The heart and the keycap in the
+/// same command and message are painted as the emoji they are.
+#[gpui::test]
+fn hidden_selectors_on_the_card_are_spelled_out_and_emoji_are_not(cx: &mut TestAppContext) {
+    let command = CommandLaunch {
+        custom_agent: None,
+        command: "deploy a\u{180b}b \u{2764}\u{fe0f}\u{fe0f}".to_owned(),
+        yolo: true,
+        agent: None,
+        resume: None,
+    };
+    assert!(
+        command.validate().is_ok(),
+        "premise: the helm admits the command, so the card is where the user can notice"
+    );
+    let mut approval = launch("build");
+    approval.action = ApprovalAction::LaunchWithPrompt {
+        verb: LaunchVerb::Create,
+        host_name: "box".to_owned(),
+        cwd: "/work/project\u{fe0f}".to_owned(),
+        repo: None,
+        title: None,
+        launch: SessionLaunch::Command(command),
+        source: None,
+        prompt: "step 1\u{fe0f}\u{20e3} then \u{2764}\u{fe0e}".to_owned(),
+    };
+    let nodes = drawn_nodes(cx, approval);
+    let lines: Vec<String> = painted(&nodes, "approval-req-1-card")
+        .iter()
+        .map(|line| crate::host_text::tests::painted_words(line))
+        .collect();
+    for shown in [
+        "/work/project<U+FE0F>",
+        "deploy a<U+180B>b \u{2764}\u{fe0f}<U+FE0F>",
+        "step 1\u{fe0f}\u{20e3} then \u{2764}<U+FE0E>",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == shown),
+            "{shown:?} is painted: {lines:?}"
+        );
+    }
+    assert_fact_label(&nodes, "Folder: /work/project<U+FE0F>");
+}

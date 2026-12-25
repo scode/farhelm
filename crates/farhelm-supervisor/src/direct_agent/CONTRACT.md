@@ -1453,8 +1453,10 @@ A supported form asks for at least one field. A field is free text (with length 
 strings, or several of one, each with an optional title, description and default. A keyword Farhelm does not know makes
 the form unsupported, because the user could then send what the agent refuses; ACP's `_meta` is ignored. So do limits
 nothing can meet, a choice listed twice, a field or choice with no name to show, a default the field's own rules refuse,
-and a text default with characters that display would hide or escape (R-07RYQ), which the user would send without having
-seen them. An unsupported form is declined whole. Showing part of it would ask the user something the agent did not.
+and a text default with control, direction-changing or invisible formatting characters, which the user would send
+without having seen them. The further characters that R-07RYQ spells out, variation selectors among them, don't make a
+form unsupported: the app shows such a default spelled out above its text box (R-YC4WY). An unsupported form is declined
+whole. Showing part of it would ask the user something the agent did not.
 
 A free text field that is marked as a password, or whose name or short title is what a credential is called, has the
 form declined. Only names are judged: a longer sentence that mentions a password is ordinary work. A request for a

@@ -95,9 +95,10 @@ impl CopyFeedback {
         self.confirming.is_some()
     }
 
-    /// Whether the field is confirming a click whose copied bytes held a presentation-unsafe character, one the screen
-    /// shows escaped (`<U+202E>`, a line break), so the clipboard does not hold what the value reads like. Decided from
-    /// the bytes that click copied: a value that changes while the confirmation shows does not change the answer.
+    /// Whether the field is confirming a click whose copied bytes held a hidden character, one the screen shows escaped
+    /// (`<U+202E>`, a line break), so the clipboard does not hold what the value reads like. The selector inside an
+    /// ordinary emoji is not one: it is drawn as part of the emoji (R-07RYQ). Decided from the bytes that click copied:
+    /// a value that changes while the confirmation shows does not change the answer.
     pub fn copied_hidden(&self) -> bool {
         self.confirming
             .as_ref()
@@ -117,9 +118,7 @@ impl CopyFeedback {
         });
         // The earlier click's confirmation goes here, and its deadline with it, cancelled before it could fire.
         self.confirming = Some(Confirming {
-            hidden: copied
-                .chars()
-                .any(farhelm_proto::text::is_presentation_unsafe),
+            hidden: farhelm_proto::text::needs_spelling_out(copied),
             _deadline: deadline,
         });
         cx.notify();

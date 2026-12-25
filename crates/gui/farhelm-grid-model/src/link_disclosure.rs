@@ -174,13 +174,15 @@ impl From<MismatchKind> for WarningReason {
     }
 }
 
-/// Reveal invisible controls and escape literal notation so output cannot pose as our escape syntax. Variation
-/// selectors remain readable, as in the pin.
+/// Reveal invisible controls and escape literal notation so output cannot pose as our escape syntax. The selector
+/// inside an ordinary emoji remains, as in the pin.
 ///
 /// This is the app's one escape (`farhelm_proto::text::escaped`), the table the command line shares. The pinned
 /// JavaScript escaped Unicode's whole format category through a regular expression; the shared table lists that
-/// category in full, so the oracle below still pins the same output. The model itself never escapes a disclosure (the
-/// desktop app does, as it draws); the oracle tests use this to compare against the old client's escaped answers.
+/// category in full, so the oracle below still pins the same output. It has since gone further than the pin: a selector
+/// outside an emoji, and Unicode's other characters that draw as nothing, are escaped too (R-07RYQ, R-99X1Y), and no
+/// oracle case holds one. The model itself never escapes a disclosure (the desktop app does, as it draws); the oracle
+/// tests use this to compare against the old client's escaped answers.
 #[cfg(test)]
 fn visible(text: &str) -> String {
     farhelm_proto::text::escaped(text)

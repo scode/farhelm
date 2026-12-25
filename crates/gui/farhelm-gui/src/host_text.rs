@@ -9,8 +9,11 @@
 //! escaped form, so a host's bytes cannot slip into a label, a log line or a tooltip by accident.
 //!
 //! Escaping uses the one table and notation shared with the rest of Farhelm (`farhelm_proto::text::escaped`): every
-//! presentation-unsafe character becomes `<U+XXXX>`, and a literal `<U+` the host typed has its `<` escaped so it cannot
-//! pose as one.
+//! control, direction-changing character and character that draws as nothing becomes `<U+XXXX>`, and a literal `<U+`
+//! the host typed has its `<` escaped so it cannot pose as one. The selector inside an ordinary emoji ("❤️") is the one
+//! exception. Whether a selector is that one depends on its neighbors, so make a [`HostText`] from the whole value or a
+//! whole line of it. A piece that starts at a selector shows it spelled out, even if the piece before ended in its
+//! emoji.
 //!
 //! Direction isolation comes in two shapes. A host value drawn alone ([`element`], [`marked`]) is its own text element,
 //! which GPUI shapes as a bidirectional paragraph of its own, so right-to-left letters in a session title reorder only
@@ -110,9 +113,9 @@ impl HostText {
     /// as `<U+XXXX>`, and the empty identity is shown as `(empty)`. Escaping `<` means every `<` on screen starts an
     /// escape, so a literal `<U+0020>` cannot pose as a space; escaping the parentheses keeps `(empty)` for the empty
     /// value alone. UUIDs, domain names and IP addresses still read as they are. Unlike [`from_host`](Self::from_host),
-    /// this also spells variation selectors and non-ASCII letters, which the shared table leaves alone so ordinary
-    /// titles keep rendering; in a comparison, a look-alike letter shown as itself would pass for the one it imitates.
-    /// Ported from the old app's `display_identity`.
+    /// this also spells emoji with their selectors and non-ASCII letters, which the shared table leaves alone so
+    /// ordinary titles keep rendering; in a comparison, a look-alike letter shown as itself would pass for the one it
+    /// imitates. Ported from the old app's `display_identity`.
     pub fn identity(raw: impl Into<Arc<str>>) -> Self {
         let raw = raw.into();
         let presentation = SharedString::from(identity_spelling(&raw));
@@ -1864,6 +1867,33 @@ pub(crate) mod tests {
         ),
     ];
 
+    /// Values that differ from an ordinary one only by a selector or another character that draws as nothing, each
+    /// paired with what the GUI must show (R-07RYQ), and the emoji whose own selector stays.
+    ///
+    /// Kept apart from [`SPOOFING_CORPUS`], which whole views and a screenshot draw to prove they go through the
+    /// escape: one hidden character is enough for that, and which characters count as hidden is this type's own
+    /// business.
+    const HIDDEN_CORPUS: &[(&str, &str)] = &[
+        // An emoji selector where there is no emoji.
+        ("rm\u{FE0F} -r", "rm<U+FE0F> -r"),
+        ("/srv/app\u{FE0F}", "/srv/app<U+FE0F>"),
+        ("v1\u{FE0F}", "v1<U+FE0F>"),
+        // The other selectors: text form, the standardized ones, Mongolian, and the ideographic supplement.
+        ("\u{2764}\u{FE0E}", "\u{2764}<U+FE0E>"),
+        ("a\u{FE00}b", "a<U+FE00>b"),
+        ("\u{1820}\u{180B}", "\u{1820}<U+180B>"),
+        ("\u{845B}\u{E0100}", "\u{845B}<U+E0100>"),
+        // Code points Unicode reserves for characters that draw as nothing.
+        (
+            "a\u{2065}b\u{FFF0}c\u{E0FFF}",
+            "a<U+2065>b<U+FFF0>c<U+E0FFF>",
+        ),
+        // A second selector hides behind the one the emoji needs.
+        ("\u{2764}\u{FE0F}\u{FE0F}", "\u{2764}\u{FE0F}<U+FE0F>"),
+        // A keycap is an emoji too.
+        ("step 1\u{FE0F}\u{20E3}", "step 1\u{FE0F}\u{20E3}"),
+    ];
+
     /// The words a painted line shows: `painted` (a line of text from the driver record) without the isolates a
     /// sentence wraps each host value in, which draw as nothing. For tests that look for words on screen; a test that
     /// checks a host value was isolated uses [`paints_isolated`] on the line as painted instead.
@@ -1912,11 +1942,12 @@ pub(crate) mod tests {
     /// through the escape. The presentation is the only displayable form a `HostText` has, so it carries the whole
     /// guarantee.
     ///
-    /// Specification: for every string in the spoofing corpus, the presentation is exactly the expected escaped
-    /// text, the raw value is the host's bytes unchanged, and `Debug` shows the escaped form, never the raw one.
+    /// Specification: for every string in the spoofing corpus and the corpus of hidden characters, the presentation is
+    /// exactly the expected escaped text, the raw value is the host's bytes unchanged, and `Debug` shows the escaped
+    /// form, never the raw one.
     #[test]
     fn every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing() {
-        for (raw, shown) in SPOOFING_CORPUS {
+        for (raw, shown) in SPOOFING_CORPUS.iter().chain(HIDDEN_CORPUS) {
             let text = HostText::from_host(*raw);
             assert_eq!(
                 text.presentation().as_ref(),

@@ -15,6 +15,9 @@ The literal variation-base exceptions, formatting ranges and Hangul attachment p
 [`vendor/UNICODE-LICENSE.txt`](vendor/UNICODE-LICENSE.txt), which every `farhelm` binary embeds and `farhelm licenses`
 prints. No Ghostty implementation is copied.
 
+The list of emoji variation bases and the test list of default-ignorable ranges in `crates/farhelm-proto/src/text.rs`
+derive from Unicode 18.0's `emoji-variation-sequences.txt` and `DerivedCoreProperties.txt`, under the same license.
+
 ## Inter interface font
 
 The Inter regular and semibold TrueType files in `crates/gui/farhelm-gui/assets/fonts/`, which the GPUI desktop app

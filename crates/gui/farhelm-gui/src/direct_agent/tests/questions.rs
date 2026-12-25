@@ -313,6 +313,22 @@ impl<'a> Harness<'a> {
         panic!("Tab never reached {id}");
     }
 
+    /// [`Self::tab_to`] for the form's text box. Focus there is on the editor inside it, which is no control of the
+    /// form's.
+    fn tab_to_text_box(&mut self) {
+        for _ in 0..20 {
+            if let Some(state) = self.read(|view, _| view.question_input_state())
+                && self
+                    .cx
+                    .update(|window, cx| state.focus_handle(cx).is_focused(window))
+            {
+                return;
+            }
+            keys(self.cx, "tab");
+        }
+        panic!("Tab never reached the text box");
+    }
+
     /// Give the pane this size and settle.
     fn size_pane(&mut self, width: f32, height: f32) {
         let pane = self.pane.clone();
@@ -1479,6 +1495,136 @@ fn a_form_shows_the_agents_words_escaped_and_whole(cx: &mut TestAppContext) {
         "{labels:?}"
     );
     assert!(texts.iter().all(|text| text != secret));
+}
+
+/// A form of one text field, `command`, that the agent suggests `answer` for.
+fn suggested(request_id: &str, answer: &str) -> QuestionRequest {
+    let mut field = text("command", "Which command?");
+    let QuestionFieldKind::Text { default, .. } = &mut field.kind else {
+        panic!("not a text field");
+    };
+    *default = Some(answer.into());
+    request(request_id, vec![field])
+}
+
+/// Why: the text box holds the raw answer, and an agent's suggestion can carry a character that draws as nothing. A
+/// form of one screen has no review, so without a second, escaped drawing the user would send what nothing showed.
+///
+/// Spec: a suggestion with a variation selector after a letter opens with the answer spelled out above its box, where a
+/// screen reader gets it too. Replacing the text takes those lines away. Neither an answer of two ordinary lines nor a
+/// real emoji brings them up, and a selector on the second line does.
+#[gpui::test]
+fn a_suggested_answer_with_hidden_characters_is_also_shown_escaped(cx: &mut TestAppContext) {
+    let says = |labels: &[String], words: &str| labels.iter().any(|have| have == words);
+    let heading = "This answer has hidden characters, spelled out above.";
+
+    let mut h = Harness::waiting(cx);
+    let first = suggested("q1", "rm\u{fe0f} -r");
+    h.ask_open(first.clone());
+    let (_, labels) = h.painted();
+    assert!(says(&labels, heading), "{labels:?}");
+    assert!(says(&labels, "rm<U+FE0F> -r"), "{labels:?}");
+
+    h.tab_to_text_box();
+    keys(h.cx, "end");
+    keys(h.cx, &["backspace"; 8].join(" "));
+    h.cx.simulate_input("one");
+    keys(h.cx, "shift-enter");
+    h.cx.simulate_input("two");
+    settle(h.cx);
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    let typed = h.cx.update(|_, cx| state.text(cx).to_string());
+    assert_eq!(typed, "one\ntwo", "the premise: the answer was replaced");
+    let (_, labels) = h.painted();
+    assert!(!says(&labels, heading), "{labels:?}");
+    h.send(settled(&first, QuestionOutcome::Withdrawn));
+
+    for (id, answer, hidden) in [
+        ("q2", "\u{2764}\u{fe0f}", None),
+        ("q3", "one\ntwo\u{fe0f}", Some("two<U+FE0F>")),
+    ] {
+        let asked = suggested(id, answer);
+        h.ask(asked.clone());
+        assert!(h.dock_drawn(), "the premise: {id} opened");
+        let (_, labels) = h.painted();
+        assert_eq!(says(&labels, heading), hidden.is_some(), "{id}: {labels:?}");
+        if let Some(line) = hidden {
+            assert!(says(&labels, line), "{id}: {labels:?}");
+        }
+        h.send(settled(&asked, QuestionOutcome::Withdrawn));
+    }
+}
+
+/// Why: a text box can be in view while its answer's escaped copy isn't. If nothing in view then said that the answer has
+/// hidden characters, the box would show an answer that looks complete, and Enter would send it.
+///
+/// Spec: with a message longer than the pane, the words that point to the escaped answer are wholly in view from the
+/// start, before the box is. They still are once the box has focus and is wholly in view itself, whether the form is
+/// opened from its strip or the box is reached with Tab. That holds for an answer of one line, whose escaped copy comes
+/// into view with the box, and for one whose copy is too long to.
+#[gpui::test]
+fn a_form_always_says_that_its_answer_has_hidden_characters(cx: &mut TestAppContext) {
+    let long = format!("rm\u{fe0f} -r{}", "\nand another line".repeat(11));
+    for (tabbed, answer) in [
+        (false, "rm\u{fe0f} -r"),
+        (true, "rm\u{fe0f} -r"),
+        (false, long.as_str()),
+        (true, long.as_str()),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.size_pane(720., 480.);
+        let mut asked = suggested("q1", answer);
+        asked.message = vec!["A long line of explanation."; 60].join("\n");
+        h.ask_open(asked);
+        assert!(!h.whole(DOCK_INPUT_ID), "the premise: the form scrolls");
+        assert!(h.whole("direct-agent-question-hidden-0"), "{answer:?}");
+        if tabbed {
+            h.tab_to_text_box();
+        } else {
+            press_shown(h.cx, "escape", false);
+            assert!(!h.dock_drawn());
+            h.click_control(ANSWER_ID);
+        }
+        h.present();
+        assert!(h.whole(DOCK_INPUT_ID), "tabbed: {tabbed}, {answer:?}");
+        assert!(
+            h.whole("direct-agent-question-hidden-0"),
+            "tabbed: {tabbed}, {answer:?}"
+        );
+        assert_eq!(
+            h.whole(&format!("{DOCK_ID}-shown-0-0")),
+            answer != long,
+            "tabbed: {tabbed}, {answer:?}"
+        );
+        app.quit();
+    }
+}
+
+/// Why: the escaped copy appears above the text box while the user is in it. In a form that already fills its pane, the
+/// new lines would push the box, and what the user is typing, out of view.
+///
+/// Spec: with a message longer than the pane and the box in view with focus, a hidden character is typed at the end of a
+/// one-line answer: the escaped copy is drawn, and the box is still wholly in view.
+#[gpui::test]
+fn typing_a_hidden_character_keeps_the_text_box_in_view(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.size_pane(720., 480.);
+    let mut asked = suggested("q1", "one");
+    asked.message = vec!["A long line of explanation."; 60].join("\n");
+    h.ask_open(asked);
+    h.tab_to_text_box();
+    h.present();
+    assert!(h.whole(DOCK_INPUT_ID), "the premise: the box is in view");
+    keys(h.cx, "end");
+    h.cx.simulate_input("rm\u{fe0f}");
+    settle(h.cx);
+    h.present();
+    assert!(
+        test_support::label(h.cx, "direct-agent-question-hidden-0").is_some(),
+        "the premise: the escaped copy appeared"
+    );
+    assert!(h.whole(DOCK_INPUT_ID));
 }
 
 /// Why: with a choice and a text both filled in, a user can take the text for a replacement of the choice. The words

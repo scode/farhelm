@@ -678,6 +678,19 @@ retired: R-CVE73
 - 2026-12-21 (R-XJC7V, R-Y8MF7) In `sandbox-create-flows`, the maintainer superseded the December 8 decision to leave
   the missing disclosure alone. Add and setup reruns must explain possible SSH key creation before the probe, even when
   the later confirmation is skipped. The operations that can generate a key stay the same.
+- 2026-12-24 (R-07RYQ, R-7CNC8, R-FFS9P, R-MHSFN, R-YC4WY, R-C4JRZ): the maintainer decided that shown text spells out
+  every character that draws as nothing, variation selectors included: "Reveal them except inside real emoji", under the
+  rule "Always show it or say so" for approvals. The reason given: "If you're getting an approval card, the whole point
+  of it is to certify that what you're looking at is what you are agreeing with." This narrows what the 2026-10-10
+  confirmation of R-07RYQ was applied as: the code had left all variation selectors alone for the sake of emoji, an
+  exception that stood only in a code comment. The planner read "inside real emoji" as one U+FE0F after a character
+  Unicode lists with an emoji variation, a digit, `#` or `*` only as part of a keycap. U+FE0E is always spelled out, and
+  so are the selectors that Japanese and Mongolian text uses for letter shapes. What is refused or removed did not
+  change (R-99X1Y), so R-7CNC8 and R-MHSFN now name the narrower set and R-FFS9P says that the editor shows more escaped
+  than a save refuses. R-C4JRZ now points at R-07RYQ for what locks a template's prompt in the launcher. R-YC4WY follows
+  for the text box of an agent's form, which can only hold such a character raw: the answer is shown escaped above it as
+  well; source: triage outcome `invisible-characters-unescaped-in-approvals.md`, planned in
+  `approvals-show-hidden-text`.
 
 ## Destructive consent
 

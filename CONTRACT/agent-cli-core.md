@@ -117,8 +117,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 
 - R-RJET0: `farhelm agent notify "<reason>"` tells the user the asking session is blocked and cannot finish; it always
   concerns the asking session.
-- R-7CNC8: The helm collapses whitespace in a notify reason, removes characters that must not be shown as themselves,
-  and refuses an empty reason or one over 500 characters.
+- R-7CNC8: The helm collapses whitespace in a notify reason, removes control and invisible formatting characters
+  (variation selectors stay), and refuses an empty reason or one over 500 characters.
 - R-GXX3A: A valid notify marks the session blocked and sends the blocked ntfy alert when that is on, then prints one
   confirmation line and exits zero.
 - R-MJVWY: Agent notify works the same on every kind of host; the session needs neither ntfy settings nor network access

@@ -110,8 +110,8 @@ agent settings files (R-H0FBP).
 **Showing host-supplied text**
 
 - R-07RYQ: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing characters
-  are visible, accessible names included; raw terminal output is exempt, a directly integrated agent's transcript is
-  not.
+  are visible (the emoji selector inside a real emoji excepted), accessible names included; raw terminal output is
+  exempt, a directly integrated agent's transcript is not.
 - R-ZTSHZ: Identity labels the user compares, such as installation ids in the adopt prompt, also show spaces visibly, so
   two different identities never look alike.
 
@@ -404,6 +404,11 @@ enforced_by: review
 This holds wherever the text appears and however it reached the helm (example: a model name saved into a template from a
 cloned session).
 
+Every character Unicode says to draw as nothing (`Default_Ignorable_Code_Point`) is spelled out, variation selectors
+included. Exception: one emoji selector (U+FE0F) directly after a character that Unicode lists with an emoji variation
+(a digit, `#` or `*` only as part of a keycap) is left alone, since it is part of an emoji the user sees. Two values
+that differ only in such a selector can therefore look alike.
+
 Exception: raw PTY terminal output is the remote program's own display and is not part of this rule. A directly
 integrated agent's surface is Farhelm's own display of the agent's protocol, so all of it is escaped: its controls (the
 permission request and its options, forms and what they show back (R-YC4WY), tool headers, plan entries, notices,
@@ -414,7 +419,10 @@ test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_esc
 test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_is_named_with_its_host_parts_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
-test:crates/farhelm-desktop/src/local_host.rs::directional_and_invisible_characters_are_escaped_rather_than_rendered
+test:crates/farhelm-desktop/src/local_host.rs::directional_and_invisible_characters_are_escaped_rather_than_rendered,
+test:crates/farhelm-proto/src/text.rs::everything_unicode_draws_as_nothing_is_spelled_out,
+test:crates/farhelm-proto/src/text.rs::only_the_selector_inside_a_real_emoji_stays_invisible,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::hidden_selectors_on_the_card_are_spelled_out_and_emoji_are_not
 
 ### R-ZTSHZ: Compared identities show spaces
 

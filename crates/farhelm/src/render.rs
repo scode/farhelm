@@ -491,10 +491,11 @@ pub(crate) fn quoted(field: &str) -> String {
 
 /// One cell as a single printable line.
 ///
-/// Unsafe means [`farhelm_proto::text::is_presentation_unsafe`]: the set every
-/// surface that shows peer-supplied text shares, so a character the desktop app
-/// escapes is never printed raw here. Table cells and peer-supplied error
-/// prose both come through this function.
+/// Unsafe means what [`farhelm_proto::text::shown_chars`] marks: the decision
+/// every surface that shows peer-supplied text shares, so a character the
+/// desktop app escapes is never printed raw here, and an emoji it leaves alone
+/// is printed as it is (R-BHA03). Only the notation differs. Table cells and
+/// peer-supplied error prose both come through this function.
 ///
 /// Every unsafe character is replaced by a visible escape rather than
 /// dropped, so a cell that contained one still says so — a silently
@@ -502,12 +503,12 @@ pub(crate) fn quoted(field: &str) -> String {
 /// worse than an ugly one.
 pub(crate) fn safe_cell(cell: &str) -> String {
     let mut out = String::with_capacity(cell.len());
-    for ch in cell.chars() {
+    for (ch, spelled_out) in farhelm_proto::text::shown_chars(cell) {
         match ch {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if farhelm_proto::text::is_presentation_unsafe(c) => {
+            c if spelled_out => {
                 if c.is_control() {
                     // Cc is Unicode's C0, DEL, and C1 category, all of
                     // which fit in two hex digits.
@@ -841,6 +842,31 @@ mod tests {
                 "U+{:04X} must not print as itself: {rendered:?}",
                 ch as u32
             );
+        }
+    }
+
+    /// Spec: a selector that draws as nothing becomes a visible escape in a
+    /// cell, unless it is the one inside a real emoji: a title with an ordinary
+    /// "❤️" or a keycap prints as it is.
+    ///
+    /// The command line and the desktop app have to agree on this (R-BHA03).
+    /// An agent reads a session's title or folder here and the user reads the
+    /// same one on an approval card, so a difference only one of them shows
+    /// would let the two talk about different things.
+    #[farhelm_testtrace::test]
+    fn a_hidden_selector_in_a_cell_is_escaped_and_an_emoji_is_not() {
+        for (raw, shown) in [
+            ("rm\u{fe0f}", "rm\\u{fe0f}"),
+            (
+                "a\u{180b}b\u{fe00}c\u{e0100}",
+                "a\\u{180b}b\\u{fe00}c\\u{e0100}",
+            ),
+            ("\u{2764}\u{fe0f}\u{fe0f}", "\u{2764}\u{fe0f}\\u{fe0f}"),
+            ("\u{2764}\u{fe0e}", "\u{2764}\\u{fe0e}"),
+            ("ship \u{2764}\u{fe0f}", "ship \u{2764}\u{fe0f}"),
+            ("1\u{fe0f}\u{20e3}", "1\u{fe0f}\u{20e3}"),
+        ] {
+            assert_eq!(safe_cell(raw), shown, "{raw:?}");
         }
     }
 

@@ -511,7 +511,9 @@ fn read_text(
     };
     // The default goes into an editor, which shows such a character as
     // nothing or lets it reorder what is around it, so the user would send
-    // text they could not see (R-07RYQ).
+    // text they could not see. The further characters the app spells out,
+    // variation selectors among them, don't refuse the form: the app shows
+    // such a default spelled out above its editor (R-FW5K0, R-YC4WY).
     if default
         .as_deref()
         .is_some_and(|text| text.chars().any(is_presentation_unsafe))

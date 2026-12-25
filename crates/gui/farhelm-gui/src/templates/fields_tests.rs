@@ -369,26 +369,29 @@ fn opening_infers_the_switch_and_drops_trust_in_the_draft() {
 }
 
 /// Text the single-line inputs cannot show or keep makes the field read-only, shown escaped; an initial prompt keeps
-/// newline and tab editable, while invisible formatting makes it read-only too.
+/// newline, tab and ordinary emoji editable, while invisible formatting or a selector outside an emoji makes it
+/// read-only too.
 #[test]
 fn unsafe_text_makes_a_field_read_only() {
     let fields = TemplateFields {
         name: Some("a\u{200B}b".into()),
-        prompt: Some("line one\n\tline two".into()),
+        prompt: Some("line one\n\tline two \u{2764}\u{fe0f}".into()),
         model: Some(Some("m\u{7}".into())),
         ..agent_fields(None)
     };
     assert!(Field::Name.read_only(&fields));
     assert!(
         !Field::Prompt.read_only(&fields),
-        "newline and tab stay editable"
+        "newline, tab and an emoji's own selector stay editable"
     );
     assert!(Field::Model.read_only(&fields));
-    let formatted = TemplateFields {
-        prompt: Some("hidden\u{202E}text".into()),
-        ..fields
-    };
-    assert!(Field::Prompt.read_only(&formatted));
+    for hidden in ["hidden\u{202E}text", "line one\nrm\u{fe0f}"] {
+        let formatted = TemplateFields {
+            prompt: Some(hidden.into()),
+            ..fields.clone()
+        };
+        assert!(Field::Prompt.read_only(&formatted), "{hidden:?}");
+    }
 }
 
 /// A retired containerized field is shown so it can be removed, refuses saving with the retired reason, and is never
@@ -556,8 +559,9 @@ fn a_wrapper_text_not_yet_written_refuses() {
 }
 
 /// Every single-line text field shares one read-only boundary, so a model, folder, repository, command or session name
-/// cannot hide characters the inputs would show wrongly or lose; a line break counts in all of them. Ordinary Unicode,
-/// the literal escape text, an empty value, a reset and an absent field stay editable. Ported from the old
+/// cannot hide characters the inputs would show wrongly or lose; a line break counts in all of them, and so does a
+/// selector that belongs to no emoji (R-07RYQ). Ordinary Unicode, an emoji with its own selector, a keycap, the literal
+/// escape text, an empty value, a reset and an absent field stay editable. Ported from the old
 /// `unsafe_editor_values_require_read_only_escaped_display`, without its escaped strings, which the view draws.
 #[test]
 fn single_line_fields_share_the_read_only_boundary() {
@@ -583,6 +587,9 @@ fn single_line_fields_share_the_read_only_boundary() {
         "/tmp/\u{202e}project",
         "first\r\nsecond",
         "a\nb",
+        "/srv/app\u{fe0f}",
+        "a\u{180b}b",
+        "\u{2764}\u{fe0e}",
     ] {
         for destination in [TemplateDestination::Folder, TemplateDestination::Github] {
             let fields = with(raw, destination);
@@ -591,7 +598,14 @@ fn single_line_fields_share_the_read_only_boundary() {
             }
         }
     }
-    for raw in ["", "ordinary model", "/tmp/项目", "literal<U+200B>"] {
+    for raw in [
+        "",
+        "ordinary model",
+        "/tmp/项目",
+        "literal<U+200B>",
+        "\u{2764}\u{fe0f}",
+        "step 1\u{fe0f}\u{20e3}",
+    ] {
         let fields = with(raw, TemplateDestination::Folder);
         for field in single_line {
             assert!(!field.read_only(&fields), "{field:?} with {raw:?}");
@@ -615,8 +629,9 @@ fn single_line_fields_share_the_read_only_boundary() {
 /// Custom approvals' words share that boundary through the Approvals field, whose Custom box shows them: before
 /// 2026-12-13 the box drew stored words as typed, so a hidden character an agent wrote into a template's flags stayed
 /// hidden in the one place a person reviews them (R-FFS9P, R-07RYQ). Specified: a word holding invisible formatting, a
-/// direction override or a line break makes Approvals read-only while Custom is chosen; the same words beside another
-/// choice, which no box shows, leave it editable, as do ordinary words, the literal escape text and no words.
+/// direction override, a selector outside an emoji or a line break makes Approvals read-only while Custom is chosen;
+/// the same words beside another choice, which no box shows, leave it editable, as do ordinary words, an emoji with its
+/// own selector, the literal escape text and no words.
 #[test]
 fn custom_words_with_hidden_characters_make_approvals_read_only() {
     let with = |permission: LaunchPermission, words: &[&str]| TemplateFields {
@@ -624,7 +639,7 @@ fn custom_words_with_hidden_characters_make_approvals_read_only() {
         permission_flags: Some(words.iter().map(|word| (*word).to_owned()).collect()),
         ..agent_fields(None)
     };
-    for raw in ["ask\u{200b}me", "\u{202e}--yolo", "a\nb"] {
+    for raw in ["ask\u{200b}me", "\u{202e}--yolo", "a\nb", "--safe\u{fe0f}"] {
         assert!(
             Field::Permissions.read_only(&with(LaunchPermission::Custom, &["--mode", raw])),
             "Custom with {raw:?}"
@@ -634,7 +649,7 @@ fn custom_words_with_hidden_characters_make_approvals_read_only() {
             "Guarded beside {raw:?}"
         );
     }
-    for raw in ["ask me", "literal<U+200B>", "项目"] {
+    for raw in ["ask me", "literal<U+200B>", "项目", "\u{2764}\u{fe0f}"] {
         assert!(
             !Field::Permissions.read_only(&with(LaunchPermission::Custom, &["--mode", raw])),
             "Custom with {raw:?}"

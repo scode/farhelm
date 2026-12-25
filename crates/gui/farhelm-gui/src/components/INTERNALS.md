@@ -7,7 +7,9 @@ layer absorbs so feature code never meets them.
 
 - R-SAH7V: The direction isolate is required on Linux and macOS alike; a test on each platform's text system pins it.
 - R-QBDF0: The escape table escapes every direction control and paragraph separator.
-- R-99X1Y: The escape table lists Unicode's whole format category; the terminal-link disclosure uses it too.
+- R-99X1Y: The escape table lists Unicode's whole format category and its other characters that draw as nothing, with
+  R-07RYQ's emoji exception; the terminal-link disclosure uses it too. Checks that refuse a value use the narrower
+  per-character test.
 - R-F2Q8S: GPUI Kit is not forked to satisfy a lint.
 - R-SEXFD: Nothing mechanical confines the rest of GPUI Kit to the component layer inside the app crate; review does.
 - R-0VW7F: A parent's `on_mouse_down` checks `default_prevented`, since it also sees child Kit button presses.
@@ -38,7 +40,15 @@ test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_esc
 
 ### R-99X1Y: The whole format category
 
-enforced_by: review
+Whether a selector belongs to an emoji depends on the character before it, so showing text needs the whole string.
+Refusals keep the per-character test because it also judges values saved earlier: widening it would stop saved custom
+agents from launching and keep saved templates from being saved again.
+
+enforced_by: test:crates/farhelm-proto/src/text.rs::everything_unicode_draws_as_nothing_is_spelled_out,
+test:crates/farhelm-proto/src/text.rs::only_the_selector_inside_a_real_emoji_stays_invisible,
+test:crates/farhelm-proto/src/text.rs::the_emoji_bases_are_unicodes_list,
+test:crates/farhelm-proto/src/text.rs::the_unsafe_set_is_exactly_the_documented_families,
+test:crates/farhelm-proto/src/custom_agents.rs::a_selector_outside_an_emoji_is_no_reason_to_refuse_an_agent, review
 
 ### R-F2Q8S: Kit is not forked for a lint
 

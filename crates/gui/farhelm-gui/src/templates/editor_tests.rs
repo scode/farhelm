@@ -2674,3 +2674,126 @@ fn duplicate_opens_an_unsaved_copy_of_the_saved_template(cx: &mut TestAppContext
     click(cx, "templates-save");
     one(&mut helm, Method::Put, "/api/templates/codex-deep-copy-2");
 }
+
+/// What the open editor's input `which` shows.
+fn input_text(cx: &mut VisualTestContext, which: super::editor::Text) -> String {
+    cx.update(|_, cx| {
+        let dialog =
+            layers::last_opened::<super::dialog::TemplatesDialog>(cx).expect("a dialog is open");
+        let dialog = dialog.read(cx);
+        dialog
+            .editor
+            .as_ref()
+            .expect("an editor is open")
+            .input_text(which, cx)
+    })
+}
+
+/// Whether the open editor's input `which` holds focus: the premise of any test that types into one, since typing that
+/// went nowhere also changes nothing.
+fn input_focused(cx: &mut VisualTestContext, which: super::editor::Text) -> bool {
+    cx.update(|window, cx| {
+        let dialog =
+            layers::last_opened::<super::dialog::TemplatesDialog>(cx).expect("a dialog is open");
+        let dialog = dialog.read(cx);
+        let editor = dialog.editor.as_ref().expect("an editor is open");
+        editor.input_focused(which, window, cx)
+    })
+}
+
+/// A selector that belongs to no emoji draws as nothing, so an input showing it raw would hide it from the person
+/// reviewing a template an agent wrote (R-07RYQ, R-FFS9P). Unlike a zero-width space, a save accepts it (R-MHSFN), so
+/// the raw value has to survive the save instead of being refused.
+///
+/// Specified: for a template named `ship` + U+FE0F whose command is `make` + U+FE0F + ` dev`, both inputs show
+/// `<U+FE0F>` with their hints and take no typing, and Save after an added YOLO row, which starts at no, writes the command
+/// byte for byte under the raw name.
+#[gpui::test]
+fn a_hidden_selector_is_shown_escaped_and_saved_raw(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let list = vec![template(
+        "ship\u{FE0F}",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            command: Some("make\u{FE0F} dev".into()),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    // Two escaped hints and an added row run the editor past the dialog's height; a taller window keeps Save in view.
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    open_editor(&mut helm, "template-open-ship\u{FE0F}", cx);
+    assert_eq!(input_text(cx, Text::TemplateName), "ship<U+FE0F>");
+    assert_eq!(
+        input_text(cx, Text::Field(Field::Command)),
+        "make<U+FE0F> dev"
+    );
+    assert!(
+        painted(cx)
+            .contains("This name contains hidden formatting characters, shown as escape codes."),
+        "{}",
+        painted(cx)
+    );
+    assert!(drawn(cx, "templates-command-escaped"), "the command's hint");
+
+    let before = draft(cx);
+    for (input, which) in [
+        ("templates-name", Text::TemplateName),
+        ("templates-command", Text::Field(Field::Command)),
+    ] {
+        click(cx, input);
+        settle(cx);
+        assert!(
+            input_focused(cx, which),
+            "premise: {input} takes what is typed"
+        );
+        cx.simulate_input("x");
+        settle(cx);
+        assert_eq!(draft(cx), before, "{input}: typing changed nothing");
+    }
+
+    click(cx, "templates-add");
+    click(cx, "templates-add-yolo");
+    click(cx, "templates-save");
+    let path = ApiPath::api(&["templates", "ship\u{FE0F}"]).expect("a path");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            path.as_str().to_owned(),
+            json!({"kind": "command", "command": "make\u{FE0F} dev", "yolo": false})
+        )]
+    );
+}
+
+/// "❤️" is a heart and an emoji selector, and the user sees the whole of it: treating that selector as hidden would
+/// lock every template with an ordinary emoji in it and litter it with escape codes.
+///
+/// Specified: a template whose name and command hold "❤️" shows both as they are, with no hint that anything is
+/// escaped, and a new command typed over the old one reaches the draft.
+#[gpui::test]
+fn an_emoji_with_its_own_selector_stays_editable(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let list = vec![template(
+        "ship-\u{2764}\u{FE0F}",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            command: Some("echo \u{2764}\u{FE0F}".into()),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-ship-\u{2764}\u{FE0F}", cx);
+    assert_eq!(input_text(cx, Text::TemplateName), "ship-\u{2764}\u{FE0F}");
+    assert_eq!(
+        input_text(cx, Text::Field(Field::Command)),
+        "echo \u{2764}\u{FE0F}"
+    );
+    assert!(!drawn(cx, "templates-name-escaped"));
+    assert!(!drawn(cx, "templates-command-escaped"));
+    click(cx, "templates-command");
+    retype(cx, "make dev");
+    assert_eq!(draft(cx).fields.command.as_deref(), Some("make dev"));
+}

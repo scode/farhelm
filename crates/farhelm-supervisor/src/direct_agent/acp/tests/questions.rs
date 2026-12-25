@@ -850,14 +850,16 @@ fn an_unreadable_form_is_not_quoted() {
 /// check would let them send what the agent then refuses. ACP's answer to a
 /// valid form a client will not put to the user is `decline`. A suggested
 /// answer with hidden characters is refused for the user's sake: accepted
-/// untouched, it sends text they never saw (R-07RYQ).
+/// untouched, it sends text they never saw (R-FW5K0).
 ///
 /// Specified: a well-formed form with a keyword, format, type or shape
 /// Farhelm does not support, no field, nothing that can satisfy it, more
 /// fields or choices than the limits, a choice listed twice, a field or
-/// choice with no name, a default its own rules refuse, or a default with
-/// characters a screen hides, is declined whole with one warning that says
-/// why and repeats nothing of it. Nothing waits and the turn goes on.
+/// choice with no name, a default its own rules refuse, or a default with a
+/// direction-changing or invisible formatting character, is declined whole
+/// with one warning that says why and repeats nothing of it. Nothing waits
+/// and the turn goes on. A form exactly at a limit waits for its answer, and
+/// so does one whose default holds a selector, inside an emoji or not.
 #[test]
 fn a_form_farhelm_cannot_show_as_meant_is_declined() {
     let one = |property: Value| json!({ "SECRET-NAME": property });
@@ -1066,12 +1068,16 @@ fn a_form_farhelm_cannot_show_as_meant_is_declined() {
         only_warning(&events, case);
     }
 
-    // The limits themselves are not over them.
+    // The limits themselves are not over them, and a selector is not among the characters a default is refused for.
     for (case, properties) in [
         ("the most fields", many(DIRECT_AGENT_MAX_QUESTION_FIELDS)),
         (
             "the most choices",
             choices(DIRECT_AGENT_MAX_QUESTION_CHOICES),
+        ),
+        (
+            "a default with selectors",
+            one(json!({ "type": "string", "default": "\u{2764}\u{fe0f} a\u{fe0f}b" })),
         ),
     ] {
         let mut agent = mid_turn();

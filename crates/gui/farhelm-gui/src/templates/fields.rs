@@ -336,7 +336,11 @@ impl Field {
     /// shown escaped and read-only, its raw value kept through unrelated saves until the field is removed and added
     /// again (R-FFS9P: in every template editor text field, invisible formatting "is shown escaped and read-only,
     /// retaining its raw value through unrelated saves"). An initial prompt keeps newline and tab editable; anything
-    /// else unsafe makes it read-only too.
+    /// else that is shown escaped makes it read-only too.
+    ///
+    /// The answer comes from what the field shows ([`farhelm_proto::text::shown_chars`]), so a selector outside an
+    /// emoji makes a field read-only and an ordinary "❤️" does not. A save refuses fewer characters (R-MHSFN): a field
+    /// that is read-only here can still be one the helm accepts.
     ///
     /// Approvals count through their Custom flags box: the box is the field's text, so a stored flag word holding such
     /// a character makes the whole field read-only, and removing Approvals and adding them back is what replaces the
@@ -347,43 +351,41 @@ impl Field {
     /// since a custom effort is one word of lowercase letters, digits, hyphens and underscores (R-MNKMN). A custom
     /// agent's model follows the same grammar, so a model holding them is both read-only here and refused at save.
     pub fn read_only(self, fields: &TemplateFields) -> bool {
-        let unsafe_text = |text: &str, multiline: bool| {
-            text.chars().any(|ch| {
-                !(multiline && matches!(ch, '\n' | '\t'))
-                    && farhelm_proto::text::is_presentation_unsafe(ch)
-            })
+        let shown_escaped = |text: &str, multiline: bool| {
+            farhelm_proto::text::shown_chars(text)
+                .any(|(ch, spelled_out)| spelled_out && !(multiline && matches!(ch, '\n' | '\t')))
         };
         match self {
             Field::Name => fields
                 .name
                 .as_deref()
-                .is_some_and(|text| unsafe_text(text, false)),
+                .is_some_and(|text| shown_escaped(text, false)),
             Field::Prompt => fields
                 .prompt
                 .as_deref()
-                .is_some_and(|text| unsafe_text(text, true)),
+                .is_some_and(|text| shown_escaped(text, true)),
             Field::Command => fields
                 .command
                 .as_deref()
-                .is_some_and(|text| unsafe_text(text, false)),
+                .is_some_and(|text| shown_escaped(text, false)),
             Field::Resume => fields
                 .resume_command
                 .as_ref()
                 .and_then(Option::as_deref)
-                .is_some_and(|text| unsafe_text(text, false)),
+                .is_some_and(|text| shown_escaped(text, false)),
             Field::Model => fields
                 .model
                 .as_ref()
                 .and_then(Option::as_deref)
-                .is_some_and(|text| unsafe_text(text, false)),
+                .is_some_and(|text| shown_escaped(text, false)),
             Field::Wrapper => fields
                 .wrapper_prefix
                 .as_ref()
                 .and_then(Option::as_ref)
-                .is_some_and(|words| unsafe_text(&words.join(" "), false)),
+                .is_some_and(|words| shown_escaped(&words.join(" "), false)),
             Field::Destination => match &fields.destination {
                 Some(TemplateDestination::Folder(text) | TemplateDestination::Github(text)) => {
-                    unsafe_text(text, false)
+                    shown_escaped(text, false)
                 }
                 None => false,
             },
@@ -392,7 +394,7 @@ impl Field {
                     && fields
                         .permission_flags
                         .as_ref()
-                        .is_some_and(|words| words.iter().any(|word| unsafe_text(word, false)))
+                        .is_some_and(|words| words.iter().any(|word| shown_escaped(word, false)))
             }
             Field::Agent | Field::Effort | Field::Container | Field::Yolo | Field::Host => false,
         }

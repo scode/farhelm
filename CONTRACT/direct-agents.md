@@ -492,7 +492,9 @@ Some agents can ask a structured question: a message with a list of fields, each
 reply is chat, and the user answers it with a prompt. Farhelm adds nothing the request doesn't say: two fields are never
 paired by their names, and no choice is marked as recommended because its label says so. A form never grants a command,
 opens a page or fetches anything. Everything in it is the agent's untrusted text, shown whole and escaped (R-TVR0D), and
-none of it is a link.
+none of it is a link. A text box holds the raw answer, so while that has characters R-07RYQ spells out, the agent's
+suggestion included, the answer is also shown escaped above the box. A line above the form's buttons says so, and stays
+in view with them.
 
 A form that recognizably asks for a credential is declined before anyone sees it. That check can miss one, so a form
 with a text field also says not to enter passwords or other secrets.
@@ -558,6 +560,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_form_taken_up_by_a_refu
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::both_answers_are_announced_before_both_go,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_shows_the_agents_words_escaped_and_whole,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_suggested_answer_with_hidden_characters_is_also_shown_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_always_says_that_its_answer_has_hidden_characters,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_first_click_on_a_form_counts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_current_step_is_in_view_in_a_narrow_pane,

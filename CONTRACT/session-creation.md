@@ -76,8 +76,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-0Z8G0: Goose, Pi, shells and command launches offer no Initial prompt box; a directly integrated agent offers one.
 - R-VR614: The prompt draft survives recent-setup selection and tab switches, is not sent for a selection that does not
   support it, and is cleared by a Clone or Replace with prefill.
-- R-C4JRZ: A template prompt holding invisible formatting shows escaped and read-only until cleared; plain newlines and
-  tabs stay editable.
+- R-C4JRZ: A template prompt holding a character that R-07RYQ spells out (so not the selector inside a real emoji) shows
+  escaped and read-only until cleared; plain newlines and tabs stay editable.
 - R-KY4QV: The initial prompt travels with the create request; under an idempotency key its exact value is part of the
   retry identity.
 - R-Y27QW: A supported agent receives the initial prompt in its start argv, after Farhelm's own arguments, without
@@ -372,9 +372,11 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 enforced_by: review
 
-### R-C4JRZ: Invisible formatting in a template prompt
+### R-C4JRZ: Hidden characters in a template prompt
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view/shown_text.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+review
 
 ### R-KY4QV: The prompt in the create request
 
@@ -415,7 +417,9 @@ enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::command_text_keeps_
 
 ### R-YQCPT: Spelled-out invisible characters
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view/shown_text.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+review
 
 ### R-14MQV: Placeholder placement
 

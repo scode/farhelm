@@ -187,8 +187,8 @@ impl SandboxShell for SshSandboxShell {
 }
 
 /// Peer text made safe to show: its last non-empty lines (the end of a log
-/// is where the error is), each stripped of characters that must not be
-/// shown as themselves, joined with newlines and cut to the last
+/// is where the error is), each stripped of control and invisible
+/// formatting characters, joined with newlines and cut to the last
 /// [`STDERR_DISPLAY_CHARS`] characters. Newlines are kept because an apt
 /// error reads as lines; the UI shows them as such.
 pub(crate) fn shown(stderr: &str) -> String {
