@@ -75992,3 +75992,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `ktwtqoonkyrx`, bookmark `plan/terminal-scrolls-and-draws/04-pointer-motion`,
   [#6515](https://github.com/scode/farhelm/pull/6515/changes).
+
+## wide-keycap-past-cap-breaks-terminal-view.md
+
+- Outcome: `fix code`
+- Assessment: A program fills a terminal with an enormous amount of links, combined characters or colored underlines,
+  then prints a boxed-number emoji. Farhelm can no longer show that terminal: it reconnects about twice a second and
+  fails each time, even after a restart. The program keeps running, but you cannot use it until that character is gone.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The emulator widens the cell even when
+  its storage limit drops the emoji's marks (vendor/alacritty_terminal/src/term/mod.rs:1165-1242), and digits qualify
+  through emoji_variation_base (1408-1433). row_from_cells then emits one plain character with width 2
+  (crates/farhelm-supervisor/src/grid_output.rs:229-247, 277-289), which Run::validate refuses
+  (crates/farhelm-proto/src/grid.rs:825-833), and the send ends the attachment (service/grid_stream.rs:827-830). That
+  detach is one the client always retries (farhelm-helm-client/src/terminal.rs:597-610).
+  hostile_text_packs_into_messages_a_client_accepts (grid_output/tests.rs:663) promises this cannot happen but has no
+  such cell. The limit is 64 MiB of extras in one terminal, roughly 400,000 decorated cells by the reviewer's count. Not
+  verified: Not run. That the retry delay starts over at half a second each time, and that a restart restores the same
+  cell, were taken from the finding and not re-traced. Bucket: `high`. `high` is right: severe and rare. Not `highest`:
+  the program keeps running and nothing is lost.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Never send a single plain character as two columns wide: send it one wide and leave the next
+  column blank. Extend the hostile-text test with this case. The endless fast retry could be handled separately. About
+  40 lines, tests included.
+- Execution: Fixed as decided. Change `ptwpplzmzlyw`, bookmark `plan/terminal-scrolls-and-draws/05-keycap`,
+  [#6516](https://github.com/scode/farhelm/pull/6516/changes).
