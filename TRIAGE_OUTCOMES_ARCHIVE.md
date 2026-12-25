@@ -72371,3 +72371,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and say so in the rule. About 25 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
   [#6415](https://github.com/scode/farhelm/pull/6415/changes).
+
+## sandbox-identity-advice-names-ssh-settings.md
+
+- Outcome: `fix code`
+- Assessment: If a sandbox comes back looking like a different machine, Farhelm advises fixing its address and warns
+  about settings that only ordinary SSH machines have. The user looks for settings that are not there. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/hosts/identity/phase.rs:690 (`remedy`) words the advice by state alone, and the Adopt help
+  in hosts/menu.rs is the same for every kind of host. hosts/offers.rs:187-226 gives a destination, credentials and
+  tunnels only to SSH hosts. The `fixed_in_settings` doc comment itself says a sandbox can show the same remedy although
+  its address is Farhelm's to manage. R-NQMYN limits those resets to ordinary SSH hosts; permissions are reset for all.
+  Not verified: I did not trace how a sandbox reaches this state (its data directory wiped inside the sandbox); that
+  route is the reviewer's. Bucket: `other`.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Word the advice and the Adopt help by kind of host, keeping the two in step. About 60 lines,
+  tests included.
+- Execution: Fixed as decided. Change `zpnssluu`, bookmark `plan/host-settings-keep-edits/02-advice-by-host-kind`,
+  [#6416](https://github.com/scode/farhelm/pull/6416/changes).

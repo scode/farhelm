@@ -2242,10 +2242,6 @@ consequences.
   `every_phase_has_its_words_and_tone` (`hosts/identity/phase/tests.rs:47`) claims every phase but has no case for a
   host that needs or waits for SSH sign-in.
 
-- [`sandbox-identity-advice-names-ssh-settings.md`](sandbox-identity-advice-names-ssh-settings.md) — `remedy()`
-  (`hosts/identity/phase.rs:669`) ignores the host kind, so a sandbox or container with a changed identity is told to
-  edit an SSH destination it does not have and to expect credential and tunnel resets that do not apply.
-
 - [`host-menu-items-move-under-click.md`](host-menu-items-move-under-click.md) — An open host menu rereads its commands
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.

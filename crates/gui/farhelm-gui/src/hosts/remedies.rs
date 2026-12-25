@@ -1,7 +1,8 @@
 //! The host menu's connection remedies: Retry, which tries a host's connection again now, and Adopt, which accepts the
 //! identity a reinstalled or replaced host reports.
 //!
-//! Keep the menu's Adopt help and the mismatch remedy in sync (R-NEN0F, R-NQMYN).
+//! The menu's Adopt help and the mismatch remedy say what adopting resets with the same words, by kind of host
+//! ([`super::identity::phase::adopting_resets`]; R-NEN0F, R-NQMYN).
 //! A duplicate gets the separate Retry remedy (R-JWFRY). Ported from the
 //! old app's `on_retry` and `on_adopt` (`hosts.rs`) and `retry_host` and `adopt_host` (`api.rs`), at reference commit
 //! `24bc0580`. Here's the TLDR of its rules:

@@ -501,8 +501,8 @@ pub(super) type AutomaticAdmissionHold = (
 /// holds. Each message names the refusal and what to do about it, reusing
 /// the wording the hosts panel already uses, so the run fails with the
 /// reason the panel shows instead of a bare "timed out".
-/// `twin` is the listed name and kind of the entry a [`HostState::Duplicate`]
-/// points at, `None` when that entry is gone. The whole sentence is the failure's
+/// `listed_twice` holds what a [`HostState::Duplicate`]'s message names
+/// ([`ProvisioningService::listed_twice`]). The whole sentence is the failure's
 /// context with an empty second half, because it is a complete reason of
 /// Farhelm's own. Builds and identities came from the peer, so they go
 /// through [`peer_text`] (escaped and bounded).
@@ -510,7 +510,7 @@ pub(super) type AutomaticAdmissionHold = (
 /// `Unreachable` and `Retired` deliberately get no early stop: the attach
 /// step's fresh window outlasts an unreachable verdict, and anything else is
 /// left to its ordinary 30-second budget.
-fn attach_refusal(state: &HostState, twin: Option<(&str, HostKind)>) -> Option<BackendFailure> {
+fn attach_refusal(state: &HostState, listed_twice: Option<&ListedTwice>) -> Option<BackendFailure> {
     const REFUSED: &str = "the helm refused the supervisor this run installed";
     let sentence = match state {
         HostState::VersionSkew {
@@ -545,7 +545,7 @@ fn attach_refusal(state: &HostState, twin: Option<(&str, HostKind)>) -> Option<B
             format!("{REFUSED}: it {}", unverified_identity_remedy(recorded))
         }
         HostState::Duplicate { identity, .. } => {
-            format!("{REFUSED}: {}", shared_identity(twin, identity))
+            format!("{REFUSED}: {}", shared_identity(listed_twice?, identity))
         }
         // Not a refusal of the supervisor, but just as final for this run:
         // nothing is dialed while the sandbox is suspended, so waiting out
@@ -564,26 +564,53 @@ fn attach_refusal(state: &HostState, twin: Option<(&str, HostKind)>) -> Option<B
     Some(BackendFailure::new(sentence, ""))
 }
 
-/// Why a host listed twice is refused, and the way out (R-JWFRY): `twin` is the
-/// other entry's listed name ([`super::uninstall_refusal::listed_name`]) and
-/// its kind.
+/// The two entries behind a [`HostState::Duplicate`], as the message about it
+/// needs them ([`shared_identity`]).
+pub(super) struct ListedTwice {
+    /// The kind of the refused entry, the one the message is about.
+    pub(super) kind: HostKind,
+    /// The other entry's listed name ([`super::uninstall_refusal::listed_name`])
+    /// and its kind. The host stays marked as listed twice until Retry, so the
+    /// other entry may be gone by now (`None`).
+    pub(super) twin: Option<(String, HostKind)>,
+}
+
+/// Why a host listed twice is refused, and the way out (R-JWFRY).
 ///
-/// The kind matters because only an SSH entry is merely forgotten when it is
-/// removed. The local host has no Remove, and removing a sandbox or container
-/// deletes it, so for those the user is sent to the entry they are looking at.
+/// Both kinds matter. Only an SSH entry is merely forgotten when it is removed:
+/// the local host has no Remove, and removing a sandbox or container deletes
+/// it, so the other entry is offered for removal only when it is an SSH host.
+/// And only an SSH entry has a destination to change, so any other refused host
+/// is told about its own Delete, where it has one. The Hosts panel words the
+/// same choices with the menu's own command names.
 ///
-/// The host stays marked as listed twice until Retry, so the other entry may
-/// be gone by now (`None`). Asking the user to remove it would then be advice
+/// Once the other entry is gone, asking the user to remove it would be advice
 /// they can't follow; Retry alone is what's left.
-pub(super) fn shared_identity(twin: Option<(&str, HostKind)>, identity: &str) -> String {
+pub(super) fn shared_identity(listed: &ListedTwice, identity: &str) -> String {
     let identity = peer_text(identity);
-    match twin {
+    match &listed.twin {
         Some((twin, kind)) => {
             let removal_only_forgets = !kind.is_reserved_local() && !kind.removal_deletes_machine();
-            let advice = if removal_only_forgets {
-                "Remove that host or change this host's destination, then choose Retry"
+            let advice = if listed.kind.destination_is_editable() {
+                if removal_only_forgets {
+                    "Remove that host or change this host's destination, then choose Retry"
+                } else {
+                    "Remove this host, or change its destination and choose Retry"
+                }
             } else {
-                "Remove this host, or change its destination and choose Retry"
+                match (removal_only_forgets, listed.kind.removal_deletes_machine()) {
+                    (true, true) => {
+                        "Remove that host and choose Retry, or delete this host from its menu"
+                    }
+                    (true, false) => "Remove that host, then choose Retry",
+                    (false, true) => "Delete this host from its menu",
+                    // Neither entry can be given up without losing a machine, so there is nothing to advise.
+                    (false, false) => {
+                        return format!(
+                            "{twin} in your list of hosts has the same host ID ({identity})"
+                        );
+                    }
+                }
             };
             format!("{twin} in your list of hosts has the same host ID ({identity}). {advice}")
         }
@@ -4059,23 +4086,32 @@ impl ProvisioningService {
         Ok(None)
     }
 
-    /// The listed name and the kind of the other entry `state` points at when
-    /// it is a [`HostState::Duplicate`]. `None` for any other state, and once
-    /// that entry is gone.
-    async fn listed_twin(&self, state: &HostState) -> anyhow::Result<Option<(String, HostKind)>> {
+    /// What the message about `host` in `state` says of its two entries when
+    /// `state` is a [`HostState::Duplicate`], and `None` for any other state.
+    /// Read from the registry, because the connection's own state carries only
+    /// the other entry's internal id. Fails when `host` itself is no longer
+    /// listed, so there is nobody left to advise.
+    async fn listed_twice(
+        &self,
+        host: HostId,
+        state: &HostState,
+    ) -> anyhow::Result<Option<ListedTwice>> {
         let HostState::Duplicate { twin, .. } = state else {
             return Ok(None);
         };
-        let row = self.twin_row(*twin).await?;
-        Ok(row.map(|row| {
+        let rows = self.store.list_hosts().await?;
+        let row = |id| rows.iter().find(|row| row.id == id);
+        let kind = row(host).ok_or(HostStoreError::HostNotFound(host))?.kind;
+        let twin = row(*twin).map(|row| {
             let name = super::uninstall_refusal::listed_name(&row.display_name(), row.kind);
             (name, row.kind)
-        }))
+        });
+        Ok(Some(ListedTwice { kind, twin }))
     }
 
     /// The registry's current row for the other entry a
-    /// [`HostState::Duplicate`] names, for its display name and kind: the
-    /// connection snapshot carries only an internal id. `None` once that entry is gone.
+    /// [`HostState::Duplicate`] names, for its display name: the connection
+    /// snapshot carries only an internal id. `None` once that entry is gone.
     async fn twin_row(&self, twin: HostId) -> anyhow::Result<Option<HostRow>> {
         let rows = self.store.list_hosts().await?;
         Ok(rows.into_iter().find(|row| row.id == twin))
@@ -4124,12 +4160,12 @@ impl ProvisioningService {
                 Some(changed_identity_refusal(&recorded, &reported))
             }
             HostState::Duplicate { ref identity, .. } => {
-                let twin = self.listed_twin(&state).await?;
-                let twin = twin.as_ref().map(|(name, kind)| (name.as_str(), *kind));
-                Some(format!(
-                    "Farhelm can't update this host because {}.",
-                    shared_identity(twin, identity)
-                ))
+                self.listed_twice(host, &state).await?.map(|listed| {
+                    format!(
+                        "Farhelm can't update this host because {}.",
+                        shared_identity(&listed, identity)
+                    )
+                })
             }
             HostState::OwnedElsewhere { owner, .. } => Some(owner_refusal(&owner)),
             HostState::SignInNeeded
@@ -4656,11 +4692,11 @@ impl ProvisioningService {
                     .is_some_and(|ticket| ticket.sees_refusal(status.refusal_attempt))
             {
                 // Without this error, a list that can't be read would be told as the other entry being removed.
-                let twin = self.listed_twin(&status.state).await.map_err(|error| {
+                let listed = self.listed_twice(host, &status.state);
+                let listed = listed.await.map_err(|error| {
                     BackendFailure::new(format!("Couldn't read your list of hosts: {error:#}"), "")
                 })?;
-                let twin = twin.as_ref().map(|(name, kind)| (name.as_str(), *kind));
-                if let Some(failure) = attach_refusal(&status.state, twin) {
+                if let Some(failure) = attach_refusal(&status.state, listed.as_ref()) {
                     // Its advice is about the machine that refused, which need not be the one this run worked on.
                     return Err(if on_checked_peer(status.dialed_peer.as_deref(), target) {
                         failure

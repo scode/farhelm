@@ -40,6 +40,9 @@ nothing here is a current rule.
 - undated (R-NV97H, R-P7EN8): the `hosts.icon` and `hosts.color` columns came in helm schema 44 with SSH-only checks
   (`CHECK (kind = 'ssh' OR icon IS NULL)`); schema 58 removed those checks, rebuilding the columns, which let the local
   and other host kinds store a choice; source: I0912.2.
+- 2026-12-24 (R-DRFP1): the maintainer approved naming the ways out of identity-unverified by kind of host: retargeting,
+  removing or deleting the entry only where its kind allows that. No kind gained a way out. Source: plan
+  `host-settings-keep-edits` (triage outcome `sandbox-identity-advice-names-ssh-settings.md`).
 
 ## Diagnostics
 

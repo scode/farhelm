@@ -295,7 +295,7 @@ pub(crate) fn notice<'a>(
             | HostStateView::Duplicate { .. }
             | HostStateView::Retired { .. }
             | HostStateView::Deleting { .. } => (
-                phase::remedy(explanation.clone(), &host.state, &twin).unwrap_or_else(|| {
+                phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
                     named(explanation, false).text(
                         " isn't responding. The session is still running there, and Farhelm will reconnect \
                          automatically.",

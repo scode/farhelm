@@ -6038,38 +6038,63 @@ mod tests {
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
-    /// The advice for a host listed twice never asks for the removal of an entry
-    /// that removing does not merely forget (R-JWFRY).
+    /// The advice for a host listed twice names only what its two entries allow
+    /// (R-JWFRY): removing the other entry only when that merely forgets it, and
+    /// changing a destination only on a host that has one.
     ///
     /// Why it matters: a setup fails with this sentence when the address the user
     /// typed leads back to this computer, whose entry has no Remove, or to a
-    /// sandbox or container Farhelm manages, which Remove would delete.
+    /// sandbox or container Farhelm manages, which Remove would delete. An Update
+    /// of a sandbox or container that is listed twice is refused with it too, and
+    /// neither has a Remove or a destination of its own.
     ///
-    /// Specified: the user is told to remove the other entry only when it is an
-    /// ordinary SSH host. For every other kind the advice is about this entry.
+    /// Specified: for each kind of refused host, the exact advice when the other
+    /// entry is an ordinary SSH host, is any other kind, and is no longer listed.
+    /// The local host beside an entry that can't be forgotten gets no advice.
     #[farhelm_testtrace::test]
     fn a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten() {
-        for kind in [
-            HostKind::Ssh,
-            HostKind::Local,
-            HostKind::Tensorlake,
-            HostKind::Podman,
-        ] {
-            let text = super::service::shared_identity(Some(("\"twin\"", kind)), "shared");
-            assert!(
-                text.contains("\"twin\"") && text.contains("\"shared\""),
-                "{text}"
-            );
-            assert!(text.contains("change") && text.contains("Retry"), "{text}");
+        const TWICE: &str = "\"twin\" in your list of hosts has the same host ID (\"shared\")";
+        let text = |kind, twin: Option<HostKind>| {
+            let twin = twin.map(|kind| ("\"twin\"".to_string(), kind));
+            super::service::shared_identity(&super::service::ListedTwice { kind, twin }, "shared")
+        };
+        let deleted = "Remove that host and choose Retry, or delete this host from its menu";
+        let cases = [
+            (
+                HostKind::Ssh,
+                "Remove that host or change this host's destination, then choose Retry",
+                Some("Remove this host, or change its destination and choose Retry"),
+            ),
+            (
+                HostKind::Tensorlake,
+                deleted,
+                Some("Delete this host from its menu"),
+            ),
+            (
+                HostKind::Podman,
+                deleted,
+                Some("Delete this host from its menu"),
+            ),
+            (HostKind::Local, "Remove that host, then choose Retry", None),
+        ];
+        for (kind, forgettable, kept) in cases {
             assert_eq!(
-                text.contains("Remove that host"),
-                kind == HostKind::Ssh,
-                "{text}"
+                text(kind, Some(HostKind::Ssh)),
+                format!("{TWICE}. {forgettable}"),
+                "{kind:?}"
             );
+            for twin in [HostKind::Local, HostKind::Tensorlake, HostKind::Podman] {
+                let expected = match kept {
+                    Some(advice) => format!("{TWICE}. {advice}"),
+                    None => TWICE.to_string(),
+                };
+                assert_eq!(text(kind, Some(twin)), expected, "{kind:?} beside {twin:?}");
+            }
             assert_eq!(
-                text.contains("Remove this host"),
-                kind != HostKind::Ssh,
-                "{text}"
+                text(kind, None),
+                "another host had the same host ID (\"shared\"), but it has since been removed. \
+                 Choose Retry to connect this host",
+                "{kind:?}"
             );
         }
     }

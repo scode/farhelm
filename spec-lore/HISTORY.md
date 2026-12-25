@@ -1591,6 +1591,9 @@ retired: R-976QA
   or Alias field holds unsaved typing or its save is out. Those fields keep their own Save, so the footer still offers
   Discard and Save only for the other three sections. Source: triage outcome
   `trailing-host-settings-connection-sidebar-omits-unsaved-dot.md`.
+- 2026-12-24 (R-NEN0F): the maintainer approved wording the choice about a changed identity by kind of host, because
+  only an ordinary SSH host has a destination to fix. When Farhelm asks, and that it never merges silently, stayed as
+  they were. Source: plan `host-settings-keep-edits` (triage outcome `sandbox-identity-advice-names-ssh-settings.md`).
 - 2026-12-24 (R-8NGCK): the maintainer decided that a Tailscale node name is the unique one Tailscale assigned ("Prefer
   Tailscale's own unique name"), accepting that hosts added under the other name need their address edited. Until then a
   short name also matched the hostname a machine reports for itself; source: triage outcome

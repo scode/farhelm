@@ -33,7 +33,16 @@ fn lines_with_twin<'a>(
     state: HostStateView,
     twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Vec<(Kind, String)> {
-    detail_lines(&host(2, "ssh", state), twin, Zone::UTC)
+    lines_on("ssh", state, twin)
+}
+
+/// [`lines_with_twin`] on a host of `kind`.
+fn lines_on<'a>(
+    kind: &str,
+    state: HostStateView,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
+) -> Vec<(Kind, String)> {
+    detail_lines(&host(2, kind, state), twin, Zone::UTC)
         .into_iter()
         .map(|(kind, line)| (kind, line.accessible_name().to_string()))
         .collect()
@@ -368,7 +377,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Evidence,
                 "Expected host ID old-id, but this address now reports new-id. Farhelm won't connect until you \
-                 adopt the new host or fix the address."
+                 choose what to do from this host's menu."
                     .to_owned()
             ),
             (
@@ -585,6 +594,131 @@ fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
             ],
             "{kind}"
         );
+    }
+}
+
+/// Why this matters: only an ordinary SSH host has a destination, credentials and outbound tunnels in Host settings. A
+/// sandbox told to fix its SSH destination, or warned about credentials it does not have, sends the user looking for
+/// settings that are not there; its own way out is Delete sandbox (R-NEN0F, R-JWFRY, R-DRFP1, R-NQMYN).
+///
+/// Specified, for a sandbox, a container, the computer Farhelm runs on and a host of a kind this build does not know:
+/// the advice for a changed identity, for a missing one, and for a duplicate of an SSH entry, of an entry no longer
+/// listed and of an entry that cannot simply be forgotten (this computer beside the sandbox and container, a sandbox
+/// beside this computer). The last case has no advice on a host that cannot be deleted either, only the evidence line,
+/// which still names the other entry. None of these mentions an SSH destination, credentials or tunnels. An SSH host's
+/// own words, which do, are [`phases_that_wait_for_a_person_say_what_to_do`]'s and
+/// [`a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten`]'s.
+#[test]
+fn identity_advice_names_only_what_the_kind_of_host_has() {
+    let forgettable = aliased(host(3, "ssh", connected()), "gpu-1", "dev@gpu-1.invalid");
+    let mut this_computer = host(4, "local", connected());
+    this_computer.name = "Local".into();
+    let mut a_sandbox = host(5, "tensorlake", connected());
+    a_sandbox.name = "build-sandbox".into();
+    let listed = [&forgettable, &this_computer, &a_sandbox];
+    // What the row says to do about `state`. The premise, on every call: the evidence line is there whether or not
+    // there is advice, and it names the entry that holds the machine.
+    let advice = |kind: &str, state: HostStateView| -> Option<String> {
+        let holder = match &state {
+            HostStateView::Duplicate { twin, .. } => Some(
+                listed
+                    .iter()
+                    .find(|host| host.id == *twin)
+                    .map_or_else(|| format!("host {twin}"), |host| host.name.clone()),
+            ),
+            _ => None,
+        };
+        let lines = lines_on(kind, state, |id| {
+            listed.iter().find(|host| host.id == id).copied()
+        });
+        assert_eq!(lines[0].0, Kind::Evidence, "{kind}: {lines:?}");
+        if let Some(holder) = holder {
+            assert!(lines[0].1.contains(&holder), "{kind}: {lines:?}");
+        }
+        assert!(lines.len() <= 2, "{kind}: {lines:?}");
+        lines.into_iter().nth(1).map(|(line, words)| {
+            assert_eq!(line, Kind::Remedy, "{kind}: {words}");
+            words
+        })
+    };
+    let changed = || HostStateView::IdentityMismatch {
+        recorded: "old-id".into(),
+        reported: "new-id".into(),
+    };
+    let missing = || HostStateView::IdentityUnverified {
+        recorded: "old-id".into(),
+    };
+    let duplicate_of = |twin| HostStateView::Duplicate {
+        twin,
+        identity: "id-9".into(),
+    };
+    let unlisted = 9;
+
+    for (kind, delete) in [
+        ("tensorlake", "Delete sandbox"),
+        ("podman", "Delete container"),
+    ] {
+        let expected = [
+            (
+                changed(),
+                format!(
+                    "Choose Adopt from this host's menu if you expected this change, or choose {delete}. \
+                     Adopting resets this host's permissions to ask."
+                ),
+            ),
+            (
+                missing(),
+                format!(
+                    "Fix or update Farhelm on this host, or choose {delete} from its menu. Farhelm keeps retrying and \
+                     will reconnect automatically once it reports its ID again."
+                ),
+            ),
+            (
+                duplicate_of(forgettable.id),
+                format!("Remove gpu-1 and choose Retry, or choose {delete} from this host's menu."),
+            ),
+            (
+                duplicate_of(unlisted),
+                "Choose Retry from this host's menu to connect it.".to_owned(),
+            ),
+            (
+                duplicate_of(this_computer.id),
+                format!("Choose {delete} from this host's menu."),
+            ),
+        ];
+        for (state, words) in expected {
+            assert_eq!(advice(kind, state), Some(words), "{kind}");
+        }
+    }
+    for kind in ["local", "future-kind"] {
+        let expected = [
+            (
+                changed(),
+                Some(
+                    "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
+                     permissions to ask.",
+                ),
+            ),
+            (
+                missing(),
+                Some(
+                    "Fix or update Farhelm on this host. Farhelm keeps retrying and will reconnect automatically once \
+                     it reports its ID again.",
+                ),
+            ),
+            (
+                duplicate_of(forgettable.id),
+                Some("Remove gpu-1, then choose Retry."),
+            ),
+            (
+                duplicate_of(unlisted),
+                Some("Choose Retry from this host's menu to connect it."),
+            ),
+            (duplicate_of(a_sandbox.id), None),
+        ];
+        for (state, words) in expected {
+            assert_eq!(advice(kind, state).as_deref(), words, "{kind}");
+        }
     }
 }
 

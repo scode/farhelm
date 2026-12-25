@@ -313,7 +313,7 @@ pub(crate) fn detail_lines<'a>(
         Kind::Evidence,
         host_evidence(numbered(lines.len()), host, &twin, zone),
     ));
-    let last = remedy(numbered(lines.len()), &host.state, &twin);
+    let last = remedy(numbered(lines.len()), host, &twin);
     lines.extend(last.map(|line| (Kind::Remedy, line)));
     lines
 }
@@ -553,7 +553,7 @@ pub(crate) fn evidence<'a>(
             .host(&install_id(recorded))
             .text(", but this address now reports ")
             .host(&install_id(reported))
-            .text(". Farhelm won't connect until you adopt the new host or fix the address."),
+            .text(". Farhelm won't connect until you choose what to do from this host's menu."),
         HostStateView::OwnedElsewhere { owner, suspending_observed_at, .. } => {
             let line = line.text("Helm ").mono(&pushed(&owner.tag));
             let line = if owner.connected {
@@ -655,10 +655,10 @@ pub(crate) fn evidence<'a>(
 }
 
 /// Whether what [`remedy`] says to do about `host` is done in Host settings, at its SSH destination, so the remedy gets
-/// a button that opens it there (R-9BKQW). Only a changed identity on an ordinary SSH host: a sandbox can show the same
-/// remedy, but its address is Farhelm's to manage, and a button would lead to a dialog with nothing to fix it with.
-/// A duplicate's and an unverified identity's remedies mention the SSH destination too, but R-9BKQW does not list them,
-/// so they get no button.
+/// a button that opens it there (R-9BKQW). Only a changed identity on an ordinary SSH host: every other kind's advice for
+/// it names no destination, since its address is Farhelm's to manage, and a button would lead to a dialog with nothing
+/// to fix it with. On an SSH host, a duplicate's and an unverified identity's remedies mention the SSH destination too,
+/// but R-9BKQW does not list them, so they get no button.
 pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
     matches!(host.state, HostStateView::IdentityMismatch { .. })
         && HostKind::of(host).edits_destination()
@@ -673,21 +673,27 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
 /// remote host with no supervisor, the helm names the start command itself, from that host entry's program and state
 /// directory.)
 ///
-/// A duplicate's advice is to remove the other entry only where that merely forgets it
-/// ([`HostKind::removal_only_forgets`]). The computer Farhelm runs on has no Remove at all, and removing a sandbox or a
-/// container deletes its machine, so beside one of those the entry to give up is this one (R-JWFRY).
+/// A changed, missing or duplicate identity is worded by the kind of host (R-NEN0F, R-JWFRY, R-DRFP1): only an ordinary
+/// SSH host has a destination to change, a sandbox or container has its own Delete command instead of Remove, and the
+/// computer Farhelm runs on has neither. Advice that named something the host lacks sent the user looking for a setting
+/// that is not there.
 ///
 /// The remedy is appended to `line`. Visible to the crate for the session pane's unavailable card, which explains an
 /// unreachable session with it where there is one, as the old card did.
 pub(crate) fn remedy<'a>(
     line: HostSentence,
-    state: &HostStateView,
+    host: &HostView,
     twin: &impl Fn(i64) -> Option<&'a HostView>,
 ) -> Option<HostSentence> {
-    match state {
-        HostStateView::Connecting { stage: ConnectionStage::WaitingForSignIn, .. } => {
-            Some(line.text("Answer the SSH sign-in prompt to continue."))
-        }
+    let kind = HostKind::of(host);
+    let delete = kind
+        .provider()
+        .map(|provider| ProviderUi(provider).host_delete_label());
+    match &host.state {
+        HostStateView::Connecting {
+            stage: ConnectionStage::WaitingForSignIn,
+            ..
+        } => Some(line.text("Answer the SSH sign-in prompt to continue.")),
         HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
             Some(line.text("Quit and reopen Farhelm to start the local supervisor."))
         }
@@ -702,29 +708,40 @@ pub(crate) fn remedy<'a>(
         HostStateView::VersionSkew { remediation, .. } => {
             (!remediation.trim().is_empty()).then(|| line.host(&pushed(remediation)))
         }
-        HostStateView::IdentityMismatch { .. } => Some(line.text(
-            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
-             this host's permissions to ask and clears its saved credentials and configured outbound tunnels.",
-        )),
+        HostStateView::IdentityMismatch { .. } => {
+            let choice = match delete {
+                _ if kind.edits_destination() => {
+                    ", or fix its SSH destination in Host settings".to_owned()
+                }
+                Some(delete) => {
+                    format!(" if you expected this change, or choose {delete}")
+                }
+                None => " if you expected this change".to_owned(),
+            };
+            Some(line.text(format!(
+                "Choose Adopt from this host's menu{choice}. Adopting resets this host's {}.",
+                adopting_resets(kind)
+            )))
+        }
         HostStateView::OwnedElsewhere { .. } => Some(line.text(
             "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",
         )),
-        HostStateView::IdentityUnverified { .. } => Some(line.text(
-            "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps \
-             retrying and will reconnect automatically once it reports its ID again.",
-        )),
-        HostStateView::Duplicate { twin: id, .. } => Some(match twin(*id) {
-            Some(other) if !HostKind::of(other).removal_only_forgets() => {
-                line.text("Remove this host, or change its SSH destination and choose Retry.")
-            }
-            Some(other) => line
-                .text("Remove ")
-                .host(&display_name(other))
-                .text(" or change this host's SSH destination, then choose Retry."),
-            None => line.text(
-                "Remove the other host or change this host's SSH destination, then choose Retry.",
-            ),
-        }),
+        HostStateView::IdentityUnverified { .. } => {
+            let choice = match delete {
+                _ if kind.edits_destination() => {
+                    ", change its SSH destination, or remove it".to_owned()
+                }
+                Some(delete) => format!(", or choose {delete} from its menu"),
+                None => String::new(),
+            };
+            Some(line.text(format!(
+                "Fix or update Farhelm on this host{choice}. Farhelm keeps retrying and will reconnect \
+                 automatically once it reports its ID again."
+            )))
+        }
+        HostStateView::Duplicate { twin: id, .. } => {
+            duplicate_remedy(line, kind, delete, twin(*id))
+        }
         HostStateView::Retired { .. } => {
             Some(line.text("Choose Retry from this host's menu to reconnect."))
         }
@@ -733,4 +750,59 @@ pub(crate) fn remedy<'a>(
             Some(line.text("Choose Retry to try deleting it again."))
         }
     }
+}
+
+/// What adopting a new identity resets on a host of `kind`, to follow "its" or "this host's": the permissions on every
+/// kind, and on an ordinary SSH host also the credentials and outbound tunnels only it has (R-NQMYN). The mismatch
+/// remedy and the help of the menu's Adopt both take it from here, so the two cannot promise different things.
+pub(crate) fn adopting_resets(kind: HostKind) -> &'static str {
+    if kind.offers_credentials() {
+        "permissions to ask and clears its saved credentials and configured outbound tunnels"
+    } else {
+        "permissions to ask"
+    }
+}
+
+/// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.
+/// `other` is `None` once that entry is no longer listed, and `delete` is the entry's own Delete command, if it has one.
+///
+/// The advice is to remove the other entry only where that merely forgets it ([`HostKind::removal_only_forgets`]). The
+/// computer Farhelm runs on has no Remove at all, and removing a sandbox or a container deletes its machine, so beside
+/// one of those the entry to give up is this one (R-JWFRY). Where this entry cannot be given up either (this computer
+/// beside a sandbox), there is nothing safe to advise, and the answer is `None`: the evidence line alone says which
+/// entry holds the machine.
+fn duplicate_remedy(
+    line: HostSentence,
+    kind: HostKind,
+    delete: Option<&'static str>,
+    other: Option<&HostView>,
+) -> Option<HostSentence> {
+    if kind.edits_destination() {
+        return Some(match other {
+            Some(other) if HostKind::of(other).removal_only_forgets() => line
+                .text("Remove ")
+                .host(&display_name(other))
+                .text(" or change this host's SSH destination, then choose Retry."),
+            Some(_) => {
+                line.text("Remove this host, or change its SSH destination and choose Retry.")
+            }
+            None => line.text(
+                "Remove the other host or change this host's SSH destination, then choose Retry.",
+            ),
+        });
+    }
+    // With no destination to change, a host whose rival entry is gone needs only another attempt.
+    let Some(other) = other else {
+        return Some(line.text("Choose Retry from this host's menu to connect it."));
+    };
+    if HostKind::of(other).removal_only_forgets() {
+        let line = line.text("Remove ").host(&display_name(other));
+        return Some(match delete {
+            Some(delete) => line.text(format!(
+                " and choose Retry, or choose {delete} from this host's menu."
+            )),
+            None => line.text(", then choose Retry."),
+        });
+    }
+    delete.map(|delete| line.text(format!("Choose {delete} from this host's menu.")))
 }
