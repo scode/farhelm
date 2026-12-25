@@ -3,6 +3,9 @@
 //! because file transfers normally fill their frames. Both peers use this
 //! bounded byte inbox and cumulative credit, while retaining their own writer
 //! queues, task ownership, and socket lifetimes.
+//!
+//! The supervisor also uses the receiving half of [`TcpRelayState`] for
+//! attachment uploads, whose frames can be just as short (R-YQ1ZW).
 
 use crate::{UPLOAD_CHUNK_BYTES, UPLOAD_WINDOW_BYTES};
 use std::collections::VecDeque;

@@ -2536,10 +2536,6 @@ consequences.
   `ordinary_agents_cannot_delete_or_target_other_environments` (`agent_requests.rs:16872`) never uses a template aimed
   at a session-owned host, so removing that filter (`agent_launch.rs:71`) would pass.
 
-- [`upload-short-frames-overflow-receive-queue.md`](upload-short-frames-overflow-receive-queue.md) — The upload sender
-  limits unacknowledged bytes (`client.rs:4611`) but the supervisor's queue holds 129 frames (`service/uploads.rs:39`),
-  so short frames can overflow it during a slow disk write and abort the upload.
-
 - [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry
   is free, so an approved link can open twice; `R-8K281` and `R-66SF7` do not cover a verb that acts.

@@ -17,6 +17,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   it had been about 1 MiB; source: I0324.2
 - undated (R-G3NY6, R-1F7R3): the shared masters gained the `ServerAliveInterval=15` and `ServerAliveCountMax=3`
   overrides; masters opened before that keep their original options until they exit; source: I0292.1, I0292.2
+- 2026-12-25 (R-WNJAK): each upload's receiving queue left this rule for one of its own, R-00NAE, which counts bytes.
+  129 frames ended uploads whose sender filled its window with short ones; source: the `host-commands-do-not-wait` plan
 
 ## Decisions
 

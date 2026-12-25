@@ -9,10 +9,11 @@
 //! upload control message looks up by channel.
 
 use super::core::{RequestError, Supervisor, truncate_for_error};
+use farhelm_proto::tcp_relay::TcpRelayState;
 use farhelm_proto::{ControlMsg, ErrorKind, Frame};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
@@ -32,26 +33,24 @@ use tracing::{info, warn};
 /// that opens transfers without ever finishing them.
 pub(crate) const MAX_UPLOADS_PER_CONNECTION: usize = 8;
 
-/// Depth of one upload's chunk queue, between the connection's read loop
-/// and the task that writes to disk.
+/// Depth of a connection's bulk writer queue, which carries download and
+/// tunnel data behind everything else the connection sends (R-YRG4X).
 ///
-/// Sized from the credit window, but note what the window actually
-/// bounds: BYTES in flight, not FRAMES. A sender that respects
-/// [`farhelm_proto::UPLOAD_WINDOW_BYTES`] and uses full-size chunks
-/// cannot fill this queue, but one that respects the window while sending
-/// tiny chunks can fill it with frames whose bytes are nowhere near a
-/// window — which is legal. So a full queue is not proof of misbehavior
-/// on its own; what it IS is the point past which this connection would
-/// have to buffer without bound, and the read loop answers it by failing
-/// that one transfer rather than by blocking (see the data-frame arm in
-/// `handle_connection`). Blocking there would be worse than it sounds: it
-/// would stop the loop from reading the very `AbortUpload` that could end
-/// the transfer.
-///
-/// The `+ 1` is for the boundary case where a whole window is in flight
-/// and one more chunk is mid-delivery.
+/// It holds one credit window of full-size chunks, `+ 1` for the chunk being
+/// handed over (R-WNJAK). An upload's own receiving queue is not sized this
+/// way: it is bounded by bytes, not frames ([`UploadRoute::receive`]).
 pub(crate) const UPLOAD_CHUNK_QUEUE: usize =
     (farhelm_proto::UPLOAD_WINDOW_BYTES as usize).div_ceil(farhelm_proto::UPLOAD_CHUNK_BYTES) + 1;
+
+/// Depth of one upload's commit queue.
+///
+/// A client gets one terminal message per transfer
+/// ([`UploadRoute::answered`]), so there is never a second commit to queue.
+pub(crate) const UPLOAD_COMMIT_QUEUE: usize = 1;
+
+/// What a sender is told when its unwritten data goes past the credit window.
+const PAST_THE_WINDOW: &str =
+    "this connection queued more upload data than it could be credited for";
 
 /// Depth of one upload's out-of-band signal queue.
 ///
@@ -158,9 +157,16 @@ pub(crate) struct UploadRoute {
     /// Which session the upload is for, so a commit arriving after the
     /// transfer is already gone can be answered in that session's terms.
     pub(crate) session: String,
-    /// Chunks and commits, from the client.
-    pub(crate) commands: mpsc::Sender<UploadCommand>,
-    /// Cancellation, out of band from the commands above.
+    /// The received bytes the transfer has not written yet, bounded by one
+    /// credit window ([`Self::receive`]).
+    ///
+    /// Weak because the transfer's task owns it. This entry outlives the task
+    /// as a tombstone, and must not keep up to a window of data for a transfer
+    /// that failed.
+    pub(crate) inbox: Weak<TcpRelayState>,
+    /// The client's commit, taken once the inbox has been drained.
+    pub(crate) commits: mpsc::Sender<UploadCommit>,
+    /// Cancellation, out of band from the data and the commit above.
     ///
     /// Separate because a cancellation must be able to OVERTAKE a queue
     /// full of chunks: a client that aborts (or a connection that dies)
@@ -185,26 +191,120 @@ pub(crate) struct UploadRoute {
     pub(crate) admitted: u64,
 }
 
+/// Dropping the route ends the inbox: no more data and no commit can come.
+///
+/// The transfer waits on its inbox first and looks at the commit channel only
+/// once the inbox has ended. Without this, a transfer whose route went away
+/// without a signal reaching it would wait out its progress timeout.
+impl Drop for UploadRoute {
+    fn drop(&mut self) {
+        if let Some(inbox) = self.inbox.upgrade() {
+            inbox.eof();
+        }
+    }
+}
+
 impl UploadRoute {
     /// Whether this entry still stands for a running transfer (rather
     /// than being a tombstone).
     pub(crate) fn is_live(&self) -> bool {
         self.outcome.is_live()
     }
+
+    /// Hand one data frame's payload to the transfer, without waiting.
+    ///
+    /// Called from the connection's read loop, which must stay free: it is the
+    /// only thing that can deliver the `AbortUpload` or `Detach` that would end
+    /// a stuck transfer (R-PG6P2).
+    ///
+    /// The queue is the tunnels' byte inbox, so what counts is bytes. A sender
+    /// may fill its window with frames as short as it likes, and a queue that
+    /// counted frames ended such uploads. Data past the window ends the
+    /// transfer: the inbox drops it and fails, which the transfer reads and
+    /// reports once the write in progress is done.
+    ///
+    /// A frame over the chunk limit is refused here, before it is queued, with
+    /// words that name the limit. It is reported on the channel rather than as
+    /// an `Error`, since a data frame has no `req_id` to answer
+    /// (`UPLOAD_CHUNK_BYTES`'s own contract).
+    pub(crate) fn receive(&self, bytes: &[u8]) {
+        if bytes.len() > farhelm_proto::UPLOAD_CHUNK_BYTES {
+            let _ = self.signals.try_send(UploadSignal {
+                reason: format!(
+                    "an upload chunk of {} bytes exceeds the {}-byte chunk limit",
+                    bytes.len(),
+                    farhelm_proto::UPLOAD_CHUNK_BYTES
+                ),
+                tell_client: true,
+                session_gone: false,
+            });
+            return;
+        }
+        // No inbox means the transfer has just ended, so the bytes belong to
+        // nothing.
+        if let Some(inbox) = self.inbox.upgrade() {
+            inbox.push(bytes);
+        }
+    }
+
+    /// Hand the client's commit to the transfer, without waiting. False when
+    /// the transfer has already ended.
+    ///
+    /// The end of the data is marked first: the transfer takes the commit only
+    /// after it has written everything up to that mark.
+    pub(crate) fn commit(&self, req_id: u64) -> bool {
+        if let Some(inbox) = self.inbox.upgrade() {
+            inbox.eof();
+        }
+        self.commits.try_send(UploadCommit { req_id }).is_ok()
+    }
 }
 
-/// What a connection's read loop asks a running upload to do.
+/// The transfer's ends of what its [`UploadRoute`] feeds.
+pub(crate) struct UploadIntake {
+    pub(crate) inbox: Arc<TcpRelayState>,
+    pub(crate) commits: mpsc::Receiver<UploadCommit>,
+    pub(crate) signals: mpsc::Receiver<UploadSignal>,
+}
+
+/// The client's word that the bytes are all sent; verify and publish.
+/// `req_id` is what the eventual `UploadCommitted` or `Error` correlates to.
 ///
-/// Deliberately only the two things that arrive from the CLIENT as
-/// requests. Cancellation travels by [`UploadSignal`] instead — see
-/// [`UploadRoute::signals`].
-pub(crate) enum UploadCommand {
-    /// One data frame's payload, exactly as it arrived.
-    Chunk(Vec<u8>),
-    /// The client says the bytes are all sent; verify and publish.
-    /// `req_id` is what the eventual `UploadCommitted` or `Error`
-    /// correlates to.
-    Commit { req_id: u64 },
+/// Data travels by [`UploadRoute::inbox`] and cancellation by
+/// [`UploadSignal`].
+pub(crate) struct UploadCommit {
+    pub(crate) req_id: u64,
+}
+
+/// What a transfer does next, once no cancellation or deadline has come first.
+enum UploadStep {
+    /// Received bytes to write, at most one chunk of them. Pieces that arrived
+    /// shorter are merged.
+    Write(Vec<u8>),
+    /// All the data is written, and the client asks for publication.
+    Commit(UploadCommit),
+    /// The sender went past its credit window.
+    PastTheWindow,
+    /// The connection went away after the data ended.
+    Gone,
+}
+
+/// Wait for a transfer's next step. Safe to cancel at any point: bytes leave
+/// the inbox only in the poll that returns them.
+async fn next_step(
+    inbox: &TcpRelayState,
+    commits: &mut mpsc::Receiver<UploadCommit>,
+) -> UploadStep {
+    match inbox.next().await {
+        Ok(Some(bytes)) => UploadStep::Write(bytes),
+        Ok(None) => match commits.recv().await {
+            Some(commit) => UploadStep::Commit(commit),
+            None => UploadStep::Gone,
+        },
+        // `UploadRoute::receive` checks the chunk limit, so the window is the
+        // only bound of the inbox that a sender can break here.
+        Err(_) => UploadStep::PastTheWindow,
+    }
 }
 
 /// An out-of-band instruction to end a transfer now.
@@ -383,14 +483,27 @@ pub(crate) async fn run_upload(
     sup: Arc<Supervisor>,
     priority: mpsc::Sender<Frame>,
     request: UploadRequest,
-    mut commands: mpsc::Receiver<UploadCommand>,
-    mut signals: mpsc::Receiver<UploadSignal>,
+    intake: UploadIntake,
     finished: oneshot::Sender<std::convert::Infallible>,
     outcome: UploadOutcome,
 ) {
     let transfer = request.transfer;
-    let session_gone =
-        upload_transfer(&sup, &priority, &request, &mut commands, &mut signals).await;
+    let UploadIntake {
+        inbox,
+        mut commits,
+        mut signals,
+    } = intake;
+    let session_gone = upload_transfer(
+        &sup,
+        &priority,
+        &request,
+        &inbox,
+        &mut commits,
+        &mut signals,
+    )
+    .await;
+    // Whatever a failed transfer left unwritten goes before its slot does.
+    drop(inbox);
     // Deregistration happens LAST, after every disk operation this
     // transfer will ever perform: an entry removed earlier would let a
     // concurrent delete conclude that nothing was in flight while this
@@ -421,7 +534,8 @@ async fn upload_transfer(
     sup: &Arc<Supervisor>,
     priority: &mpsc::Sender<Frame>,
     request: &UploadRequest,
-    commands: &mut mpsc::Receiver<UploadCommand>,
+    inbox: &TcpRelayState,
+    commits: &mut mpsc::Receiver<UploadCommit>,
     signals: &mut mpsc::Receiver<UploadSignal>,
 ) -> bool {
     let UploadRequest {
@@ -485,33 +599,30 @@ async fn upload_transfer(
     )
     .await
     {
-        return end_cancelled(sup, priority, request, staged, commands, signal, 0).await;
+        return end_cancelled(sup, priority, request, staged, commits, signal, 0).await;
     }
 
     let mut received: u64 = 0;
     let mut deadline = tokio::time::Instant::now() + sup.timeouts.upload_progress;
     loop {
-        let command = tokio::select! {
+        let step = tokio::select! {
             // The order of these three branches is the stall contract, not
             // a style choice. A cancellation wins over everything: the
             // session is going away (or the client has left) either way,
             // and writing more bytes first is pure waste. The DEADLINE
-            // then wins over queued commands, which is what makes the
-            // timeout real — polled after `recv`, a sender that keeps a
-            // command always ready (a flood of empty chunks, none of which
-            // is progress) would be served forever and the expired
-            // deadline never observed.
+            // then wins over the sender's next step, so that nothing a
+            // sender keeps ready can hide an expired deadline.
             biased;
             signal = signals.recv() => {
                 let signal = signal.unwrap_or_else(cancelled_without_a_reason);
-                return end_cancelled(sup, priority, request, staged, commands, signal, received)
+                return end_cancelled(sup, priority, request, staged, commits, signal, received)
                     .await;
             }
             _ = tokio::time::sleep_until(deadline) => {
                 // The forever-pending upload this timeout exists for: the
                 // connection is fine, the client simply stopped sending.
                 return fail_upload(
-                    sup, priority, request, staged, commands,
+                    sup, priority, request, staged, commits,
                     UploadFailure {
                         reason: farhelm_proto::UPLOAD_ABORT_REASON_STALLED.to_string(),
                         kind: ErrorKind::Internal,
@@ -521,15 +632,15 @@ async fn upload_transfer(
                 )
                 .await;
             }
-            command = commands.recv() => command,
+            step = next_step(inbox, commits) => step,
         };
-        match command {
+        match step {
             // The connection's read loop is gone without having signalled
             // — its own teardown always signals first, so this is the
             // shutdown-ordering tail rather than a case with its own
             // meaning. Treated exactly like a client abort: stop, clean
             // up, tell nobody.
-            None => {
+            UploadStep::Gone => {
                 abandon_upload(sup, staged).await;
                 info!(
                     session = %session_id, transfer, channel, received_bytes = received,
@@ -537,11 +648,26 @@ async fn upload_transfer(
                 );
                 return false;
             }
-            Some(UploadCommand::Chunk(bytes)) => {
-                // Chunk SIZE is checked before enqueueing, in the read
-                // loop (see `handle_connection`), because a frame this
-                // task rejects has already cost the memory by the time it
-                // gets here. What is checked here is the DECLARATION: a
+            UploadStep::PastTheWindow => {
+                return fail_upload(
+                    sup,
+                    priority,
+                    request,
+                    staged,
+                    commits,
+                    UploadFailure {
+                        reason: PAST_THE_WINDOW.to_string(),
+                        kind: ErrorKind::InvalidRequest,
+                        received,
+                    },
+                    Some(signals),
+                )
+                .await;
+            }
+            UploadStep::Write(bytes) => {
+                // Chunk SIZE was checked on arrival
+                // (`UploadRoute::receive`). What is checked here is the
+                // DECLARATION: a
                 // chunk that would carry the transfer past the size it
                 // declared is refused BEFORE it is written, which is what
                 // keeps `received` — and therefore every ack — truthful
@@ -555,7 +681,7 @@ async fn upload_transfer(
                         priority,
                         request,
                         staged,
-                        commands,
+                        commits,
                         UploadFailure {
                             reason: format!(
                                 "this upload declared {size} bytes and the sender is past that \
@@ -568,8 +694,7 @@ async fn upload_transfer(
                     )
                     .await;
                 }
-                let empty = bytes.is_empty();
-                let written = bytes.len() as u64;
+                let written = bytes.len();
                 staged = match write_upload_chunk(sup, staged, bytes, signals).await {
                     DiskStage::Done(staged) => staged,
                     DiskStage::Cancelled(signal) => {
@@ -581,7 +706,7 @@ async fn upload_transfer(
                             priority,
                             request,
                             UploadStorage::AlreadyCleaned,
-                            commands,
+                            commits,
                             signal,
                             received,
                         )
@@ -597,7 +722,7 @@ async fn upload_transfer(
                             priority,
                             request,
                             UploadStorage::AlreadyCleaned,
-                            commands,
+                            commits,
                             UploadFailure {
                                 reason: format!("could not write this upload to disk: {reason}"),
                                 kind: ErrorKind::Internal,
@@ -608,15 +733,12 @@ async fn upload_transfer(
                         .await;
                     }
                 };
-                received = received.saturating_add(written);
-                // Only real bytes re-arm the progress window: an empty
-                // chunk is not progress, and treating it as such would
-                // let a sender hold a transfer open forever with frames
-                // that carry nothing.
-                if !empty {
-                    deadline = tokio::time::Instant::now() + sup.timeouts.upload_progress;
-                }
-                // Acked per chunk, after the write returned: the ack is
+                received = inbox.written(written);
+                // Written bytes re-arm the progress window. An empty frame
+                // is not progress, and never gets here: the inbox has
+                // nothing to hand over for it.
+                deadline = tokio::time::Instant::now() + sup.timeouts.upload_progress;
+                // Acked per write, after the write returned: the ack is
                 // both the sender's credit and the evidence its own
                 // progress timeout watches, and `received` is defined as
                 // bytes SAFELY WRITTEN — never a count of bytes merely
@@ -630,12 +752,12 @@ async fn upload_transfer(
                 .await
                 {
                     return end_cancelled(
-                        sup, priority, request, staged, commands, signal, received,
+                        sup, priority, request, staged, commits, signal, received,
                     )
                     .await;
                 }
             }
-            Some(UploadCommand::Commit { req_id }) => {
+            UploadStep::Commit(UploadCommit { req_id }) => {
                 return commit_upload(sup, priority, request, staged, received, req_id, signals)
                     .await;
             }
@@ -668,7 +790,7 @@ async fn end_cancelled(
     priority: &mpsc::Sender<Frame>,
     request: &UploadRequest,
     storage: impl Into<UploadStorage>,
-    commands: &mut mpsc::Receiver<UploadCommand>,
+    commits: &mut mpsc::Receiver<UploadCommit>,
     signal: UploadSignal,
     received: u64,
 ) -> bool {
@@ -678,7 +800,7 @@ async fn end_cancelled(
             priority,
             request,
             storage,
-            commands,
+            commits,
             UploadFailure {
                 reason: signal.reason,
                 kind: if signal.session_gone {
@@ -706,7 +828,7 @@ async fn end_cancelled(
     // hanging on a transfer nobody is going to finish.
     answer_queued_commits(
         priority,
-        commands,
+        commits,
         &format!("this upload was cancelled: {}", signal.reason),
         ErrorKind::InvalidRequest,
         None,
@@ -765,7 +887,7 @@ async fn fail_upload(
     priority: &mpsc::Sender<Frame>,
     request: &UploadRequest,
     storage: impl Into<UploadStorage>,
-    commands: &mut mpsc::Receiver<UploadCommand>,
+    commits: &mut mpsc::Receiver<UploadCommit>,
     failure: UploadFailure,
     mut signals: Option<&mut mpsc::Receiver<UploadSignal>>,
 ) -> bool {
@@ -796,7 +918,7 @@ async fn fail_upload(
     }
     let overtaken = overtaken.or(answer_queued_commits(
         priority,
-        commands,
+        commits,
         &format!("this upload was aborted before its commit could run: {reason}"),
         kind,
         signals,
@@ -807,7 +929,7 @@ async fn fail_upload(
     overtaken.is_some_and(|signal| signal.session_gone)
 }
 
-/// Answer every commit still sitting in a dying transfer's queue.
+/// Answer a commit still waiting in a dying transfer's queue.
 ///
 /// Not tidiness: a client that sent its chunks and its commit back to back
 /// has a `req_id` outstanding, and a transfer that ended with that commit
@@ -819,34 +941,31 @@ async fn fail_upload(
 /// than tidy: `close` stops new sends and lets the queue be drained to
 /// empty, while a bare drain races the connection's read loop, which may
 /// be enqueueing that very commit as the loop below sees an empty queue
-/// and stops. Everything else drained is chunks for a file that will never
-/// publish, and is dropped.
+/// and stops.
 async fn answer_queued_commits(
     priority: &mpsc::Sender<Frame>,
-    commands: &mut mpsc::Receiver<UploadCommand>,
+    commits: &mut mpsc::Receiver<UploadCommit>,
     message: &str,
     kind: ErrorKind,
     mut signals: Option<&mut mpsc::Receiver<UploadSignal>>,
 ) -> Option<UploadSignal> {
-    commands.close();
+    commits.close();
     let mut overtaken = None;
-    while let Some(command) = commands.recv().await {
-        if let UploadCommand::Commit { req_id } = command {
-            let cancelled = reply(
-                priority,
-                &ControlMsg::Error {
-                    create_unaccepted: false,
-                    req_id,
-                    message: message.to_string(),
-                    kind,
-                },
-                signals.as_deref_mut(),
-            )
-            .await;
-            if cancelled.is_some() {
-                signals = None;
-                overtaken = cancelled;
-            }
+    while let Some(UploadCommit { req_id }) = commits.recv().await {
+        let cancelled = reply(
+            priority,
+            &ControlMsg::Error {
+                create_unaccepted: false,
+                req_id,
+                message: message.to_string(),
+                kind,
+            },
+            signals.as_deref_mut(),
+        )
+        .await;
+        if cancelled.is_some() {
+            signals = None;
+            overtaken = cancelled;
         }
     }
     overtaken
@@ -1039,7 +1158,7 @@ enum DiskStage<T> {
 /// waits for this transfer, which waits for the disk. Without the bound, a
 /// transfer that is neither cancelled nor progressing sits in the same
 /// window forever, invisible to the progress timeout (which only runs
-/// between commands, not inside one).
+/// between steps, not inside one).
 ///
 /// What "cancel" can honestly mean here is the subtle part: a blocking
 /// thread cannot be interrupted, so this ABANDONS the operation rather
@@ -1579,7 +1698,7 @@ mod tests {
     /// admission — and a real transfer would drag a session, a
     /// filesystem, and a task in to prove none of it.
     fn test_route(channel: u32, ended: Option<bool>) -> UploadRoute {
-        let (commands, _commands_rx) = mpsc::channel::<UploadCommand>(1);
+        let (commits, _commits_rx) = mpsc::channel::<UploadCommit>(1);
         let (signals, _signals_rx) = mpsc::channel::<UploadSignal>(1);
         // The receivers are dropped with this call, which is exactly what
         // a finished transfer leaves behind.
@@ -1590,7 +1709,8 @@ mod tests {
         UploadRoute {
             transfer: u64::from(channel),
             session: "session-1".to_string(),
-            commands,
+            inbox: Weak::new(),
+            commits,
             signals,
             outcome,
             answered: false,
@@ -1673,7 +1793,8 @@ mod tests {
             .insert("session-1".to_string(), Arc::new(entry));
 
         let (priority, queued) = mpsc::channel::<Frame>(1);
-        let (commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let inbox = Arc::new(TcpRelayState::default());
+        let (commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished, mut finished_rx) = oneshot::channel();
         let transfer = tokio::spawn(run_upload(
@@ -1687,8 +1808,11 @@ mod tests {
                 size: 0,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::clone(&inbox),
+                commits,
+                signals,
+            },
             finished,
             UploadOutcome::live(),
         ));
@@ -1705,14 +1829,12 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let claim = sup.lifecycle_locks.claim("session-1").await;
-        commands_tx
-            .send(UploadCommand::Commit { req_id: 2 })
-            .await
-            .unwrap();
+        inbox.eof();
+        commits_tx.send(UploadCommit { req_id: 2 }).await.unwrap();
         // Signal only after the transfer took the commit, so the
         // cancellation reaches the commit's wait for the claim rather than
         // the streaming loop.
-        while commands_tx.capacity() < UPLOAD_CHUNK_QUEUE {
+        while commits_tx.capacity() < UPLOAD_COMMIT_QUEUE {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "the transfer never took the commit"
@@ -1875,7 +1997,7 @@ mod tests {
                 received: 0,
             }))
             .unwrap();
-        let (_commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let (_commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished, mut finished_rx) = oneshot::channel();
         let transfer = tokio::spawn(run_upload(
@@ -1889,8 +2011,11 @@ mod tests {
                 size: 4,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::default(),
+                commits,
+                signals,
+            },
             finished,
             UploadOutcome::live(),
         ));
@@ -1923,7 +2048,8 @@ mod tests {
     async fn a_published_upload_ends_on_cancellation_while_its_reply_waits() {
         let (_state, sup) = upload_fixture().await;
         let (priority, queued) = mpsc::channel::<Frame>(1);
-        let (commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let inbox = Arc::new(TcpRelayState::default());
+        let (commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished, mut finished_rx) = oneshot::channel();
         let transfer = tokio::spawn(run_upload(
@@ -1937,8 +2063,11 @@ mod tests {
                 size: 0,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::clone(&inbox),
+                commits,
+                signals,
+            },
             finished,
             UploadOutcome::live(),
         ));
@@ -1951,10 +2080,8 @@ mod tests {
             // sleep-ok: the transfer stages asynchronously; poll for its first frame inside the deadline.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        commands_tx
-            .send(UploadCommand::Commit { req_id: 2 })
-            .await
-            .unwrap();
+        inbox.eof();
+        commits_tx.send(UploadCommit { req_id: 2 }).await.unwrap();
         let published =
             crate::attachments::session_dir(&sup.state_dir, "session-1").join("empty.txt");
         while !published.exists() {
@@ -2011,7 +2138,8 @@ mod tests {
     async fn a_refused_commit_releases_the_claim_before_its_reply() {
         let (_state, sup) = upload_fixture().await;
         let (priority, queued) = mpsc::channel::<Frame>(1);
-        let (commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let inbox = Arc::new(TcpRelayState::default());
+        let (commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished, mut finished_rx) = oneshot::channel();
         let transfer = tokio::spawn(run_upload(
@@ -2025,8 +2153,11 @@ mod tests {
                 size: 4,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::clone(&inbox),
+                commits,
+                signals,
+            },
             finished,
             UploadOutcome::live(),
         ));
@@ -2049,10 +2180,8 @@ mod tests {
             1,
             "fixture premise: the upload staged a file"
         );
-        commands_tx
-            .send(UploadCommand::Commit { req_id: 2 })
-            .await
-            .unwrap();
+        inbox.eof();
+        commits_tx.send(UploadCommit { req_id: 2 }).await.unwrap();
         while staged_files() != 0 {
             assert!(
                 tokio::time::Instant::now() < deadline,
@@ -2143,7 +2272,8 @@ mod tests {
             .insert("session-1".to_string(), Arc::new(entry));
 
         let (priority, queued) = mpsc::channel::<Frame>(1);
-        let (commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let inbox = Arc::new(TcpRelayState::default());
+        let (_commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished, mut finished_rx) = oneshot::channel();
         let transfer = tokio::spawn(run_upload(
@@ -2157,8 +2287,11 @@ mod tests {
                 size: 4,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::clone(&inbox),
+                commits,
+                signals,
+            },
             finished,
             UploadOutcome::live(),
         ));
@@ -2173,18 +2306,24 @@ mod tests {
             // sleep-ok: the transfer stages asynchronously; poll for its first frame inside the deadline.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        commands_tx
-            .send(UploadCommand::Chunk(b"ab".to_vec()))
-            .await
-            .unwrap();
-        // Once the transfer has taken the chunk, it is writing it or stuck
-        // on the ack; either way the only free slot is gone.
-        while commands_tx.capacity() < UPLOAD_CHUNK_QUEUE {
+        inbox.push(b"ab");
+        // Once the bytes are in the staged file, the transfer is finishing
+        // that write or stuck on the ack, for which there is no room.
+        let staging = crate::attachments::staging_dir(&sup.state_dir, "session-1");
+        let written = || {
+            std::fs::read_dir(&staging)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok()?.metadata().ok())
+                .map(|metadata| metadata.len())
+                .sum::<u64>()
+        };
+        while written() < 2 {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the transfer never took the chunk"
+                "the transfer never wrote the chunk"
             );
-            // sleep-ok: the transfer receives the chunk asynchronously; poll the queue's capacity inside the deadline.
+            // sleep-ok: the transfer writes the chunk asynchronously; poll the staged file inside the deadline.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
@@ -2207,6 +2346,218 @@ mod tests {
             1,
             "nothing may be queued after the cancellation"
         );
+    }
+
+    /// Hold a transfer's first disk write, so that what arrives meanwhile has
+    /// to wait in the upload's receiving queue.
+    struct HoldFirstWrite {
+        reached: mpsc::Sender<()>,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl crate::files::FaultSeam for HoldFirstWrite {
+        fn write(&self, file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+            let held = self.release.lock().unwrap().take();
+            if let Some(release) = held {
+                self.reached.try_send(()).unwrap();
+                release
+                    .recv_timeout(Duration::from_secs(30))
+                    .map_err(std::io::Error::other)?;
+            }
+            std::io::Write::write_all(file, bytes)
+        }
+    }
+
+    /// One running upload whose first write is held, reached through the same
+    /// route as a connection's.
+    struct HeldUpload {
+        _state: super::super::core::tests::StateDir,
+        sup: Arc<Supervisor>,
+        route: UploadRoute,
+        replies: mpsc::Receiver<Frame>,
+        release: std::sync::mpsc::Sender<()>,
+        transfer: tokio::task::JoinHandle<()>,
+    }
+
+    /// Start an upload of `size` bytes, send its first byte, and return once
+    /// the write of that byte is held.
+    async fn held_upload(size: u64) -> HeldUpload {
+        use super::super::core::SupervisorSeams;
+        let (reached, mut held) = mpsc::channel(1);
+        let (release, resume) = std::sync::mpsc::channel();
+        let (state, sup) = upload_fixture_with_seams(SupervisorSeams {
+            upload_fs: Arc::new(HoldFirstWrite {
+                reached,
+                release: std::sync::Mutex::new(Some(resume)),
+            }),
+            ..Default::default()
+        })
+        .await;
+        let inbox = Arc::new(TcpRelayState::default());
+        let (commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
+        let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
+        let (finished, _) = oneshot::channel();
+        // Roomy enough that no reply of these tests ever waits.
+        let (priority, mut replies) = mpsc::channel(4096);
+        let outcome = UploadOutcome::live();
+        let route = UploadRoute {
+            transfer: 1,
+            session: "session-1".to_string(),
+            inbox: Arc::downgrade(&inbox),
+            commits: commits_tx,
+            signals: signals_tx,
+            outcome: outcome.clone(),
+            answered: false,
+            admitted: 1,
+        };
+        let transfer = tokio::spawn(run_upload(
+            Arc::clone(&sup),
+            priority,
+            UploadRequest {
+                req_id: 1,
+                session_id: "session-1".to_string(),
+                channel: 5,
+                name: "pieces.bin".to_string(),
+                size,
+                transfer: 1,
+            },
+            UploadIntake {
+                inbox,
+                commits,
+                signals,
+            },
+            finished,
+            outcome,
+        ));
+        assert!(matches!(
+            next_reply(&mut replies).await,
+            ControlMsg::UploadStarted { req_id: 1, .. }
+        ));
+        route.receive(b"0");
+        tokio::time::timeout(Duration::from_secs(10), held.recv())
+            .await
+            .expect("the first byte must reach the disk write")
+            .unwrap();
+        HeldUpload {
+            _state: state,
+            sup,
+            route,
+            replies,
+            release,
+            transfer,
+        }
+    }
+
+    /// The transfer's next message to its client.
+    async fn next_reply(replies: &mut mpsc::Receiver<Frame>) -> ControlMsg {
+        let frame = tokio::time::timeout(Duration::from_secs(10), replies.recv())
+            .await
+            .expect("the transfer must answer")
+            .expect("the transfer must not end without an answer");
+        farhelm_proto::io::parse_control(&frame).unwrap()
+    }
+
+    /// Spec: with one write held, far more short pieces than one window's
+    /// worth of full-size chunks, all within the credit window, and then the
+    /// commit, publish the whole file. The last acknowledgement covers all of
+    /// it.
+    ///
+    /// Why: a sender may fill its window with frames of any size. The queue
+    /// used to hold a number of frames, so an upload that arrived in short
+    /// pieces failed as soon as the disk fell a moment behind (R-00NAE).
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn short_pieces_within_the_window_never_overflow_the_queue() {
+        const PIECES: usize = 10 * UPLOAD_CHUNK_QUEUE;
+        let mut expected = b"0".to_vec();
+        for n in 0..PIECES {
+            expected.extend(format!("{n:05},").bytes());
+        }
+        let mut upload = held_upload(expected.len() as u64).await;
+        for n in 0..PIECES {
+            upload.route.receive(format!("{n:05},").as_bytes());
+        }
+        assert!(upload.route.commit(2), "the transfer takes the commit");
+        upload.release.send(()).unwrap();
+
+        let mut acked = 0;
+        let path = loop {
+            match next_reply(&mut upload.replies).await {
+                ControlMsg::UploadAck { received, .. } => acked = received,
+                ControlMsg::UploadCommitted { req_id: 2, path } => break path,
+                other => panic!("the upload must publish: {other:?}"),
+            }
+        };
+        assert_eq!(acked, expected.len() as u64);
+        assert_eq!(std::fs::read(path).unwrap(), expected);
+        upload.transfer.await.unwrap();
+    }
+
+    /// Spec: an upload whose route is dropped without a signal ends by itself
+    /// and removes its staging file, long before its progress timeout.
+    ///
+    /// Why: the route is the only source of data and of the commit. The
+    /// supervisor keeps a sender for cancellation of its own (a session's
+    /// deletion uses it), so the dropped route alone does not close that
+    /// channel and the transfer would wait for bytes nobody can send.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn an_upload_whose_route_is_dropped_ends_at_once() {
+        let upload = held_upload(2).await;
+        let staging = crate::attachments::staging_dir(&upload.sup.state_dir, "session-1");
+        let staged = || std::fs::read_dir(&staging).map_or(0, |entries| entries.count());
+        assert_eq!(staged(), 1, "premise: the upload is staged");
+        let _cancellation = upload.route.signals.clone();
+        drop(upload.route);
+        upload.release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(20), upload.transfer)
+            .await
+            .expect("the transfer must not wait for its progress timeout")
+            .unwrap();
+        assert_eq!(staged(), 0);
+    }
+
+    /// Spec: data past the credit window ends that upload. The client hears
+    /// why on its channel, a commit that was already on its way is refused for
+    /// the same reason, and nothing is published.
+    ///
+    /// Why: the window is what bounds the memory one upload can take, and the
+    /// connection's reader never waits, so a sender that ignores its credit
+    /// has to be stopped here.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn data_beyond_the_window_ends_the_upload() {
+        let window = farhelm_proto::UPLOAD_WINDOW_BYTES;
+        let mut upload = held_upload(2 * window).await;
+        let chunk = vec![1; farhelm_proto::UPLOAD_CHUNK_BYTES];
+        // The held byte still counts against the window, so the last of these
+        // chunks is the one that goes past it.
+        for _ in 0..window.div_ceil(chunk.len() as u64) {
+            upload.route.receive(&chunk);
+        }
+        assert!(upload.route.commit(2), "the transfer takes the commit");
+        upload.release.send(()).unwrap();
+
+        let ControlMsg::UploadAck { received: 1, .. } = next_reply(&mut upload.replies).await
+        else {
+            panic!("the held byte is written and acknowledged first");
+        };
+        let ControlMsg::UploadAborted { channel: 5, reason } =
+            next_reply(&mut upload.replies).await
+        else {
+            panic!("the upload must end on its channel");
+        };
+        assert_eq!(reason, PAST_THE_WINDOW);
+        let ControlMsg::Error {
+            req_id: 2,
+            kind: ErrorKind::InvalidRequest,
+            message,
+            ..
+        } = next_reply(&mut upload.replies).await
+        else {
+            panic!("the commit must be refused");
+        };
+        assert!(message.contains(PAST_THE_WINDOW), "{message}");
+        upload.transfer.await.unwrap();
+        let dir = crate::attachments::session_dir(&upload.sup.state_dir, "session-1");
+        assert!(!dir.join("pieces.bin").exists());
     }
 
     /// Tombstones are bounded, and only tombstones are evicted.

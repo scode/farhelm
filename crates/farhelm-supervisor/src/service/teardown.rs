@@ -1908,8 +1908,8 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn a_failed_delete_never_tells_a_waiting_upload_the_session_was_deleted() {
         use super::super::uploads::{
-            UPLOAD_CHUNK_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadHandle, UploadOutcome, UploadRequest,
-            run_upload,
+            UPLOAD_COMMIT_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadHandle, UploadIntake, UploadOutcome,
+            UploadRequest, run_upload,
         };
         use farhelm_proto::{ControlMsg, ErrorKind};
         use tokio::sync::mpsc;
@@ -1924,7 +1924,7 @@ mod tests {
         // keeps the upload from starting.
         let _claim = sup.lifecycle_locks.claim(&id).await;
         let (priority, mut replies) = mpsc::channel(4);
-        let (_commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let (_commits_tx, commits) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
         let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
         let (finished_tx, finished) = oneshot::channel();
         sup.uploads.lock().await.insert(
@@ -1946,8 +1946,11 @@ mod tests {
                 size: 4,
                 transfer: 1,
             },
-            commands,
-            signals,
+            UploadIntake {
+                inbox: Arc::default(),
+                commits,
+                signals,
+            },
             finished_tx,
             UploadOutcome::live(),
         ));

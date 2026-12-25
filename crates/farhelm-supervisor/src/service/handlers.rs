@@ -39,14 +39,15 @@ use super::terminals::{
     join_forwarder, missing_agent_host, resolve_terminal,
 };
 use super::uploads::{
-    MAX_UPLOADS_PER_CONNECTION, UPLOAD_CHUNK_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadCommand,
-    UploadHandle, UploadOutcome, UploadRequest, UploadRoute, UploadSignal, commit_without_upload,
+    MAX_UPLOADS_PER_CONNECTION, UPLOAD_COMMIT_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadHandle,
+    UploadIntake, UploadOutcome, UploadRequest, UploadRoute, UploadSignal, commit_without_upload,
     run_upload,
 };
 use crate::scope::NoManager;
 use crate::store::{DedupScope, IntentClaim, LastOutcome, Transition};
 use crate::terminal_process::TerminalProbe;
 
+use farhelm_proto::tcp_relay::TcpRelayState;
 use farhelm_proto::{
     AgentVerb, ControlMsg, DetachCode, ErrorKind, Frame, MAX_SESSION_ID_BYTES,
     ResolvedGithubCheckout, SessionInfo, SessionLaunch, TerminalSelector,
@@ -2825,7 +2826,8 @@ async fn handle_begin_upload(
     }
 
     let transfer = sup.next_transfer.fetch_add(1, Ordering::Relaxed);
-    let (commands_tx, commands_rx) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+    let inbox = Arc::new(TcpRelayState::default());
+    let (commits_tx, commits_rx) = mpsc::channel(UPLOAD_COMMIT_QUEUE);
     let (signals_tx, signals_rx) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
     let (finished_tx, finished_rx) = oneshot::channel();
     let outcome = UploadOutcome::live();
@@ -2842,6 +2844,7 @@ async fn handle_begin_upload(
             finished: finished_rx,
         },
     );
+    let route_inbox = Arc::downgrade(&inbox);
     // A plain spawn, deliberately untracked by this connection's
     // `JoinSet`: a transfer is not a request handler, it outlives
     // the frame that started it by design, and every wait it
@@ -2866,8 +2869,11 @@ async fn handle_begin_upload(
             size,
             transfer,
         },
-        commands_rx,
-        signals_rx,
+        UploadIntake {
+            inbox,
+            commits: commits_rx,
+            signals: signals_rx,
+        },
         finished_tx,
         outcome.clone(),
     ));
@@ -2877,7 +2883,8 @@ async fn handle_begin_upload(
         UploadRoute {
             transfer,
             session: session_id,
-            commands: commands_tx,
+            inbox: route_inbox,
+            commits: commits_tx,
             signals: signals_tx,
             outcome,
             answered: false,
@@ -2903,33 +2910,12 @@ async fn handle_commit_upload(
     let refusal = match route {
         Some(route) if route.is_live() && !route.answered => {
             route.answered = true;
-            // `try_send`, not an awaiting send: this runs on the
-            // connection's read loop, which must stay free to
-            // process the very `AbortUpload` that could end a
-            // transfer whose queue is full.
-            match route.commands.try_send(UploadCommand::Commit { req_id }) {
-                Ok(()) => None,
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    let _ = route.signals.try_send(UploadSignal {
-                        reason: "this connection queued more upload data than it could \
-                                 be credited for"
-                            .to_string(),
-                        tell_client: true,
-                        session_gone: false,
-                    });
-                    Some((
-                        format!(
-                            "channel {channel} has more data queued than its credit \
-                             window allows, so this commit could not be accepted"
-                        ),
-                        ErrorKind::InvalidRequest,
-                    ))
-                }
-                // The transfer ended between the client sending
-                // this and it arriving; its tombstone knows why.
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    Some(commit_without_upload(Some(&*route), channel))
-                }
+            // False when the transfer ended between the client sending
+            // this and it arriving; its tombstone knows why.
+            if route.commit(req_id) {
+                None
+            } else {
+                Some(commit_without_upload(Some(&*route), channel))
             }
         }
         Some(route) if route.is_live() => Some((
