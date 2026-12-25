@@ -1,12 +1,13 @@
 # Session launcher: internals
 
-Rules for changing the launcher itself: its questions, the permission escalation notice, recent setups, the folder, host
-and model fields, custom flags, More options, the command pane, the folder default, waking a host, the repository list
-and refused creates. Most of these are user-visible details below the product parts' level; the code under
-`crates/gui/farhelm-gui/src/launcher/` documents the mechanisms. What the launcher must do for template dispatch (set
-the open-launcher slot each time it is shown, R-0QTCA; mark a launcher started unseen and hand a quick-launched session
-to `templates::name_quick_launched`, R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is stated
-in the templates INTERNALS.
+Rules for changing the launcher shell: the folder field and its default, the host picker, More options, the wrapper
+prefix and custom flags, the initial prompt, the repository list, the footer, the Command tab's agent type, older models
+in search, and what the shell's own files do for launch answers, permission escalation and Restart with. The rest of
+launch dispatch, search, the model field and recent setups is in `launch/`, `search/`, `model/` and `recents/`. Most of
+these are user-visible details below the product parts' level; the code under `crates/gui/farhelm-gui/src/launcher/`
+documents the mechanisms. What the launcher must do for template dispatch (set the open-launcher slot each time it is
+shown, R-0QTCA; mark a launcher started unseen and hand a quick-launched session to `templates::name_quick_launched`,
+R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is stated in the templates INTERNALS.
 
 ## Summary
 
@@ -82,6 +83,32 @@ in the templates INTERNALS.
 
 - R-MN0BY: The launcher reads the repository list once on opening and filters it locally; a failed read still permits
   manually entered owner/repo pairs.
+
+**Footer and Command tab**
+
+- R-84YN8: The launcher footer keeps its own bounded notices and names the launch target through the main action's
+  accessible name.
+- R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
+  declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
+  (R-XR5J9).
+
+**Older models in search**
+
+- R-KT8B8: Composer search lists older catalog matches under their own heading, still offers past-launch matches, and
+  keeps headings out of the keyboard's option indices.
+
+**Launch answers, permission escalation and Restart with**
+
+- R-SK9D8: A launch answer acts only after its source warning is shown; YOLO carries that permission through setting
+  writes or preview waits, hook-setup through its setting write.
+- R-TBNWK: Escalation checks run on completed agent-switch transactions (including cross-agent model/search picks and
+  full template replays).
+- R-T7TEN: Between harnesses compare effective permissions; before the first harness only explicit choices trigger it.
+- R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
+  starts and ends on (R-4XYRN).
+- R-AVXBQ: Restart with identifies directly integrated agent launches by stream kind and words its required conversation
+  field neutrally across all capture states, pointing to continuation-error IDs without claiming a resume command or
+  capture (detail).
 
 ## Rules
 
@@ -270,3 +297,91 @@ chosen.
 enforced_by: test:checkout_tests.rs::repository_history_loads_on_open_and_enter_picks_a_filtered_match,
 test:checkout_tests.rs::a_typed_pair_is_chosen_when_repository_history_fails,
 test:checkout_tests.rs::gh_search_offers_recent_repositories_and_a_valid_typed_pair
+
+### R-84YN8: The footer
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_launch_action_names_its_target_without_a_footer_summary,
+review
+
+### R-NTGC2: The declared agent type offers only declarable types
+
+For the built-in types, the list asks `LaunchHarness::declarable_by_command`, the same answer the create and template
+refusals use.
+
+Why: a create declaring any other type is refused, so offering one would only lead to a refusal after Launch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_commands_agent_type_offers_only_declarable_types
+
+### R-KT8B8: Older models in search
+
+Headings use the existing suggestion-list label.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::older_model_search_groups_known_rows_and_keeps_past_launches,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_model_list_heading_keeps_older_rows_keyboard_selectable
+
+### R-SK9D8: Answers act after their source warning
+
+Each launch answer can act once its source warning has been shown. The YOLO answer carries that permission through a
+setting write or a wait for the checkout preview: it waits for a loading preview and then submits
+(`Launcher::submit_or_wait_for_preview` in `crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). The hook-setup
+answer carries it through its setting write, and a loading preview refuses it (R-NGHY8).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
+review
+
+### R-TBNWK: When escalation is checked
+
+The permission set by the template that makes the switch is a deliberate choice, not an automatic fallback, so the
+comparison runs after that template's full replay, not after each inner edit. For several templates applied together,
+R-4XYRN says which drafts are compared and R-5RZZ4 which permission counts as chosen directly.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_cross_agent_model_pick_can_raise_the_banner,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_cross_agent_model_pick_shows_the_escalation_banner,
+review
+
+### R-T7TEN: What the escalation check compares
+
+Beyond R-2456G (the banner on an automatic move to a more dangerous permission), effective permissions include passive
+memory seeds; before the first harness a passive memory seed or a displayed default cannot trigger the notice.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice, review
+
+### R-T0FGA: Shells skip escalation
+
+Why: a shell has no permission mode. A shell that a template batch passes through does not matter, since only the agents
+before the batch and after its last switch are compared (R-4XYRN).
+
+enforced_by: review
+
+### R-AVXBQ: Restart with for a directly integrated agent
+
+This is how the launcher delivers R-0B625's directly integrated half. The editor's baseline (`RestartBaseline::of`) and
+the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch::has_resume`, which answers for a
+directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
+opens nothing, and neither names a harness (R-48XTJ).
+
+The conversation field is required while the session's offer is not `resume`, the only thing the app knows about the
+capture. For a terminal agent that means nothing resumable is captured. For a directly integrated agent it can mean,
+among other states the app cannot tell apart, that nothing is captured yet (the agent never answered its first session
+request), that the current run's agent can continue no conversation and so captures none, or that the session keeps a
+conversation an earlier run captured which its current run cannot continue, whose ID the failed Restart's error names
+(the supervisor's `direct_agent` R-A6JEC). While the current run can continue no conversation, the supervisor refuses a
+Restart with the same launch, named or not (R-A6JEC; `service/core` R-8J5JV). So the field's explanation is chosen by
+stream kind in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs`. The directly integrated one is worded to be
+true in every state: Farhelm has no conversation it can resume, the conversation entered needs a launch whose agent can
+continue it, and the error of a start or Restart that could not continue a conversation names the ID to enter.
+
+What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
+send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
