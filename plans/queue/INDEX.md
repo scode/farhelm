@@ -21,4 +21,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `paste-flags-and-proxy-secrets.md` — Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
 - [pending] `deletes-spare-what-you-use.md` — Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
 - [pending] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
-- [pending] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
+- [held] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
