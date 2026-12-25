@@ -29,7 +29,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launcher-environments-explain.md` — Make the launcher explain failed saves and unavailable recipes, ignore outdated presses, and find sessions by "local".
 - [pending] `recipes-and-containers-settings.md` — Show the current state of recipe builds, leftover containers and failed deletions, and guard paid build buttons. (after `host-commands-do-not-wait.md`, `containers-leave-nothing-behind.md`)
 - [in-flight 250e81] `session-pane-cards-offer-help.md` — Show the action that helps on session cards and questions, and make small sidebar controls do what they say.
-- [in-flight 8be8ad] `menus-and-help-stay-clear.md` — Keep hover help off open menus, open links near the window's edge at fractional scaling, and correct small texts.
+- [complete] `menus-and-help-stay-clear.md` — Keep hover help off open menus, open links near the window's edge at fractional scaling, and correct small texts.
 - [pending] `tests-gui-sessions.md` — Repair or add seven checks of the session list, the unreachable-host card, dictation, focus and file links. (after `keep-dictated-speech.md`, `host-settings-keep-edits.md`, `session-pane-cards-offer-help.md`)
 - [in-flight d6c05b] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
 - [in-flight b51e1e] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
