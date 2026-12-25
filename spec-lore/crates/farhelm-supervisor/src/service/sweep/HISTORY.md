@@ -24,6 +24,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   until the supervisor restarted. No launch runs without one now, so a cached "no" would only keep a repaired host
   broken; same source.
 
+## The supervisor and its own sweep
+
+- 2026-12-24 (R-SRER9): the maintainer decided that a sweep passes over the supervisor running it, and that on Linux
+  stopping a session's scope still ends a supervisor started inside it. Until then the sweep had no protected process at
+  all, and a supervisor the desktop app started from inside a session could be stopped or frozen by that session's Stop
+  or Delete; source: planning answer `service-spares-itself`, plan `app-starts-and-explains`.
+
 ## The macOS marker residual
 
 - undated (R-80D5P, R-W3ZFV): the alternatives for closing the macOS platform-binary residual, as they looked when the

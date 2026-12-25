@@ -5,9 +5,8 @@ host reports another identity than the recorded one. The question then lists it 
 configuration**. When another Farhelm still manages this machine, the way out is Take over on this machine's entry in
 Hosts.
 
-Today the app's window opens only once this machine's own host has connected, so only a host whose identity changes
-while the app is open leads to this. Most of it becomes reachable once the app opens while another Farhelm manages this
-machine. Check whether that has shipped before describing it.
+The app also opens while another Farhelm manages this machine, which is when this is met most easily. A host whose
+identity changes while the app is open leads to it too.
 
 - Look at: R-CC2S1 in `CONTRACT/durability-and-upgrades.md` and R-818J3 in `CONTRACT/settings-and-preferences.md`.
 - Probably affects the Settings page, which lists what refuses an import, and any page about moving to a new machine.
