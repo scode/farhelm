@@ -353,11 +353,6 @@ consequences.
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; the tab-switch and park half is fixed).
 
-- [`trailing-tensorlake-resume-on-suspending-stalls-120s.md`](trailing-tensorlake-resume-on-suspending-stalls-120s.md) —
-  Tensorlake Resume (`tensorlake/lifecycle.rs:290-346`) does not reject a `Suspending` sandbox, overwriting observed
-  `Suspending` with `Resuming…`, swallowing 409 Conflict, and stalling 120s while holding the host lock (borderline
-  `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-macos-modifier-dedup-drops-post-focus-press.md`](trailing-macos-modifier-dedup-drops-post-focus-press.md) —
   `MacWindowState::previous_modifier_flags` (`vendor/gpui_platform_macos/src/window.rs`) is never cleared on
   `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus

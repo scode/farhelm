@@ -61,8 +61,9 @@ pub(crate) async fn resume(
 /// while a Tensorlake Suspend may wait 60 seconds for the sandbox to settle
 /// and a Resume 120 ([`transition`]). Tensorlake's refusals that come before
 /// anything changes (a busy host, a host that is not an environment, no
-/// account key) are local and answer as before. A container host checks its
-/// container over SSH before it changes anything, inside the bound, so a slow
+/// account key) are local and answer as before, except Resume on a suspending
+/// sandbox, which needs one status read first (R-865W8). A container host checks
+/// its container over SSH before it changes anything, inside the bound, so a slow
 /// container host can meet the bound before that check ends; the 504's words
 /// stay true then too. A change still running at the bound answers with
 /// [`still_changing`]'s 504 and carries on under its provisioning lock and
@@ -276,6 +277,15 @@ async fn transition(
         Transition::AlreadyAtTarget,
     ) {
         return Ok(confirmed);
+    }
+    // Sent now, a Resume could wait out its whole limit while the sandbox settles as suspended, and hold the host
+    // meanwhile. A plain conflict, not the busy refusal: a launch would answer that one by retrying (R-A4G88), and the
+    // user should learn at once why it cannot start. Suspend goes on, because it only waits for the same end.
+    if resume && initial.status == SandboxStatus::Suspending {
+        return Err(refusal(
+            ErrorKind::Conflict,
+            "The sandbox is still suspending. Try again once the suspension finishes.",
+        ));
     }
     // Tokio may poll a new timeout's inner future once at an expired deadline.
     if tokio::time::Instant::now() >= deadline {

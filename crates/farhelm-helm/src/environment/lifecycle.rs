@@ -14,10 +14,11 @@ use farhelm_proto::{ErrorKind, LifecycleDirection, SuspendCause};
 /// or Resume).
 ///
 /// Typed rather than a plain conflict because it is the one lifecycle refusal
-/// a client may answer by waiting: the lock is released when that operation
-/// ends, while every other refusal here (not an environment host, no account
-/// key, a vendor failure) stays true however long the client waits. A launch
-/// waking its host retries on it (R-A4G88).
+/// a client may answer by retrying: the lock is released when that operation
+/// ends. A launch waking its host retries on it alone (R-A4G88). Most other
+/// refusals here (not an environment host, no account key) stay true however
+/// long the client waits. Resume on a suspending sandbox does not, but the
+/// maintainer chose to say so at once rather than have a launch wait for it.
 /// `http_error` answers it with 409 and the helm-only
 /// [`farhelm_proto::http::HOST_BUSY_HEADER`], so a provider's error text or a
 /// remote supervisor's reply can never make a client wait.

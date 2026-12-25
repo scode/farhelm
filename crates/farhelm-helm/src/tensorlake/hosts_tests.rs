@@ -2506,6 +2506,39 @@ async fn lifecycle_records_recovered_id_even_if_the_sandbox_is_already_at_target
     }
 }
 
+/// Spec: Resume on a suspending sandbox answers 409 with the reason after one
+/// status read. No resume is sent, the refusal has no busy marker, and the host
+/// is free again at once.
+///
+/// Why: the resume used to be sent, and could then wait 120 seconds for a
+/// sandbox that settled as suspended, with the host held. The missing
+/// marker is what gives a launch its draft back instead of making it retry by
+/// itself (R-A4G88).
+#[farhelm_testtrace::test]
+async fn resume_is_refused_at_once_while_the_sandbox_is_suspending() {
+    let api = FakeApi::default().with_sandbox(
+        "sbx-owned",
+        UNCONFIRMED_SANDBOX,
+        SandboxStatus::Suspending,
+    );
+    let sent = crate::environment::recipes::now_secs();
+    let (harness, host) = unconfirmed_sandbox_helm(&api, Some(sent)).await;
+    let (status, headers, body) = lifecycle_host_with_headers(&harness, host, "resume").await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("The sandbox is still suspending. Try again once the suspension finishes."),
+        "{body}"
+    );
+    assert!(!headers.contains_key(farhelm_proto::http::HOST_BUSY_HEADER));
+    assert_eq!(api.calls(), [format!("get {UNCONFIRMED_SANDBOX}")]);
+    assert!(harness.manager.try_host_provision_lock(host).is_some());
+    harness
+        .await_state(host, |state| {
+            !matches!(state, HostState::EnvironmentChanging { .. })
+        })
+        .await;
+}
+
 /// Spec: once Tensorlake has accepted a Suspend or Resume, one status read that
 /// fails in passing does not end it: the route answers 200 and the request was
 /// sent once. A 404 ends it after that read, with the reason, and the host is

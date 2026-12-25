@@ -97,11 +97,11 @@ pub const REMOVE_REMEDY_HEADER: &str = "x-farhelm-remove-remedy";
 pub const REMOVE_REMEDY_CHECK_FORGET: &str = "check-forget";
 /// Marks a Suspend or Resume refused only because another operation on that
 /// host (setup, an update, removal, an edit, another Suspend or Resume) still
-/// holds it: the one lifecycle refusal that waiting can clear, which is what a
-/// launch waking its host retries on. A 409 without it is a refusal that
-/// waiting will not change. Only the helm sets this header, from its own typed
-/// refusal, so neither a provider's text nor a supervisor's reply can make a
-/// client wait. The only value it carries is [`HOST_BUSY_OPERATION`].
+/// holds it. A launch waking its host retries on this marker alone (R-A4G88),
+/// so a 409 without it ends the launch, even where waiting would help. Only
+/// the helm sets this header, from its own typed refusal, so neither a
+/// provider's text nor a supervisor's reply can make a client wait. The only
+/// value it carries is [`HOST_BUSY_OPERATION`].
 pub const HOST_BUSY_HEADER: &str = "x-farhelm-host-busy";
 /// The one value of [`HOST_BUSY_HEADER`].
 pub const HOST_BUSY_OPERATION: &str = "operation-in-progress";

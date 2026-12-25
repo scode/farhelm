@@ -74092,3 +74092,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rmqrwlmnzuwl`, bookmark
   `plan/replaced-key-keeps-sandboxes/02-keep-polling-starts`,
   [#6352](https://github.com/scode/farhelm/pull/6352/changes).
+
+## trailing-tensorlake-resume-on-suspending-stalls-120s.md
+
+- Outcome: `fix code`
+- Assessment: You press Resume, or start a session, just as Tensorlake is suspending the sandbox. Farhelm shows Resuming
+  for up to two minutes and then says that it did not finish, although the sandbox has simply suspended. Meanwhile you
+  can't suspend, update or delete that sandbox; pressing Resume again afterwards works. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. transition() sends resume for any state but running, takes a
+  Conflict as 'changed elsewhere', and then polls until running, terminated or resume-failed, so a sandbox that settles
+  as suspended is polled until the 120-second deadline (crates/farhelm-helm/src/tensorlake/lifecycle.rs:203-345,
+  conflict arm at about 289). The app hides Resume once it has seen the suspension
+  (crates/gui/farhelm-gui/src/hosts/offers.rs:395-417), so this needs a click or an automatic start in the gap before
+  Farhelm notices. The host's provisioning lock is held meanwhile (R-3R5N9). The failure releases the hold (R-DMR7M).
+  Correction: if Tensorlake accepts a resume while suspending, nothing goes wrong. Not verified: What Tensorlake answers
+  to a resume of a suspending sandbox (409, or accepted and queued). The specs and lore record nothing. Bucket: `high`.
+  other fits better: a narrow window, a bounded wait, and a second Resume works.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: When resuming a sandbox that reads Suspending, wait until it reads Suspended and then send resume
+  within the same 120 seconds. The other shape refuses at once, saying to wait for the suspension to finish, as sandbox
+  creation already does. About 60 lines, tests included. Follow the council decision of 2026-12-23, which the maintainer
+  agreed with: refuse at once and say why.
+- Execution: Fixed as decided. Change `qskmnwvrmxws`, bookmark
+  `plan/replaced-key-keeps-sandboxes/03-refuse-resume-while-suspending`,
+  [#6353](https://github.com/scode/farhelm/pull/6353/changes).
