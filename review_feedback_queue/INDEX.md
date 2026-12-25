@@ -3374,10 +3374,6 @@ consequences.
   `replay_complete` (`farhelm-helm-client/src/fake/terminal.rs:307`) emits a second or late end-of-replay event that the
   real stream drops, and `parity.rs` never sends one.
 
-- [`quit-leaves-partial-credential-export.md`](quit-leaves-partial-credential-export.md) — Quit does not wait for or
-  clean up `write_private_atomically` (`transfers.rs:799`), so quitting mid-export can leave a hidden `.partial` file in
-  the chosen folder, possibly with unencrypted credentials.
-
 - [`import-column-order-untested.md`](import-column-order-untested.md) — Test gap: the import binds grants, switches and
   35 preferences by position (`store/config_bundle.rs` near 3248), and the grant test only sums the five permissions, so
   a swap would pass.

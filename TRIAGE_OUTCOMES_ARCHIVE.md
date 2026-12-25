@@ -68088,3 +68088,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `zmmsrtut`, bookmark `plan/config-transfer-is-safe/02-export-copy`,
   [#6261](https://github.com/scode/farhelm/pull/6261/changes).
+
+## quit-leaves-partial-credential-export.md
+
+- Outcome: `fix code`
+- Assessment: You export your configuration with credentials included and quit the app in the moment it is writing the
+  file. A hidden, partly written copy with your unencrypted credentials can stay in the folder you chose. Nothing tells
+  you it is there, so you won't delete it when you delete the export. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. write_private_atomically creates .<name>.<uuid>.partial with mode 0600 and removes
+  it only when a step returns an error (crates/farhelm-helm-client/src/transfers.rs, export_config and below). On quit
+  the desktop app cleans up downloads but knows nothing of an export (crates/farhelm-desktop/src/lib.rs:252-262). The
+  quit handler returns a finished future (crates/gui/farhelm-gui/src/bootstrap.rs:404-417), and the client's runtime is
+  shut down without waiting (crates/farhelm-helm-client/src/lib.rs:137). The comment in export_config that the file is
+  'always either renamed or removed' is wrong for a quit. The file is readable only by the user's account. Not verified:
+  Not run. On Linux the helm's own stop may happen to give the write time to finish. Bucket: `other`. other only because
+  no route is shown by which someone else reads the file. If an unnoticed plain copy of credentials counts as a security
+  impact by itself, it belongs in highest; the maintainer should confirm.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix code`.
+- Completion criteria: Remember the temporary file while it exists and remove it on the quit path, as downloads do. No
+  start-up sweep (R-7NVTN). About 80 lines, tests included.
+- Execution: Fixed as decided. Change `sponvrxq`, bookmark `plan/config-transfer-is-safe/03-quit-export`,
+  [#6262](https://github.com/scode/farhelm/pull/6262/changes).

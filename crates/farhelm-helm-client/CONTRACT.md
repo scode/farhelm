@@ -47,8 +47,8 @@ side of the UI channel is the helm's.
 - R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
   that ends early is a lost connection, never a short file.
 - R-BX66A: Configuration export, inspection and import are plain-HTTP transfers that refuse a path that is not valid
-  UTF-8; an export is written privately and atomically (mode 0600, removed on error) and a cut-short body is never
-  published.
+  UTF-8; an export is written privately and atomically (mode 0600; its temporary file is removed on error and when the
+  app quits) and a cut-short body is never published.
 
 **Terminal stream reconnects**
 
@@ -159,8 +159,10 @@ read, written or sent (R-039HR).
 
 An export's bytes come through this process and are written to the path the user picked, because the bundle may hold
 credentials unencrypted (R-GTD84): the client writes them to a new mode-0600 file beside the destination, syncs it and
-renames it over the destination, and on any failure removes it and leaves the destination as it was. A body that ends
-early, an answer over 64 MiB or a refusal writes nothing.
+renames it over the destination, and on any failure removes it and leaves the destination as it was. Quitting the
+desktop app runs no destructors, so its quit path removes the temporary file of an export still being written and lets
+no new one start (R-NVVVC). A crash or a force-quit can still leave one behind; no start-up sweep looks for it
+(R-7NVTN). A body that ends early, an answer over 64 MiB or a refusal writes nothing.
 
 Inspection and import stream the chosen file with its size declared, refusing a file over 64 MiB before sending, so an
 import abandoned before its body went out whole is never applied. The import sends back the digest its inspection
@@ -170,7 +172,8 @@ enforced_by: test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_i
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_failed_export_leaves_the_destination_alone,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_bundle_over_the_cap_is_refused_before_sending,
-test:crates/farhelm-helm-client/src/transfers/tests.rs::inspect_and_import_send_the_file_with_the_confirmed_digest
+test:crates/farhelm-helm-client/src/transfers/tests.rs::inspect_and_import_send_the_file_with_the_confirmed_digest,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::quitting_removes_a_partial_export_and_refuses_new_ones, review
 
 ### R-FCWQN: The terminal reconnect ladder
 

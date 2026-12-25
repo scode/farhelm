@@ -16,6 +16,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   retried after 60 s instead of 5 s. Source: triage outcome `slow-link-never-opens-long-direct-transcript.md`, plan
   `direct-history-survives-restart`.
 
+## Maintainer-confirmed decisions
+
+- 2026-12-24 (R-BX66A): the maintainer decided that quitting the app removes the temporary file of a configuration
+  export still being written, since it may hold saved credentials in the clear. Before, a quit at that moment left the
+  hidden file in the folder the user had chosen. The quit path was chosen over a sweep at the next start (R-7NVTN). The
+  maintainer approved the rule's new wording the same day. Source: triage outcome
+  `quit-leaves-partial-credential-export.md`, plan `config-transfer-is-safe`.
+
 ## Corrections
 
 - 2026-12-11 (R-NVPBC): the summary now names `other` among the detach codes the desktop app reattaches after; it had

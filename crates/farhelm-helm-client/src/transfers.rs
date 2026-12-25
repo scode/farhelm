@@ -43,7 +43,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll};
 
 use farhelm_proto::file_transfers::{DownloadReply, FileRequest, UploadReply};
@@ -252,8 +252,9 @@ impl Transfers {
     ///
     /// The file appears whole or not at all: the bundle is read into memory (at most [`MAX_BUNDLE_BYTES`]), written
     /// to a new mode-0600 file beside `destination`, synced, and renamed over it. An answer that ends early, a refused
-    /// export, or a failed write leaves `destination` as it was and no temporary file behind. A path that is not
-    /// valid UTF-8 is refused before anything is sent (R-039HR).
+    /// export, or a failed write leaves `destination` as it was and no temporary file behind. So does quitting the app
+    /// meanwhile, as long as its quit path calls [`cleanup_partial_exports`]. A path that is not valid UTF-8 is
+    /// refused before anything is sent (R-039HR).
     pub fn export_config(
         &self,
         include_credentials: bool,
@@ -794,15 +795,89 @@ async fn export_config(
         ))
     })
     .await?;
-    // Blocking file I/O stays off the runtime's workers; a dropped transfer still lets the write finish, so the
-    // temporary file is always either renamed or removed.
-    tokio::task::spawn_blocking(move || write_private_atomically(&destination, &bundle))
-        .await
-        .map_err(|error| TransferError::NotSaved(error.to_string()))?
-        .map_err(|error| TransferError::NotSaved(error.to_string()))
+    // Blocking file I/O stays off the runtime's workers. A dropped transfer still lets the write finish, so while the
+    // app runs the temporary file is always either renamed or removed. A quit can end the process mid-write, which is
+    // what `EXPORT_STAGING` is for.
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
+        write_private_atomically(&destination, &EXPORT_STAGING, |file| {
+            file.write_all(&bundle)
+        })
+    })
+    .await
+    .map_err(|error| TransferError::NotSaved(error.to_string()))?
+    .map_err(|error| TransferError::NotSaved(error.to_string()))
 }
 
-/// Write `bytes` to `destination` as a mode-0600 file that appears whole or not at all.
+/// The temporary files of the exports being written now, so that quitting can remove them (R-BX66A).
+///
+/// `None` once the app is quitting: no export starts after that. Creating a file and recording it happen under one
+/// lock, so the quit path misses none. Writing, syncing and renaming happen without it, so Quit waits for a file to be
+/// created at most, never for its write. The helm has the same arrangement for downloads (`NativeStaging` in its
+/// `downloads.rs`). The two stay apart because that one tracks directories owned by its tasks, and sharing a type would
+/// take more code than it saves.
+struct ExportStaging(Mutex<Option<Vec<PathBuf>>>);
+
+/// This process's exports. Tests use a registry of their own, since closing this one is for good.
+static EXPORT_STAGING: ExportStaging = ExportStaging::new();
+
+impl ExportStaging {
+    const fn new() -> ExportStaging {
+        ExportStaging(Mutex::new(Some(Vec::new())))
+    }
+
+    /// A poisoned lock still holds a valid list, and this crate must not panic (R-PYF94).
+    fn files(&self) -> MutexGuard<'_, Option<Vec<PathBuf>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Create `temporary` exclusively with mode 0600 and record it, or refuse when the app is quitting.
+    fn create(&self, temporary: &Path) -> std::io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut files = self.files();
+        let Some(files) = files.as_mut() else {
+            return Err(std::io::Error::other("Farhelm is quitting"));
+        };
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(temporary)?;
+        files.push(temporary.to_owned());
+        Ok(file)
+    }
+
+    /// Stop tracking `temporary`, which was renamed or removed.
+    fn forget(&self, temporary: &Path) {
+        if let Some(files) = self.files().as_mut() {
+            files.retain(|file| file != temporary);
+        }
+    }
+
+    /// Refuse every later export and remove the files of those still being written. Such a write then fails at its
+    /// rename and leaves its destination alone. One that renamed its file just before leaves nothing to remove.
+    fn cleanup(&self) {
+        let files = self.files().take().unwrap_or_default();
+        for file in files {
+            if let Err(error) = std::fs::remove_file(&file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "could not remove a partial configuration export on quit");
+            }
+        }
+    }
+}
+
+/// Remove the temporary file of any configuration export still being written, which may hold credentials in the clear.
+///
+/// The desktop app's quit path calls this, because quitting runs no destructors (R-BX66A) and waits for no transfer
+/// (R-W5BYY). It runs on the main thread, so it only removes files and never panics. It refuses every later export in
+/// this process, so call it only when quitting. A crash or a force-quit can still leave a file behind.
+pub fn cleanup_partial_exports() {
+    EXPORT_STAGING.cleanup();
+}
+
+/// Write what `fill` writes to `destination`, as a mode-0600 file that appears whole or not at all.
 ///
 /// The bytes go to a new temporary file in the destination's directory (so the rename cannot cross filesystems),
 /// created exclusively with mode 0600 and set to 0600 again by descriptor in case the creation mode was masked
@@ -810,10 +885,14 @@ async fn export_config(
 /// another user could read a partial or a complete copy (R-2CQ24). On any failure the temporary file is removed and
 /// `destination` keeps whatever it held. The directory is synced after the rename, best effort: the file's contents
 /// are already durable, and a failure there would only leave the old name visible after a crash.
-fn write_private_atomically(destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-
+///
+/// `staging` knows the temporary file for as long as it exists, so that quitting removes it too. `fill` is a closure so
+/// that a test can quit in the middle of the write.
+fn write_private_atomically(
+    destination: &Path,
+    staging: &ExportStaging,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let name = destination
         .file_name()
         .ok_or_else(|| std::io::Error::other("the destination names no file"))?;
@@ -826,26 +905,33 @@ fn write_private_atomically(destination: &Path, bytes: &[u8]) -> std::io::Result
     temporary_name.push(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
     let temporary = directory.join(temporary_name);
 
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    let written = (|| {
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, destination)
-    })();
-    if let Err(error) = written {
+    let file = staging.create(&temporary)?;
+    let written = fill_and_rename(file, fill, &temporary, destination);
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
-        return Err(error);
     }
+    staging.forget(&temporary);
+    written?;
     if let Ok(directory) = std::fs::File::open(directory) {
         let _ = directory.sync_all();
     }
     Ok(())
+}
+
+/// Have `fill` write `file`, the new file at `temporary`, sync it and rename it over `destination`. Fails without
+/// touching `destination` when the quit path has removed `temporary` meanwhile.
+fn fill_and_rename(
+    mut file: std::fs::File,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    temporary: &Path,
+    destination: &Path,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    fill(&mut file)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(temporary, destination)
 }
 
 /// POST the configuration file `file` to the bundle route `path`, streamed from disk with its size declared, and decode
