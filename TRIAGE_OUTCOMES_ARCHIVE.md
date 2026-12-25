@@ -77487,3 +77487,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 80 lines, tests included.
 - Execution: Fixed as decided. Change `ynzymyousvsn`, bookmark `plan/tests-helm-store/03-import-columns`,
   [#6538](https://github.com/scode/farhelm/pull/6538/changes).
+
+## podman-claim-images-helpers-untested.md
+
+- Outcome: `fix code`
+- Assessment: If the account behind a Podman host changes, Farhelm refuses to switch while old images or helper
+  containers still need cleaning up. If that refusal broke for those two kinds, they could be left behind using disk
+  space, and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
+  guards are in crates/farhelm-helm/src/store/podman.rs (about 453 and 477) through referenced_place_reason (350-385).
+  The only test for R-H69T6 pins the place with a session container (about 888). environment/podman/tests.rs:1573 covers
+  removal and retargeting, and the moved-place build test (about 1925) does not settle a moved claim. Bucket: `other`.
+  Other fits.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Repeat the changed-account and duplicate-account assertions with a retired image, then with a
+  helper container. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `mxryvzmvxnoy`, bookmark `plan/tests-helm-store/04-container-claims`,
+  [#6539](https://github.com/scode/farhelm/pull/6539/changes).
