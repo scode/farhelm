@@ -227,14 +227,16 @@ open questions are input for the spec-compliance review.
 13. (warning) history words in current rules;
 14. (warning) owned code citing a part's rules when its module neither implements that part nor pins those rules in
     `implements_rules` (paths marked `[[bookkeeping]]` in every owner are exempt; check 6 still checks that cited IDs
-    exist);
+    exist). The warning names the code and the module's manifest, so `--warnings` filtered by either shows it: an
+    edit that only narrows the manifest leaves warnings about code the edit never touches;
 15. (listed) every `open-question:`, for `--list-open-questions`;
 16. (warning) a rule's summary, title or detail prose names a repository file (backticked, outside code blocks, with
     check 9's path reading, `looks_like_path`) whose own routing does not list that rule: `resolve` for the file must
     list the rule's spec file at the full, summary or index tier, and an index-tier listing pinned to specific rules
     must pin this one. A token names the file it is at the repository root or in the spec's module (both is
     ambiguous and skipped); a bare name found in neither counts only when exactly one tracked file has it, so `lib.rs`
-    names nothing while the root's `Cargo.toml` is still checked. Spec files, the nested legacy specs, `spec-lore/`,
+    names nothing while the root's `Cargo.toml` is still checked. Files a bare name never means (`BARE_NAME_EXCLUDED`:
+    tool configuration, queue records, fixtures) are not counted. Spec files, the nested legacy specs, `spec-lore/`,
     `lore/` and files whose routing already fails are skipped. The warning names both files, so `--warnings` filtered
     by either shows it;
 17. (warning) a module's Rust code uses a module that is neither itself, an ancestor, nor in its manifest's `depends`
@@ -439,7 +441,8 @@ OLD_CITATION_EXEMPT = (
     ("scripts/test-spec-for.py", BOTH),  # its self-test
     ("scripts/check-agents-md.py", BOTH),  # names the old files as examples of file-shaped tokens and in its fixtures
     ("docs/codex-input-investigation.md", ("SPEC.md",)),  # "SPEC.md" is the text a user typed in the bug report
-    # In these directories a bare SPEC.md is the directory's own nested legacy spec, not the old root spec.
+    # In these directories a bare SPEC.md is the directory's own nested legacy spec, not the old root spec. A mention
+    # of the old spec's frozen copy by its path is still a citation there (`_scan_old_citations_file`).
     ("crates/terminal-host/", ("SPEC.md",)),
     ("deflake/", ("SPEC.md",)),
     ("docs/docs-shots/", ("SPEC.md",)),
@@ -3612,16 +3615,25 @@ def label(entry: Entry) -> str:
 
 
 def diff_changed_paths(root: Path, spec_arg: str) -> list[str]:
-    """Changed paths (both names of renames, deleted paths, and untracked files when `<head>` is omitted) of a diff."""
+    """Changed paths (both names of renames, deleted paths, and untracked files when `<head>` is omitted) of a diff.
+
+    Each side must name a revision; anything else is a usage error (exit 2). `git diff` alone takes a file name as a
+    path filter and `--stat` as an option, so a mistyped argument would come back as a diff without changed paths, and
+    `check --warnings` would report that no warning applies. Resolving each side to its tree first also lets a branch
+    that shares its name with a file or folder work.
+    """
     if "..." in spec_arg:
         raise ToolError("--diff takes <base> or <base>..<head>; the three-dot form is not supported", 2)
     base, _, head_raw = spec_arg.partition("..")
     if not base:
         raise ToolError("--diff needs a base revision", 2)
     head = head_raw or None
-    rev_args = [base] if head is None else [base, head]
+    revs = [base] if head is None else [base, head]
     try:
-        tokens = run_git(root, "diff", "--name-status", "-z", "-M", *rev_args).decode().split("\0")
+        trees = [
+            run_git(root, "rev-parse", "--verify", "--end-of-options", rev + "^{tree}").decode().strip() for rev in revs
+        ]
+        tokens = run_git(root, "diff", "--name-status", "-z", "-M", *trees, "--").decode().split("\0")
     except ToolError as err:
         raise ToolError(f"cannot diff {spec_arg!r}: {err}", 2) from err
     paths: list[str] = []
@@ -4396,7 +4408,9 @@ def _scan_old_citations_file(
                 continue
             # The exemption table is keyed by file name; a bare `SPEC_impl` is that file under another spelling.
             name = match.group() if match.group().endswith(".md") else match.group() + ".md"
-            if name in exempt_names:
+            # An exemption excuses what the bare name means in that place (a directory's own SPEC.md). A path through
+            # the frozen directory can only mean the old root spec, wherever it is written.
+            if name in exempt_names and not prefix.endswith(FROZEN_DIR + "/"):
                 continue
             errors.append(
                 f"{path}:{number}: cites the old {match.group()}; cite the rule ID instead (spec-for --old "
@@ -5152,7 +5166,8 @@ def run_checks(mapping: Mapping) -> CheckResult:
                             {part_of[r] for r in cited if r in part_of and r not in pinned} - implemented - {GLOBAL_PART}
                         ):
                             warnings.append(
-                                f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
+                                f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not "
+                                f"implement ({mod.manifest_path})"
                             )
         if want_old:
             _scan_old_citations_file(path, text, queued_plans, partial_exempt, both_set, citation_errors)
@@ -5249,6 +5264,14 @@ def run_checks(mapping: Mapping) -> CheckResult:
     return CheckResult(errors, warnings, sorted(open_questions))
 
 
+# Files a bare name in a rule never means, so check 16 neither resolves the name to one nor lets one make the name
+# ambiguous. `.cargo/` is this repository's own build configuration, while a rule's `config.toml` is a user's file.
+# `review_feedback_queue/` records are archived review output whose manifests share names with files the product
+# writes. A `fixtures/` directory holds test copies, often under the very name of the real file a rule means.
+# `.config/` is not here on purpose: a rule that says `nextest.toml` does mean the one file there.
+BARE_NAME_EXCLUDED = re.compile(r"^\.cargo/|^review_feedback_queue/|(?:^|/)fixtures/")
+
+
 def named_file(tree: Tree, base: str, path: str, paths_by_basename: dict[str, list[str]]) -> str | None:
     """The one tracked file a path token in a spec of module `base` names, or None when it names no file or several.
 
@@ -5256,13 +5279,15 @@ def named_file(tree: Tree, base: str, path: str, paths_by_basename: dict[str, li
     slash) as the basename of any file. Check 16 needs the file itself. A token found at the root or under the module
     names that file, even a bare name other files share (a rule saying "the root `Cargo.toml`" means that one); found
     in both places it reads two ways and names nothing. Only a bare name found in neither falls back to the basename,
-    and then only when exactly one tracked file carries it (`ring.rs` yes, `lib.rs` in a tree with many no).
+    and then only when exactly one tracked file outside `BARE_NAME_EXCLUDED` carries it (`ring.rs` yes, `lib.rs` in a
+    tree with many no). Check 9 keeps accepting an excluded file's name: it asks whether the name exists at all, and
+    a rule about a user's `config.toml` must pass it.
     """
     candidates = {path} & tree.paths
     if base != ".":
         candidates |= {join(base, path)} & tree.paths
     if not candidates and "/" not in path:
-        candidates = set(paths_by_basename.get(path, ()))
+        candidates = {p for p in paths_by_basename.get(path, ()) if not BARE_NAME_EXCLUDED.search(p)}
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
