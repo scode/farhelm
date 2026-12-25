@@ -232,10 +232,13 @@ impl EnvironmentProvider for Tensorlake {
                         ErrorKind::Conflict,
                         crate::environment::build::CONFIG_IMPORT_OVERLAP.into(),
                     ),
-                    StartRefusal::Storage(_) => (
-                        ErrorKind::Internal,
-                        "could not read or record recipe build ownership".into(),
-                    ),
+                    // The user gets a general message, so the log is the only
+                    // place that says what failed.
+                    StartRefusal::Storage(error) => {
+                        let message = "could not read or record recipe build ownership";
+                        crate::store::warn_storage(message, &error);
+                        (ErrorKind::Internal, message.into())
+                    }
                 };
                 refusal(kind, message)
             })
@@ -252,7 +255,11 @@ impl EnvironmentProvider for Tensorlake {
                 CleanupRefusal::Missing => (ErrorKind::NotFound, "the recipe no longer exists".into()),
                 CleanupRefusal::NoApiKey => (ErrorKind::InvalidRequest, "this recipe has Tensorlake resources; save a Tensorlake API key to clean them up".into()),
                 CleanupRefusal::Tensorlake(reason) => (ErrorKind::Unavailable, reason),
-                CleanupRefusal::Storage(_error) => (ErrorKind::Internal, "could not read or record recipe cleanup ownership".into()),
+                CleanupRefusal::Storage(error) => {
+                    let message = "could not read or record recipe cleanup ownership";
+                    crate::store::warn_storage(message, &error);
+                    (ErrorKind::Internal, message.into())
+                }
             };
             refusal(kind, message)
         })

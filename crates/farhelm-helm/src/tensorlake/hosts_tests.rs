@@ -641,6 +641,83 @@ async fn a_start_outlives_a_failed_status_read() {
     assert_eq!(api.reads(), 2);
 }
 
+/// Spec: when Farhelm cannot read its recipes during a Rebuild or a cleanup, the
+/// user gets the general message and the log gets one warning with the cause:
+/// the recipe that cannot be decoded, or the database's own error.
+///
+/// Why: both used to drop the error, so nobody could tell from the message or
+/// the log what went wrong.
+#[farhelm_testtrace::test]
+async fn a_recipes_storage_failure_reaches_the_log() {
+    let (_dir, store, tensorlake) = service(&FakeApi::default()).await;
+    let events = Arc::new(crate::feed::FleetEvents::new());
+    crate::environment::recipes::tests_support::create(&store, "garbled").await;
+    store
+        .conn()
+        .call("garble a recipe", |conn| {
+            Ok(conn
+                .execute_batch("UPDATE tensorlake_recipes SET state_json = '{\"snapshot\": 7}'")?)
+        })
+        .await
+        .unwrap();
+    let garbled = tensorlake
+        .rebuild_recipe(
+            "garbled",
+            farhelm_proto::Place::TensorlakeAccount,
+            Arc::clone(&events),
+        )
+        .await
+        .unwrap_err();
+    let deletion = tensorlake
+        .builds()
+        .begin_delete("rust", tensorlake.builds().import_generation(), &events)
+        .unwrap();
+    store
+        .conn()
+        .call("break the recipes", |conn| {
+            Ok(conn.execute_batch("DROP TABLE tensorlake_recipes")?)
+        })
+        .await
+        .unwrap();
+
+    let rebuild = tensorlake
+        .rebuild_recipe(
+            "other",
+            farhelm_proto::Place::TensorlakeAccount,
+            Arc::clone(&events),
+        )
+        .await
+        .unwrap_err();
+    let cleanup = tensorlake
+        .clean_recipe("rust", &deletion)
+        .await
+        .unwrap_err();
+    let log = crate::test_capture::current();
+    let build = "could not read or record recipe build ownership";
+    let clean = "could not read or record recipe cleanup ownership";
+    for (error, message) in [(garbled, build), (rebuild, build), (cleanup, clean)] {
+        assert_eq!(error.to_string(), message);
+    }
+    let causes = |message| -> Vec<String> {
+        crate::test_capture::matching(&log, message)
+            .iter()
+            .map(|event| {
+                event
+                    .field("error")
+                    .expect("the cause is logged")
+                    .to_string()
+            })
+            .collect()
+    };
+    let builds = causes(build);
+    assert_eq!(builds.len(), 2, "{builds:?}");
+    assert!(builds[0].contains("garbled"), "{builds:?}");
+    assert!(builds[1].contains("no such table"), "{builds:?}");
+    let cleanups = causes(clean);
+    assert_eq!(cleanups.len(), 1, "{cleanups:?}");
+    assert!(cleanups[0].contains("no such table"), "{cleanups:?}");
+}
+
 /// Setup that finds the sandbox suspended says to resume it, also on a sandbox
 /// that a failed session launch left behind, because it keeps the sandbox. A
 /// session launch doesn't: it may already have deleted the sandbox by the time

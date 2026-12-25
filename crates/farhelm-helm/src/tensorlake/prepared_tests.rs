@@ -760,6 +760,32 @@ async fn pending_preparation_absence_waits_for_the_settle_boundary() {
     assert!(f.state().await.prepare_pending_create_at.is_none());
 }
 
+/// Spec: a recipe cleanup that cannot record the preparation sandbox it found
+/// reports a storage failure, not one of Tensorlake's.
+///
+/// Why: only a storage failure is logged with its cause. Reported as
+/// Tensorlake's, it would leave the user a general message and the log nothing.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_cleanup_that_cannot_record_the_preparer_is_a_storage_failure() {
+    let (f, _, _) = preparation_fixture().await;
+    let tag = helm_tag(&f.store.registry_namespace().await.unwrap());
+    seed_sandbox(
+        &mut f.api.model(),
+        "found",
+        &preparer_name(&tag, RECIPE),
+        "running",
+    );
+    f.set_state(|state| state.prepare_pending_create_at = Some(now_secs()))
+        .await;
+    f.builds
+        .snapshots
+        .fail_preparer_record
+        .store(true, Ordering::SeqCst);
+    let refusal = f.builds.clean_for_delete(RECIPE).await.err().unwrap();
+    assert!(matches!(refusal, CleanupRefusal::Storage(_)), "{refusal:?}");
+    assert!(f.state().await.prepare_pending_create_at.is_some());
+}
+
 /// A host's source-use guard blocks retirement, while independent build work
 /// can finish its expensive phases. Releasing it allows atomic publication.
 #[farhelm_testtrace::test(start_paused = true)]

@@ -591,7 +591,11 @@ impl RecipeBuilds {
                     StartRefusal::NoSshKey(message) => message,
                     StartRefusal::Deleting => "the recipe is being deleted".into(),
                     StartRefusal::ConfigImport => CONFIG_IMPORT_OVERLAP.into(),
-                    StartRefusal::Storage(_) => "Farhelm could not read the recipe".into(),
+                    StartRefusal::Storage(error) => {
+                        let message = "Farhelm could not read the recipe";
+                        crate::store::warn_storage(message, &error);
+                        message.into()
+                    }
                 })
             })?;
         let receiver = self
@@ -1012,17 +1016,19 @@ impl RecipeBuilds {
         key: &ApiKey,
         builder: &str,
     ) -> Result<(), ReconcileFailure> {
+        let storage = |error| ReconcileFailure::Storage("build", error);
+        let tensorlake = |error| ReconcileFailure::Tensorlake("build", error);
         let state = self
             .store
             .tensorlake_recipe_row(recipe)
             .await
-            .map_err(ReconcileFailure::Storage)?
-            .ok_or_else(|| ReconcileFailure::Storage(anyhow::anyhow!("the recipe was deleted")))?
+            .map_err(storage)?
+            .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
             .1;
         if let Some(id) = &state.builder_sandbox_id {
             self.sweep_builder(recipe, key, id)
                 .await
-                .map_err(ReconcileFailure::Tensorlake)?;
+                .map_err(tensorlake)?;
         }
         if state.pending_create_at.is_none() {
             return Ok(());
@@ -1031,25 +1037,25 @@ impl RecipeBuilds {
             Ok(found) => {
                 self.record_builder(recipe, &found.id)
                     .await
-                    .map_err(ReconcileFailure::Storage)?;
+                    .map_err(storage)?;
                 self.sweep_builder(recipe, key, &found.id)
                     .await
-                    .map_err(ReconcileFailure::Tensorlake)?;
+                    .map_err(tensorlake)?;
             }
             Err(TensorlakeError::NotFound { .. }) => {
                 if let Some(sent) = state.pending_create_at {
                     if now_secs() < sent + CREATE_SETTLE_SECS {
-                        return Err(ReconcileFailure::StillStarting);
+                        return Err(ReconcileFailure::StillStarting("build"));
                     }
                     self.store
                         .update_tensorlake_recipe_state(recipe, |_, state| {
                             state.pending_create_at = None;
                         })
                         .await
-                        .map_err(ReconcileFailure::Storage)?;
+                        .map_err(storage)?;
                 }
             }
-            Err(error) => return Err(ReconcileFailure::Tensorlake(error)),
+            Err(error) => return Err(tensorlake(error)),
         }
         Ok(())
     }
@@ -1430,15 +1436,16 @@ impl RecipeBuilds {
             .await
             .map_err(CleanupRefusal::Storage)?;
         drop(publication);
+        let unsettled = |failure| match failure {
+            ReconcileFailure::Storage(_, error) => CleanupRefusal::Storage(error),
+            other => CleanupRefusal::Tensorlake(super::shell::shown(&other.to_string())),
+        };
         self.reconcile_builder(name, &key, &builder_name(&tag, name))
             .await
-            .map_err(|failure| match failure {
-                ReconcileFailure::Storage(error) => CleanupRefusal::Storage(error),
-                other => CleanupRefusal::Tensorlake(other.to_string()),
-            })?;
+            .map_err(unsettled)?;
         self.reconcile_preparer(name, &key, &preparer_name(&tag, name))
             .await
-            .map_err(|error| CleanupRefusal::Tensorlake(super::shell::shown(&error.to_string())))?;
+            .map_err(unsettled)?;
         self.delete_retired(name, &key).await.map_err(tensorlake)?;
         self.store
             .update_tensorlake_recipe_state(name, |_, state| {
@@ -2060,22 +2067,30 @@ impl RecipeBuilds {
         recipe: &str,
         key: &ApiKey,
         name: &str,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), ReconcileFailure> {
+        let storage = |error| ReconcileFailure::Storage("preparation", error);
+        let tensorlake = |error| ReconcileFailure::Tensorlake("preparation", error);
         let state = self
             .store
             .tensorlake_recipe_row(recipe)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("the recipe was deleted"))?
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
             .1;
         if let Some(id) = state.preparer_sandbox_id {
-            self.sweep_owned_sandbox(recipe, key, &id, true).await?;
+            self.sweep_owned_sandbox(recipe, key, &id, true)
+                .await
+                .map_err(tensorlake)?;
         }
         if let Some(sent) = state.prepare_pending_create_at {
             match self.snapshots.api.get_sandbox(key, name).await {
                 Ok(found) => {
-                    self.record_preparer(recipe, &found.id).await?;
+                    self.record_preparer(recipe, &found.id)
+                        .await
+                        .map_err(storage)?;
                     self.sweep_owned_sandbox(recipe, key, &found.id, true)
-                        .await?;
+                        .await
+                        .map_err(tensorlake)?;
                 }
                 Err(TensorlakeError::NotFound { .. })
                     if now_secs().saturating_sub(sent) >= CREATE_SETTLE_SECS =>
@@ -2084,12 +2099,13 @@ impl RecipeBuilds {
                         .update_tensorlake_recipe_state(recipe, |_, state| {
                             state.prepare_pending_create_at = None;
                         })
-                        .await?;
+                        .await
+                        .map_err(storage)?;
                 }
-                Err(TensorlakeError::NotFound { .. }) => anyhow::bail!(
-                    "a preparation sandbox Farhelm asked Tensorlake for may still be starting; try again in a few minutes"
-                ),
-                Err(error) => return Err(error.into()),
+                Err(TensorlakeError::NotFound { .. }) => {
+                    return Err(ReconcileFailure::StillStarting("preparation"));
+                }
+                Err(error) => return Err(tensorlake(error)),
             }
         }
         Ok(())
@@ -2108,18 +2124,21 @@ pub(crate) fn create_was_refused(error: &TensorlakeError) -> bool {
     )
 }
 
-/// Why settling a recipe's builder did not finish.
+/// Why settling what an earlier job left at Tensorlake did not finish. Each
+/// case names the job, "build" or "preparation", for its message. A storage
+/// failure stays apart from Tensorlake's, because the message leaves its cause
+/// out and a recipe's cleanup has to log it.
 #[derive(Debug, thiserror::Error)]
 enum ReconcileFailure {
     /// A create Farhelm sent may still produce a sandbox.
     #[error(
-        "a build sandbox Farhelm asked Tensorlake for may still be starting; try again in a few minutes"
+        "a {0} sandbox Farhelm asked Tensorlake for may still be starting; try again in a few minutes"
     )]
-    StillStarting,
-    #[error("Farhelm could not delete the previous build sandbox: {0}")]
-    Tensorlake(TensorlakeError),
-    #[error("Farhelm could not record the previous build sandbox")]
-    Storage(anyhow::Error),
+    StillStarting(&'static str),
+    #[error("Farhelm could not delete the previous {0} sandbox: {1}")]
+    Tensorlake(&'static str, TensorlakeError),
+    #[error("Farhelm could not record the previous {0} sandbox")]
+    Storage(&'static str, anyhow::Error),
 }
 
 /// `POST /api/tensorlake/recipes/{name}/build`: start building the recipe's
