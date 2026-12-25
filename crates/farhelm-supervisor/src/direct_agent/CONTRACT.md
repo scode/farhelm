@@ -1947,6 +1947,7 @@ the turn the prompt may have started; the user's press raced the queue moving on
 get, the update that shows it.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::input_over_an_earlier_core_is_refused_and_a_take_back_is_silent,

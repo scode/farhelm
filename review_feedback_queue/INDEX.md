@@ -1758,10 +1758,6 @@ consequences.
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
   terminal and tab branch (`session_hosts.rs:437`).
 
-- [`displaced-client-input-test-gap.md`](displaced-client-input-test-gap.md) — Test gap: three takeover tests
-  (`session_lifecycle.rs:389`, `:2045`, `:2089`) type through a client that already dropped the channel, so nothing
-  reaches the supervisor's ownership check; direct agents likewise.
-
 - [`displaced-client-resize-test-gap.md`](displaced-client-resize-test-gap.md) — Test gap: in
   `session_lifecycle.rs:1643` and `:1693` the old client has detached before its resize arrives, so the ownership check
   is never reached; `R-0BN45` cites one as proof.

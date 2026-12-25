@@ -3107,29 +3107,6 @@
   the session row stays; repeat for a shell tab's record. About 50 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## displaced-client-input-test-gap.md
-
-- Outcome: `fix code`
-- Assessment: You open a session in a second Farhelm window, and the first one must no longer be able to type into it.
-  Farhelm enforces this. The tests that say they prove it never send the old window's typing, so removing the check
-  would go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The three tests
-  (crates/farhelm/tests/e2e/session_lifecycle.rs:389, :2045, :2089) type through a helper that calls send_grid_input,
-  which refuses locally once the client was told it lost the terminal (crates/farhelm-helm/src/client.rs:4324-4328), and
-  the helper then returns silently (crates/farhelm/tests/e2e/harness.rs, send_keys). The shipped check is right
-  (crates/farhelm-supervisor/src/service/connection.rs:533-553), and so is the one for directly integrated agents
-  (service/direct_stream.rs:365-383). In the supervisor's own tests the raw peers send input only as the current holder;
-  the takeover test there covers only pausing (service/core/tests/host_terminals.rs:4555). Not verified: That the tests
-  pass with the check removed was reasoned from source, not run. Bucket: `other`. `other` is right: only a test is
-  affected and the shipped code reads correct. The check it leaves unprotected is security-relevant.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: In the supervisor's suite, let a raw peer that lost a takeover send typing, on the same
-  connection and on another one, and require that the terminal receives nothing. Do the same for a directly integrated
-  agent. Correct the three tests' docs. About 110 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## displaced-client-resize-test-gap.md
 
 - Outcome: `fix spec+code`

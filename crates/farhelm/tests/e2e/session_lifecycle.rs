@@ -379,12 +379,13 @@ async fn second_attach_detaches_first() {
 /// lease identity rather than by "any second attach wins" (PLAN_M4.md item 3).
 ///
 /// The loser must learn about it (the takeover reason on its own channel)
-/// AND stop being able to type: a takeover that detached the stream but
-/// left the input route live would leave a kicked client executing
-/// commands in the winner's agent terminal. Both halves are asserted
-/// because the lease check is what decides the first half and the
-/// per-terminal cutover is what decides the second — a lease sweep that
-/// forgot to remove the attachment would still send the notice.
+/// AND stop typing into the winner's agent terminal. The second half is
+/// the client's: told of the takeover, it refuses the ghost line itself, so
+/// this shows what a viewer of Farhelm's own helm does and says nothing
+/// about the supervisor's check. That check is pinned by the supervisor's
+/// `typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal`,
+/// whose raw peer sends anyway. The supervisor would drop the ghost line too,
+/// so a client that stopped refusing does not fail this test on its own.
 #[farhelm_testtrace::test]
 async fn an_attach_under_a_different_lease_takes_over_and_silences_the_loser() {
     let h = harness().await;
@@ -411,8 +412,8 @@ async fn an_attach_under_a_different_lease_takes_over_and_silences_the_loser() {
 
     let mut seen2 = rx2_replay;
     wait_for(&mut rx2, &mut seen2, "FAKE-AGENT READY", 15).await;
-    // Ghost then marker on the SAME connection, so the supervisor has
-    // decided the ghost's fate by the time the marker echoes back (the
+    // Ghost then marker on the SAME connection, so a ghost that reached the
+    // terminal would stand before the marker in the winner's transcript (the
     // ordering trick `kicked_client_cannot_still_send_input` uses).
     h.client
         .send_keys(loser_chan, b"ghost-lease\r".to_vec())
@@ -2037,10 +2038,15 @@ fn launch_shim_records_exec_failure_only_on_failure() {
     );
 }
 
-/// A client kicked by a takeover must not keep typing into the terminal.
+/// A client kicked by a takeover does not keep typing into the terminal,
+/// when both viewers share one connection.
 ///
-/// The supervisor enforces this rather than trusting clients to stop, so
-/// deleting that check must fail a test — before this one, it did not.
+/// This is the client's side of it: `SupervisorClient` refuses input on a
+/// channel it was told is detached, so the ghost line never leaves it. The
+/// supervisor enforces the same rather than trusting clients to stop, and
+/// its `typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal`
+/// is the test that fails without that check. Either check alone keeps this
+/// test passing.
 #[farhelm_testtrace::test]
 async fn kicked_client_cannot_still_send_input() {
     let h = harness().await;
@@ -2062,9 +2068,9 @@ async fn kicked_client_cannot_still_send_input() {
     let mut seen2 = rx2_replay;
     wait_for(&mut rx2, &mut seen2, "FAKE-AGENT READY", 15).await;
 
-    // Ghost first, marker second, both on the same connection so the
-    // supervisor processes them in order — by the time the marker echo
-    // arrives, the ghost has already been accepted or dropped.
+    // Ghost first, marker second, both on the same connection, so by the
+    // time the marker echo arrives a ghost that reached the terminal would
+    // show too.
     h.client.send_keys(c1, b"ghost-input\r".to_vec()).await;
     h.client.send_keys(c2, b"marker-input\r".to_vec()).await;
     wait_for(&mut rx2, &mut seen2, "marker-input", 15).await;
@@ -2076,15 +2082,16 @@ async fn kicked_client_cannot_still_send_input() {
     );
 }
 
-/// Input authorization must hold ACROSS connections, not just within one.
+/// A client kicked by a takeover from ANOTHER connection does not keep typing
+/// either.
 ///
 /// Channel ids are only unique per connection — every client numbers
-/// from 1 — so when the winner attaches from a different connection, its
-/// channel id collides with the kicked client's. The channel-id half of
-/// the check passes for the ghost input; only the connection-identity
-/// half (`same_channel`) drops it. The single-connection test above
-/// cannot see that half, and before this test, deleting it failed
-/// nothing.
+/// from 1 — so the winner's channel id collides with the kicked client's.
+/// The kicked client still learns of the takeover on its own connection and
+/// refuses the ghost line itself, which is all this test shows. The
+/// supervisor's own check compares the connection as well as the channel;
+/// `typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal`
+/// in its suite has a case for each half.
 #[farhelm_testtrace::test]
 async fn input_from_a_kicked_connection_is_dropped() {
     let h = harness().await;
@@ -2110,8 +2117,8 @@ async fn input_from_a_kicked_connection_is_dropped() {
     // The two inputs travel on different connections, so the winner's
     // later marker is not an ordering barrier for the loser. A
     // request/reply on the LOSING connection is: its reply proves the
-    // supervisor processed the ghost before the winner marker lets this
-    // test finish.
+    // supervisor processed whatever that client sent before the winner
+    // marker lets this test finish.
     h.client
         .send_keys(loser_chan, b"ghost-xconn\r".to_vec())
         .await;
