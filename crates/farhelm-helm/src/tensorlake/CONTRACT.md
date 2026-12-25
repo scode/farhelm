@@ -2,7 +2,7 @@
 summary = "The Tensorlake provider: write-only account and API client, Farhelm's own SSH key, adding Tensorlake hosts (row before billed work, pending-create settle window), per-attempt status, Suspend/Resume, unowned sandbox listing and deletion; and recipe snapshot builds and prepared snapshots (billed-resource bookkeeping, build steps, lineage and staleness)."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["tensorlake-hosts","environments-recipes","security","environments-sandbox-sessions","host-operation-waits","environments-credentials","harness-cursor","harness-grok","environments-containers","hosts-connection"]
-implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE"]
+implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE","R-MSEN9"]
 mixed = ["crates/farhelm-helm/src/tensorlake"]
 
 [[owns]]
@@ -251,7 +251,7 @@ bound, counted from the handler's start.
 - R-ZY79T: In-flight and failed leftover cleanups are kept in memory; the list route returns tagged discovery success or
   failure plus the current cleanup snapshot.
 - R-BY75T: A leftover's DELETE rechecks the prefix, refuses sandboxes this helm owns and concurrent cleanup of the same
-  ID, then terminates it and deletes its snapshots.
+  ID, then terminates it and deletes its snapshots, except any that a stored recipe names as its base.
 - R-7XK88: Leftover cleanup runs on a helm-owned task and replies within the host reply bound; a cleanup still running
   gets a 504 saying it carries on.
 - R-8FHSN: The sandbox lookup before a leftover cleanup is recorded is cut off after 10 s with its own 502, not a 504.
@@ -694,10 +694,14 @@ test:crates/farhelm-helm/src/tensorlake/tests.rs::the_leftover_list_answers_at_t
 
 `/api/tensorlake/orphans/{id}` DELETE rechecks the reserved name prefix and refuses a sandbox whose name belongs to a
 current host or recipe on this helm, and concurrent cleanup of the same canonical sandbox ID. It terminates the sandbox,
-waits for termination, and deletes snapshots by source sandbox ID using the existing bounded removal calls.
+waits for termination, and deletes snapshots by source sandbox ID, except any that a stored recipe names as its base,
+using the existing bounded removal calls. While the recipes cannot be read, the delete is refused before the sandbox is
+terminated; when that shows only afterwards, no snapshot is deleted and the cleanup stays listed as unfinished. The
+accepted gap in R-PEHDG applies here too: the base of a recipe saved after the recipes are read is not protected.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names,
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read
 
 ### R-7XK88: Leftover cleanup outlives its reply
 

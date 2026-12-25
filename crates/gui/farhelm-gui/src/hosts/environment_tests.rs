@@ -274,7 +274,7 @@ fn a_machines_mark_is_named_by_its_provider(cx: &mut TestAppContext) {
 
 // ---- Delete sandbox and Delete container ---------------------------------------------------------------------------
 
-/// Why this matters: deleting a sandbox destroys every session, file and snapshot in it and cannot be undone, so it
+/// Why this matters: deleting a sandbox destroys every session and file in it and cannot be undone, so it
 /// always asks, whatever "Remove hosts without asking" says (that preference covers forgetting an entry), and the
 /// question names the sandbox the user can look up and what goes with it (the old `RemoveCopy::for_host`).
 ///
@@ -309,7 +309,7 @@ fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut 
     for shown in [
         "farhelm-host-k7q2",
         "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and snapshot in \
-         it will be permanently removed. This cannot be undone.",
+         it will be permanently removed, except any snapshot that a recipe uses as its base. This cannot be undone.",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }

@@ -204,8 +204,8 @@ pub(crate) struct CreatedSnapshot {
 pub(crate) struct SnapshotInfo {
     pub(crate) id: String,
     /// The sandbox the snapshot was taken from. Removing a Tensorlake host
-    /// deletes every snapshot whose source is its sandbox, because suspend
-    /// snapshots outlive the sandbox and keep billing.
+    /// deletes every snapshot whose source is its sandbox, except a recipe's
+    /// base, because suspend snapshots outlive the sandbox and keep billing.
     #[serde(default)]
     pub(crate) sandbox_id: Option<String>,
     pub(crate) status: SnapshotStatus,

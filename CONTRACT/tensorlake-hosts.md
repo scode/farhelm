@@ -19,8 +19,8 @@ the environments-sandbox-sessions part.
   corrected.
 - R-48K13: A Tensorlake host can belong to a sandbox session; it follows these host rules except where the sandbox
   sessions part gives sessions their own controls and consequences.
-- R-ZSN74: Removing a recorded sandbox terminates it and deletes all its snapshots, forgetting the entry only after both
-  succeed; a refused or keyless removal keeps it listed.
+- R-ZSN74: Removing a recorded sandbox terminates it and deletes its snapshots, except any that a recipe on this helm
+  uses as its base, forgetting the entry only after both succeed; a refused or keyless removal keeps it listed.
 - R-SQ526: With a saved API key, a Tensorlake row with neither a saved sandbox ID nor an outstanding create is removed
   without touching any same-name sandbox; any leftover is the user's to handle (known gap in detail).
 - R-2GEDF: An outstanding Tensorlake create whose sandbox ID is unknown recovers its sandbox by exact recorded name
@@ -181,10 +181,14 @@ enforced_by: review
 A removal Tensorlake refuses, or one made without a saved API key, leaves the host listed with the reason, and removing
 it again finishes the job. How the helm waits, sweeps and bounds each call is R-PEHDG.
 
+A kept snapshot still costs money. Farhelm cannot see recipes on other helms, so a base only they use is deleted.
+
 Why: Suspend snapshots outlive their sandbox and keep billing.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_keeps_the_snapshot_a_recipe_uses_as_its_base,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_read_the_recipes_deletes_no_snapshot,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_finish_keeps_the_row,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent
 

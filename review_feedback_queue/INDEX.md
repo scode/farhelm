@@ -140,10 +140,6 @@ consequences.
   (`checkout_config.rs:1361`) saves at NORMAL sync, unlike the other trust revocations, so a power loss can turn folder
   trust back on after it was turned off (`R-7D4YH`; `R-ZVRRD` may accept it).
 
-- [`sandbox-delete-removes-recipe-base-snapshot.md`](sandbox-delete-removes-recipe-base-snapshot.md) — Deleting a
-  sandbox deletes every snapshot taken from it (`tensorlake/hosts.rs:683`, `orphans.rs:293`), including one the user
-  made and a recipe uses as its base; the question names snapshots but not the recipe.
-
 - [`agent-stop-approval-ends-newer-run.md`](agent-stop-approval-ends-newer-run.md) — An approved agent Stop
   (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
   (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).

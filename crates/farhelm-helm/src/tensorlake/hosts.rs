@@ -10,12 +10,12 @@
 //!   and hangs new sessions on an old one. Keep Suspending and Suspended
 //!   distinct in [`Tensorlake::check_sandbox`] for R-7KD19 and R-EGQGR.
 //! - How to make it stop billing. Removing the host terminates the sandbox and
-//!   deletes the snapshots it left behind before the row is forgotten
-//!   ([`EnvironmentProvider::destroy`]); the store refuses to forget the row
-//!   without the proof this returns.
+//!   deletes the snapshots it left behind, except a recipe's base, before the
+//!   row is forgotten ([`EnvironmentProvider::destroy`]); the store refuses to
+//!   forget the row without the proof this returns.
 
 use super::Tensorlake;
-use super::api::{ApiKey, SandboxStatus, TensorlakeApi, TensorlakeError};
+use super::api::{ApiKey, SandboxStatus, SnapshotList, TensorlakeApi, TensorlakeError};
 use crate::environment::{
     ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider, EnvironmentStatus,
     ProviderHandle, StatusUnanswered, tensorlake_creation,
@@ -23,6 +23,8 @@ use crate::environment::{
 use crate::store::{HostId, HostRow};
 use anyhow::Context as _;
 use farhelm_proto::ErrorKind;
+use farhelm_proto::recipes::RecipeBase;
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// Only the provider can select this source under its publication lock.
@@ -604,9 +606,10 @@ impl Tensorlake {
         }
     }
 
-    /// Terminate a Tensorlake host's sandbox and delete every snapshot whose
-    /// source is that sandbox, returning the proof the store needs to forget
-    /// the row ([`crate::store::HelmStore::remove_host_row`]).
+    /// Terminate a Tensorlake host's sandbox and delete the snapshots taken
+    /// from it, except a recipe's base ([`Self::snapshots_to_delete`]),
+    /// returning the proof the store needs to forget the row
+    /// ([`crate::store::HelmStore::remove_host_row`]).
     ///
     /// Idempotent, so a removal that failed or was interrupted partway is
     /// finished by the next one: a sandbox Tensorlake no longer has counts
@@ -698,26 +701,79 @@ impl Tensorlake {
         let snapshots = bounded(api.list_snapshots(&key))
             .await
             .map_err(|error| api_failure("list the snapshots of", sandbox, error))?;
-        for snapshot in snapshots
-            .snapshots
-            .iter()
-            .filter(|snapshot| snapshot.sandbox_id.as_deref() == Some(id.as_str()))
-        {
-            match bounded(api.delete_snapshot(&key, &snapshot.id)).await {
+        let doomed = self
+            .snapshots_to_delete(&id, snapshots)
+            .await
+            .map_err(|error| {
+                refusal(
+                    ErrorKind::Unavailable,
+                    format!(
+                        "Farhelm terminated sandbox {sandbox} but didn't delete any of its \
+                         snapshots because it couldn't check whether a recipe uses one as its base \
+                         ({error}). Once Farhelm can read its recipes, delete the sandbox again to finish"
+                    ),
+                )
+            })?;
+        for snapshot in doomed {
+            match bounded(api.delete_snapshot(&key, &snapshot)).await {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                 Err(error) => {
                     return Err(refusal(
                         ErrorKind::Unavailable,
                         format!(
                             "Farhelm terminated sandbox {sandbox} but could not delete its \
-                             snapshot {}: {error}. Remove the host again to finish",
-                            snapshot.id
+                             snapshot {snapshot}: {error}. Remove the host again to finish"
                         ),
                     ));
                 }
             }
         }
         Ok(Destroyed::Tensorlake(SandboxDeleted::attest(host)))
+    }
+
+    /// Which of the account's `listed` snapshots go with sandbox `sandbox_id`,
+    /// by ID: every one taken from it, except those a stored recipe names as
+    /// its base (R-ZSN74). Without its base a recipe can't be built again, and
+    /// nobody deleting a sandbox asked for that.
+    ///
+    /// Both deletes of a sandbox, a host's and a leftover's, get their list
+    /// here, so that neither can lose the exception. Taking the listing as an
+    /// argument makes the recipes the later read, which leaves a recipe saved
+    /// in the meantime the smallest gap to fall into. One saved after this
+    /// read is not protected.
+    ///
+    /// An error means that the recipes could not be read, so any snapshot
+    /// might be a base. The caller then deletes none and keeps its entry for a
+    /// retry.
+    ///
+    /// The match over kinds of base is exhaustive for the same reason: a kind
+    /// that a wildcard swallowed would be deleted without anyone noticing.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(super) async fn snapshots_to_delete(
+        &self,
+        sandbox_id: &str,
+        listed: SnapshotList,
+    ) -> anyhow::Result<Vec<String>> {
+        let bases: HashSet<String> = self
+            .0
+            .store
+            .tensorlake_recipe_rows()
+            .await?
+            .into_iter()
+            .filter_map(|(_, recipe, _)| match recipe.base {
+                RecipeBase::TensorlakeSnapshot { snapshot_id } => Some(snapshot_id),
+                RecipeBase::ManagedUbuntu
+                | RecipeBase::TensorlakeImage { .. }
+                | RecipeBase::ContainerImage { .. } => None,
+            })
+            .collect();
+        Ok(listed
+            .snapshots
+            .into_iter()
+            .filter(|snapshot| snapshot.sandbox_id.as_deref() == Some(sandbox_id))
+            .map(|snapshot| snapshot.id)
+            .filter(|id| !bases.contains(id))
+            .collect())
     }
 
     /// The saved API key, or a sentence saying why there is none.

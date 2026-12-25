@@ -38,7 +38,8 @@ use crate::test_support::{self, focused_id, frame, meta};
 pub(super) const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? The checkout is deleted permanently (not moved to \
      Trash) unless another session uses it. Running processes will stop and terminal tabs \
      will close. If this is the last session in the sandbox, the entire sandbox, its files, \
-     and its snapshots will be permanently deleted.";
+     and its snapshots will be permanently deleted, except any snapshot that a recipe uses as \
+     its base.";
 
 /// The session lane's consequence for a container, word for word.
 const CONTAINER_SESSION_LINE: &str = "Delete this session and its checkout? The checkout is deleted permanently (not moved to \
@@ -49,8 +50,9 @@ const CONTAINER_SESSION_LINE: &str = "Delete this session and its checkout? The 
 /// The whole lane's warning for a sandbox, word for word.
 const SANDBOX_WHOLE_LINE: &str = "Farhelm can't reach this sandbox to delete just this session, so deleting now will \
                                   permanently remove the entire sandbox — all sessions (including any started while \
-                                  disconnected), processes, files, unpushed changes, and snapshots. Resume or update \
-                                  the sandbox first if you only want to delete this session.";
+                                  disconnected), processes, files, unpushed changes, and snapshots, except any \
+                                  snapshot that a recipe uses as its base. Resume or update the sandbox first if \
+                                  you only want to delete this session.";
 
 /// The whole lane's warning for a container, word for word.
 const CONTAINER_WHOLE_LINE: &str = "Farhelm can't reach this container to delete just this session, so deleting now \

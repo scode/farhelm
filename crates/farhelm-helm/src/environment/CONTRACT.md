@@ -402,7 +402,8 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::an_unanswered_status_check
 ### R-HMJBJ: Destruction evidence
 
 Beyond R-KWVGX (a container's row and cached sessions are forgotten only after confirmed absence): the evidence is the
-row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also removes the sandbox's snapshots.
+row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also removes the sandbox's snapshots,
+except any that a recipe uses as its base (R-ZSN74).
 
 enforced_by: test:podman/tests.rs::status_and_deletion_preserve_stopped_paused_and_confirmed_absence,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots

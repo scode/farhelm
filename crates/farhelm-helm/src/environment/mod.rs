@@ -616,7 +616,8 @@ pub(crate) mod tensorlake_creation {
             CreationOwnership::Session => (
                 "Sandbox session",
                 "Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection. \
-                 Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
+                 Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots, \
+                 except any snapshot that a recipe uses as its base. \
                  If the sandbox has no sessions, delete it in Hosts.",
             ),
         };

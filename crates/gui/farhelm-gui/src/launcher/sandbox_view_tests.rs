@@ -543,8 +543,8 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
              bills while suspended. While Farhelm is connected, it suspends idle sandboxes after 30 minutes by \
              default (you can change the delay or turn auto-suspend off in Settings → Hosts). Tensorlake suspends \
              the idle sandbox after 30 minutes without a Farhelm connection. Farhelm never resumes a sandbox on \
-             its own. Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
-             If the sandbox has no sessions, delete it in Hosts."
+             its own. Deleting its last session irreversibly removes the sandbox, every process, its files and \
+             snapshots, except any snapshot that a recipe uses as its base. If the sandbox has no sessions, delete it in Hosts."
         )
     );
     assert_eq!(name_of(cx, "prompt-cancel").as_deref(), Some("Cancel"));

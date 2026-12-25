@@ -335,7 +335,10 @@ impl Sandboxes {
             ),
             row,
         )
-        .line("Its files, sessions and snapshots will be deleted.")
+        .line(
+            "Its files, sessions and snapshots will be deleted, except any snapshot that a recipe on this helm uses as \
+             its base.",
+        )
         .cancel_answer(Answer::new(
             "Cancel",
             HoverHelp::tooltip("Keep this sandbox"),

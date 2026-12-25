@@ -508,8 +508,9 @@ fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
     assert_eq!(available(cx, "tensorlake-sandbox-3-delete"), Some(false));
 }
 
-/// R-AGMPB: "Delete asks plainly before terminating an unowned sandbox and deleting its snapshots", and the helm
-/// answers a Delete at its bound saying the cleanup carries on, which only a fresh read of the list shows. Specified:
+/// The question is the user's only consent to losing a sandbox this helm doesn't own, so it must say what goes and that
+/// a base of this helm's recipes stays (R-AGMPB). The helm answers a Delete at its bound saying the cleanup carries on,
+/// which only a fresh read of the list shows. Specified:
 /// Delete asks "Delete sandbox <name>?" with focus on Cancel and sends nothing; Cancel closes it with nothing sent;
 /// Delete sandbox sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are
 /// busy, the Delete holding focus again once the question has answered (a disabled one would have dropped it); the
@@ -533,7 +534,10 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     let shown = painted(cx);
     assert!(shown.contains("Delete sandbox"), "{shown}");
     assert!(
-        shown.contains("Its files, sessions and snapshots will be deleted."),
+        shown.contains(
+            "Its files, sessions and snapshots will be deleted, except any snapshot that a recipe on this helm uses as \
+             its base."
+        ),
         "{shown}"
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
