@@ -36,8 +36,8 @@ fails with no visible reason; borderline, since scrolling reaches the message.
 
 Possible cover: R-FCTN5 (`crates/gui/farhelm-gui/src/settings/INTERNALS.md`) speaks only of closing. The filter "Dialog
 explanations out of view but reachable by scrolling" needs an unusually large content or small window, which this does
-not. `import-refusal-reason-below-fold.md` and `approval-refusal-reason-below-fold.md` are the same kind of problem in
-other dialogs; the maintainer decided on 2026-12-24 to fix that kind.
+not. `approval-refusal-reason-below-fold.md` is the same kind of problem in another dialog; the maintainer decided on
+2026-12-24 to fix that kind.
 
 This came from the whole-product user-experience review of Farhelm at the reviewed commit, which read source,
 specification and docs and ran nothing. Current main at the time of recording still has it.

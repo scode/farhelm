@@ -25,3 +25,7 @@ retired: R-EDHH3
 - 2026-12-24 (R-2JC9M): a credential's inline Delete question can replace its editor's footer row too, since the
   maintainer decided on that day that deleting a saved credential asks in place. Source: triage outcome
   `credential-delete-asks-nothing.md`, executed by the `always-ask-before-hidden-loss` plan.
+- 2026-12-24 (R-YBFYG, R-6HJWY, R-PFA82): the waits for the Save and Open panels of Export & import moved from the page
+  to an app-wide owner, so they outlive the page and the UI session. The maintainer decided that whatever was dropped is
+  reported, and a wait that goes with the page has nobody left to report it. Holding Settings open while a panel is up
+  would have fixed the close but not the reset; source: triage outcome `export-panel-outlives-settings-silently.md`

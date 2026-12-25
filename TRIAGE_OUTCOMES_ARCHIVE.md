@@ -68216,3 +68216,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   manages this computer is what makes the second one reachable. (With `owned-elsewhere-blocks-desktop-startup.md`.)
 - Execution: Fixed as decided. Change `vzyvkrlw`, bookmark `plan/config-transfer-is-safe/07-import-identity`,
   [#6266](https://github.com/scode/farhelm/pull/6266/changes).
+
+## export-panel-outlives-settings-silently.md
+
+- Outcome: `fix spec+code`
+- Assessment: On a Mac you press Export configuration, and while the save window is open Settings closes, because you
+  closed it or because Farhelm briefly lost its connection. The save window stays. You pick a place and press Save, no
+  file is written, and nothing tells you, so you may think you have your backup. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The page owns the panel's task (settings/transfer.rs:197-199, 303)
+  and holds_close is false while choosing (243-248), so closing Settings drops the receiver. macOS shows the panel with
+  beginWithCompletionHandler, nothing closes it, and its answer goes to the dropped receiver with the error ignored
+  (vendor/gpui_platform_macos/src/platform.rs:925-1005). session.rs:243 closes every layer on a connection reset, which
+  gives the second route. No test answers the panel after Settings closed. Marked partly only because the step in which
+  macOS leaves the panel usable is inferred. Not verified: That macOS keeps the save window open and usable after
+  Settings closes needs a try on a Mac. Bucket: `high`. `high` is right for a silently missing backup. Not `highest`:
+  nothing existing is destroyed.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-YBFYG.
+- Completion criteria: Either post a notice when the save window is answered after its page has gone, or keep the
+  pending export alive outside Settings so it finishes and reports. Holding Settings open while the panel is up fixes
+  only the first route. About 80 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `vpoooqsm`, bookmark `plan/config-transfer-is-safe/08-late-panel-notice`,
+  [#6267](https://github.com/scode/farhelm/pull/6267/changes).

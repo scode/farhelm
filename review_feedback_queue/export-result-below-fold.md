@@ -13,11 +13,12 @@ export.
 ## Details
 
 `Transfer::render` (`crates/gui/farhelm-gui/src/settings/transfer.rs:1334`) draws the export card, the import card and
-then `status_line` (line 1346). `set_outcome` (line 251) only stores the line. The one place that scrolls is `settled`
-(line 261), and only for a failure that stops a waiting close of Settings; its comment says that, shown from its top,
-the page 'can leave the line below the fold in a short window'. The test
-`a_failed_export_that_stops_a_close_is_scrolled_into_view` (`settings/transfer_tests.rs`) covers that close and nothing
-else.
+then `status_line` (line 1346). `set_outcome` (line 251) only stores the line. Once a file is chosen, an import's
+outcomes are scrolled into view (`reveal_outcome`). An export's are only in `settled`, and only for a failure that stops
+a waiting close of Settings; its comment says that, shown from its top, the page 'can leave the line below the fold in a
+short window'. The test `a_failed_export_that_stops_a_close_is_scrolled_into_view` (`settings/transfer_tests.rs`) covers
+that close and nothing else. An export that fails before the user presses Discard, or closes Settings from another page,
+leaves its reason on a page that then closes unseen.
 
 Even when the line is visible, an export's result sits under Import, away from the button that was pressed.
 
@@ -28,8 +29,8 @@ answering an export with a failure, and comparing the line's bounds with the vis
 Confidence: likely. The order and the missing scroll are confirmed from source; the unverified premise is that the line
 is out of view at common window sizes, which was not measured. Suggested bucket: `other`. An unnoticed failed export
 would matter in a move, and a rendering that hides the line at the default window size would make it `high`. Possible
-cover: `R-FCTN5` covers only the waiting close, and `R-GP73S` asks for an adjacent error for other settings. The queued
-plan `config-transfer-is-safe` makes the result of an import visible and does not mention an ordinary export.
+cover: `R-FCTN5` covers only the waiting close, and `R-GP73S` asks for an adjacent error for other settings. The plan
+`config-transfer-is-safe` made the result of an import visible and did not change an ordinary export.
 
 This comes from the whole-product user-experience review. It was read from source, not run. The code was unchanged on
 main when this was recorded.

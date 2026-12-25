@@ -19,7 +19,10 @@ use farhelm_proto::gui_api::config_bundle::{
     ConfigBundleCounts, ConfigBundleInspection, ConfigImportBlocker, ConfigImportResult,
 };
 use farhelm_proto::ui_channel::Preferences;
-use gpui::{PathPrompt, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    IntoElement as _, ParentElement as _, PathPrompt, TestAppContext, VisualTestContext, div, px,
+    size,
+};
 
 use super::Section;
 use super::choices::Choice;
@@ -599,6 +602,41 @@ fn a_close_waits_for_an_export_in_flight(cx: &mut TestAppContext) {
     );
 }
 
+/// R-NR1D5: the Save panel stays open while the person uses Settings, so its answer can start an export under the
+/// question about unsaved changes. Discard must not close Settings over it, or nobody learns whether the file was
+/// written. Specified: with the panel open and a draft typed on Add custom agent, Close asks about the draft; choosing a
+/// destination starts the export; Discard leaves Settings open while it is out; once it answers, the question about the
+/// draft is back, and Discard then closes Settings.
+#[gpui::test]
+fn discard_waits_for_an_export_started_under_the_close_question(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    click(cx, EXPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_new_path(), "the Save panel is open");
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    super::tests::ask_to_close_over_a_draft(cx);
+    cx.simulate_new_path_selection(|_| Some(PathBuf::from("/fixture/out/config.tar.gz")));
+    settle(cx);
+    let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an export");
+    };
+    click(cx, "prompt-alternative-0");
+    settle(cx);
+    assert!(any_open(cx), "Discard waits for the export");
+    assert_eq!(label_of(cx, "prompt"), None, "the question was answered");
+    answer.answer(Ok(()));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the close goes on where it was"
+    );
+    click(cx, "prompt-alternative-0");
+    settle(cx);
+    assert!(!any_open(cx), "Discard closes Settings now");
+}
+
 /// R-NR1D5 and R-FCTN5: a failed export that stops a waiting close keeps Settings open on Export & import, which tells
 /// the person why only if the line under the buttons is on screen. That line is the page's last, below the import
 /// card, so a page shown from its top, as coming back from another page shows it, can leave it below the fold.
@@ -1063,17 +1101,28 @@ fn choosing_a_file_shows_export_and_import_again(cx: &mut TestAppContext) {
     }
 }
 
-/// R-R6TZG and R-97RYH: the notice is all that is left of a file the user chose, so a screen reader has to get its words
-/// too. Specified: the banner speaks the whole sentence, which says that nothing was imported and what to do, and
-/// offers Dismiss.
+/// R-R6TZG and R-97RYH: the notice is all that is left of a file or destination the user chose, so a screen reader has
+/// to get its words too. Specified: in each of the three cases the banner speaks the whole sentence, which says that
+/// nothing was imported or exported and what to do, and offers Dismiss.
 #[gpui::test]
-fn the_notice_about_a_dropped_import_is_spoken(cx: &mut TestAppContext) {
+fn the_notices_about_a_dropped_transfer_are_spoken(cx: &mut TestAppContext) {
     let cx = crate::test_support::open(cx, |_, _| {
-        crate::main_view::banner(Notice::TransferDropped(DroppedTransfer::ImportCovered))
+        div()
+            .children(
+                [
+                    DroppedTransfer::ImportCovered,
+                    DroppedTransfer::ExportAfterClose,
+                    DroppedTransfer::ImportAfterClose,
+                ]
+                .map(|dropped| crate::main_view::banner(Notice::TransferDropped(dropped))),
+            )
+            .into_any_element()
     });
     let spoken = labels(cx);
     for words in [
         "Nothing was imported because something else was open or still running. Finish or close it, then import again.",
+        "Nothing was exported because Settings had already closed. To try again, go to Settings → Export & import.",
+        "Nothing was imported because Settings had already closed. To try again, go to Settings → Export & import.",
         "Dismiss",
     ] {
         assert!(
@@ -1332,6 +1381,214 @@ fn a_file_chosen_under_an_approval_cards_dialog_imports_nothing(cx: &mut TestApp
     assert!(is_open(cx, dialog), "the card's dialog is left alone");
     assert!(label_of(cx, "prompt").is_none(), "no import question");
     assert_import_dropped(cx);
+}
+
+// ---- A panel that outlives its page ---------------------------------------------------------------------------------
+
+/// One of the two system panels this page opens.
+#[derive(Clone, Copy, Debug)]
+enum Panel {
+    Save,
+    Open,
+}
+
+impl Panel {
+    /// Show Export & import in the open Settings, press this panel's button and leave the panel up.
+    fn ask(self, cx: &mut VisualTestContext) {
+        click_section(cx, Section::Transfer);
+        match self {
+            Panel::Save => {
+                super::tests::into_view(cx, EXPORT_ID);
+                click(cx, EXPORT_ID);
+                settle(cx);
+                assert!(cx.did_prompt_for_new_path(), "the Save panel is open");
+            }
+            Panel::Open => hold_the_open_panel(cx),
+        }
+    }
+
+    /// Answer the oldest of these panels still up: with a path, or with a cancel for `None`.
+    fn answer(self, cx: &mut VisualTestContext, path: Option<PathBuf>) {
+        match self {
+            Panel::Save => cx.simulate_new_path_selection(|_| path),
+            Panel::Open => cx.simulate_path_prompt_response(|_| path.map(|path| vec![path])),
+        }
+        settle(cx);
+    }
+
+    /// The notice a choice in this panel leaves once its page has gone.
+    fn dropped(self) -> Notice {
+        Notice::TransferDropped(match self {
+            Panel::Save => DroppedTransfer::ExportAfterClose,
+            Panel::Open => DroppedTransfer::ImportAfterClose,
+        })
+    }
+}
+
+/// R-5YFKT and R-97RYH: the system can leave a panel up after Settings has closed, and a file the user then chooses
+/// must not vanish without a word. Someone who thinks the export was written may wipe the old machine. A cancel asked
+/// for nothing, so a notice about it would only be noise. Specified, for each of the two panels: with the panel up,
+/// Escape closes Settings. A cancel then sends and posts nothing; a path sends nothing and posts the one notice for
+/// that panel.
+#[gpui::test]
+fn a_choice_made_after_settings_closed_does_nothing_and_says_so(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    for panel in [Panel::Save, Panel::Open] {
+        for (path, notices) in [(None, vec![]), (Some(bundle_file()), vec![panel.dropped()])] {
+            if !any_open(cx) {
+                open_settings(cx);
+            }
+            panel.ask(cx);
+            keys(cx, "escape");
+            assert!(!any_open(cx), "the premise: Settings closed ({panel:?})");
+            panel.answer(cx, path.clone());
+            assert!(fake.take().is_empty(), "nothing is sent ({panel:?})");
+            assert_eq!(
+                cx.update(|_, cx| crate::notices::posted(cx)),
+                notices,
+                "{panel:?} answered with {path:?}"
+            );
+        }
+        cx.update(|_, cx| crate::notices::withdraw(panel.dropped(), cx));
+    }
+}
+
+/// R-5YFKT and R-YBFYG: a reset of the UI session closes Settings and retires every wait that belongs to the session,
+/// while the panel stays on screen. A choice made there must still be answered. Specified, for each of the two panels:
+/// with the panel up, the connection breaks, which closes Settings; a path chosen after that sends nothing and posts
+/// the notice for that panel.
+#[gpui::test]
+fn a_choice_made_after_a_reset_does_nothing_and_says_so(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    for panel in [Panel::Save, Panel::Open] {
+        open_settings(cx);
+        panel.ask(cx);
+        helm.break_channel();
+        settle(cx);
+        assert!(
+            !any_open(cx),
+            "the premise: the reset closed Settings ({panel:?})"
+        );
+        panel.answer(cx, Some(bundle_file()));
+        assert!(fake.take().is_empty(), "nothing is sent ({panel:?})");
+        assert!(
+            cx.update(|_, cx| crate::notices::posted(cx))
+                .contains(&panel.dropped()),
+            "{panel:?}"
+        );
+        helm.connect(vec![super::tests::preferences_state(
+            &Preferences::default(),
+        )]);
+        settle(cx);
+    }
+}
+
+/// R-5YFKT: an old panel belongs to the Settings that opened it, so its answer must neither start a transfer in a new
+/// opening nor touch a panel that opening has up. Specified, for each of the two panels: with the panel up, Settings
+/// closes and opens again, and a path chosen in the old panel sends nothing, posts that panel's notice and says nothing
+/// on the new page. The same button pressed on the new page then takes the notice down and opens a panel of its own,
+/// whose answer is used.
+#[gpui::test]
+fn an_old_panels_answer_leaves_a_new_opening_of_settings_alone(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    for panel in [Panel::Save, Panel::Open] {
+        if !any_open(cx) {
+            open_settings(cx);
+        }
+        panel.ask(cx);
+        keys(cx, "escape");
+        assert!(!any_open(cx), "the premise: Settings closed ({panel:?})");
+        open_settings(cx);
+        click_section(cx, Section::Transfer);
+        panel.answer(cx, Some(bundle_file()));
+        assert!(fake.take().is_empty(), "nothing is sent ({panel:?})");
+        assert_eq!(
+            cx.update(|_, cx| crate::notices::posted(cx)),
+            [panel.dropped()]
+        );
+        assert_eq!(label_of(cx, OUTCOME_ID), None, "the new page is untouched");
+
+        panel.ask(cx);
+        assert_eq!(
+            cx.update(|_, cx| crate::notices::posted(cx)),
+            [],
+            "trying again takes the notice down"
+        );
+        panel.answer(cx, Some(bundle_file()));
+        let started = fake.take();
+        assert!(
+            matches!(
+                (panel, started.as_slice()),
+                (Panel::Save, [FakeTransfer::ExportConfig { .. }])
+                    | (Panel::Open, [FakeTransfer::InspectConfigImport { .. }])
+            ),
+            "the new page's own panel is answered as usual: {started:?}"
+        );
+        // Dropped without an answer, so the transfer ends and Settings may close.
+        drop(started);
+        settle(cx);
+        keys(cx, "escape");
+    }
+}
+
+/// R-5YFKT: an old panel can also be answered while the new page's own panel is up. Its notice is right then, but must
+/// not stay up saying that nothing was exported beside an export that went ahead. Specified, for each of the two
+/// panels: Settings closes with the panel up and opens again, the same button opens a second panel, and a path chosen
+/// in the old one posts the notice; a path chosen in the new one takes it down and starts the transfer.
+#[gpui::test]
+fn a_transfer_that_goes_ahead_takes_down_an_old_panels_notice(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    for panel in [Panel::Save, Panel::Open] {
+        if !any_open(cx) {
+            open_settings(cx);
+        }
+        panel.ask(cx);
+        keys(cx, "escape");
+        assert!(!any_open(cx), "the premise: Settings closed ({panel:?})");
+        open_settings(cx);
+        panel.ask(cx);
+        panel.answer(cx, Some(bundle_file()));
+        assert!(fake.take().is_empty(), "nothing is sent ({panel:?})");
+        assert_eq!(
+            cx.update(|_, cx| crate::notices::posted(cx)),
+            [panel.dropped()],
+            "the premise: the old panel was the one answered"
+        );
+
+        panel.answer(cx, Some(bundle_file()));
+        let started = fake.take();
+        assert_eq!(started.len(), 1, "the new page's transfer: {started:?}");
+        assert_eq!(cx.update(|_, cx| crate::notices::posted(cx)), []);
+        // Dropped without an answer, so the transfer ends and Settings may close.
+        drop(started);
+        settle(cx);
+        keys(cx, "escape");
+    }
+}
+
+/// R-YBFYG: the system can also report that a panel failed once its page has gone. The user asked for a file, so that
+/// is said, unlike a panel that went away without any answer, which counts as a cancel. Specified: with no page left, a
+/// panel error posts the notice, and a dropped answer posts nothing. `answered` is called directly because the test
+/// platform can only answer a panel with a path or a cancel.
+#[gpui::test]
+fn a_panel_error_after_the_page_has_gone_says_so(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_transfer(cx);
+    let gone = gpui::WeakEntity::new_invalid();
+    let dropped = DroppedTransfer::ExportAfterClose;
+    for (answer, notices) in [
+        (Err(()), vec![]),
+        (
+            Ok(Err("no panel service")),
+            vec![Notice::TransferDropped(dropped)],
+        ),
+    ] {
+        cx.update(|_, cx| {
+            assert!(super::transfer::answered(answer, &gone, dropped, cx).is_none());
+            assert_eq!(crate::notices::posted(cx), notices);
+        });
+    }
 }
 
 // ---- What refuses an import and what it holds -----------------------------------------------------------------------

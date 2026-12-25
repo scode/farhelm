@@ -1293,6 +1293,10 @@ impl SettingsDialog {
                             || !approved.iter().any(|approval| approval.permits(edit, cx))
                     });
                     match changed {
+                        // A Save panel opened before this question can have started an export since. Closing would drop
+                        // its result, so Discard waits for it like any other close (R-NR1D5), and the question comes
+                        // back once it has ended.
+                        None if dialog.close_busy(cx) => dialog.wait_to_close(window, cx),
                         None => dialog.finish_close(window, cx),
                         Some(edit) => dialog.reveal_edit_failure(&edit, window, cx),
                     }

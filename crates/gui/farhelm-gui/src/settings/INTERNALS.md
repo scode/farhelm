@@ -23,9 +23,10 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 
 **Export & import**
 
-- R-YBFYG: The Export & import page owns its panel, export and inspection tasks; the operation store runs the import on
-  the import key and owns its wait, so the key is freed when the request ends even if the page goes, and an import that
-  may have committed resets every other lazily made section.
+- R-YBFYG: The Export & import page owns its export and inspection tasks, but the waits for the Save and Open panels
+  outlive the page, so that a choice made after the page has gone does nothing and posts a notice; the operation store
+  runs the import on the import key and owns its wait, so the key is freed when the request ends even if the page goes,
+  and an import that may have committed resets every other lazily made section.
 
 **Footers and layout**
 
@@ -72,10 +73,14 @@ test:transfer_tests.rs::a_close_waits_for_an_inspection_and_then_asks_nothing
 
 ### R-YBFYG: The Export & import page's work
 
-The page (`transfer.rs`) owns the task of a pending panel, an export or an inspection, so closing Settings drops it;
-Settings cannot close during the import itself, whose question stays up until the helm answers. The import goes through
-the helm client's file transfers, not a helm command, yet the operation store runs it (`Operations::run`) on
-`OpKey::config_import()` as `Work::ImportConfig` for as long as it is out, which is what makes the launcher refuse a
+The page (`transfer.rs`) owns the task of an export or an inspection, so closing Settings drops it. It does not own the
+wait for a Save or Open panel: the system can leave that panel on screen and usable after Settings closed or the window
+reset, so an app-wide owner in `transfer.rs` holds that wait. This is an exception to R-6HJWY, R-PFA82 and R-F8C4B: the
+wait is outside the UI session's operation store, which a reset retires, and it holds no helm state. When the panel is
+answered and its page has gone, a chosen path or a panel error sends nothing and posts a notice (R-5YFKT), and a cancel
+says nothing. Settings cannot close during the import itself, whose question stays up until the helm answers. The import
+goes through the helm client's file transfers, not a helm command, yet the operation store runs it (`Operations::run`)
+on `OpKey::config_import()` as `Work::ImportConfig` for as long as it is out, which is what makes the launcher refuse a
 launch meanwhile (R-0762X). The store, not the page, owns its waiting task, so the key is freed when the request ends
 even if the page goes first. An import that succeeded, or whose answer leaves it unknown whether the helm committed it
 (a lost connection, a server error), drops the dialog's lazily made sections with their drafts, failure lines and
@@ -88,7 +93,12 @@ test:transfer_tests.rs::bundle_metadata_and_blocker_names_reach_the_question_esc
 test:transfer_tests.rs::the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why,
 test:transfer_tests.rs::an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs,
 test:transfer_tests.rs::the_import_key_is_released_when_the_request_ends_even_without_the_page,
-test:transfer_tests.rs::a_refusal_before_any_change_keeps_drafts_and_records_the_reason
+test:transfer_tests.rs::a_refusal_before_any_change_keeps_drafts_and_records_the_reason,
+test:transfer_tests.rs::a_choice_made_after_settings_closed_does_nothing_and_says_so,
+test:transfer_tests.rs::a_choice_made_after_a_reset_does_nothing_and_says_so,
+test:transfer_tests.rs::an_old_panels_answer_leaves_a_new_opening_of_settings_alone,
+test:transfer_tests.rs::a_transfer_that_goes_ahead_takes_down_an_old_panels_notice,
+test:transfer_tests.rs::a_panel_error_after_the_page_has_gone_says_so
 
 ### R-5QYXT: Switch refusals and unowned preference saves
 

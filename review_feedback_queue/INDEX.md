@@ -577,10 +577,6 @@ consequences.
   (`session_pane.rs:581`) drops the whole terminal set behind the recovery card, so shell tabs that still run are
   unreachable, and without Resume every way forward ends them (`R-S4T8H` requires the hiding).
 
-- [`export-panel-outlives-settings-silently.md`](export-panel-outlives-settings-silently.md) — On a Mac, if Settings
-  closes while the export's Save panel is open (`settings/transfer.rs:240`), the panel stays usable but Save writes no
-  file and says nothing (panel behavior not observed).
-
 - [`connection-screens-silent-to-screen-readers.md`](connection-screens-silent-to-screen-readers.md) — The Reconnecting,
   taken-over and refused screens and the lost-connection and launch notices reach no assistive technology
   (`main_view.rs:501`), so a screen reader finds an empty window or a bare Retry (`R-R6TZG`).

@@ -138,7 +138,7 @@ fn keep_updater(
 }
 
 /// The preferences collection holding `preferences`.
-fn preferences_state(preferences: &Preferences) -> CollectionState {
+pub(super) fn preferences_state(preferences: &Preferences) -> CollectionState {
     CollectionState {
         collection: Collection::Preferences,
         meta: meta(&[PREFERENCES_KEY]),

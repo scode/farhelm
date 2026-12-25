@@ -41,6 +41,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the alternative the outcome allowed; the plan chose asking, because a stored version would miss an update made from
   another computer. The outcome lets the owner check stay out for an Update of a host where nothing answers. Source:
   triage outcome `update-downgrades-stopped-host.md`, plan `host-updates-land-safely`.
+- 2026-12-24 (R-5YFKT): the maintainer decided that whatever was dropped or refused is reported where the user acted, or
+  in the notifications if they have moved on. A destination or file chosen after Settings has gone therefore posts a
+  notice; until then the choice was dropped without a word. The maintainer allowed finishing the export in the
+  background as well; the plan chose the notice, because the connection and the helm may have changed since the press.
+  It covers the file window for an import too, which the finding named. The maintainer approved the rule's new wording
+  the same day. Source: triage outcome `export-panel-outlives-settings-silently.md`, plan `config-transfer-is-safe`.
 - 2026-12-24 (R-CC2S1, R-N5PTQ, R-818J3): an import is refused while this machine's identity is unknown or known to be
   out of date. It used to run then. An SSH host in the file that is in fact this machine went unrecognized and kept its
   permission grants, credential choices and outbound tunnels. The maintainer allowed either using the identity the

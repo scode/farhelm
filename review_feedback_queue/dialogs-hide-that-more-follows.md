@@ -47,8 +47,9 @@ Confidence: confirmed from source that no sign is drawn. How often each question
 Possible cover: the filter "Dialog explanations out of view but reachable by scrolling"
 (`review_feedback_queue/FILTER.md`) covers text out of view in an unusually small window or with unusually large
 content. This finding is about the missing sign, which also affects Settings at the default size. R-GN61V
-(`crates/gui/farhelm-gui/src/components/CONTRACT.md`) says the body scrolls. `import-refusal-reason-below-fold.md` and
-`approval-refusal-reason-below-fold.md` each record one refusal.
+(`crates/gui/farhelm-gui/src/components/CONTRACT.md`) says the body scrolls. `approval-refusal-reason-below-fold.md`
+records one refusal out of view. A centered question's refusal is now shown above its buttons (plan
+`config-transfer-is-safe`).
 
 This comes from the whole-product user-experience review at the reviewed commit, by source reading. Nothing was built or
 run.
