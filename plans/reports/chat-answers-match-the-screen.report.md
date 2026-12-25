@@ -159,3 +159,123 @@ Skipped:
   of messages with and without text, and one linking word. From the other two, both about warnings after lost output, I
   took the simpler words but not the capitals and shorter sentences, because the other warnings in these sessions are
   written the same way.
+
+### Landing
+
+#### What else landed
+
+This plan landed first in its round. After it came `failed-restart-keeps-conversation` (#6140, #6154 and #6163), which
+brings a chat session's history back after a failed Restart, and `deletes-spare-what-you-use` (#6164 to #6166), which
+stops three kinds of delete from taking too much.
+
+The first of these changes the same piece of code: the place where Farhelm on the host takes up an agent's conversation
+again. This plan counts each time that happens there, so that Farhelm can refuse input from an older view. The other
+plan notes there that Farhelm has caught up with the agent. I kept both, and reviewers of both plans checked the result.
+
+Main had gained more since this plan was built. Pasted text loses hidden control characters (#6141), a settings flag is
+refused among Claude's custom permission flags (#6142), and proxy passwords stay hidden in container errors (#6143).
+Questions name what you would lose (#6144, #6145, #6146 and #6148), and approval cards and other shown text spell out
+hidden characters and say how much they hide (#6150 to #6153). Farhelm warns when a Linux host may end your sessions at
+logout (#6138 and #6155), and removed credentials stay removed (#6136, #6137, #6149, #6158 and #6159). The rest were
+records of decisions, plans and review findings (#6161, #6162, #6167 and #6174). The reviewers found no place where one
+of these upsets this plan. The rebase met no conflict in the plan's code.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found no bug that has to be fixed and nothing that needs a decision from you.
+
+I made two small corrections in the drafts for the release notes. One said that Farhelm "ignores" an answer from an old
+view, but Farhelm refuses it with a message. The other said that every very long session loses Allow for a while after
+the update. That holds only when Farhelm no longer has the point where the session was last restarted, or when some
+output was lost since. The report has the same inaccuracy, under "Very long sessions lose Allow for a while after the
+update". I took both from the reviewers' remarks. The three reviewers who later read all of the round's landing fixes
+found both corrections right.
+
+#### What changed in the report
+
+- The report's test results are from before the rebase. The results below are from after it, with all three plans
+  together.
+
+#### Leftovers
+
+From the landing's reviewers. I left all three alone:
+
+- **When Farhelm refuses input from an old view, the message that says so may not appear.** The view is about to
+  reconnect, and in about half of such cases it does that before the message gets through. Nothing wrong is approved,
+  and a refused prompt still comes back as unsent. But a cancelled turn, a changed setting or a `/clear` then has no
+  effect, and you aren't told, although the report says that a refusal comes with a message. This is new with this plan:
+  before, Farhelm passed such input on to the agent. I left it because it takes the rare reconnect that this plan is
+  about, the view shows the current state right after, and a fix would change how messages and reconnects are ordered.
+- **A message that holds nothing but an invisible character can still stop the arrow keys,** the way a message with only
+  files did. I left it because nobody writes such a message on purpose, and it was so before.
+- **`/clear` counts the conversation as seen even when a very wide sidebar leaves only a strip of it inside the
+  window.** I left it because the plan's rule asks only that the conversation was drawn without the "Reconnecting" card
+  over it, and it was so before.
+
+The four leftovers in the executor's report still stand, with the reasons given there: forms with a button partly
+outside the window, sessions already updated to v0.48.0-rc.12, the effort brief that still lists the two `/clear`
+problems, and the docs pages.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 74b3acc8. Merging gives
+the commits new ids on main, which has meanwhile gained planning documents, review findings and triage decisions. The
+tests ran on three commits. Commit bdc51389 has all three plans without the landing's fixes. Commit 48c4bdc9 adds them:
+two error messages, two reference pictures, the setup of some tests and two drafts for the release notes. Commit
+74b3acc8 only takes a period out of an error message, and out of the test that expects it, and corrects a comment.
+
+On the test worker (Linux on arm64):
+
+- The unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`,
+  twice:
+  - on commit bdc51389, 5365 passed and one failed (run 657b7a8d-91e0-40ec-a18d-8b5b7f2e3232). The failure is the one
+    about ready checkouts and test logs that the landing fixed in `deletes-spare-what-you-use`;
+  - on commit 48c4bdc9, all 5366 passed, and the 15 others are ignored by design (run
+    28ed6910-f7f4-49b3-ae43-7551d47e37b0).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` on commits bdc51389 and 48c4bdc9, and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` on commit bdc51389; all passed.
+- On commit 74b3acc8, the unit tests around its last changes,
+  `cargo nextest run --locked -p farhelm-helm -p farhelm-supervisor --lib -E 'test(/^(tensorlake|launch|spare_checkouts)::/)'`;
+  298 passed (run c7c4e64a-4302-45ec-bd4f-0f53183f3d03).
+  `cargo clippy --locked -p farhelm-helm -p farhelm-supervisor --all-targets -- -D warnings` passed too.
+- These ran on commit bdc51389. They still count, because the landing's fixes don't touch what they cover:
+  - the unit tests of the desktop app and of the terminal's data model,
+    `cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib`; 5391 passed, and the 19 others are ignored
+    by design (run 2688a7c4-cf4f-4ddf-86b3-769998d62662);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    eff738ea-6554-49d0-ae89-212cdc602574);
+  - 253 end-to-end tests of listings, agents' requests, new sessions, restarts, chat sessions, starting and stopping,
+    duplicate hosts and checkouts,
+    `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^(agent_listing_real_stack|agent_relay|host_creates|host_restarts|host_relaunches|restart_with_resume|restart_under_concurrency|direct_agents|direct_viewer|session_lifecycle|structured_launches|merged_hosts|github_checkouts)::/)'`;
+    all passed. One of them skipped the part that needs zsh (run 31fa1b36-22d3-40d4-a3ea-e832f4f4f259).
+
+I also started one more run of the supervisor's tests on commit bdc51389 and stopped it, because the run on 48c4bdc9
+replaced it.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py --update`, on commit bdc51389. Only the question
+  for deleting a session in a sandbox had changed, in light and dark (run d4002957-633c-470a-9322-a4c35fbb9d68). I
+  looked at both and published them.
+- These passed on commit 74b3acc8, except the check of the desktop app's own lint rules (`check-gui-lints.py`), which
+  ran on 48c4bdc9: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/test-gui-agent.py` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the Markdown files that the plans change, except the archive of triage
+  decisions, which fails on main too.
+
+Skipped:
+
+- Real Antigravity and Tensorlake accounts, because they cost money. The tests use stand-ins for both. For the chat
+  sessions a real agent also can't be made to fail at a chosen moment.
+- The real app, driven from outside. Unit tests cover the changed keys and clicks, and reference pictures the changed
+  question.
+- The three tests that install or uninstall a real Farhelm. They skipped themselves in both runs of the unit tests and
+  count as passed there, because the built program wasn't where they look for it. The plans don't change installing or
+  uninstalling.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
