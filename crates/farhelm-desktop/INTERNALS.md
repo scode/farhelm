@@ -1,7 +1,7 @@
 # The desktop app process: internals
 
-This file covers native integration, startup, supervisor replacement, the saved window frame and quit. The GUI owns the
-window side of the frame (`crates/gui/farhelm-gui/src/desktop.rs`). This crate drives the supervisor record and
+This file covers native integration, startup, supervisor replacement and the saved window frame. The GUI owns the window
+side of the frame (`crates/gui/farhelm-gui/src/desktop.rs`). This crate drives the supervisor record and
 identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 
 ## Summary
@@ -89,10 +89,6 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
   the window has stayed unchanged for a second, and the quit handler writes anything still pending.
 - R-RHD38: A crash within about a second of a move or resize can lose that change, parent-directory durability is best
   effort, and save failures only warn (accepted gaps).
-
-**Quit**
-
-- R-BC6W2: Download staging leftovers from earlier builds, crashes and force-quits are not reclaimed (accepted gap).
 
 ## Rules
 
@@ -382,17 +378,5 @@ test:src/window_state.rs::reports_only_make_the_frame_pending_and_a_flush_writes
 ### R-RHD38: What a crash or a failed save can lose
 
 The rename is atomic for readers. Failures warn without preventing startup.
-
-enforced_by: review
-
-### R-BC6W2: Download staging is cleaned only on quit
-
-An instance of R-7NVTN (crash and force-quit leftovers stay uncovered by default). For downloads, the quit handler
-removes only this process's own staging directories (`crates/farhelm-helm/src/downloads.rs`); it also removes the
-temporary file of a configuration export still being written (R-BX66A).
-
-Accepted: the process that is quitting knows exactly which directories are its own, while a sweep at a later start would
-have to tell a live owner's directories from abandoned ones, including those older builds wrote. Leaving these leftovers
-is the default the maintainer confirmed on 2026-10-20.
 
 enforced_by: review

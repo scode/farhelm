@@ -157,10 +157,11 @@ The merged list and the viewer marks are the session list module's.
   preflight.
 - R-6D2GZ: Stat returns the host display name with the resolved path, size and typed status.
 - R-2G1PC: Download reopens the file independently and streams an octet body with no opening Content-Length promise.
-- R-ESSR9: A `save_to_downloads` request stages privately in the desktop's Downloads filesystem and publishes only after
-  successful EOF.
-- R-SH24Q: Saves publish atomically without clobbering: `report.pdf`, `report (1).pdf`, and so on, keeping the final
-  extension.
+- R-ESSR9: A `save_to_downloads` request stages in the desktop's Downloads filesystem, privately where that filesystem
+  has file permissions, and publishes only after successful EOF.
+- R-SH24Q: Saves never overwrite a file that was there before them, and a save's contents appear whole: `report.pdf`,
+  `report (1).pdf`, and so on, keeping the final extension. Without hard links, the name first appears as an empty file
+  (detail, with one accepted gap).
 - R-KE4A4: A failed or cancelled save cleans its staging directory and publishes no partial file.
 - R-4AXJE: A helm given no Downloads directory refuses save mode; there is no server flag or fallback.
 - R-B22TF: The desktop injects a file opener: macOS `open` with the path as one argument, Linux GIO without waiting;
@@ -561,18 +562,24 @@ test:crates/farhelm-helm/src/downloads.rs::failed_browser_body_is_not_successful
 The desktop supplies its platform Downloads directory to the embedded helm. The reply returns the destination path as
 JSON.
 
-enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
+review
 
 ### R-SH24Q: Unique save names
 
-Beyond R-M10FN (saves go into Downloads under a unique name).
+Beyond R-M10FN (saves go into Downloads under a unique name). Where the Downloads filesystem refuses hard links, the
+save creates the free name as an empty file, going on to the next name if it is taken, and renames the complete file
+over it. Quit never falls between the two steps. Accepted gap: a file that another program puts at that name between
+them is replaced, or removed if the rename fails.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::numbered_names_keep_the_existing_convention,
-test:crates/farhelm-helm/src/downloads.rs::long_numbered_names_publish_without_overwriting_the_original
+test:crates/farhelm-helm/src/downloads.rs::long_numbered_names_publish_without_overwriting_the_original,
+test:crates/farhelm-helm/src/downloads.rs::quit_never_falls_between_reservation_and_rename,
+test:crates/farhelm-common/src/files.rs::publishing_on_any_drive_works_without_hard_links
 
 ### R-KE4A4: No partial saves
 
-Beyond R-M10FN (no partial file after a failure or interruption, except a crash or force-quit mid-transfer).
+Beyond R-M10FN (no partial file after a failure or interruption, except a crash or force-quit).
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
 test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host

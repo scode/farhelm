@@ -61,6 +61,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-24 (R-M10FN, R-SH24Q, R-KE4A4, R-ESSR9): the maintainer decided that a save works when Downloads is on a drive
+  without hard links. It takes the free name with an empty file and renames the finished file over it. An exclusive
+  rename was the other way; this one works on every filesystem, while others' tests report that exFAT on macOS refuses
+  an exclusive rename as it does the link. The maintainer confirmed its two accepted gaps (R-SMCM7): a file that another
+  program puts at the name at that moment can be replaced or removed, and a crash or force-quit then can leave an empty
+  file. Tried on exFAT and FAT volumes on Linux, a hard link was refused and the other steps worked. Such a drive also
+  accepts a private file mode and ignores it, so what is staged there isn't private; none was tried on a Mac. Source:
+  triage outcome `downloads-need-hard-link-support.md`, plan `files-arrive-whole`.
 - 2026-12-24 (R-FSQB0, R-E2PP7, R-4MQ7F, R-76E2N): the maintainer decided that while a terminal's agent reads waiting,
   the path of a finished upload is shown and not typed, as dictation already did. Whether a supported agent takes a
   pasted path as an answer was not tested. Some questions accept free text, where the path would have been welcome, and

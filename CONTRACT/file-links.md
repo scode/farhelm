@@ -60,7 +60,7 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-XRKHP: Downloadable files must be readable regular files of at most 100 MB, including while transferring;
   directories are refused.
 - R-M10FN: The desktop app saves into Downloads under a unique name, shows where, and leaves no partial file on failure
-  (except a crash or force-quit mid-transfer).
+  (except a crash or force-quit).
 - R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure stays until
   the next click or download there.
 - R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
@@ -319,10 +319,13 @@ test:crates/farhelm/tests/e2e/file_downloads.rs::oversized_file_refusals_preserv
 The desktop app saves into Downloads under a unique name and shows where it went, with no partial file after failure or
 interruption.
 
-Accepted gap: a crash or force-quit mid-transfer can leave its partial file behind.
+Accepted gap: a crash or force-quit mid-transfer can leave its partial file behind. Where the Downloads drive has no
+hard links, a crash or force-quit while the finished file is put in place can leave an empty file under the saved name.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
 test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host,
+test:crates/farhelm-helm/src/downloads.rs::quit_never_falls_between_reservation_and_rename,
+test:crates/farhelm-common/src/files.rs::a_failure_without_hard_links_leaves_no_reservation,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where, review
 
 ### R-9XT34: Download status
