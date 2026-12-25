@@ -10173,8 +10173,8 @@ mod tests {
             (1u64, "x".repeat(CREATE_FIELD_CAP), "exceeding the"),
             (
                 2,
-                "x ".repeat(crate::store::RESUME_TEMPLATE_ELEMENT_CAP),
-                "element limit",
+                "x ".repeat(farhelm_proto::RESUME_TEMPLATE_ELEMENT_CAP),
+                "word limit",
             ),
         ] {
             let resume = format!("claude {filler} {{conversation}} {{farhelm_args}}");

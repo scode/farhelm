@@ -3685,18 +3685,6 @@ fn check_legacy_launch(
     Ok(())
 }
 
-/// Cap on how many argv elements a resume template may carry, whether it
-/// arrives in a resolved `CreateSession` bundle (PLAN_M3.md items 6 and 7).
-///
-/// Independent of the byte caps it is enforced alongside, because the two
-/// bound different things: a template of ten thousand EMPTY elements costs
-/// almost nothing in bytes while still being nothing a resume invocation
-/// could legitimately be, and on the create path it lands in a durable
-/// reservation row. 64 elements is far beyond every real resume invocation
-/// (`claude --resume {conversation}` is three).
-///
-pub(crate) use farhelm_proto::RESUME_TEMPLATE_ELEMENT_CAP;
-
 /// Read one reservation through the caller's existing connection or transaction.
 ///
 /// Claim insertion and relaunch takeover need this read inside their atomic
