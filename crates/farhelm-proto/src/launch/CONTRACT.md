@@ -321,7 +321,8 @@ Beyond R-RMC2Y: in the launcher, passing through a harness whose default is YOLO
 provenance, so switching back to the earlier harness selects its real default rather than YOLO.
 
 enforced_by:
-test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract
+test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract,
+test:crates/farhelm-proto/src/launcher.rs::explicit_yolo_does_not_survive_a_switch_through_a_default_yolo_harness
 
 ### R-S9TBB: Older remembered words
 

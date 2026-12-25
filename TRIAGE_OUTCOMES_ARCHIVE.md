@@ -73608,3 +73608,66 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pnqlvsymowkw`, bookmark
   `plan/tests-protocol-and-hosts/05-hello-ownership-fields`,
   [#6437](https://github.com/scode/farhelm/pull/6437/changes).
+
+## unknown-terminal-kind-test-lacks-stream.md
+
+- Outcome: `fix code`
+- Assessment: If a newer Farhelm asks an older one for a kind of terminal it doesn't know, the older one must refuse
+  instead of opening the wrong terminal. The test for this passes only because its example lacks an unrelated field, so
+  it would not notice the refusal being removed. The refusal works today. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. lib.rs `unknown_terminal_selector_kind_fails_decode` builds an attach message
+  without `stream`, while its sibling at about 9520 includes `"stream": "grid"`. The test asserts only that decoding
+  fails. A search for the test name in the spec files finds no citation. Not verified: Not run. That `stream` is
+  required was read from its definition (lib.rs:4926-4929). Bucket: `other`. `other` is right: only a test is weak.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add the missing field and check that the same message with a known terminal kind is accepted.
+  About 12 lines, tests included.
+- Execution: Fixed as decided. Change `xtztsrzqolxw`, bookmark
+  `plan/tests-protocol-and-hosts/06-message-and-launcher-tests`,
+  [#6438](https://github.com/scode/farhelm/pull/6438/changes).
+
+## open-extensions-caps-untested.md
+
+- Outcome: `fix code`
+- Assessment: Settings limits how long the list of file types that Farhelm opens may be. Two of those limits could be
+  removed without a test noticing. They work today, and an ordinary list never comes near them. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. open_extensions.rs `refuses_unmatchable_or_oversized_entries`
+  uses one entry of MAX_TEXT_BYTES + 1 characters, which the per-entry limit refuses as well.
+  `normalized_size_limit_round_trips` asserts that its raw input is within the text limit, so it covers only the check
+  after normalizing. No test in the file builds more than 21 entries, so the limit on the number of types is untested
+  too. Not verified: Tests in the helm and the app were not searched again. Bucket: `other`. `other` is right: only a
+  test is weak.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Test a too-long text made only of commas, and lists of 32 and 33 short types. About 12 lines,
+  tests included.
+- Execution: Fixed as decided. Change `xtztsrzqolxw`, bookmark
+  `plan/tests-protocol-and-hosts/06-message-and-launcher-tests`,
+  [#6438](https://github.com/scode/farhelm/pull/6438/changes).
+
+## yolo-provenance-switch-back-untested.md
+
+- Outcome: `fix code`
+- Assessment: Someone picks YOLO for Codex, switches to an agent that always runs that way, then switches back. Farhelm
+  promises that Codex shows its guarded default again. That works today, but no test tries it, so a later change could
+  silently bring YOLO back. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher.rs:175-182 drops a permission equal to the source agent's default, which gives the promised result.
+  `custom_templates_and_harness_switches_preserve_the_permission_contract`, R-05AM3's only cited test, starts from
+  Claude with Custom, makes single switches and never holds YOLO. `a_default_yolo_does_not_follow_to_the_next_agent`
+  (draft_tests.rs:479) covers only the second leg, from a fresh draft. The other calls of `reconcile_harness_selection`
+  in launcher.rs tests go to OMP or Antigravity. Not verified: Tests elsewhere in the app were searched only by name.
+  Bucket: `other`. `other` is right: the behavior is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a test that goes from Codex with explicit YOLO to Goose, Pi or OpenCode and back, and expects
+  Guarded. Cite it in the rule. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `xtztsrzqolxw`, bookmark
+  `plan/tests-protocol-and-hosts/06-message-and-launcher-tests`,
+  [#6438](https://github.com/scode/farhelm/pull/6438/changes).

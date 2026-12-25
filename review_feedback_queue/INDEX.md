@@ -2874,17 +2874,9 @@ consequences.
   (`SHARED/agent-relay.md:145`) allows only agent requests and the change hint unprompted, contradicting `R-37Z8X`'s
   `TcpTunnelAccepted`; `farhelm-proto/src/lib.rs:291` omits `SessionsChanged`.
 
-- [`unknown-terminal-kind-test-lacks-stream.md`](unknown-terminal-kind-test-lacks-stream.md) — Test gap:
-  `unknown_terminal_selector_kind_fails_decode` (`farhelm-proto/src/lib.rs:9605`) leaves out the required `stream`
-  field, so it would pass if unknown kinds were accepted.
-
 - [`environment-launch-wait-untested-for-create.md`](environment-launch-wait-untested-for-create.md) — Test gap:
   `create_environment_has_its_own_tag_and_the_launch_wait` (`farhelm-proto/src/lib.rs:7299`) never checks
   `AgentVerb::Create`, and no test covers the relay adding the wait (`agent_relay.rs:725`).
-
-- [`open-extensions-caps-untested.md`](open-extensions-caps-untested.md) — Test gap: the over-long input in
-  `open_extensions.rs:188` is refused by the per-entry cap, so neither the 512-byte cap on the text nor the 32-type cap
-  is tested.
 
 - [`voice-shortcut-can-take-undo.md`](voice-shortcut-can-take-undo.md) — `RESERVED_VOICE_SHORTCUTS`
   (`farhelm-proto/src/voice.rs:15`) leaves out Undo and Redo, so Cmd+Z can be saved for dictation and then starts the
@@ -2893,10 +2885,6 @@ consequences.
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
-
-- [`yolo-provenance-switch-back-untested.md`](yolo-provenance-switch-back-untested.md) — Test gap: the only test
-  `R-05AM3` names (`farhelm-proto/src/launcher.rs:1733`) never starts from YOLO and never switches back, so a silent
-  return of YOLO could pass it.
 
 - [`grok-restart-permission-test-cannot-fail.md`](grok-restart-permission-test-cannot-fail.md) — Test gap:
   `grok_restart_with_permission_uses_replacement_resume_template` (`agent_kind/mod.rs:4730`) builds both snapshots by
