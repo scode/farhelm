@@ -520,7 +520,8 @@ pub struct ToolLocation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToolBody {
-    /// A file change. `old_text` is absent for a new file.
+    /// A file change. `old_text` is absent for a new file. The two are what a viewer needs to draw the change, seldom the
+    /// whole file, and in a call's own events a long change can be cut to its first lines (R-BGGMT).
     Diff {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1319,8 +1320,8 @@ fn check_list(name: &str, len: usize) -> Result<(), DirectAgentError> {
 //
 // R-BGGMT: a viewer draws a [`ToolBody::Diff`] as its changed region alone: the lines between the longest common
 // leading and trailing lines of the old and new text ([`diff_common_lines`]). The supervisor relies on that to send a
-// permission request's diff without the identical lines around the change ([`diff_as_drawn`]), so a whole-file diff of
-// a large file does not fill the pending requests' budget with lines nobody is shown. It drops only lines identical to
+// diff without the identical lines around the change ([`diff_as_drawn`]), so a whole-file diff of a large file fills
+// neither a call's event nor the pending requests' budget with lines nobody is shown. It drops only lines identical to
 // the byte, so every changed line reaches the request, and it keeps what a viewer needs to draw the same region whether
 // it compares lines as written (the desktop, so a tab against spaces or a line ending shows as a change) or as laid out
 // ([`layout_lines`], which shows neither). No viewer in this tree compares as laid out, but R-BGGMT lets one do so. A

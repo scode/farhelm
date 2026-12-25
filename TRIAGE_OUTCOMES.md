@@ -1893,29 +1893,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## cut-diff-shows-untouched-lines-changed.md
-
-- Outcome: `fix code`
-- Assessment: A chat-view agent edits a file larger than about 16 KB. The conversation can show lines the agent never
-  touched as added or removed, or show no change at all when the edit is further down the file. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-supervisor/src/direct_agent/transcript.rs:206-243 (fit_body) cuts the old and new text separately,
-  about 16 KiB each for a single diff. clamp_text (88-98) appends a marker with each text's own cut size, so an edit
-  past the cut that keeps the length shows +0 -0, and one that changes the length shifts the end. Only approval requests
-  first reduce the diff to its changed region (direct_agent/acp.rs:6186-6188, using diff_as_drawn at
-  crates/farhelm-proto/src/direct_agent.rs:1384). R-BGGMT says only changed lines are drawn. R-PS4ZX and R-2G0T3 accept
-  that the copy may be cut, not that it misreports a change. Not verified: That the shipped Antigravity agent sends
-  whole files as the old and new text; a comment in direct_agent/acp/tests.rs:8524 says agents commonly do. I did not
-  read the desktop's own diff drawing. Bucket: `high`. `high` is right: wrong information about edits, with nothing lost
-  on disk.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Reduce the diff to its changed region before cutting it, as approvals already do. If the change
-  itself is too big, cut it so that the missing part is marked as cut and not drawn as a change. About 70 lines, tests
-  included.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`

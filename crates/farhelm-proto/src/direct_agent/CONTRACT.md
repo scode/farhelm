@@ -11,7 +11,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one; R-6A50T's the run a snapshot names, what a viewer may rely on across a reattachment, and the action each pending request carries; and R-BGGMT (how a viewer draws a diff, which the supervisor's reduction of a permission request's diff relies on) the version-skew and byte-exactness terms it needs. Its home is here because both the supervisor and the desktop depend on this module, and splitting the stream's rules would need a new submodule; together they take the file past 15 KB after meaning-keeping trims were spent."
+reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one; R-6A50T's the run a snapshot names, what a viewer may rely on across a reattachment, and the action each pending request carries; and R-BGGMT (how a viewer draws a diff, which the supervisor's reduction of a diff relies on) the version-skew and byte-exactness terms it needs. Its home is here because both the supervisor and the desktop depend on this module, and splitting the stream's rules would need a new submodule; together they take the file past 15 KB after meaning-keeping trims were spent."
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -48,9 +48,10 @@ than a grid is R-HJEGZ.
   whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the newest suffix while
   starting or failed). No nested snapshot, replayed phase, queue or uncertainty change, live question or refusal. Replay
   and adoption never date history (prompt and turn ordering in detail).
-- R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
-  lines so both draw identically (R-2G0T3); changing either side bumps the protocol unless every desktop at that version
-  still draws the same lines (detail).
+- R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
+  both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
+  changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
+  version still draws the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
@@ -353,15 +354,21 @@ start and at the end (`diff_common_lines`); a new file (no `old_text`) is all ad
 permission request's diff without the lines around its change that are identical to the byte, line breaks included
 (`diff_as_drawn`), so a small edit to a large file fits the pending budget: every line that differs in any byte stays,
 as the agent wrote it. It keeps the identical lines the viewer's comparison needs to draw what the whole texts would
-draw, and one beside a pure insertion or deletion; a new file is sent whole. The reduction serves two ways of comparing
-lines, and which a viewer uses is its own behavior, not this rule: as written, line breaks included, as the desktop
-compares them, so a change of only a tab against spaces, a line ending or the final line break draws as a changed line;
-and as laid out (`layout_lines`), drawing such a change as none. The request carries such a change either way. A viewer
-comparing lines any other way may need lines the reduction drops, so adopting one changes the reduction with it. Drawing
-more of a diff (context, line numbers) would make the ask bar show less than the agent asked about. A supervisor and a
-desktop of other builds meet at one protocol version (R-AF6SM), so changing the drawing or the reduction bumps the
-protocol (R-BHMV9), unless every desktop build at that version still draws the whole texts' changed lines from either
-build's reduction.
+draw, and one beside a pure insertion or deletion; a new file is sent whole. A diff in a tool call's own events is
+reduced the same way first. If it is still too long for its event (R-PS4ZX), the supervisor keeps the first changed
+lines of each side and leaves out the later ones, never the identical line beside a pure insertion or deletion, and a
+text part at the end of the call's body says that some of its changes are missing. So cutting never makes a line outside
+the changed region look like a change. Only a first line too long by itself is cut inside, with its own marker, and so
+is a long identical line kept beside an insertion or deletion, the same on both sides, so that it is still not drawn.
+Accepted gap: two first lines that are cut inside can come out the same, and then no change is drawn and only the text
+part tells of it. The reduction serves two ways of comparing lines, and which a viewer uses is its own behavior, not
+this rule: as written, line breaks included, as the desktop compares them, so a change of only a tab against spaces, a
+line ending or the final line break draws as a changed line; and as laid out (`layout_lines`), drawing such a change as
+none. The request carries such a change either way. A viewer comparing lines any other way may need lines the reduction
+drops, so adopting one changes the reduction with it. Drawing more of a diff (context, line numbers) would make the ask
+bar show less than the agent asked about. A supervisor and a desktop of other builds meet at one protocol version
+(R-AF6SM), so changing the drawing or the reduction bumps the protocol (R-BHMV9), unless every desktop build at that
+version still draws the whole texts' changed lines from either build's reduction.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
@@ -369,7 +376,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::a_change_only_in_layout_sta
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_ask_bar_draws_a_reduced_diff_as_the_whole_one,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_diff_shows_changes_only_in_layout_and_counts_an_empty_file_as_no_lines,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
-review
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_small_edit_to_a_large_file_shows_only_its_own_lines,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_change_too_long_to_show_keeps_its_first_lines_and_says_so,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_is_cut_without_moving_the_change, review
 
 ### R-77XBE: Hardened decode
 

@@ -276,6 +276,12 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   could not tell it from one the conversation keeps, and needs to: only the refusal is gone after a reattach. Guessing
   from its text, or joining the text around every warning, would have been wrong for recorded ones. Source: triage
   outcome `refused-input-splits-streaming-reply.md`, plan `direct-transcript-reads-right`.
+- 2026-12-25 (R-BGGMT): the reduction to the changed lines, until then only for permission requests, became the first
+  step for the diffs in a tool call's own events too. Their two texts used to be cut each by itself, so a small edit to
+  a large file could show untouched lines as changed or no change at all. That changes are missing is said in a text
+  part rather than a field of the diff, so checkpoints and the stream keep their shape; one part serves the whole call,
+  since a part for each diff would upset every count of parts. Source: triage outcome
+  `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.
 
 retired: R-8R7K7
 

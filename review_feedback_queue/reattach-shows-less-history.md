@@ -18,9 +18,9 @@ entries that fit (`snapshot`, from `transcript.rs:1052`; the bound is in `crates
 message asks for the rest. The app drops a session's view on a switch unless a prompt is on its way
 (`crates/gui/farhelm-gui/src/session_pane.rs:675-717`), so every return is a new attachment.
 
-An edit can store up to about 32 KiB, so some 32 such entries fill a snapshot.
-`cut-diff-shows-untouched-lines-changed.md` is planned to store only the changed lines, which would make this rarer
-without removing it.
+An edit can store up to about 32 KiB, so some 32 such entries fill a snapshot. Since the outcome
+`cut-diff-shows-untouched-lines-changed.md` (`TRIAGE_OUTCOMES_ARCHIVE.md`) an edit stores only its changed lines, which
+makes this rarer without removing it.
 
 Verify by comparing the limits. Fix: let the app fetch the earlier part in further pieces, from the line that marks the
 cut, and say what was left out.

@@ -6551,10 +6551,9 @@ impl Details {
 /// as the driver keeps it (`supplied`, [`Supplied::of`] the same message)
 /// is left out as well: a permission request repeating its call's title is
 /// no news for the drawer. The driver keeps a diff without the identical
-/// lines around its change ([`diff_as_drawn`], R-BGGMT), so a diff whose
-/// whole texts changed only in lines nobody is shown counts as equal too,
-/// and the drawer keeps the older whole texts: it draws the same lines, but
-/// must not be read as holding the agent's latest whole text.
+/// lines around its change ([`diff_as_drawn`], R-BGGMT), and the drawer's
+/// copy is reduced the same way ([`fit_body`]). So a diff whose whole texts
+/// changed only in lines nobody is shown counts as equal too.
 fn drawer_update(
     id: String,
     fields: &ToolCallFields,

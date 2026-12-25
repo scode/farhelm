@@ -32,9 +32,9 @@ confirmed for the drawing, the counts and the bound. The unverified premise is h
 changes into one old and new text; a test's comment says agents commonly send the whole file.
 
 Possible cover: R-BGGMT specifies the lines "between the lines its old and new text share at the start and at the end".
-It explains why more context needs a protocol bump and does not accept wrong counts.
-`cut-diff-shows-untouched-lines-changed.md` is about texts cut before they are compared, and its planned fix keeps this
-region.
+It explains why more context needs a protocol bump and does not accept wrong counts. The settled outcome
+`cut-diff-shows-untouched-lines-changed.md` (`TRIAGE_OUTCOMES_ARCHIVE.md`) was about texts cut before they are compared,
+and its fix keeps this region.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.
