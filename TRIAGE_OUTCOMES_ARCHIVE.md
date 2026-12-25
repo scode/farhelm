@@ -66070,3 +66070,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vvovrlxy`, bookmark
   `plan/failed-restart-keeps-conversation/03-bulk-unsaved-conversation`,
   [#6163](https://github.com/scode/farhelm/pull/6163/changes). The queue item is narrowed, not removed: an agent process that ended while Farhelm was not running is still replaced, and is undecided.
+
+## trash-delete-destroys-nested-archives.md
+
+- Outcome: `fix code`
+- Assessment: Your checkout folder is set inside an old checkout that is in Farhelm's trash. Permanently deleting the
+  old one also deletes newer ones inside it. Confirmed. Extremely unlikely: you'd have to type a hidden path. Checked on
+  main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+- Completion criteria: Refuse checkout folders inside Farhelm's own hidden folders; about 40–60 lines, shared with the
+  next one. Covered by a test.
+- Execution: Fixed as decided. Change `rxvuwrqkmkrv`, bookmark
+  `plan/deletes-spare-what-you-use/01-refuse-trash-roots`,
+  [#6164](https://github.com/scode/farhelm/pull/6164/changes).

@@ -43,10 +43,6 @@ consequences.
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
 
-- [`trash-delete-destroys-nested-archives.md`](trash-delete-destroys-nested-archives.md) — A checkout folder set inside
-  `.farhelm-trash` is accepted (`service/core.rs:2807`), and permanently deleting the outer trash entry also destroys
-  the trashed checkouts nested in it, which the user did not select.
-
 - [`spare-cleanup-destroys-nested-checkouts.md`](spare-cleanup-destroys-nested-checkouts.md) — A checkout folder set
   inside `.farhelm-spares` is accepted, and every spare cleanup (`spare_checkouts.rs:518`) deletes the ready checkout
   whole, with the live checkouts and uncommitted work inside it.
