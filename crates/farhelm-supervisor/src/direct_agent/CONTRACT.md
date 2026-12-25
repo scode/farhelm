@@ -2,7 +2,7 @@
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
-implements_rules = ["R-CH7N8", "R-07RYQ"]
+implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -642,9 +642,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   ready session, or a running conversation clear, but not a `session/load` replay), a notification dropped past 4 MiB, a
   broken JSON line or a tool message without a readable call ID clears kept actions and engages the lost-tool-state
   guard alongside its warning; evicting a running call past 256 there also engages it, keeping the remaining tracked
-  calls' actions intact); a gap in a ready session retires unanswered mode and setting changes with a warning, a switch
-  to a mode that does not ask counting as made (older checkpoints, title mismatch, post-gap read, and ignored `rawInput`
-  and `_meta` in detail). Omit optional times before refusing an otherwise admissible request for size.
+  calls' actions intact); a gap steps the count request IDs come from; a gap in a ready session retires unanswered mode
+  and setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title
+  mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an
+  otherwise admissible request for size.
 
 **The protocol**
 
@@ -684,14 +685,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   The snapshot supplies all three, including lost continuity even without a retained gap. Keep the uncertain turn's
   start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the
   protocol stream closed or was given up on with an Error (ordering in detail).
-- R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals go to that viewer alone
-  without closing, naming the prompt or the question and attempt when it was one (bounded backlog, R-1RGP7), non-direct
-  input closes the attachment, and cancel acts at most once per open turn; once a cancel is sent on the open turn its
-  pending and later permission requests and forms are answered cancelled, and a turn that finishes withdraws those still
-  pending; a question takes one response and refuses any other, and while a form waits mode and setting changes are
-  refused; a retraction is taken even while backpressure refuses other input, removes only a prompt still waiting, and
-  is otherwise a silent no-op that never cancels a turn; one attachment's inputs are handled, and the events they cause
-  reach viewers, in the order they arrive (refusals excepted, detail).
+- R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
+  before the runtime last rebuilt its state from a checkpoint (a retraction from one does nothing, silently); runtime
+  refusals go to that viewer alone without closing, naming the prompt or the question and attempt when it was one
+  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
+  cancel is sent on the open turn its pending and later permission requests and forms are answered cancelled, and a turn
+  that finishes withdraws those still pending; a question takes one response and refuses any other, and while a form
+  waits mode and setting changes are refused; a retraction is taken even while backpressure refuses other input, removes
+  only a prompt still waiting, and is otherwise a silent no-op that never cancels a turn; one attachment's inputs are
+  handled, and the events they cause reach viewers, in the order they arrive (refusals excepted, detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless discarded by `/clear` or retracted, and refuse past
   its bounds or while waiting, ended, backpressured, or unreadable (detail).
@@ -1081,38 +1083,41 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_ho
 Replay feeds every byte the host kept after the checkpoint through the protocol driver, so a permission request the
 host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
 covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
-withdrawn with a notice. In a ready session, or while a conversation clear runs (R-BWGME), a gap also retires every
-pre-gap running tool call (clearing its kept action and reporting it cancelled without a finish time, R-5B6V2, R-MG4R6)
-and engages the lost-tool-state guard (persisted from checkpoint format 7, R-AE47K): any subsequent permission request
-whose call is not currently tracked as running (including one with no `toolCallId`) is cancelled at once with a warning
-naming the loss cause, while a call freshly started after the gap by `tool_call` proceeds normally. The guard survives a
-mid-turn superseding prompt (`TurnEnd::Superseded`, R-S4ME6), a cancel that ends the turn here before the agent answers,
-and an idle-session gap. It clears only when the agent answers the prompt of the turn that is open here when the answer
-arrives, or when `/clear` opens a fresh conversation (R-BWGME). A late answer to a turn already ended here is ignored
-(R-S4ME6), so after such a cancel, a superseding prompt or a loss in an idle session, a later turn's answer clears it. A
-gap also makes the turn in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn
-may have ended inside the gap. In a ready session, a gap also retires every mode or setting change the user asked for
-that the agent has not answered, with a warning that whether the agent made it is unknown: its answer may have been
-inside the gap, and while one waits a conversation clear is refused (R-BWGME), so an answer that never comes would
-refuse every later `/clear` until Restart. A late answer to a retired change is ignored by its ID, one read after the
-gap included (a reconnect's replayed tail, or the answer to a change not yet written when the gap came). A retired
-switch to a mode that does not ask therefore counts as made, with a second warning. The session records the last such
-mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the agent had answered the retired switches in
-order, since it may have made them. A clear's setup steps follow R-BWGME instead. A stdout line the runtime drops for
-running past its 4 MiB bound can be lost output too: it may have been the answer a start or a conversation clear
-(R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a JSON-RPC message
-with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream, except that the
-transcript shows the warning that a message was ignored rather than a gap. A notification answers and asks nothing, so
-an agent's large update—which a `session/load` replays on every Restart—neither fails the start, withdraws a pending
-request, retires pending setting changes, nor marks turn continuity uncertain; in a live conversation, however, it may
-have carried a `tool_call` or `tool_call_update`, so dropping it clears kept actions on running calls and engages the
-lost-tool-state guard alongside its warning. A conversation is live from the request that opens or resumes it until the
-run ends or fails, through its setup and a running conversation clear (R-BWGME), except while a `session/load` replays
-it, since those messages are about the earlier run's calls. A loss before the first turn therefore lasts until the agent
-answers a turn or a `/clear` opens a new conversation. One before a clear's new conversation opens is forgotten when it
-opens, and stays on when the old conversation goes on; one during the new conversation's setup lasts until the agent
-answers a turn there. A whole message that is the first line after lost output is still read, whatever it is (an answer
-a conversation clear waits for, R-BWGME, included), so it is not lost with the partial line before it.
+withdrawn with a notice. A gap also steps the count that request IDs come from, as it does for tool calls and with the
+same accepted cases (R-5B6V2), so a request after a gap does not take the number of one lost in it. An answer sent
+before a rebuild is refused whatever its number (R-HCKBW). In a ready session, or while a conversation clear runs
+(R-BWGME), a gap also retires every pre-gap running tool call (clearing its kept action and reporting it cancelled
+without a finish time, R-5B6V2, R-MG4R6) and engages the lost-tool-state guard (persisted from checkpoint format 7,
+R-AE47K): any subsequent permission request whose call is not currently tracked as running (including one with no
+`toolCallId`) is cancelled at once with a warning naming the loss cause, while a call freshly started after the gap by
+`tool_call` proceeds normally. The guard survives a mid-turn superseding prompt (`TurnEnd::Superseded`, R-S4ME6), a
+cancel that ends the turn here before the agent answers, and an idle-session gap. It clears only when the agent answers
+the prompt of the turn that is open here when the answer arrives, or when `/clear` opens a fresh conversation (R-BWGME).
+A late answer to a turn already ended here is ignored (R-S4ME6), so after such a cancel, a superseding prompt or a loss
+in an idle session, a later turn's answer clears it. A gap also makes the turn in progress uncertain: a cancel then ends
+it locally rather than waiting on an agent whose turn may have ended inside the gap. In a ready session, a gap also
+retires every mode or setting change the user asked for that the agent has not answered, with a warning that whether the
+agent made it is unknown: its answer may have been inside the gap, and while one waits a conversation clear is refused
+(R-BWGME), so an answer that never comes would refuse every later `/clear` until Restart. A late answer to a retired
+change is ignored by its ID, one read after the gap included (a reconnect's replayed tail, or the answer to a change not
+yet written when the gap came). A retired switch to a mode that does not ask therefore counts as made, with a second
+warning. The session records the last such mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the
+agent had answered the retired switches in order, since it may have made them. A clear's setup steps follow R-BWGME
+instead. A stdout line the runtime drops for running past its 4 MiB bound can be lost output too: it may have been the
+answer a start or a conversation clear (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show
+a notification (a JSON-RPC message with a method and no ID ahead of its payload), it is handled as a gap at that point
+in the stream, except that the transcript shows the warning that a message was ignored rather than a gap. A notification
+answers and asks nothing, so an agent's large update—which a `session/load` replays on every Restart—neither fails the
+start, withdraws a pending request, retires pending setting changes, nor marks turn continuity uncertain; in a live
+conversation, however, it may have carried a `tool_call` or `tool_call_update`, so dropping it clears kept actions on
+running calls and engages the lost-tool-state guard alongside its warning. A conversation is live from the request that
+opens or resumes it until the run ends or fails, through its setup and a running conversation clear (R-BWGME), except
+while a `session/load` replays it, since those messages are about the earlier run's calls. A loss before the first turn
+therefore lasts until the agent answers a turn or a `/clear` opens a new conversation. One before a clear's new
+conversation opens is forgotten when it opens, and stays on when the old conversation goes on; one during the new
+conversation's setup lasts until the agent answers a turn there. A whole message that is the first line after lost
+output is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost
+with the partial line before it.
 
 The driver tracks at most 256 tool calls, and when another needs a place it evicts the oldest ended one, or the oldest
 running one when all of them run. In a live conversation, evicting a running call engages the lost-tool-state guard too,
@@ -1183,7 +1188,9 @@ choosing any of them answers the request cancelled, with a warning, so the ask b
 only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be
 refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_locally,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_viewer_disconnect,
@@ -1813,7 +1820,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_
 ### R-HCKBW: Viewer input
 
 The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
-cannot answer the winner's permission request.
+cannot answer the winner's permission request. Input from an attachment made before the runtime last rebuilt its state
+from a checkpoint is refused under that same hold, even when the run is the same, since the viewer acted on what the
+earlier state showed. A retraction from one is a silent no-op instead (below).
 
 A viewer's inputs on one attachment are handled one at a time in the order they arrive, and the events an input the
 runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
@@ -1853,6 +1862,8 @@ get, the update that shows it.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::input_over_an_earlier_core_is_refused_and_a_take_back_is_silent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_from_before_a_readoption_is_refused_and_changes_nothing,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_question_response_names_its_form_and_its_attempt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::declining_and_cancelling_answer_once_without_contents,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waiting_form_keeps_its_conversation_and_settings,

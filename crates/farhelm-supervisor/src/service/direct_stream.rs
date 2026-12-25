@@ -56,6 +56,14 @@
 //! question and the submission (`DirectAgentOutput::QuestionResponseRefused`),
 //! so the app can unlock exactly the form that sent it. Any other refused
 //! input is a warning notice.
+//!
+//! The runtime also refuses input made over a state it has since rebuilt
+//! from the host's checkpoint, since the viewer acted on what the earlier
+//! state showed (R-HCKBW). Such an attachment is ending ("Ends"), but a
+//! sender parked for a paused viewer notices that only when the pause ends,
+//! so its input can still arrive. [`DirectInput`] keeps which state its
+//! snapshot came from for this.
+//!
 //! Refusals are held for the sender up to [`REFUSAL_BACKLOG`]; while that
 //! many wait to be shown, later ones are dropped, whatever their reason
 //! (R-1RGP7).
@@ -75,7 +83,7 @@ use super::connection::{
 };
 use super::core::Supervisor;
 use super::terminals::{AttachInput, AttachmentKey, InputRoute, join_forwarder};
-use crate::direct_agent::{DirectAgentHandle, DirectEventBatch};
+use crate::direct_agent::{CoreInstall, DirectAgentHandle, DirectEventBatch};
 
 /// How many refusals one attachment holds for its sender before
 /// dropping more (R-1RGP7). A refusal answers one input message; a viewer
@@ -310,19 +318,33 @@ enum Next {
 // ---- Input -----------------------------------------------------------------------
 
 /// A direct-agent attachment's input side (module docs, "Input"): the
-/// runtime the viewer drives, and the way back to its own sender for a
-/// refusal.
+/// runtime the viewer drives, which of its cores the viewer was shown, and
+/// the way back to its own sender for a refusal.
 pub(crate) struct DirectInput {
     handle: DirectAgentHandle,
+    /// The core this attachment's snapshot came from. Every input carries
+    /// it, so the runtime can refuse one made before it rebuilt its state.
+    core: CoreInstall,
     refusals: mpsc::Sender<Refusal>,
 }
 
 impl DirectInput {
-    /// An input side for `handle`, and the receiver its [`DirectSender`]
-    /// shows refusals from.
-    pub(crate) fn new(handle: DirectAgentHandle) -> (DirectInput, mpsc::Receiver<Refusal>) {
+    /// An input side for `handle` over the core `core` that the
+    /// attachment's snapshot came from ([`DirectAgentHandle::attach`]), and
+    /// the receiver its [`DirectSender`] shows refusals from.
+    pub(crate) fn new(
+        handle: DirectAgentHandle,
+        core: CoreInstall,
+    ) -> (DirectInput, mpsc::Receiver<Refusal>) {
         let (refusals, receiver) = mpsc::channel(REFUSAL_BACKLOG);
-        (DirectInput { handle, refusals }, receiver)
+        (
+            DirectInput {
+                handle,
+                core,
+                refusals,
+            },
+            receiver,
+        )
     }
 
     /// Hand one data frame to the runtime. `Err` is a frame no viewer may
@@ -345,7 +367,7 @@ impl DirectInput {
         // Taken before the runtime consumes the input: a refusal has only
         // the reason to give.
         let of = Refused::naming(&input);
-        if let Err(reason) = self.handle.input(input) {
+        if let Err(reason) = self.handle.viewer_input(self.core, input) {
             // Full means this viewer already has a backlog of refusals
             // waiting to be shown, so this refusal is dropped, whatever
             // its reason (R-1RGP7); closed means the attachment is ending
@@ -371,7 +393,10 @@ pub(crate) async fn route_input(
 ) -> bool {
     // The check and the delivery run under one hold of the attachments
     // lock, so a viewer that a takeover just displaced cannot answer the
-    // winner's permission request in the gap between them.
+    // winner's permission request in the gap between them. Owning the
+    // attachment is not enough on its own: the runtime may have rebuilt its
+    // state since the attachment was made, which it checks under its own
+    // lock (`DirectAgentHandle::viewer_input`).
     let mut attachments = sup.attachments.lock().await;
     let sent = match attachments.get(&route.key) {
         Some(a) if a.channel == channel && a.notify.same_channel(tx) => match &a.input {
@@ -463,11 +488,14 @@ mod tests {
                 .expect("supervisor");
             let (tx, frames) = mpsc::channel(1);
             let (batches, events) = broadcast::channel(16);
-            let (input, refusals) = DirectInput::new(DirectAgentHandle::reporting(DirectStatus {
-                link: Link::Connected,
-                core: None,
-                refused_before: false,
-            }));
+            let (input, refusals) = DirectInput::new(
+                DirectAgentHandle::reporting(DirectStatus {
+                    link: Link::Connected,
+                    core: None,
+                    refused_before: false,
+                }),
+                CoreInstall::default(),
+            );
             let (_pause, pause_rx) = watch::channel(None);
             let (shutdown, shutdown_rx) = watch::channel(false);
             let sender = DirectSender {
@@ -732,6 +760,59 @@ mod tests {
         }
         send(&harness, DirectAgentInput::CancelTurn);
         assert_eq!(harness.read_events(1).await, [warning(reason)]);
+        assert!(!harness.task.is_finished());
+    }
+
+    /// Why: an attachment can outlive the runtime state its viewer was shown
+    /// by up to a minute, when the viewer is paused. Its answer to a
+    /// permission request must then be refused, since the number it names can
+    /// belong to another request by now, and the refusal goes to the viewer
+    /// that sent it (R-HCKBW). A take-back must stay silent, as one that
+    /// finds nothing always is: a warning would report a problem the user
+    /// does not have.
+    ///
+    /// Specified: with an input side made over another core than the
+    /// runtime has now, a take-back shows the viewer nothing, a prompt comes
+    /// back refused by its ID, and an Allow and a cancel each come back as a
+    /// warning, all naming the reconnect. The attachment stays up. The
+    /// refusals arriving in that order, with none before the prompt's, is
+    /// what shows that the take-back gave none.
+    #[tokio::test]
+    async fn input_over_an_earlier_core_is_refused_and_a_take_back_is_silent() {
+        let mut harness = Harness::start().await;
+        harness.input.core = CoreInstall(CoreInstall::default().0 + 1);
+        let stale = "Farhelm reconnected to the agent before your view updated, so nothing was \
+                     sent. Check what the session shows now and try again.";
+        for input in [
+            DirectAgentInput::RetractQueued { id: 1 },
+            DirectAgentInput::SendPrompt {
+                text: "go on".to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
+            },
+            DirectAgentInput::RespondPermission {
+                request_id: "p0".to_string(),
+                option_id: "o0".to_string(),
+            },
+            DirectAgentInput::CancelTurn,
+        ] {
+            harness
+                .input
+                .send(&input.encode().expect("valid input"))
+                .expect("a refusal is not an error of the attachment");
+        }
+        assert_eq!(
+            harness.read_events(3).await,
+            [
+                DirectAgentOutput::PromptRefused {
+                    prompt_id: "prompt-1".to_string(),
+                    text: stale.to_string(),
+                },
+                warning(stale),
+                warning(stale),
+            ]
+        );
         assert!(!harness.task.is_finished());
     }
 

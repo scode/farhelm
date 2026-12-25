@@ -49,9 +49,11 @@
 //! output after it was trimmed, and the tail. The core is rebuilt from the
 //! record on the blocking pool and the tail replayed through it before it
 //! replaces anything; viewers attached to the core it replaces are then
-//! ended and attach again, since the events they saw may be replayed. The
-//! rebuilt core continues the run as
-//! the checkpoint saved it, the YOLO latch included; only a starting
+//! ended and attach again, since the events they saw may be replayed. What
+//! such a viewer still sends before it is gone is refused, or silently
+//! dropped when it only takes a queued prompt back ([`CoreInstall`]). The
+//! rebuilt core continues the run as the checkpoint saved it, the YOLO
+//! latch included; only a starting
 //! supervisor's runtime may clear that latch, on its adoptions until the
 //! host stores a checkpoint that runtime took
 //! (`RuntimeConfig::after_supervisor_start`, R-P951M), since a reconnect
@@ -2740,8 +2742,36 @@ struct Shared {
     socket: PathBuf,
 }
 
+/// Which of a runtime's cores an attachment's snapshot came from: how many
+/// the runtime had installed by then ([`DirectAgentHandle::attach`]).
+///
+/// Every adoption of the host installs a core rebuilt from the stored
+/// checkpoint, which can be older than what viewers of the previous core
+/// saw. An input names what it is about by numbers from that view (a
+/// permission request, a choice), and the rebuilt core may use them for
+/// something else, most dangerously an Allow. The old viewers are ended at
+/// the swap, but one that is slow or paused can keep its attachment for a
+/// while, and what it sends then has to be refused
+/// ([`DirectAgentHandle::viewer_input`], R-HCKBW).
+///
+/// It means nothing outside the runtime that gave it. A Restart's or a
+/// reopened session's runtime counts again from the start, but nothing can
+/// mix them up, since an attachment keeps the handle beside the count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CoreInstall(pub(crate) u64);
+
+/// Why input from an attachment made before the last adoption was refused.
+/// Its viewer attaches again to get the new state, so the words point at what
+/// the session shows then.
+const SENT_BEFORE_READOPTION: &str = "Farhelm reconnected to the agent before your view updated, so \
+     nothing was sent. Check what the session shows now and try again.";
+
 struct SharedState {
     core: Option<Core>,
+    /// Which installation of a core this is, counted from none. Raised in
+    /// the same hold of the lock that installs one, so an attach always
+    /// pairs a snapshot with the installation it came from.
+    install: CoreInstall,
     viewers: broadcast::Sender<DirectEventBatch>,
     closed: bool,
     /// Whether the host has accepted a checkpoint this runtime took. Every
@@ -2978,6 +3008,7 @@ impl DirectAgentHandle {
         let shared = Arc::new(Shared {
             state: Mutex::new(SharedState {
                 core: None,
+                install: CoreInstall::default(),
                 viewers,
                 closed: false,
                 checkpoint_stored: false,
@@ -3014,6 +3045,7 @@ impl DirectAgentHandle {
         let shared = Arc::new(Shared {
             state: Mutex::new(SharedState {
                 core: None,
+                install: CoreInstall::default(),
                 viewers,
                 closed: false,
                 checkpoint_stored: false,
@@ -3221,18 +3253,27 @@ impl DirectAgentHandle {
         self.shared.status.subscribe()
     }
 
-    /// A viewer's catch-up snapshot and the live events after it, in
-    /// batches of whole runtime steps ([`DirectEventBatch`]). Refused unless
-    /// the runtime is connected to its host, with the link's reason, and
-    /// while a cleared conversation or a removal from the queue waits for a
-    /// checkpoint (module docs). The receiver closes on re-adoption,
+    /// A viewer's catch-up snapshot, the live events after it, in batches
+    /// of whole runtime steps ([`DirectEventBatch`]), and which core both
+    /// are from, for the viewer's input to carry back
+    /// ([`Self::viewer_input`]). Refused unless the runtime is connected to
+    /// its host, with the link's reason, and while a cleared conversation or
+    /// a removal from the queue waits for a checkpoint (module docs). The
+    /// receiver closes on re-adoption,
     /// transcript replacement, a host found unusable for good or gone, or
     /// runtime closure; reattach for the current transcript and queue. A
     /// change to the queue, a `/clear`'s discard included, arrives on it as
     /// a live queue update instead (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
-    ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
+    ) -> Result<
+        (
+            DirectAgentOutput,
+            broadcast::Receiver<DirectEventBatch>,
+            CoreInstall,
+        ),
+        NotServing,
+    > {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
         if state.closed {
@@ -3266,13 +3307,42 @@ impl DirectAgentHandle {
                 "the agent's prompt queue change is not saved yet; attach again shortly"
                     .to_string(),
             )),
-            Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
+            Some(core) => Ok((core.snapshot(), state.viewers.subscribe(), state.install)),
             None => Err(NotServing(unserved_link(&link))),
         }
     }
 
-    /// Hand the agent what a viewer did (or a prompt delivered for another
-    /// agent). Refused with a reason the viewer is shown.
+    /// Hand the agent what a viewer did over the core `seen`, the one its
+    /// attachment came from ([`Self::attach`]). Refused with a reason the
+    /// viewer is shown.
+    ///
+    /// Input over an earlier core is refused whatever it is (R-HCKBW): the
+    /// runtime has rebuilt its state since, so the request an answer names,
+    /// the turn a cancel means or the conversation a prompt continues may no
+    /// longer be what the viewer was looking at. Taking a queued prompt back
+    /// is the exception. It is dropped without a word, like any retraction
+    /// that finds nothing, because the rebuilt queue has fresh ids that no
+    /// earlier viewer can have named (R-ACCKR).
+    pub(crate) fn viewer_input(
+        &self,
+        seen: CoreInstall,
+        input: DirectAgentInput,
+    ) -> Result<(), String> {
+        self.deliver(Some(seen), input)
+    }
+
+    /// Hand the agent input that comes from no attachment, a prompt another
+    /// agent sent. It is about the session and not about anything a screen
+    /// showed, so it goes to whichever core is there (R-D4659). What a viewer
+    /// sends goes through [`Self::viewer_input`].
+    pub(crate) fn input(&self, input: DirectAgentInput) -> Result<(), String> {
+        self.deliver(None, input)
+    }
+
+    /// The one way in for input: judge it and hand it to the core under one
+    /// hold of the state lock. `seen` is the core a viewer's input was made
+    /// over. The adoption that replaces a core takes the same lock, so a
+    /// viewer's input either reaches the core it was made over or is refused.
     ///
     /// A closed runtime takes nothing, judged under the same state lock
     /// [`Self::close`] and [`Self::close_if`] set the flag under: its task
@@ -3281,7 +3351,7 @@ impl DirectAgentHandle {
     /// it says `Closed` only once the task notices. This is also what lets a
     /// Restart's last consent check stand (`close_if`): no prompt can start
     /// a turn in the old run after that check let the run close.
-    pub(crate) fn input(&self, input: DirectAgentInput) -> Result<(), String> {
+    fn deliver(&self, seen: Option<CoreInstall>, input: DirectAgentInput) -> Result<(), String> {
         let result = {
             let mut state = self.shared.state.lock().expect("direct agent state lock");
             // The closed flag comes first: once closed, the task soon
@@ -3294,6 +3364,14 @@ impl DirectAgentHandle {
                      stopping or being deleted), so this was not sent"
                         .to_string(),
                 );
+            }
+            // Before the link, whose refusal asks the viewer to try again
+            // shortly: from this attachment no retry can succeed.
+            if seen.is_some_and(|seen| seen != state.install) {
+                return match input {
+                    DirectAgentInput::RetractQueued { .. } => Ok(()),
+                    _ => Err(SENT_BEFORE_READOPTION.to_string()),
+                };
             }
             // Only a connected runtime takes input: one that is
             // reconnecting will rebuild its core from the host's
@@ -4223,6 +4301,9 @@ async fn serve(
         core.take_fresh();
         core.take_reset_viewers();
         state.core = Some(core);
+        // Under the same hold, so no input made over the replaced core can
+        // reach this one ([`CoreInstall`]).
+        state.install.0 += 1;
     }
     publish_status(shared, true);
     // The drain may have taken a wake meant for the loop (input, a close):
