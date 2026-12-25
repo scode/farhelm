@@ -75,9 +75,10 @@ use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::provisioning::{AddRequest, PlanSteps, SetupConsent};
 use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle,
     FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde_json::json;
 use std::cell::Cell;
@@ -1032,6 +1033,10 @@ struct Step {
 /// drift apart in how they show the helm's promises.
 pub(super) struct PlanBody {
     lead: HostText,
+    /// What confirming costs beyond the steps (`PlanSteps::warning`), in the helm's words: for an uninstall, that
+    /// sessions on the host couldn't be checked and any still running will end. Drawn before the steps, since someone
+    /// deciding must meet it before the plan's length pushes it out of view.
+    warning: Option<HostText>,
     steps: Vec<Step>,
     /// What an uninstall keeps (`PlanSteps::kept`): the host's data directory, which no step touches, in the helm's
     /// words. A setup's plan keeps nothing.
@@ -1046,6 +1051,7 @@ impl PlanBody {
         let text = |value: &str| HostText::from_host(value);
         PlanBody {
             lead: text(&steps.lead),
+            warning: steps.warning.as_deref().map(text),
             kept: steps.kept.as_deref().map(text),
             steps: steps
                 .steps
@@ -1110,22 +1116,37 @@ impl Render for PlanBody {
             .line_height(px(PLAN_LINE))
             .text_color(theme::color(palette.fg_0))
             .child(heading)
+            .children(
+                self.warning.as_ref().map(|warning| {
+                    note("plan-warning", "plan-warning-text", warning, cx).mb(px(14.))
+                }),
+            )
             .children(steps)
-            // `.provisioning-plan-kept`: what an uninstall keeps, on an amber wash with an amber edge, apart from the
-            // steps because no step touches it. The old wash was `--warn` at 10%; the palette's nearest is the
-            // warning chip's 12%.
-            .children(self.kept.as_ref().map(|kept| {
-                div()
-                    .id("plan-kept")
-                    .mt(px(14.))
-                    .py(px(7.))
-                    .px(px(9.))
-                    .border_l_2()
-                    .border_color(theme::color(palette.warn))
-                    .bg(theme::color(palette.warn_chip_bg))
-                    .child(HostSentence::new("plan-kept-text").host(kept))
-            }))
+            // `.provisioning-plan-kept`: what an uninstall keeps, apart from the steps because no step touches it.
+            .children(
+                self.kept
+                    .as_ref()
+                    .map(|kept| note("plan-kept", "plan-kept-text", kept, cx).mt(px(14.))),
+            )
     }
+}
+
+/// A note of the plan that is no step of it, on an amber wash with an amber edge: the old `.provisioning-plan-kept`,
+/// whose wash was `--warn` at 10%; the palette's nearest is the warning chip's 12%. The note carries the words as its
+/// accessible name and its sentence doesn't repeat them, so a screen reader reads them once.
+fn note(id: &'static str, text_id: &'static str, words: &HostText, cx: &App) -> Stateful<Div> {
+    let palette = theme::palette(cx);
+    let sentence = HostSentence::new(text_id).host(words);
+    div()
+        .id(id)
+        .role(Role::Note)
+        .aria_label(sentence.accessible_name())
+        .py(px(7.))
+        .px(px(9.))
+        .border_l_2()
+        .border_color(theme::color(palette.warn))
+        .bg(theme::color(palette.warn_chip_bg))
+        .child(sentence.named_by_parent())
 }
 
 impl PlanBody {

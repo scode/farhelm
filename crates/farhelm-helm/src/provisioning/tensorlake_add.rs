@@ -243,6 +243,7 @@ fn steps(
         }
         .into(),
         kept: None,
+        warning: None,
         steps: descriptions
             .into_iter()
             .map(|(id, name)| PlanStep {
@@ -515,6 +516,7 @@ impl ProvisioningService {
         let steps = PlanSteps {
             lead: format!("Launch a session on {recipe}"),
             kept: None,
+            warning: None,
             steps: [
                 ("build-snapshot", "Select the recipe source".to_owned()),
                 ("create-sandbox", creating),

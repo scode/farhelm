@@ -19,6 +19,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::{MOVED_ON, Plan};
+use crate::host_text::tests::painted_words;
 use crate::hosts::LAUNCH_IN_FLIGHT;
 use crate::hosts::progress::tests::step;
 use crate::hosts::tests::{
@@ -26,7 +27,9 @@ use crate::hosts::tests::{
 };
 use crate::operations::{OpKey, Work};
 use crate::session;
-use crate::test_support::{any_open, click, focused_id, keys, label, meta, one_command, settle};
+use crate::test_support::{
+    any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
+};
 
 // ---- Fixtures and steps ----------------------------------------------------------------------------------------------
 
@@ -58,6 +61,7 @@ pub(crate) fn reference_steps() -> PlanSteps {
     };
     PlanSteps {
         lead: "Farhelm will uninstall from dev@build-box (ubuntu, x86_64):".into(),
+        warning: None,
         steps: vec![
             step("disable-supervisor", "Disable the supervisor", &[]),
             step(
@@ -268,8 +272,13 @@ fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppConte
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
-        label(cx, "plan-kept-text").as_deref(),
+        label(cx, "plan-kept").as_deref(),
         reference_steps().kept.as_deref()
+    );
+    assert_eq!(
+        label(cx, "plan-warning"),
+        None,
+        "the helm sent no warning, so none is drawn"
     );
     click(cx, "prompt-confirm");
     assert!(!any_open(cx), "confirming closed the question");
@@ -338,6 +347,43 @@ fn cancel_sends_nothing_and_owes_no_notice(cx: &mut TestAppContext) {
     push_forgotten(&mut helm);
     settle(cx);
     assert_eq!(label(cx, "uninstall-notice-summary"), None);
+}
+
+/// R-C8FF5: an uninstall retried without a connection ends any session still running on the host, and nobody could check
+/// for one. Agreeing to the plan agrees to that, so the confirmation has to say it where it is read first and not after
+/// six steps, and a screen reader has to get it too. Specified: a plan with a warning draws it once, as a note named by
+/// the helm's words, between the lead and the first step, with the question still starting on Cancel.
+#[gpui::test]
+fn a_plan_with_unchecked_sessions_warns_above_its_steps(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx);
+    let plan = choose_uninstall(&mut helm, cx);
+    let warning =
+        "Farhelm couldn't check this host for running sessions. Any still running there will end.";
+    let mut reply = plan_reply();
+    reply["steps"]["warning"] = json!(warning);
+    helm.reply(plan, 200, Some(reply));
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+
+    let nodes = frame(cx);
+    let spoken: Vec<_> = nodes
+        .iter()
+        .filter(|node| crate::test_support::spoken(node) == Some(warning))
+        .collect();
+    assert_eq!(spoken.len(), 1, "read once");
+    assert_eq!(spoken[0].element_id.as_deref(), Some("plan-warning"));
+    let painted = |words: &str| {
+        nodes
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|text| painted_words(&text.text) == words)
+            .unwrap_or_else(|| panic!("{words:?} is painted"))
+            .bounds
+    };
+    let steps = reference_steps();
+    let shown = painted(warning);
+    assert!(painted(&steps.lead).bottom() <= shown.top());
+    assert!(shown.bottom() <= painted(&steps.steps[0].name).top());
 }
 
 // ---- Refusals --------------------------------------------------------------------------------------------------------

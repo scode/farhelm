@@ -8024,7 +8024,8 @@ master.touch()
     /// state directory for the hosts. The confirmation names the unit, the
     /// unit file and the lib directory by their concrete paths, says it is an
     /// uninstall from that destination, says the lib directory goes with
-    /// everything in it, and ends by naming the kept state directory. The
+    /// everything in it, and ends by naming the kept state directory. It
+    /// has no warning about unchecked sessions, since they were checked. The
     /// plan and progress entries also name the same ordered actions; planning
     /// only inspects and leaves the host untouched.
     #[farhelm_testtrace::test]
@@ -8086,6 +8087,10 @@ master.touch()
             )
         );
         assert_plan_progress_matches(&preview.plan, &preview.steps);
+        assert_eq!(
+            preview.steps.warning, None,
+            "a connected host's sessions were checked"
+        );
         assert!(!preview.confirmation.contains("place"));
         assert_eq!(preview.plan.state_dir, state);
         assert_eq!(harness.store.list_hosts().await.unwrap(), before);
@@ -8648,10 +8653,15 @@ if gate.exists():
     /// unit: a failed run can leave the supervisor running past the file's
     /// removal, and a custom command name that no longer resolves makes the
     /// probe report no supervisor although one runs, so its sessions would be
-    /// ended unchecked. Once the unit has stopped as well, and the probe
-    /// shows no supervisor answering, the same host plans only what is
-    /// left: reload, stop, remove the lib directory if it is still there,
-    /// and forget the host; confirming that plan runs it to the end.
+    /// ended unchecked. That refusal says how to go on without a connection,
+    /// that stopping the unit may end its sessions (it doesn't until systemd
+    /// has reloaded without the unit file) and that the uninstall ends the
+    /// rest. Once the unit has stopped as well, and the probe shows no
+    /// supervisor answering, the same host plans only what is left: reload,
+    /// stop, remove the lib directory if it is still there, and forget the
+    /// host. Sessions can outlive the supervisor and nothing here could list
+    /// them, so the plan's steps and its copied text both warn that any still
+    /// running will end (R-C8FF5). Confirming that plan runs it to the end.
     #[farhelm_testtrace::test]
     async fn an_unconnected_host_is_refused_unless_its_unit_file_is_gone() {
         let (builder, host) = FleetBuilder::new()
@@ -8684,6 +8694,11 @@ if gate.exists():
         let running = refusal_text(service.plan_uninstall(host).await.unwrap_err());
         assert!(running.contains("is still running there"), "{running}");
         assert!(running.contains("farhelm-provisioning-test-"), "{running}");
+        assert!(
+            running.contains("Stopping it may end its sessions, and the uninstall ends any that are still running"),
+            "{running}"
+        );
+        assert!(!running.contains("which ends its sessions"), "{running}");
 
         *backend.unit_state.lock().unwrap() = "inactive".to_string();
         let retry = service.plan_uninstall(host).await.unwrap();
@@ -8695,6 +8710,14 @@ if gate.exists():
                 "remove-directory",
                 "forget-host"
             ]
+        );
+        let warning = "Farhelm couldn't check this host for running sessions. Any still running there will end.";
+        assert_eq!(retry.steps.warning.as_deref(), Some(warning));
+        assert_eq!(
+            retry.confirmation.lines().nth(1),
+            Some(warning),
+            "right after the first line: {}",
+            retry.confirmation
         );
         // Confirming replans while still disconnected, requires the same
         // plan, and finishes the job.

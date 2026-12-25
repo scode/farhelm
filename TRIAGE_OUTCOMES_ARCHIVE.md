@@ -62030,3 +62030,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: One fixed sentence saying so; about 15–25 lines. Covered by a test. The rule states the behavior.
 - Execution: Fixed as decided. Change `vvkovpup`, bookmark `plan/warnings-name-the-loss/03-import-names-trust`,
   [#6146](https://github.com/scode/farhelm/pull/6146/changes).
+
+## offline-uninstall-ends-surviving-sessions.md
+
+- Outcome: `fix spec+code`
+- Assessment: Farhelm's service on a host is gone but agents there still run. Uninstall can't check for them and ends
+  them without a warning. Confirmed for the missing check and warning. Unlikely. Checked on main (`c755f4a1f`) by source
+  inspection, not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-C8FF5.
+- Completion criteria: Say that sessions couldn't be checked and any still running will end; about 50–80 lines. Covered
+  by a test. The rule states the behavior.
+- Execution: Fixed as decided. Change `znysxpsz`, bookmark `plan/warnings-name-the-loss/04-warn-unchecked-uninstall`,
+  [#6148](https://github.com/scode/farhelm/pull/6148/changes).

@@ -2426,8 +2426,8 @@ impl ProvisioningService {
     /// again, so the remaining steps may go ahead without a connection, but
     /// only on positive evidence that no supervisor answers and that systemd
     /// no longer runs its unit. A supervisor that exited while its terminal
-    /// hosts survived still passes, with their sessions unchecked; nothing
-    /// here covers that route.
+    /// hosts survived still passes, with their sessions unchecked. The run
+    /// ends them, so the plan's confirmation warns about it (R-C8FF5).
     ///
     /// A host whose supervisor answers but cannot be used (another protocol,
     /// an identity problem) is refused outright, because something is
@@ -2659,6 +2659,9 @@ impl ProvisioningService {
         // the supervisor gone either, since a registered custom command name
         // (such as `fh`) that no longer resolves reads as absent too. Without
         // a connection to list those sessions, a running unit refuses.
+        // The advice can't promise what a stop does to them: until systemd
+        // has reloaded without the unit file, a stop leaves the terminal
+        // hosts running (R-VFTYR).
         if client.is_none() && inspection.unit_running() {
             if reach.arch.is_macos() {
                 return Err(refused(format!(
@@ -2668,8 +2671,9 @@ impl ProvisioningService {
             return Err(refused(format!(
                 "Farhelm can't uninstall from this host while it isn't connected: its supervisor \
                  ({unit}) is still running there, so it may have sessions Farhelm can't check. \
-                 Once the host is connected, or after you stop it there (systemctl --user stop {unit}, \
-                 which ends its sessions), choose uninstall again"
+                 Reconnect the host, then choose uninstall again. If you can't, stop the supervisor there \
+                 (systemctl --user stop {unit}) and choose uninstall again. Stopping it may end its \
+                 sessions, and the uninstall ends any that are still running"
             )));
         }
         if client.is_some() && !inspection.unit_running() {
@@ -2745,6 +2749,7 @@ impl ProvisioningService {
                 farhelm,
                 state_dir,
                 mounts: inspection.mounts.clone(),
+                sessions_unchecked: client.is_none(),
             },
         )
     }

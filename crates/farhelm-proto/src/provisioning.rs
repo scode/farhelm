@@ -136,11 +136,16 @@ pub struct PlanStep {
     pub explanation: Option<String>,
 }
 
-/// The single ordered description of a plan used for confirmation and progress: a lead line, the steps, and for an
-/// uninstall the data it keeps, a separate note because no action touches that directory.
+/// The single ordered description of a plan used for confirmation and progress: a lead line, a warning where the plan
+/// has one, the steps, and for an uninstall the data it keeps, a separate note because no action touches that directory.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlanSteps {
     pub lead: String,
+    /// A consequence of confirming that the steps don't show, in the helm's words, for a client to show before them.
+    /// Only an uninstall of a host whose sessions couldn't be checked has one today (R-C8FF5). Left out of the message
+    /// when absent, so every other plan reads as it did before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     pub steps: Vec<PlanStep>,
     pub kept: Option<String>,
 }
@@ -222,6 +227,29 @@ mod tests {
         }
     }
 
+    /// A plan's warning is part of what the user agrees to, so it must reach the client that asks, and a plan without
+    /// one must look the way plans always did. Specified: no warning is absent from the JSON and reads back as none; a
+    /// warning is written and read back.
+    #[test]
+    fn a_plan_carries_a_warning_only_when_it_has_one() {
+        let plan = |warning: Option<&str>| PlanSteps {
+            lead: "Farhelm will uninstall from dev@box (ubuntu, x86_64):".into(),
+            warning: warning.map(str::to_owned),
+            steps: Vec::new(),
+            kept: None,
+        };
+        for warning in [None, Some("Sessions may still be running there.")] {
+            let wire = serde_json::to_value(plan(warning)).unwrap();
+            assert_eq!(
+                wire.get("warning").and_then(serde_json::Value::as_str),
+                warning
+            );
+            assert_eq!(wire.get("warning").is_some(), warning.is_some(), "{wire}");
+            let read: PlanSteps = serde_json::from_value(wire).unwrap();
+            assert_eq!(read, plan(warning));
+        }
+    }
+
     /// The GUI decodes the probe's reply through [`ProbeReply`] with the plan ignored, while the helm sends its own
     /// plan in that field; a reply the helm writes that the GUI cannot read would leave Add host stuck on an unreadable
     /// answer. Specified: a provisionable reply carrying an arbitrary plan object decodes with its probe id and steps
@@ -230,6 +258,7 @@ mod tests {
     fn a_client_reads_the_probe_reply_without_the_helms_plan() {
         let steps = PlanSteps {
             lead: "Farhelm will set up dev@box (ubuntu, x86_64):".into(),
+            warning: None,
             steps: vec![PlanStep {
                 id: "install-farhelm".into(),
                 name: "Install Farhelm".into(),

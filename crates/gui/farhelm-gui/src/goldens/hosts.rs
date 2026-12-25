@@ -607,6 +607,7 @@ pub(super) fn host_add_tensorlake_creation_setup(
         let steps = PlanSteps {
             lead: "Create a Tensorlake sandbox and set it up as a host".into(),
             kept: None,
+            warning: None,
             steps: vec![
                 step(
                     "build-snapshot",
