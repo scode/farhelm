@@ -16,9 +16,9 @@
 //!   accepted work"): `POST /api/recipes/<name>/rebuild` with the place, answered 202 once the provider admitted or
 //!   joined the work, by which time the helm has pushed the place building. Every Rebuild of the recipe is busy while
 //!   one is out. A place that is building, unavailable or incompatible with the recipe's base disables its button.
-//!   The reason appears in the hover help even when the line has a stored build failure to show. A refusal shows under the
-//!   row, where the key's refusal shows. The words of each state are the place's provider's
-//!   ([`crate::environment_ui::ProviderUi::recipe_place`]).
+//!   The reason appears in the hover help. An unavailable host's reason is also on the line, beside a stored build
+//!   failure or old-image text. A refusal shows under the row, where the key's refusal shows. The words of each state
+//!   are the place's provider's ([`crate::environment_ui::ProviderUi::recipe_place`]).
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::recipes::{BuildView, PrepareView, RecipeBase, RecipeView};
@@ -307,6 +307,10 @@ impl Recipes {
 
     /// Image history can outlive the host. Its stable ID still names the
     /// row while cleanup is pending, even after the registry drops its name.
+    ///
+    /// An unavailable host's reason stands beside an old-image or failure
+    /// text instead of giving way to it: no launch or Rebuild can happen there
+    /// until the user deals with that reason.
     fn image_line(
         &self,
         place: &RecipePlaceView,
@@ -328,7 +332,14 @@ impl Recipes {
         let mut sentence = HostSentence::new(ElementId::Name(id.clone().into()))
             .host(&name)
             .text(" · ");
-        sentence = match place.reason.as_ref().or(place.unavailable_reason.as_ref()) {
+        // A failed check can be both the last failure and the reason the host is unavailable. The refusal then
+        // begins with the failure's words, sometimes with more after them, so it alone says both.
+        let refusal = place.unavailable_reason.as_ref();
+        let own = place
+            .reason
+            .as_ref()
+            .filter(|own| !refusal.is_some_and(|refusal| refusal.starts_with(own.as_str())));
+        sentence = match own.or(refusal) {
             // The helm's reason (a host's Podman check, a failed build), which may quote a host.
             Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
             None if place.building => sentence.text(words.building),
@@ -336,6 +347,11 @@ impl Recipes {
             None if place.ready => sentence.text(words.ready),
             None => sentence.text(words.not_built),
         };
+        if let Some(reason) = own.and(refusal) {
+            sentence = sentence
+                .text(" · ")
+                .host(&HostText::from_host(reason.clone()));
+        }
         if let Some(step) = &place.step {
             sentence = sentence
                 .text(" · ")

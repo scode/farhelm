@@ -522,7 +522,8 @@ impl RecipeBuilds {
     /// The Place match and recipe-state layout are exhaustive provider homes;
     /// image existence belongs to actual reuse, never a list's probe fan-out.
     /// An image can stay fresh after the recipe switches to an incompatible
-    /// base. Keep its history, but promise reuse only where a launch can use it.
+    /// base, and a place can become unavailable. Keep the image's history, but
+    /// promise reuse or renewal only where a launch can happen.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(crate) fn place_view(
         &self,
@@ -643,7 +644,7 @@ impl RecipeBuilds {
                     "It runs again at next launch",
                 ),
             };
-            if supported {
+            if supported && unavailable_reason.is_none() {
                 format!("{fact}. {next}")
             } else {
                 fact.to_owned()
