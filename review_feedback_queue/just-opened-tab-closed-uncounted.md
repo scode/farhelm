@@ -6,7 +6,7 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
 A session has one terminal tab. You open a second, start something in it, and press Stop, Delete or Replace before the
 session list shows the new tab. The question says one tab will close, but both close, with whatever runs in them. With
-Skip session confirmations on, Stop and Replace ask nothing at all.
+Skip session confirmations on, Stop asks nothing at all.
 
 ## Details
 
@@ -20,7 +20,7 @@ otherwise.
 
 Coverage check when recorded: Possible cover: R-7KJS4 and R-9BG71 (CONTRACT/destructive-consent.md). R-7KJS4's accepted
 gap is 'a tab opened after such a prompt was shown'; here the tab was opened before the prompt and was only missing from
-the list, and a skipped Stop or Replace shows no prompt at all, so the trigger does not match.
+the list, and a skipped Stop shows no prompt at all, so the trigger does not match.
 
 Location: `crates/farhelm-proto/src/lib.rs:3526`.
 
@@ -45,5 +45,5 @@ Possible cover: R-7KJS4 summary: 'A terminal tab opened between a prompt that na
 with the others; the prompt need not name the exact tabs (accepted).' Its detail: 'Accepted gap: a tab opened after such
 a prompt was shown is closed without its own consent.' R-9BG71: 'A warning that explicitly covers all tabs still covers
 them.' Two limits for whoever decides: the detail speaks of a tab opened after the prompt, while here it was opened just
-before and was only unlisted; and it gives no reason for accepting it. The skipped Stop and Replace show no prompt, so
-R-7KJS4 does not literally cover them.
+before and was only unlisted; and it gives no reason for accepting it. The skipped Stop shows no prompt, so R-7KJS4 does
+not literally cover it.

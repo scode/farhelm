@@ -54,6 +54,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   question changes its words answers nothing. Until then the release decided, and such a click answered the new words,
   as in the old app. Cancel still takes it. Source: triage outcome `trailing-reworded-question-held-press-confirms.md`,
   executed by the `questions-need-a-fresh-click` plan.
+- 2026-12-24 (R-BW9DK): the bulk question for Restart/Replace, which the maintainer decided on that day, can be reworded
+  in place like the others. Source: triage outcome `trailing-bulk-replace-skipped-confirm-closes-tabs.md`, executed by
+  the `always-ask-before-hidden-loss` plan.
 
 ## Earlier behavior
 

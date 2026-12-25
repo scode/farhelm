@@ -1,10 +1,11 @@
 //! Tests of the marked bar's Restart/Replace ([`super::bulk`], its "Restart/Replace" section): when the bar offers it,
-//! what each marked session gets, how a batch paces itself per host and shows each row's wait, and which rows it
-//! leaves out and why. In the real main view over the helm client's fake, as the bulk Stop and Delete tests run
-//! ([`super::bulk_tests`], whose fixtures these share).
+//! what each marked session gets, when the press asks and what its answer covers, how a batch paces itself per host
+//! and shows each row's wait, and which rows it leaves out and why. In the real main view over the helm client's fake,
+//! as the bulk Stop and Delete tests run ([`super::bulk_tests`], whose fixtures these share).
 //!
-//! Rows are marked by real Ctrl-clicks and the bar's Restart/Replace pressed by a real click. Restart/Replace never
-//! asks, so a test sees its requests straight after the click. The fake answers commands in the order the window
+//! Rows are marked by real Ctrl-clicks and the bar's Restart/Replace pressed by a real click. Restart/Replace asks only
+//! when it would replace a session that lists a terminal tab, so in every other test the requests are there straight
+//! after the click. The fake answers commands in the order the window
 //! sent them, so a test answers the list's own session queries ([`settle_queries`]) before the lifecycle requests it
 //! means to answer, and never answers one past a request it is holding.
 
@@ -17,25 +18,26 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::bulk::{
-    CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START, REPLACE_WOULD_END,
-    START_HELP, START_ID, START_LABEL, STOP_ID,
+    CHANGED_WHILE_ASKING, CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START,
+    REPLACE_WOULD_END, START_HELP, START_ID, START_LABEL, STOP_ID,
 };
 use super::environment_tests::{
-    Provider, connected, deleting, environment_host, registry, suspended_at,
+    Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
 use super::host_rail::tests::hover_help;
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
-use super::marking::COUNT_ID;
+use super::marking::{COUNT_ID, Gesture};
 use super::marking_tests::{
     click_with, count, ctrl, ctrl_click_before_redraw, markers, open_list, requests, start_rename,
+    stored,
 };
-use super::menu_tests::{drawn, ended, label_of, snapshot};
+use super::menu_tests::{drawn, ended, entry, label_of, push, snapshot};
 use super::retired_tests::retired;
-use super::tests::{carrying, change, listing_meta, selected, session};
+use super::tests::{Fixture, carrying, change, listing_meta, painted_frame, selected, session};
 use crate::environment_ui::ProviderUi;
 use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
-use crate::test_support::{self, focused_id};
+use crate::test_support::{self, focused_id, show_next_frame};
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -88,9 +90,60 @@ fn field(command: &FakeCommand, field: &str) -> Value {
 }
 
 /// `session` as an ended session that Restart cannot resume, so its Restart/Replace is a Replace.
-fn unresumable(key: &'static str) -> super::tests::Fixture {
+fn unresumable(key: &'static str) -> Fixture {
     ended(key).restart_offer("not_captured")
 }
+
+/// `session` as one that lost its terminal while its agent still reads as running, and that Restart cannot resume: its
+/// Replace would end an agent that may still run.
+fn unresumable_running(key: &'static str) -> Fixture {
+    session(key)
+        .terminal_missing()
+        .restart_offer("not_captured")
+}
+
+/// Press the bar's Restart/Replace and let the window settle, on its question if it asks.
+fn press(cx: &mut VisualTestContext) {
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+}
+
+/// Confirm the open question, once its current words have been on screen for a frame.
+fn confirm(cx: &mut VisualTestContext) {
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+}
+
+/// The keys of a to d whose row the open question lists, in that order.
+fn listed(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    [
+        ("a", "bulk-target-a"),
+        ("b", "bulk-target-b"),
+        ("c", "bulk-target-c"),
+        ("d", "bulk-target-d"),
+    ]
+    .into_iter()
+    .filter(|(_, row)| drawn(cx, row))
+    .map(|(key, _)| key)
+    .collect()
+}
+
+/// What the open question says the press does to `key`'s session.
+fn consequence(cx: &mut VisualTestContext, key: &str) -> String {
+    label_of(cx, &format!("bulk-target-consequence-{key}")).expect("the question lists the session")
+}
+
+/// Assert that the open question is titled `title`.
+fn assert_asks(cx: &mut VisualTestContext, title: &str) {
+    assert!(drawn(cx, "prompt"), "the press asks");
+    let painted = painted_frame(cx);
+    assert!(painted.iter().any(|text| text == title), "{painted:?}");
+}
+
+/// The words a Replace row starts with when it closes one tab.
+const CLOSES_ONE_TAB: &str =
+    "1 terminal tab is still open — replacing closes it and anything running inside.";
 
 /// Neither an agent selection nor a command declaration can be copied after retirement. An undeclared
 /// command running the same program by name must still get its ordinary guarded Replace.
@@ -258,13 +311,16 @@ fn a_batch_can_resume_a_legacy_session_but_never_copies_one(cx: &mut TestAppCont
 }
 
 /// A disabled batch can't show its per-row refusals. Its help must explain both the retired agent and the
-/// second session whose Replace would end a running tab.
+/// second session whose Replace would end a running agent.
 #[gpui::test]
-fn a_disabled_batch_explains_both_a_retired_agent_and_a_live_tab(cx: &mut TestAppContext) {
+fn a_disabled_batch_explains_both_a_retired_and_a_running_agent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
         snapshot(
-            &[(ended("a").cursor_agent(), 0), (unresumable("b"), 1)],
+            &[
+                (ended("a").cursor_agent(), 0),
+                (unresumable_running("b"), 0),
+            ],
             false,
         ),
     );
@@ -272,7 +328,7 @@ fn a_disabled_batch_explains_both_a_retired_agent_and_a_live_tab(cx: &mut TestAp
     mark(cx, &["session-row-a", "session-row-b"]);
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
     let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
-    for words in ["Replace with", "retired sessions", "something running"] {
+    for words in ["Replace with", "retired sessions", "may still be running"] {
         assert!(help.contains(words), "{help}");
     }
     test_support::click(cx, START_ID);
@@ -352,10 +408,11 @@ fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut
 // ---- What each session gets ------------------------------------------------------------------------------------------
 
 /// Why this matters: the hover help promises "Restart when possible, Replace when not", and a Replace discards a
-/// conversation Restart would have kept (R-3XDE5: "A Restart that silently loses the conversation is a bug"). Nothing
-/// asks, so a Replace must not end what the user was not told about: the helm makes the replacement before it removes
-/// the source, so a guard refusing that removal would leave two sessions. Specified: with a exited and resumable, b
-/// exited and not resumable, and c exited, not resumable and listing a tab, all on one host, a press asks nothing,
+/// conversation Restart would have kept (R-3XDE5: "A Restart that silently loses the conversation is a bug"). With
+/// confirmations on, a Replace that would end a running agent belongs to its session's own question, and a guard can't
+/// stand in for it: the helm makes the replacement before it removes the source, so a refused removal would leave two
+/// sessions (R-HEN3Y). Specified: with a exited and resumable, b exited and not resumable, and c not resumable with its
+/// terminal gone while its agent reads as running, all on one host and listing no tabs, a press asks nothing,
 /// moves focus to the marked count, and sends a's Restart; c's row says [`REPLACE_WOULD_END`]'s line and nothing
 /// goes to c; once a's Restart is answered, b's Replace goes with the nothing-alive guard and no YOLO consent; once
 /// that is refused, b's row says so, and the batch has cleared a's and b's marks while c stays marked. Both the
@@ -370,7 +427,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
             &[
                 (ended("a"), 0),
                 (unresumable("b"), 0),
-                (unresumable("c"), 1),
+                (unresumable_running("c"), 0),
             ],
             false,
         ),
@@ -379,7 +436,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "Restart/Replace asks nothing");
+    assert!(!drawn(cx, "prompt"), "no tab would close, so nothing asks");
     assert_eq!(focused_id(cx).as_deref(), Some(COUNT_ID));
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
@@ -427,10 +484,11 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     );
 }
 
-/// Why this matters: Replace ends a session for good and asks nothing here, so an unmark handled in the same frame as
-/// the press must hold. A line on that row would be wrong too, since the user no longer asked for anything there.
-/// Specified: a (exited, not resumable, listing a tab, so that a press would leave it a line) and b (exited) are marked;
-/// a is unmarked and Restart/Replace pressed within one frame, and b's Restart goes alone with no line on a's row.
+/// Why this matters: Replace ends a session for good, so an unmark handled in the same frame as the press must hold. A
+/// line on that row would be wrong too, since the user no longer asked for anything there, and so would a question
+/// about its tab.
+/// Specified: a (exited, not resumable, listing a tab, so that a press would ask) and b (exited) are marked; a is
+/// unmarked and Restart/Replace pressed within one frame, and b's Restart goes alone, unasked, with no line on a's row.
 #[gpui::test]
 fn a_session_unmarked_just_before_restart_replace_is_left_out(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -448,6 +506,7 @@ fn a_session_unmarked_just_before_restart_replace_is_left_out(cx: &mut TestAppCo
         test_support::click_before_redraw(button, window, cx);
     });
     test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "a's tab has no say any more");
     assert_eq!(
         paths(&settle_queries(&mut fake)),
         ["/api/sessions/b/restart"]
@@ -482,10 +541,12 @@ fn a_session_the_list_just_lost_is_left_out_of_a_bulk_restart(cx: &mut TestAppCo
 }
 
 /// Why this matters: R-CR7XB: Skip session confirmations makes each action run "with consent from the state shown by
-/// that render", and a row's own Replace then closes its tabs unasked, as its Restart stops a working agent unasked;
-/// the batch must carry each row's own consent. With Skip on, a's Replace can close its tab but requires the agent
-/// to stay down. Of the two running sessions missing their terminals, b can resume and its Restart can stop the
-/// working agent. The Replace of c can also stop its agent but must refuse a new tab.
+/// that render", so the batch must carry each row's own consent, and must not carry more once the press has asked: an
+/// answer covers what its row said (R-MSEN9). Specified, with Skip on and all three on one host: a lists a tab, so the
+/// press asks about all three. The rows of b and c, which run with their terminals missing, say that their agents stop,
+/// so ending either is in view before the answer. Once confirmed, a's Replace can close its tab but requires the agent
+/// to stay down, b, which can resume, gets a Restart that can stop the working agent, and c's Replace can also stop its
+/// agent but must refuse a new tab.
 #[gpui::test]
 fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -494,20 +555,26 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
             &[
                 (unresumable("a"), 1),
                 (session("b").terminal_missing(), 0),
-                (
-                    session("c")
-                        .terminal_missing()
-                        .restart_offer("not_captured"),
-                    0,
-                ),
+                (unresumable_running("c"), 0),
             ],
             true,
         ),
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 2?");
+    assert!(consequence(cx, "a").starts_with(CLOSES_ONE_TAB));
+    assert_eq!(
+        consequence(cx, "b"),
+        "Still running — restarting stops the agent, then resumes the conversation:"
+    );
+    assert!(
+        consequence(cx, "c").starts_with("Still running — replacing kills the agent"),
+        "{}",
+        consequence(cx, "c")
+    );
+    confirm(cx);
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
     assert_eq!(field(&sent[0], "bulk"), json!(true));
@@ -572,7 +639,7 @@ fn a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended(cx: &mut TestA
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "Restart/Replace asks nothing");
+    assert!(!drawn(cx, "prompt"), "no tab would close, so nothing asks");
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/b/replace"]);
     assert_eq!(field(&sent[0], "bulk"), json!(true));
@@ -582,6 +649,440 @@ fn a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended(cx: &mut TestA
     assert_eq!(
         label_of(cx, "session-outcome-a").as_deref(),
         Some(format!("Replace: {REPLACE_WOULD_END}").as_str())
+    );
+}
+
+// ---- When it asks ----------------------------------------------------------------------------------------------------
+
+/// Two sessions with tabs and one without, each on its own host so that a confirmed batch sends all three at once,
+/// with Skip session confirmations as `skip`: the press asks once about all of them, Cancel sends nothing and keeps the
+/// marks, and Confirm sends each Replace with the guard its row showed.
+fn asks_once_about_every_session(cx: &mut TestAppContext, skip: bool) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (unresumable("a"), 1),
+                (unresumable("b").host(3), 2),
+                (unresumable("c").host(1), 0),
+            ],
+            skip,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    press(cx);
+    assert_asks(cx, "Replace 3 sessions?");
+    assert_eq!(listed(cx), ["a", "b", "c"]);
+    assert!(consequence(cx, "a").starts_with(CLOSES_ONE_TAB));
+    assert!(consequence(cx, "b").starts_with("2 terminal tabs are still open"));
+    assert!(
+        consequence(cx, "c").starts_with("Replacing discards the conversation"),
+        "{}",
+        consequence(cx, "c")
+    );
+
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "Cancel closes the question");
+    assert!(
+        settle_queries(&mut fake).is_empty(),
+        "Cancel sends nothing, for the session without tabs either"
+    );
+    for key in ["a", "b", "c"] {
+        assert!(stored(&list, key, cx), "{key} stays marked");
+        assert_eq!(label_of(cx, &format!("session-outcome-{key}")), None);
+    }
+
+    press(cx);
+    assert_asks(cx, "Replace 3 sessions?");
+    confirm(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(focused_id(cx).as_deref(), Some(COUNT_ID));
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        [
+            "/api/sessions/a/replace",
+            "/api/sessions/b/replace",
+            "/api/sessions/c/replace"
+        ]
+    );
+    for (command, tabs) in sent.iter().zip([true, true, false]) {
+        assert_eq!(field(command, "bulk"), json!(true));
+        assert_eq!(field(command, "only_if_agent_ended"), json!(tabs));
+        assert_eq!(field(command, "only_if_nothing_alive"), json!(!tabs));
+    }
+}
+
+/// Why this matters: before the press could ask, confirmations on left a session with open tabs out of the batch, so
+/// people who want confirmations got less than people who turned them off. The maintainer decided on 2026-12-24 that
+/// the press asks once instead (R-4B1FS, R-HEN3Y).
+#[gpui::test]
+fn one_question_covers_a_press_that_would_close_tabs(cx: &mut TestAppContext) {
+    asks_once_about_every_session(cx, false);
+}
+
+/// Why this matters: with Skip session confirmations on, the batch used to close these tabs on the click, and nothing
+/// in the list shows that a marked session has any (R-CR7XB).
+#[gpui::test]
+fn with_confirmations_skipped_a_press_that_would_close_tabs_still_asks(cx: &mut TestAppContext) {
+    asks_once_about_every_session(cx, true);
+}
+
+/// Restart leaves a session's tabs open, so they are no reason to ask, and the added question must stay rare (the
+/// maintainer's condition of 2026-12-24). With `skip` as the confirmations setting, a resumable session listing two
+/// tabs and an unresumable one listing none go at once.
+fn a_restart_beside_a_tabless_replace_asks_nothing(cx: &mut TestAppContext, skip: bool) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 2), (unresumable("b").host(3), 0)], skip),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert!(!drawn(cx, "prompt"), "no tab would close, so nothing asks");
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/restart", "/api/sessions/b/replace"]
+    );
+}
+
+/// With confirmations on, tabs a Restart keeps do not make the press ask (R-4B1FS, R-CH7N8).
+#[gpui::test]
+fn a_restarted_sessions_tabs_do_not_make_the_press_ask(cx: &mut TestAppContext) {
+    a_restart_beside_a_tabless_replace_asks_nothing(cx, false);
+}
+
+/// Nor with confirmations skipped, where an added question would undo what the setting is for (R-CR7XB).
+#[gpui::test]
+fn with_confirmations_skipped_a_restarted_sessions_tabs_do_not_ask(cx: &mut TestAppContext) {
+    a_restart_beside_a_tabless_replace_asks_nothing(cx, true);
+}
+
+/// Why this matters: with confirmations on, the question is about tabs. Letting it also cover an agent that may still
+/// run would end that agent through a list of several sessions, where R-HEN3Y keeps it for the session's own Replace.
+/// Specified: with a not resumable, its terminal gone while its agent reads as running, and listing a tab, and b ended
+/// with a tab, the press asks about b alone and a's row says [`REPLACE_WOULD_END`]'s line; Confirm sends only b's
+/// Replace, and a stays marked.
+#[gpui::test]
+fn a_possibly_running_agent_stays_out_of_the_question(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(unresumable_running("a"), 1), (unresumable("b"), 1)],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_asks(cx, "Replace 1 session?");
+    assert_eq!(listed(cx), ["b"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {REPLACE_WOULD_END}"))
+    );
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/b/replace"]);
+    assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(true));
+    assert!(stored(&list, "a", cx));
+}
+
+/// Why this matters: the question can stay open while its sessions change, and Confirm authorizes the words on screen
+/// (R-G7ACS), so those words and the requests must move together. A question that closed once its last tab went would
+/// let the next press, meant for it, act unasked. Specified, all on their own hosts: with a listing a tab, b none and c
+/// none, the question asks to replace three. A tab opening in b and c gaining a conversation to resume reword both rows
+/// and the title. Then every tab goes: the question stays open, and Confirm sends a's and b's Replaces guarded on
+/// nothing being alive, and c's Restart.
+#[gpui::test]
+fn the_question_follows_tabs_and_a_session_that_can_resume(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (unresumable("a"), 1),
+                (unresumable("b").host(3), 0),
+                (unresumable("c").host(1), 0),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    press(cx);
+    assert_asks(cx, "Replace 3 sessions?");
+
+    push(
+        &mut fake,
+        &["a", "b", "c"],
+        &[(unresumable("b").host(3), 1), (ended("c").host(1), 0)],
+        cx,
+    );
+    assert_asks(cx, "Restart 1 session and replace 2?");
+    assert!(consequence(cx, "b").starts_with(CLOSES_ONE_TAB));
+    assert_eq!(consequence(cx, "c"), "Restarting resumes the conversation:");
+
+    push(
+        &mut fake,
+        &["a", "b", "c"],
+        &[(unresumable("a"), 0), (unresumable("b").host(3), 0)],
+        cx,
+    );
+    assert_asks(cx, "Restart 1 session and replace 2?");
+    assert!(!consequence(cx, "a").contains("terminal tab"));
+    settle_queries(&mut fake);
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        [
+            "/api/sessions/a/replace",
+            "/api/sessions/b/replace",
+            "/api/sessions/c/restart"
+        ]
+    );
+    for command in &sent[..2] {
+        assert_eq!(field(command, "only_if_nothing_alive"), json!(true));
+    }
+}
+
+/// Why this matters: an answer may lose a target, never keep one the user took back (R-G7ACS), and the marks are what
+/// says which sessions the user chose. The open question covers the list, so the mark is toggled in the list's own
+/// state here. Specified: a and b both list a tab; with b unmarked while the question lists both, Confirm sends a's
+/// Replace alone and says nothing on b's row.
+#[gpui::test]
+fn a_session_unmarked_while_the_question_is_open_is_not_sent(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(unresumable("a"), 1), (unresumable("b").host(3), 1)],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"], "the premise");
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            list.mark_rows(None, "b", Gesture::Toggle, cx)
+        })
+    });
+    assert!(!stored(&list, "b", cx), "the premise");
+    confirm(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/replace"]
+    );
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+}
+
+/// A listed session's failed run is replaced by another that failed with the same words, with a resumable or not as
+/// `offer` says. Nothing on a's row changed, so only the run's identity can tell that the agent behind it is one the
+/// question never spoke for. a leaves with a line, and Confirm sends b's Replace alone.
+fn a_newer_failed_run_leaves_the_question(cx: &mut TestAppContext, offer: &'static str) {
+    let failed = |run: &str| session("a").failed_direct(run).restart_offer(offer);
+    let (first, second) = ("ab".repeat(16), "cd".repeat(16));
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(&[(failed(&first), 1), (unresumable("b").host(3), 1)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"], "the premise");
+
+    push(&mut fake, &["a", "b"], &[(failed(&second), 1)], cx);
+    assert_eq!(listed(cx), ["b"]);
+    let line = label_of(cx, "session-outcome-a").expect("a says why it left");
+    assert!(line.ends_with(CHANGED_WHILE_ASKING), "{line}");
+    settle_queries(&mut fake);
+    confirm(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/replace"]
+    );
+    assert!(stored(&list, "a", cx), "a was never answered for");
+}
+
+/// Why this matters: the gap R-G7ACS accepts, where an open bulk question follows a newer failed run whose words look
+/// the same, does not cover this one (R-4B1FS). A followed Replace would end the newer run's agent.
+#[gpui::test]
+fn a_replaced_session_whose_failed_run_changed_leaves_the_question(cx: &mut TestAppContext) {
+    a_newer_failed_run_leaves_the_question(cx, "not_captured");
+}
+
+/// Why this matters: a Restart's request names no run, so nothing after the question would catch the change.
+#[gpui::test]
+fn a_restarted_session_whose_failed_run_changed_leaves_the_question(cx: &mut TestAppContext) {
+    a_newer_failed_run_leaves_the_question(cx, "resume");
+}
+
+/// Why this matters: a failed agent that exits, or that the user stops, is still the run the question listed, and now
+/// less would end. Dropping it would make the user press again for nothing. Specified: with confirmations skipped, a's
+/// failed run may still run; once its listing shows that same run ended, a stays listed with its new words, and
+/// Confirm sends its Replace with the ended-agent guard and no failed run.
+#[gpui::test]
+fn a_listed_failed_run_that_ends_stays_in_the_question(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let offer = "not_captured";
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(session("a").failed_direct(&run).restart_offer(offer), 1)],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    assert!(
+        consequence(cx, "a").contains("may still be running"),
+        "{}",
+        consequence(cx, "a")
+    );
+    push(
+        &mut fake,
+        &["a"],
+        &[(
+            session("a").ended_failed_direct(&run).restart_offer(offer),
+            1,
+        )],
+        cx,
+    );
+    assert!(
+        consequence(cx, "a").contains("failed and has ended"),
+        "{}",
+        consequence(cx, "a")
+    );
+    settle_queries(&mut fake);
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(true));
+    assert_eq!(field(&sent[0], "failed_run"), Value::Null);
+}
+
+/// Why this matters: a terminal agent's row names no run, so its agent running again is the one sign that what the
+/// question listed is over. With confirmations skipped, [`super::bulk`]'s guard for the row would now allow ending that
+/// agent. Specified: with a resumable and b not, both ended and b listing a tab, a running again leaves the question
+/// with a line; then b runs again too, which closes the question; and neither gets a request.
+#[gpui::test]
+fn a_session_whose_agent_runs_again_leaves_the_question(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 0), (unresumable("b"), 1)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"], "the premise");
+
+    push(&mut fake, &["a", "b"], &[(session("a"), 0)], cx);
+    assert_eq!(listed(cx), ["b"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Restart: {CHANGED_WHILE_ASKING}"))
+    );
+
+    push(
+        &mut fake,
+        &["a", "b"],
+        &[(session("b").restart_offer("not_captured"), 1)],
+        cx,
+    );
+    assert!(!drawn(cx, "prompt"), "no session is left to ask about");
+    assert_eq!(
+        label_of(cx, "session-outcome-b"),
+        Some(format!("Replace: {CHANGED_WHILE_ASKING}"))
+    );
+    assert!(settle_queries(&mut fake).is_empty());
+}
+
+/// Why this matters: an agent can come back while its session still lists no terminal, and such a row stays one
+/// Restart/Replace is for, so the check for that alone would let the question follow it to a run it never listed.
+/// Specified: with confirmations skipped, a ended with its terminal gone and a tab, and its agent running again before
+/// the terminal returns, a leaves the question.
+#[gpui::test]
+fn an_agent_back_before_its_terminal_leaves_the_question(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(unresumable("a").terminal_missing(), 1)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a"], "the premise");
+    push(&mut fake, &["a"], &[(unresumable_running("a"), 1)], cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {CHANGED_WHILE_ASKING}"))
+    );
+    assert!(settle_queries(&mut fake).is_empty());
+}
+
+/// Why this matters: a sandbox can suspend while the question is open, and a Replace sent there is bound to fail.
+/// Specified: with a in a running sandbox and b elsewhere, both listing a tab, the sandbox suspending takes a out of
+/// the question with [`ENVIRONMENT_FROZEN`]'s line and leaves b.
+#[gpui::test]
+fn a_suspended_environment_takes_its_session_out_of_the_question(cx: &mut TestAppContext) {
+    let host = |state| environment_host(Provider::Sandbox, state);
+    let mut state = snapshot(
+        &[(unresumable("a"), 1), (unresumable("b").host(3), 1)],
+        false,
+    );
+    state.push(registry(&host(connected())));
+    let (mut fake, _list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"], "the premise");
+    push_host(&mut fake, &host(suspended_at(0)), cx);
+    assert_eq!(listed(cx), ["b"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {ENVIRONMENT_FROZEN}"))
+    );
+}
+
+/// Why this matters: an answer can reach the list after a listing changed and before the question was reworded for it.
+/// A Restart names no run, so the check at the row's turn sees the same request and would send it to an agent the
+/// question never listed. Specified: with a (a failed run that can resume) and b (a tab) listed, a listing with a's
+/// newer failed run arrives and Confirm is clicked in the same update; b's Replace goes alone, and a's row says why.
+#[gpui::test]
+fn an_answer_that_beats_the_reword_drops_a_changed_run(cx: &mut TestAppContext) {
+    let failed = |run: &str| session("a").failed_direct(run);
+    let (first, second) = ("ab".repeat(16), "cd".repeat(16));
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(failed(&first), 0), (unresumable("b").host(3), 1)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"], "the premise");
+    show_next_frame(cx);
+    let button = test_support::center(cx, "prompt-confirm");
+    let mut changes = change(listing_meta(&["a", "b"], 2, false), &[], &[]);
+    changes.upsert = vec![entry(&failed(&second), 0)];
+    let changes = decode_changes(changes).unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "the premise: the answer landed");
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/replace"]
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Restart: {CHANGED_WHILE_ASKING}"))
     );
 }
 
@@ -714,9 +1215,8 @@ fn start_during_environment_change(
     skip: bool,
     reason: &str,
 ) {
-    // With confirmations on, an open tab would itself exclude session a. With Skip on, Replace would close it.
-    let tabs = usize::from(skip);
-    let mut state = snapshot(&[(unresumable("a"), tabs), (ended("b").host(1), 0)], skip);
+    // Session a's tab would make the press ask, so a press that asks nothing shows that a had no part in it.
+    let mut state = snapshot(&[(unresumable("a"), 1), (ended("b").host(1), 0)], skip);
     state.push(registry(&environment_host(
         Provider::Sandbox,
         shown.clone(),
@@ -751,6 +1251,7 @@ fn start_during_environment_change(
         test_support::click_before_redraw(position, window, cx);
     });
     test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "the session left out has no say");
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/b/restart"]);
     assert_eq!(
@@ -769,7 +1270,7 @@ fn a_reconnect_before_redraw_cannot_add_a_replace(cx: &mut TestAppContext) {
     start_during_environment_change(cx, suspended_at(0), connected(), false, ENVIRONMENT_FROZEN);
 }
 
-/// Skipping confirmations lets Replace close an open tab only on a session the bar offered to replace.
+/// Skipping confirmations doesn't widen the batch either: only a session the bar offered to replace can be in it.
 #[gpui::test]
 fn a_reconnect_before_redraw_cannot_add_a_replace_with_confirmations_skipped(
     cx: &mut TestAppContext,
@@ -909,6 +1410,45 @@ fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     );
 }
 
+/// With a and b on one host and a's Restart in flight, b's row changes from `before` to `after`, another run whose
+/// Restart would carry the same request. Once a is answered, b must send nothing and say why.
+fn a_newer_run_is_not_restarted(before: Fixture, after: Fixture, cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (before, 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"], "the premise");
+    push(&mut fake, &["a", "b"], &[(after, 0)], cx);
+    fake.reply(first[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(!fake.commands().iter().any(starts), "b is not sent");
+    assert_eq!(
+        label_of(cx, "session-outcome-b"),
+        Some(format!("Restart: {CHANGED_WHILE_WAITING}"))
+    );
+}
+
+/// Why this matters: a Restart names no run, so neither its request nor the host's check would notice that the failed
+/// run the user acted on is another one now, and it would stop that run's agent. Specified: b's failed run changes to
+/// a newer one while it waits behind a; b is not restarted.
+#[gpui::test]
+fn a_waiting_restart_is_not_sent_to_a_newer_failed_run(cx: &mut TestAppContext) {
+    let failed = |run: &str| session("b").failed_direct(&run.repeat(16));
+    a_newer_run_is_not_restarted(failed("ab"), failed("cd"), cx);
+}
+
+/// Why this matters: an agent can come back idle before its session lists a terminal again. An idle agent is stopped
+/// unasked (R-ZHVGQ), so a Restart meant for the ended one would end it. Specified: b, ended with its terminal gone,
+/// reads as idle while it waits behind a; b is not restarted.
+#[gpui::test]
+fn a_waiting_restart_is_not_sent_to_an_agent_that_came_back(cx: &mut TestAppContext) {
+    let idle = session("b")
+        .terminal_missing()
+        .status(json!({ "state": "idle" }));
+    a_newer_run_is_not_restarted(ended("b").terminal_missing(), idle, cx);
+}
+
 /// The list can lose track of a queued session just as its first conversation report reaches the supervisor.
 /// Keep the hidden row's original target and guards, show the host's refusal when it returns, and let the rest of
 /// the queue proceed. A visible row that gained Resume in the meantime must get neither Replace nor a new Restart.
@@ -984,14 +1524,17 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
 }
 
 /// Why this matters: the plan offers the action only while "at least one marked session can be restarted or replaced";
-/// a button that looks ready but starts nothing would leave the user guessing. Specified: with a and b exited, not
-/// resumable and each listing a tab, both marked, the bar draws Restart/Replace with [`NONE_CAN_START`] as its help, and
-/// a click sends nothing and leaves no line.
+/// a button that looks ready but starts nothing would leave the user guessing. Specified: with a and b not resumable
+/// and their terminals gone while their agents read as running, both marked, the bar draws Restart/Replace with
+/// [`NONE_CAN_START`] as its help, and a click sends nothing and leaves no line.
 #[gpui::test]
 fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
-        snapshot(&[(unresumable("a"), 1), (unresumable("b"), 1)], false),
+        snapshot(
+            &[(unresumable_running("a"), 0), (unresumable_running("b"), 0)],
+            false,
+        ),
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
@@ -1006,7 +1549,7 @@ fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAp
     );
 }
 
-/// Why this matters: the action never asks, so a double click is likely, and a second batch over rows the first holds
+/// Why this matters: the action seldom asks, so a double click is likely, and a second batch over rows the first holds
 /// would leave each a false "another operation was in progress" line and clear the marks while the first still runs.
 /// Specified: with a and b exited on one host and marked, two presses send a's Restart once; b's row has no line while
 /// it waits; once a's is answered b's Restart goes, and nothing else.

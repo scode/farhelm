@@ -912,6 +912,15 @@ retired: R-CVE73
   as the circumstances under which we still require confirmation are sufficiently rare, justified, not unreasonable, and
   not annoying". Source: triage outcome `card-replace-ends-hidden-shell-tabs.md`, executed by plan
   `always-ask-before-hidden-loss`.
+- 2026-12-24 (R-CR7XB, R-BTHWQ, R-MVW5B, R-G7ACS, R-4B1FS, R-HEN3Y, R-9H18Q): by the same decision, Restart/Replace of
+  marked sessions asks once when it would replace a session with an open terminal tab, whether or not Skip session
+  confirmations is on. Before, it asked nothing: with the switch on it closed the tabs on the click, and with it off it
+  left those sessions out. The maintainer added the second half while planning: "Bulk Replace asks once, also with
+  confirmations on. [...] Without this, people who want confirmations get less than people who turned them off." The
+  question does not take over the gap accepted in R-G7ACS for bulk Stop, Delete, and Stop and suspend, where an open
+  question follows a newer failed run whose words look the same: the maintainer accepted it for those questions only.
+  Source: triage outcome `trailing-bulk-replace-skipped-confirm-closes-tabs.md`, executed by plan
+  `always-ask-before-hidden-loss`.
 
 ## Keyboard focus rulebook
 

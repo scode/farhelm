@@ -1,5 +1,5 @@
-//! Bulk Stop, Delete and Restart/Replace of the marked sessions shown ([`super::marking`]), the question Stop and
-//! Delete ask, and the line any bulk action leaves on a row it skipped.
+//! Bulk Stop, Delete and Restart/Replace of the marked sessions shown ([`super::marking`]), the question they ask,
+//! and the line any bulk action leaves on a row it skipped.
 //! [`super::bulk_environment`] shares the one question slot and the batch's mark accounting. Its unit of work
 //! is a host, so it has no queue of individual requests to pace.
 //!
@@ -24,6 +24,7 @@
 //!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
 //!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always a Delete of
 //!   a session with open terminal tabs (R-PAD9D) or of an environment session ("Environment sessions" below, R-KZ5JW).
+//!   Restart/Replace has a policy of its own ("Asks only about tabs" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target (environment sessions: below) with its
@@ -32,8 +33,9 @@
 //!   changes anything a target's row draws or its request carries (its status words too) rewords it in place
 //!   ([`prompt::Open::reword`]), as the old question replaced itself: it stays open, focus stays where it was, and
 //!   until the new words are on screen every answer but Cancel does nothing. A listing that proves a target gone
-//!   removes it, and one that only leaves it out (filtered, cut, failed) does not. A question with no target left
-//!   closes. Cancel, Close and Escape keep the marks.
+//!   removes it, and one that only leaves it out (filtered, cut, failed) does not. A Restart/Replace target can also
+//!   leave while its session is listed ("Asks only about tabs" below). A question with no target left closes. Cancel,
+//!   Close and Escape keep the marks.
 //! - **Focus.** Cancel, Close and Escape return focus to where it was before the question opened (R-0Q647, following
 //!   R-DK175), and Confirm sends it to "N marked" (R-WDCMN), which stays while the batch runs. For the bar's own Stop
 //!   or Delete that is the pressed button where the click focused it (Linux's click rule) and wherever focus already
@@ -72,11 +74,18 @@
 //!   conversation can be resumed ([`super::restart::offered`]), and its own Replace otherwise ([`How::of`]), so a
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
-//! - **Asks nothing.** The press runs at once, as a Restart of an ended session does. Since Replace's own question is
-//!   skipped, a row whose Replace would end something it still shows running (a terminal tab, or a live agent beside a
-//!   missing terminal) is left out with [`REPLACE_WOULD_END`]'s line, unless Skip session confirmations is on, when the
-//!   row's own Replace would not ask either. A guard cannot stand in for the question: the helm creates the replacement
-//!   before it removes the source, so a refused removal leaves both sessions.
+//! - **Asks only about tabs.** The press runs at once, as a Restart of an ended session does, unless it would replace a
+//!   session with an open terminal tab. The list shows no sign of those tabs, so one question then covers the whole
+//!   press, whether or not Skip session confirmations is on (R-4B1FS, R-CR7XB). It lists every session the press acts
+//!   on, since an answer covers only what was listed: which ones restart and which are replaced, the tabs that close
+//!   and any agent that stops. A listed session leaves it, with a line, once its row stands for another run or can't be
+//!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead
+//!   (R-G7ACS).
+//! - **Never ends a running agent unasked.** With confirmations on, a row whose Replace would end an agent that may
+//!   still run (a live one beside a missing terminal, say) is left out with [`REPLACE_WOULD_END`]'s line and stays with
+//!   its own Replace, which asks. With them skipped it is sent, as the row's own Replace would be. A guard cannot stand
+//!   in for asking: the helm creates the replacement before it removes the source, so a refused removal leaves both
+//!   sessions (R-HEN3Y).
 //! - **Paced as Stop and Delete are**, in the same per-host queues ([`Queued`]): one request at a time per host, hosts
 //!   independently, each row held in the operation store until its turn, a refusal on its own row, and the batch's own
 //!   marks cleared once it finishes. A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
@@ -93,9 +102,10 @@
 //!   bar draws it busy with that reason ([`super::menu::launch_wait`]), and while no target could start it draws it
 //!   unavailable with the reason ([`DrawnStart::unavailable`]). An eligible session on a host the helm cannot reach
 //!   is still sent, as the open session's header sends it, and the helm's refusal stays on its row.
-//! - **Focus and marks.** A press from the keyboard hands focus to "N marked", since the button goes once a restarted
-//!   session lists as running, and a Replace counts "moved on" from the press however late its turn comes. The batch clears its own
-//!   targets' marks when it finishes, as Stop's and Delete's do; a row it left out keeps its mark.
+//! - **Focus and marks.** A press from the keyboard that asks nothing hands focus to "N marked", since the button goes
+//!   once a restarted session lists as running; an answer moves focus there too. A Replace counts "moved on" from that
+//!   press, or from the question's answer, however late its turn comes. The batch clears its own targets' marks when it
+//!   finishes, as Stop's and Delete's do; a row it left out keeps its mark.
 //!
 //! **The not-started line.** A bulk action that skips a busy row leaves "<action>: not started, " and the operation store's
 //! shared reason on the row ([`not_started`]), in the store's slot for the session, so the row, its menu, and the open
@@ -139,7 +149,7 @@ use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView, SessionRow};
-use farhelm_proto::{DeleteGuard, SessionStopRequest};
+use farhelm_proto::{DeleteGuard, FailedRun, SessionStopRequest};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, EntityId, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
@@ -236,7 +246,16 @@ impl Lifecycle {
     }
 }
 
-/// One target as a bulk Stop or Delete drew it: what its row in the question shows and what its request carries.
+/// What an open [`Asked`] question asks to do, for its title and its confirming answer. What each target gets is its
+/// own [`Guard`]'s: one Restart/Replace question can hold both kinds of start, and a target can move between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Lifecycle(Lifecycle),
+    Start,
+}
+
+/// One target as a bulk Stop, Delete or Restart/Replace drew it: what its row in the question shows and what its
+/// request carries.
 ///
 /// Compared whole to decide a reword: the open question rewords when the same session frozen afresh differs in
 /// anything, which covers every field its row draws (status words included, as the old question compared) and the
@@ -275,11 +294,39 @@ pub(super) enum Status {
 }
 
 /// The preconditions from a target's row for Stop or Delete (see [`super::stop::guard`] and
-/// [`super::delete::guard`]).
+/// [`super::delete::guard`]), or what a Restart/Replace gives the row ([`Start`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Guard {
     Stop(SessionStopRequest),
     Delete(DeleteGuard),
+    Start(Start),
+}
+
+/// What a bulk Restart/Replace gives one row, with the facts of that row its consent rests on.
+///
+/// `failed_run` and `ended` are here because `how` alone does not tell one run from the next: a Restart carries no run,
+/// and the failure text of two runs can be the same ([`Start::same_run`]). A row whose run changed was never described
+/// to the user, so an open question drops it ([`Target::refrozen`]) instead of following it as bulk Stop and Delete do
+/// (R-G7ACS), and a row waiting for its turn is not sent ([`Target::changed_since_press`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Start {
+    how: How,
+    /// Skip session confirmations as the bar drew it, which [`How::of`] reads again whenever the row is checked.
+    skipped: bool,
+    /// The failed run the row named: only a directly integrated agent's Error names one, ended or not.
+    failed_run: Option<FailedRun>,
+    /// Whether the row showed its agent ended, so that an agent running again is told from one that never stopped.
+    ended: bool,
+}
+
+impl Start {
+    /// Whether `row` still stands for the run this start was frozen from. Asked while the question is open and again
+    /// at the row's turn, since a row can wait behind others on its host long after the user acted.
+    ///
+    /// An agent that was not shown as ended may have ended since: that is the same run, and less would stop.
+    fn same_run(&self, row: &SessionRow) -> bool {
+        row.info.failed_run() == self.failed_run && (!self.ended || stop::shows_agent_ended(row))
+    }
 }
 
 impl Status {
@@ -329,8 +376,6 @@ impl Target {
         collections: &Collections,
         environment: Option<environment_delete::Asked>,
     ) -> Target {
-        let local = row_marks::locality(row, collections) == Some(Locality::Local);
-        let status = Status::of(row);
         let (consequence, guard) = match (action, &environment) {
             // An environment session's Stop also says what plain Stop leaves running there, as the old bulk row added
             // the provider's Stop help (not the row question's Stop and suspend note: the batch offers no such answer).
@@ -353,19 +398,100 @@ impl Target {
             }
         };
         Target {
-            key: key.to_owned(),
-            host: row.host,
-            title: HostText::from_host(row.info.title.as_str()),
-            host_name: (!row.host_name.is_empty()).then(|| identity::named(&row.host_name, local)),
-            status,
-            consequence,
             // An environment's checkouts go with it or are discarded, so its rows have no managed-checkout line.
             managed: action == Lifecycle::Delete
                 && environment.is_none()
                 && row.info.working_copy.is_some(),
-            guard,
             environment,
+            ..Target::with(key, row, collections, consequence, guard)
         }
+    }
+
+    /// `row` as a target of Restart/Replace that gets `how`, decided with Skip session confirmations as `skipped`
+    /// ([`How::of`]).
+    fn starting(
+        key: &str,
+        row: &SessionRow,
+        how: How,
+        skipped: bool,
+        collections: &Collections,
+    ) -> Target {
+        let consequence = match how {
+            How::Restart { stop_if_running } => {
+                restart::bulk_consequence(row, stop_if_running).to_owned()
+            }
+            How::Replace(_) => replace::consequence(row),
+        };
+        let start = Start {
+            how,
+            skipped,
+            failed_run: row.info.failed_run(),
+            ended: stop::shows_agent_ended(row),
+        };
+        Target::with(key, row, collections, consequence, Guard::Start(start))
+    }
+
+    /// The part every target draws from its row, around the `consequence` and `guard` of its action: no environment
+    /// Delete, and no managed checkout's line.
+    fn with(
+        key: &str,
+        row: &SessionRow,
+        collections: &Collections,
+        consequence: String,
+        guard: Guard,
+    ) -> Target {
+        let local = row_marks::locality(row, collections) == Some(Locality::Local);
+        Target {
+            key: key.to_owned(),
+            host: row.host,
+            title: HostText::from_host(row.info.title.as_str()),
+            host_name: (!row.host_name.is_empty()).then(|| identity::named(&row.host_name, local)),
+            status: Status::of(row),
+            consequence,
+            managed: false,
+            guard,
+            environment: None,
+        }
+    }
+
+    /// This target as `row`, its session's row now, shows it: what an open question's reword draws and its answer then
+    /// authorizes. A Stop or a Delete always has one. A Restart/Replace's may instead leave the question, and `Err` is
+    /// then its row's line: Restart/Replace can no longer start it from here, or it is no longer the run that was
+    /// listed. Without that check the answer could stop an agent nobody was asked about, since a new failure can read
+    /// exactly like the old one.
+    ///
+    /// A session that only switched between Restart and Replace, or whose tabs changed, stays and is reworded.
+    fn refrozen(&self, row: &SessionRow, collections: &Collections) -> Result<Target, String> {
+        let lifecycle = |action| {
+            Target::frozen_as(
+                action,
+                &self.key,
+                row,
+                collections,
+                self.environment.clone(),
+            )
+        };
+        let start = match self.guard {
+            Guard::Stop(_) => return Ok(lifecycle(Lifecycle::Stop)),
+            Guard::Delete(_) => return Ok(lifecycle(Lifecycle::Delete)),
+            Guard::Start(start) => start,
+        };
+        let environment = Environment::of(row, collections).and_then(start_refusal);
+        let how =
+            How::of(row, start.skipped).map_err(|cannot| cannot_start(environment, cannot))?;
+        if let Some(refusal) = environment {
+            return Err(refusal.to_owned());
+        }
+        if row.host != self.host || !startable(row) || !start.same_run(row) {
+            return Err(CHANGED_WHILE_ASKING.to_owned());
+        }
+        Ok(Target::starting(
+            &self.key,
+            row,
+            how,
+            start.skipped,
+            collections,
+        ))
     }
 
     /// Whether this target gets the whole-environment Delete.
@@ -381,6 +507,7 @@ impl Target {
             (Guard::Stop(_), _) => Work::Stop,
             (Guard::Delete(_), Some(_)) => Work::EnvironmentDelete,
             (Guard::Delete(guard), None) => Work::Delete(guard),
+            (Guard::Start(start), _) => start.how.work(),
         }
     }
 
@@ -389,14 +516,72 @@ impl Target {
         match self.guard {
             Guard::Stop(_) => Lifecycle::Stop.label(),
             Guard::Delete(_) => Lifecycle::Delete.label(),
+            Guard::Start(start) => start.how.label(),
         }
     }
 
-    /// Send this target's request through its row's own send, running `then` once it has settled, told whether the
-    /// helm answered an environment Delete with the 504 that says it carries on (never for any other request).
+    /// Confirmation can beat a deferred reword. A later host push can also arrive while this row waits for
+    /// the preceding reply. Each check may veto a Stop, never change the action or relax its guards.
+    /// A veto leaves its explanation on the row unless a reset has already discarded the store.
+    fn exclude_stop(&self, cx: &mut App) -> bool {
+        if !matches!(self.guard, Guard::Stop(_)) {
+            return false;
+        }
+        let Some(store) = session::current_store(cx) else {
+            return true;
+        };
+        if let Some(reason) = self.stop_exclusion(store.read(cx).collections()) {
+            reason.explain(self, cx);
+            return true;
+        }
+        false
+    }
+
+    /// Refuse a Restart/Replace locally if the listing already shows that this row would get a different action or
+    /// guard, or stands for another run ([`Start::same_run`]: a Restart's request is the same for both). This also
+    /// checks the first row, whose offer may have changed since the bar drew.
+    ///
+    /// A filter or a failed listing can hide an admitted row (R-7VQSH). Send its original host-qualified key and
+    /// require the same live check as for a visible row. Even a visible row may still be missing a conversation
+    /// report that's waiting at the supervisor.
+    fn changed_since_press(&self, cx: &App) -> bool {
+        let Guard::Start(start) = self.guard else {
+            return false;
+        };
+        let Some(store) = session::current_store(cx) else {
+            return false;
+        };
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(&self.key)
+            .is_some_and(|row| {
+                row.host != self.host
+                    || !startable(row)
+                    || !start.same_run(row)
+                    || How::of(row, start.skipped) != Ok(start.how)
+            })
+    }
+
+    /// Refuse a start while a host change is in flight, leaving the row the reason ([`menu::refuse_for_host_change`]),
+    /// as the row's own Restart and Replace do; a Stop or a Delete starts no session and never waits for one. Checked
+    /// at the row's turn, not only when the bar drew, since a host change can begin while the batch waits.
+    fn waits_for_host_change(&self, cx: &mut App) -> bool {
+        match self.guard {
+            Guard::Stop(_) | Guard::Delete(_) => false,
+            Guard::Start(_) => menu::refuse_for_host_change(&self.key, self.work(), cx),
+        }
+    }
+
+    /// Send this target's request through its row's own send, running `then` once it has settled, told whether the helm
+    /// answered an environment Delete with the 504 that says it carries on (never for any other request). A Replace
+    /// settles in `window`, where a YOLO question for it would show on its row, and counts "moved on" from `mark`
+    /// ([`Queued::mark`]).
     fn start(
         &self,
+        mark: Mark,
         then: impl FnOnce(bool, &mut App) + 'static,
+        window: AnyWindowHandle,
         cx: &mut App,
     ) -> Result<(), NotStarted> {
         match (self.guard, &self.environment) {
@@ -415,6 +600,14 @@ impl Target {
             (Guard::Delete(guard), None) => {
                 delete::start(&self.key, guard, |cx| then(false, cx), cx)
             }
+            (Guard::Start(start), _) => match start.how {
+                How::Restart { stop_if_running } => {
+                    restart::start(&self.key, stop_if_running, true, |cx| then(false, cx), cx)
+                }
+                How::Replace(guard) => {
+                    replace::start(&self.key, guard, mark, window, |cx| then(false, cx), cx)
+                }
+            },
         }
     }
 }
@@ -446,8 +639,9 @@ pub(super) fn release(key: &str, cx: &mut App) {
 
 // ---- What a Restart/Replace target is -------------------------------------------------------------------------------
 
-/// What a bulk Restart/Replace sends one marked session: the row's own Restart when its conversation can be resumed, and
-/// its own Replace otherwise, each as that action sends it when it asks nothing.
+/// What a bulk Restart/Replace sends one marked session: the row's own Restart when its conversation can be resumed,
+/// and its own Replace otherwise. A question before the batch does not widen either: each request carries what a click
+/// that asked nothing would have consented to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum How {
     /// Resume the session's own conversation ([`super::restart`]), with the consent a Restart that asked nothing carries
@@ -466,17 +660,21 @@ enum CannotStart {
 }
 
 impl How {
-    /// The name a Replace's not-started line leads with, also for a row that gets no Replace ([`StartTarget::how`]).
+    /// The name a Replace's not-started line leads with, also for a row that gets no Replace ([`StartTarget::target`]).
     const REPLACE: &'static str = "Replace";
 
-    /// What `row` gets, with Skip session confirmations as `skipped`, or the reason the batch must not Replace it
-    /// unasked. Never a Replace of a session that can resume: R-3XDE5 makes Restart the one way a conversation
-    /// survives. A Replace with confirmations skipped carries the drawn row's own guard, as the row's Replace does
-    /// then. With confirmations on, the row's own Replace would ask, so the batch replaces only a row showing nothing
-    /// alive, and with that guard. Anything else (a terminal tab still open, a live agent beside a missing terminal, or
-    /// a directly integrated agent's Error whose listing does not show its agent ended) gets `WouldEnd`: the helm
-    /// creates the replacement before it removes the source, so a guard refusing that removal would leave two sessions rather than none, and
-    /// the row's own Replace question is where ending what still runs is authorized.
+    /// The name a Restart's not-started line leads with.
+    const RESTART: &'static str = "Restart";
+
+    /// What `row` gets, with Skip session confirmations as `skipped`, or the reason the batch must not Replace it.
+    /// Never a Replace of a session that can resume: R-3XDE5 makes Restart the one way a conversation survives. A
+    /// Replace carries the drawn row's own guard. With confirmations skipped any row gets one. With confirmations on,
+    /// only a row whose agent has ended does, and open tabs beside that agent don't rule it out: the press asks about
+    /// them, whatever the setting ([`StartTarget::asks`]). An agent that may still run (a live one beside a missing
+    /// terminal, or a directly integrated agent's Error whose listing does not show its agent ended) gets `WouldEnd`,
+    /// since ending it is for the row's own Replace question to authorize. Sending such a row under a guard that
+    /// refuses a running agent would be no answer either: the helm creates the replacement before it removes the
+    /// source, so a refused removal leaves two sessions (R-HEN3Y).
     fn of(row: &SessionRow, skipped: bool) -> Result<How, CannotStart> {
         // A legacy command can still resume its conversation even though Farhelm can't copy the launch.
         if restart::offered(row) {
@@ -487,12 +685,15 @@ impl How {
         if let Some(reason) = replace::unavailable(row) {
             return Err(CannotStart::NeedsEdit(reason));
         }
-        if skipped {
-            return Ok(How::Replace(delete::guard(row)));
+        let guard = delete::guard(row);
+        match guard {
+            DeleteGuard::NothingAlive | DeleteGuard::AgentEnded => Ok(How::Replace(guard)),
+            DeleteGuard::Unconditional | DeleteGuard::NoTabs | DeleteGuard::FailedRun { .. } => {
+                skipped
+                    .then_some(How::Replace(guard))
+                    .ok_or(CannotStart::WouldEnd)
+            }
         }
-        delete::shows_nothing_alive(row)
-            .then_some(How::Replace(DeleteGuard::NothingAlive))
-            .ok_or(CannotStart::WouldEnd)
     }
 
     /// The work its row is held as and sends.
@@ -506,37 +707,27 @@ impl How {
     /// The name its not-started line leads with ([`not_started`]); the store's prefix for its work says the same.
     fn label(self) -> &'static str {
         match self {
-            How::Restart { .. } => "Restart",
+            How::Restart { .. } => How::RESTART,
             How::Replace(_) => How::REPLACE,
         }
     }
 }
 
-/// One marked session as the bar's Restart/Replace drew it: its key, its host's registry id (one request at a time goes
-/// to each), and what it gets ([`How::of`]), frozen from the row and the confirmations preference of the same frame, so
-/// a press sends what the presented bar would have.
+/// One marked session as the bar's Restart/Replace drew it: its key and what it gets ([`How::of`]), frozen from the row
+/// and the confirmations preference of the same frame, so a press asks about and sends what the presented bar would
+/// have.
 #[derive(Clone, Debug, PartialEq)]
 struct StartTarget {
     key: String,
-    host: i64,
     /// Rows the batch can't replace keep their marks and show the reason alongside the row.
-    how: Result<How, CannotStart>,
+    target: Result<Target, CannotStart>,
+    /// Whether acting on this row makes the whole press ask: it is replaced, and it lists an open terminal tab. A
+    /// Restart leaves the session's tabs open, so its tabs never do. It belongs to the press rather than to [`Target`],
+    /// as [`DrawnTarget`]'s does: an open question stays open when its last tab goes.
+    asks: bool,
     /// [`DrawnStart::unavailable`] counts this row as unavailable, but another row can enable the button.
     /// Keep the reason for staying out even if the environment reconnects before the click reaches the bar.
     environment_refusal: Option<&'static str>,
-}
-
-/// A held or sent row of a bulk Restart/Replace: a [`StartTarget`] that gets a request, with what its turn needs to
-/// send it as the press asked.
-struct QueuedStart {
-    key: String,
-    host: i64,
-    how: How,
-    /// Skip session confirmations as the bar drew it, which [`How::of`] reads again at the row's turn
-    /// ([`Queued::changed_since_press`]).
-    skipped: bool,
-    /// The press of the bar's button, which a Replace counts "moved on" from ([`replace::start`]).
-    mark: Mark,
 }
 
 /// The marked bar's Restart/Replace's element id.
@@ -549,28 +740,33 @@ pub(super) const START_LABEL: &str = "Restart/Replace";
 /// The marked bar's Restart/Replace's hover help, the maintainer's words for the one rule a user needs before pressing.
 pub(super) const START_HELP: &str = "Restart when possible, Replace when not";
 
-/// Why a bulk Restart/Replace left a row out whose Replace would end something that may still run there ([`How::of`]):
-/// a terminal tab, an agent whose status is live or unknown beside a missing terminal, or a directly integrated
-/// agent's Error whose listing does not show its agent ended (`stop::shows_agent_ended`). The app's own words: the old
-/// app had no bulk start.
-pub(super) const REPLACE_WOULD_END: &str = "Not started — the agent or a terminal tab may still be running, and \
-                                            Replace would end it. Use Replace from the session menu to confirm.";
+/// Why a bulk Restart/Replace left a row out whose Replace would end an agent that may still run there ([`How::of`]):
+/// one whose status is live or unknown beside a missing terminal, or a directly integrated agent's Error whose listing
+/// does not show its agent ended (`stop::shows_agent_ended`). It says "this session" because a shell session can be
+/// left out too. The app's own words: the old app had no bulk start.
+pub(super) const REPLACE_WOULD_END: &str = "Not started — this session may still be running, and Replace would end it. \
+                                            Use Replace from the session menu to confirm.";
 
 /// Why a bulk Restart/Replace did not send a row that changed while it waited for its turn on its host
-/// ([`Queued::changed_since_press`]): what it would get now differs from what the bar showed at the press, so sending
-/// either would act on a state the user never saw. The app's own words, as for [`REPLACE_WOULD_END`].
+/// ([`Target::changed_since_press`]): what it would get now differs from what the bar or the question showed, so
+/// sending either would act on a state the user never saw. The app's own words, as for [`REPLACE_WOULD_END`].
 pub(super) const CHANGED_WHILE_WAITING: &str =
     "Not started — this session changed before its turn. Try again.";
 
+/// Why a row left an open Restart/Replace question that could no longer speak for it ([`Target::refrozen`]). Named
+/// apart from [`CHANGED_WHILE_WAITING`] because nothing had been confirmed yet: the row had no turn to wait for.
+pub(super) const CHANGED_WHILE_ASKING: &str =
+    "Not started — this session changed while the dialog was open. Try again.";
+
 /// The marked bar's Restart/Replace's hover help while no marked session it would act on can start from the bar
 /// ([`DrawnStart::unavailable`]), as Stop and Delete say why while they are drawn unavailable.
-pub(super) const NONE_CAN_START: &str = "None of the marked sessions can be started from here. They either still have \
-                                         something running (confirm Replace individually) or their host isn't ready.";
+pub(super) const NONE_CAN_START: &str = "None of the marked sessions can be started from here. Either they may still \
+                                         be running (confirm Replace individually) or their host isn't ready.";
 
 /// The disabled bar is the only place to explain a combination of refusals. The user can't press it to see
 /// which reason applies to each row.
 const MIXED_REFUSALS: &str = "None of the marked sessions can be started from here. Older or retired sessions need \
-    Replace with…; others may still have something running or be on a host that isn't ready.";
+    Replace with…, and others may still be running or be on a host that isn't ready.";
 
 /// The environment-state half of [`ENVIRONMENT_FROZEN`], kept as a macro so the line for a row that also needs Replace
 /// with ([`frozen_needs_edit`]) states the same state in the same words.
@@ -592,6 +788,18 @@ pub(super) const ENVIRONMENT_FROZEN: &str =
 /// remedy (`why`) in place of the resume advice.
 fn frozen_needs_edit(why: &str) -> String {
     format!("{}. {why}.", frozen_state!())
+}
+
+/// The line for a row Restart/Replace can't start (`cannot`), at the press or when it leaves an open question. An
+/// `environment` that refuses it speaks first, since the row's own remedy would not work there yet. Deletion's reason
+/// stands alone, while a frozen environment's keeps the row's Replace with advice ([`frozen_needs_edit`]).
+fn cannot_start(environment: Option<&'static str>, cannot: CannotStart) -> String {
+    match (environment, cannot) {
+        (Some(ENVIRONMENT_FROZEN), CannotStart::NeedsEdit(why)) => frozen_needs_edit(why),
+        (Some(refusal), _) => refusal.to_owned(),
+        (None, CannotStart::WouldEnd) => REPLACE_WOULD_END.to_owned(),
+        (None, CannotStart::NeedsEdit(why)) => format!("not started. {why}."),
+    }
 }
 
 /// Why Restart/Replace leaves this environment out. Deletion counts as frozen too, but telling the user to
@@ -621,8 +829,6 @@ pub(super) fn startable(row: &SessionRow) -> bool {
 pub(super) struct DrawnStart {
     store: EntityId,
     targets: Vec<StartTarget>,
-    /// Skip session confirmations as this frame read it.
-    skipped: bool,
 }
 
 impl DrawnStart {
@@ -633,19 +839,21 @@ impl DrawnStart {
             .iter()
             .filter_map(|key| {
                 let row = collections.get::<SessionRow>(key)?;
-                (!retired::is(row)).then(|| StartTarget {
-                    key: key.clone(),
-                    host: row.host,
-                    how: How::of(row, skipped),
-                    environment_refusal: Environment::of(row, collections).and_then(start_refusal),
+                (!retired::is(row)).then(|| {
+                    let how = How::of(row, skipped);
+                    StartTarget {
+                        key: key.clone(),
+                        target: how
+                            .map(|how| Target::starting(key, row, how, skipped, collections)),
+                        asks: matches!(how, Ok(How::Replace(_)))
+                            && delete::asks_despite_skipping(row),
+                        environment_refusal: Environment::of(row, collections)
+                            .and_then(start_refusal),
+                    }
                 })
             })
             .collect();
-        Self {
-            store,
-            targets,
-            skipped,
-        }
+        Self { store, targets }
     }
 
     /// One eligible row is enough to run the batch. If none can run, show the specific explanation when all
@@ -653,7 +861,7 @@ impl DrawnStart {
     pub(super) fn unavailable(&self) -> Option<&'static str> {
         let mut reason = None;
         for target in &self.targets {
-            let why = match (target.environment_refusal, target.how) {
+            let why = match (target.environment_refusal, &target.target) {
                 (None, Ok(_)) => return None,
                 (None, Err(CannotStart::NeedsEdit(why))) => why,
                 (Some(_), _) | (None, Err(CannotStart::WouldEnd)) => NONE_CAN_START,
@@ -697,137 +905,13 @@ struct Batch {
     queues: HashMap<i64, VecDeque<Queued>>,
 }
 
-/// One row a batch holds and sends in its host's turn: a bulk Stop's or Delete's [`Target`], which a question may have
-/// drawn, or a bulk Restart/Replace's start, which never asks. One queue serves every bulk lifecycle action, so each
-/// paces per host the same way, holds its rows the same way and clears the batch's marks the same way; only the
-/// confirmable actions carry what a question froze. A Stop's or Delete's target is boxed, since it is several times a
-/// start's size and a batch's queues hold either.
-enum Queued {
-    Lifecycle(Box<Target>),
-    Start(QueuedStart),
-}
-
-impl Queued {
-    /// Confirmation can beat a deferred reword. A later host push can also arrive while this row waits for
-    /// the preceding reply. Each check may veto a Stop, never change the action or relax its guards.
-    /// A veto leaves its explanation on the row unless a reset has already discarded the store.
-    fn exclude_stop(&self, cx: &mut App) -> bool {
-        let Self::Lifecycle(target) = self else {
-            return false;
-        };
-        if !matches!(target.guard, Guard::Stop(_)) {
-            return false;
-        }
-        let Some(store) = session::current_store(cx) else {
-            return true;
-        };
-        if let Some(reason) = target.stop_exclusion(store.read(cx).collections()) {
-            reason.explain(target, cx);
-            return true;
-        }
-        false
-    }
-
-    /// The session's key.
-    fn key(&self) -> &str {
-        match self {
-            Queued::Lifecycle(target) => &target.key,
-            Queued::Start(start) => &start.key,
-        }
-    }
-
-    /// The registry id of the session's host, whose queue the row waits in.
-    fn host(&self) -> i64 {
-        match self {
-            Queued::Lifecycle(target) => target.host,
-            Queued::Start(start) => start.host,
-        }
-    }
-
-    /// Whether this row gets its environment's whole-environment Delete, which only the first such row sends.
-    fn whole(&self) -> bool {
-        match self {
-            Queued::Lifecycle(target) => target.whole(),
-            Queued::Start(_) => false,
-        }
-    }
-
-    /// The work the row is held as, and then sends.
-    fn work(&self) -> Work {
-        match self {
-            Queued::Lifecycle(target) => target.work(),
-            Queued::Start(start) => start.how.work(),
-        }
-    }
-
-    /// The name its not-started line leads with ([`not_started`]).
-    fn label(&self) -> &'static str {
-        match self {
-            Queued::Lifecycle(target) => target.label(),
-            Queued::Start(start) => start.how.label(),
-        }
-    }
-
-    /// Refuse locally if the listing already shows that this row would get a different action or guard. This also
-    /// checks the first row, whose offer may have changed since the bar drew.
-    ///
-    /// A filter or a failed listing can hide an admitted row (R-7VQSH). Send its original host-qualified key and
-    /// require the same live check as for a visible row. Even a visible row may still be missing a conversation
-    /// report that's waiting at the supervisor.
-    fn changed_since_press(&self, cx: &App) -> bool {
-        let Queued::Start(start) = self else {
-            return false;
-        };
-        let Some(store) = session::current_store(cx) else {
-            return false;
-        };
-        store
-            .read(cx)
-            .collections()
-            .get::<SessionRow>(&start.key)
-            .is_some_and(|row| {
-                row.host != start.host
-                    || !startable(row)
-                    || How::of(row, start.skipped) != Ok(start.how)
-            })
-    }
-
-    /// Refuse a start while a host change is in flight, leaving the row the reason ([`menu::refuse_for_host_change`]),
-    /// as the row's own Restart and Replace do; a Stop or a Delete starts no session and never waits for one. Checked
-    /// at the row's turn, not only when the bar drew, since a host change can begin while the batch waits.
-    fn waits_for_host_change(&self, cx: &mut App) -> bool {
-        match self {
-            Queued::Lifecycle(_) => false,
-            Queued::Start(start) => menu::refuse_for_host_change(&start.key, start.how.work(), cx),
-        }
-    }
-
-    /// Send the row's request, running `then` once it has settled, told whether the helm answered an environment
-    /// Delete with the 504 that says it carries on (never for any other request). A Replace settles in `window`, where
-    /// a YOLO question for it would show on its row.
-    fn start(
-        &self,
-        then: impl FnOnce(bool, &mut App) + 'static,
-        window: AnyWindowHandle,
-        cx: &mut App,
-    ) -> Result<(), NotStarted> {
-        match self {
-            Queued::Lifecycle(target) => target.start(then, cx),
-            Queued::Start(start) => match start.how {
-                How::Restart { stop_if_running } => {
-                    restart::start(&start.key, stop_if_running, true, |cx| then(false, cx), cx)
-                }
-                How::Replace(guard) => replace::start(
-                    &start.key,
-                    guard,
-                    start.mark,
-                    window,
-                    |cx| then(false, cx),
-                    cx,
-                ),
-            },
-        }
-    }
+/// One row a batch holds and sends in its host's turn. One queue serves every bulk lifecycle action, asked or not, so
+/// each paces per host the same way, holds its rows the same way and clears the batch's marks the same way.
+struct Queued {
+    target: Target,
+    /// The press that let the batch run: the bar's button, or the question's answer. A Replace counts "moved on" from
+    /// it however late its turn comes ([`replace::start`]); nothing else reads it.
+    mark: Mark,
 }
 
 /// A bulk question's targets as frozen when it was asked: one shared value, which the list keeps to reconcile against,
@@ -838,7 +922,7 @@ type Targets = Rc<[Target]>;
 pub(super) struct Asked {
     /// The prompt's handle: its layer for the layer manager, and the reword in place.
     open: prompt::Open<Targets>,
-    action: Lifecycle,
+    action: Action,
     /// The question's frozen targets as last asked or reworded, shared with the prompt's value and its body
     /// ([`Targets`]). The prompt gives no way to read its value back, so the list keeps this handle to compare each
     /// listing against.
@@ -847,28 +931,47 @@ pub(super) struct Asked {
     window: AnyWindowHandle,
 }
 
+/// Why a listed target left an open question while its session is still there.
+enum Left {
+    /// Its host now rules out plain Stop.
+    Stop(Exclusion),
+    /// Restart/Replace can't start it, or it is no longer the run that was listed: its row's line.
+    Start(String),
+}
+
+impl Left {
+    /// Say so on `target`'s row, which keeps its mark.
+    fn explain(self, target: &Target, cx: &mut App) {
+        match self {
+            Self::Stop(reason) => reason.explain(target, cx),
+            Self::Start(line) => leave_line(&target.key, target.work(), target.label(), &line, cx),
+        }
+    }
+}
+
 /// Refresh the original targets without widening consent. A filtered, cut or failed session listing
-/// can't remove one, but a change to the host registry can rule out plain Stop independently.
+/// can't remove one, but a change to the host registry can rule out plain Stop independently, and a
+/// Restart/Replace target leaves when its row no longer stands for what was listed ([`Target::refrozen`]).
 /// Only the actual reword reports those exclusions. The observer just checks whether to schedule one.
-fn reconciled(asked: &Asked, collections: &Collections) -> (Vec<Target>, Vec<(Target, Exclusion)>) {
+fn reconciled(asked: &Asked, collections: &Collections) -> (Vec<Target>, Vec<(Target, Left)>) {
     let mut excluded = Vec::new();
     let targets = asked
         .targets
         .iter()
         .filter_map(|drawn| {
             let target = match collections.get::<SessionRow>(&drawn.key) {
-                Some(row) => Target::frozen_as(
-                    asked.action,
-                    &drawn.key,
-                    row,
-                    collections,
-                    drawn.environment.clone(),
-                ),
+                Some(row) => match drawn.refrozen(row, collections) {
+                    Ok(target) => target,
+                    Err(line) => {
+                        excluded.push((drawn.clone(), Left::Start(line)));
+                        return None;
+                    }
+                },
                 None if session::listing_proves_gone(collections, &drawn.key) => return None,
                 None => drawn.clone(),
             };
             if let Some(reason) = target.stop_exclusion(collections) {
-                excluded.push((target, reason));
+                excluded.push((target, Left::Stop(reason)));
                 return None;
             }
             Some(target)
@@ -1110,22 +1213,10 @@ impl SessionList {
         if targets.is_empty() {
             return;
         }
-        if !asks {
-            self.run_batch(
-                targets
-                    .into_iter()
-                    .map(|target| Queued::Lifecycle(Box::new(target)))
-                    .collect(),
-                window,
-                cx,
-            );
-            return;
-        }
-        self.ask_bulk(action, targets.into(), &mark, window, cx);
-        // The question is a choice of its own: a batch accepted earlier must not clear the marks it asks about.
-        let current = self.current.current(cx);
-        if current.bulk.question.is_some() {
-            current.marks.touch();
+        if asks {
+            self.ask_bulk(Action::Lifecycle(action), targets.into(), &mark, window, cx);
+        } else {
+            self.run_batch(targets, mark, window, cx);
         }
     }
 
@@ -1133,9 +1224,11 @@ impl SessionList {
     /// return focus to what held it when the question opened (R-0Q647, R-DK175; the module docs, "Focus"), and one
     /// whose opener went while the question was open leaves focus to the coordinator's recovery, which sends it to the
     /// open session's terminal.
+    ///
+    /// The question is a choice of its own: a batch accepted earlier must not clear the marks it asks about.
     fn ask_bulk(
         &mut self,
-        action: Lifecycle,
+        action: Action,
         targets: Targets,
         mark: &Mark,
         window: &mut Window,
@@ -1153,14 +1246,17 @@ impl SessionList {
             window,
             cx,
         );
-        self.current.current(cx).bulk.question = open.map(|open| {
-            BulkQuestion::Lifecycle(Asked {
-                open,
-                action,
-                targets,
-                window: window.window_handle(),
-            })
-        });
+        let Some(open) = open else {
+            return;
+        };
+        let current = self.current.current(cx);
+        current.bulk.question = Some(BulkQuestion::Lifecycle(Asked {
+            open,
+            action,
+            targets,
+            window: window.window_handle(),
+        }));
+        current.marks.touch();
     }
 
     /// The bulk question is open: checked with the layer manager, so a question closed some other way (Cancel, Escape)
@@ -1181,23 +1277,34 @@ impl SessionList {
 
     /// The bulk question about `targets` was confirmed: move focus to "N marked", then run the targets still shown and
     /// still marked (an answer may lose a target, never gain one).
+    ///
+    /// An answer can land after a listing changed and before the question was reworded for it. A Restart/Replace target
+    /// that the reword would have dropped is dropped here instead, with the same line, and so keeps its mark. The later
+    /// check at its turn ([`Target::changed_since_press`]) would leave a line about waiting, and clear the mark.
     fn confirm_bulk(&mut self, targets: Targets, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = session::current_store(cx)
-            .map(|store| self.shown_now(store.read(cx).collections(), cx))
-            .unwrap_or_default();
-        let current = self.current.current(cx);
-        current.bulk.question = None;
-        let marks = &current.marks;
-        let admitted: Vec<Queued> = targets
-            .iter()
-            .filter(|target| marking::still_marked(&target.key, &shown, marks))
-            .cloned()
-            .map(|target| Queued::Lifecycle(Box::new(target)))
-            .collect();
+        let mark = Mark::take(cx);
+        self.current.current(cx).bulk.question = None;
+        let mut admitted = Vec::with_capacity(targets.len());
+        if let Some(store) = session::current_store(cx) {
+            let shown = self.shown_now(store.read(cx).collections(), cx);
+            for target in targets.iter() {
+                if !marking::still_marked(&target.key, &shown, &self.current.current(cx).marks) {
+                    continue;
+                }
+                let collections = store.read(cx).collections();
+                let left = collections
+                    .get::<SessionRow>(&target.key)
+                    .and_then(|row| target.refrozen(row, collections).err());
+                match left {
+                    Some(line) => Left::Start(line).explain(target, cx),
+                    None => admitted.push(target.clone()),
+                }
+            }
+        }
         // Before the batch runs: a batch that finishes at once hands focus on from the count as the bar goes.
         let count = self.marking.count_focus().clone();
-        focus::focus_control(&count, &Mark::take(cx), window, cx);
-        self.run_batch(admitted, window, cx);
+        focus::focus_control(&count, &mark, window, cx);
+        self.run_batch(admitted, mark, window, cx);
     }
 
     // ---- Running -----------------------------------------------------------------------------------------------------
@@ -1205,8 +1312,15 @@ impl SessionList {
     /// Accept `targets` as one batch: give each refused target its not-started line, hold the rest in the operation
     /// store and queue them by host, and send each host's first. Of the targets that get one environment's
     /// whole-environment Delete, only the first held is queued; the rest send nothing of their own, since that one
-    /// Delete destroys them with everything else in it, and the batch still clears their marks.
-    fn run_batch(&mut self, targets: Vec<Queued>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Delete destroys them with everything else in it, and the batch still clears their marks. `mark` is the press or
+    /// the answer that let the batch run ([`Queued::mark`]).
+    fn run_batch(
+        &mut self,
+        targets: Vec<Target>,
+        mark: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut hosts: Vec<i64> = Vec::new();
         let mut queues: HashMap<i64, VecDeque<Queued>> = HashMap::new();
         let mut wholes: HashSet<i64> = HashSet::new();
@@ -1215,15 +1329,15 @@ impl SessionList {
             if target.exclude_stop(cx) {
                 continue;
             }
-            keys.push(target.key().to_owned());
-            let host = target.host();
+            keys.push(target.key.clone());
+            let host = target.host;
             if target.whole() && wholes.contains(&host) {
                 continue;
             }
             let held =
-                !menu::refused(target.key(), cx) && hold(target.key(), target.work(), cx).is_ok();
+                !menu::refused(&target.key, cx) && hold(&target.key, target.work(), cx).is_ok();
             if !held {
-                not_started(target.key(), target.work(), target.label(), cx);
+                not_started(&target.key, target.work(), target.label(), cx);
                 continue;
             }
             if target.whole() {
@@ -1232,7 +1346,10 @@ impl SessionList {
             if !queues.contains_key(&host) {
                 hosts.push(host);
             }
-            queues.entry(host).or_default().push_back(target);
+            queues
+                .entry(host)
+                .or_default()
+                .push_back(Queued { target, mark });
         }
         let id = self.accept_batch(keys, queues, cx);
         for host in hosts {
@@ -1300,28 +1417,28 @@ impl SessionList {
             let Some(queue) = batch.queues.get_mut(&host) else {
                 return;
             };
-            let Some(target) = queue.pop_front() else {
+            let Some(Queued { target, mark }) = queue.pop_front() else {
                 self.host_finished(id, host, cx);
                 return;
             };
             // The release and the start below (or the not-started line) happen in this one update, which no frame
             // and no observer runs inside, so nothing ever sees the row free between its hold and its request.
-            release(target.key(), cx);
+            release(&target.key, cx);
             if target.exclude_stop(cx) {
                 if let Some(batch) = self.current.current(cx).bulk.batches.get_mut(&id) {
-                    batch.targets.retain(|key| key != target.key());
+                    batch.targets.retain(|key| *key != target.key);
                 }
                 continue;
             }
             // The hold refused everything else on the row, so this finds the row as admission left it; checked all the
             // same, since a refusal here must leave a line rather than a request.
-            if menu::refused(target.key(), cx) {
-                not_started(target.key(), target.work(), target.label(), cx);
+            if menu::refused(&target.key, cx) {
+                not_started(&target.key, target.work(), target.label(), cx);
                 continue;
             }
             if target.changed_since_press(cx) {
                 leave_line(
-                    target.key(),
+                    &target.key,
                     target.work(),
                     target.label(),
                     CHANGED_WHILE_WAITING,
@@ -1344,10 +1461,10 @@ impl SessionList {
                     })
                 });
             };
-            match target.start(next, handle, cx) {
+            match target.start(mark, next, handle, cx) {
                 Ok(()) => return,
                 Err(NotStarted::Busy(_)) => {
-                    not_started(target.key(), target.work(), target.label(), cx)
+                    not_started(&target.key, target.work(), target.label(), cx)
                 }
                 // Inert, or a key no helm serves (logged where it was built): nothing to show on a row.
                 Err(NotStarted::Retired | NotStarted::Path(_)) => {}
@@ -1372,10 +1489,10 @@ impl SessionList {
             return;
         };
         let queued = std::mem::take(queue);
-        for target in queued {
-            release(target.key(), cx);
+        for Queued { target, .. } in queued {
+            release(&target.key, cx);
             leave_line(
-                target.key(),
+                &target.key,
                 target.work(),
                 target.label(),
                 AFTER_CARRIES_ON,
@@ -1403,18 +1520,20 @@ impl SessionList {
     // ---- Restart/Replace ---------------------------------------------------------------------------------------------
 
     /// The bar's Restart/Replace was pressed: start the targets the presented bar drew ([`DrawnStart`]) as one batch,
-    /// asking nothing (the module docs' "Restart/Replace"). A reset invalidates the press, and a bulk question still
-    /// open leaves it in charge, as for Stop and Delete. A row whose Restart or Replace is already held or in flight
-    /// (an earlier press, a double click) is left alone without a line, since it is starting already, and so is a row
-    /// unmarked or gone from the list since the bar drew, as for Stop and Delete. A row that
-    /// cannot start now keeps its mark and gets a line naming its frozen or deleting environment, a needed launch edit,
-    /// or a Replace that would end something it may still run. The rest go to [`Self::run_batch`], whose admission refuses
-    /// a busy row and whose turns refuse a changed row or a start while a host change is in flight.
+    /// after one question about all of them if any would be replaced with a terminal tab open (the module docs'
+    /// "Restart/Replace"). A reset invalidates the press, and a bulk question still open leaves it in charge, as for
+    /// Stop and Delete. A row whose Restart or Replace is already held or in flight (an earlier press, a double click)
+    /// is left alone without a line, since it is starting already, and so is a row unmarked or gone from the list since
+    /// the bar drew, as for Stop and Delete. A row that cannot start now keeps its mark and gets a line naming its
+    /// frozen or deleting environment, a needed launch edit, or a Replace that would end an agent that may still run.
+    /// None of these has a say in whether to ask. The rest go to [`Self::run_batch`], now or once the question is
+    /// confirmed, whose admission refuses a busy row and whose turns refuse a changed row or a start while a host
+    /// change is in flight.
     ///
-    /// When the button itself holds focus (a press from the keyboard), focus moves to "N marked" before the batch runs,
-    /// as a confirmed bulk question's does: the button goes from the bar as soon as a restarted session lists as
-    /// running, which would otherwise drop keyboard focus partway. A click that left focus elsewhere (on macOS a click
-    /// need not focus the button, so the open session's terminal may still hold it) leaves focus where it is.
+    /// When the button itself holds focus (a press from the keyboard), focus moves to "N marked" before an unasked
+    /// batch runs, as a confirmed bulk question's does: the button goes from the bar as soon as a restarted session
+    /// lists as running, which would otherwise drop keyboard focus partway. A click that left focus elsewhere (on macOS
+    /// a click need not focus the button, so the open session's terminal may still hold it) leaves focus where it is.
     pub(super) fn bulk_start(
         &mut self,
         drawn: &DrawnStart,
@@ -1435,53 +1554,50 @@ impl SessionList {
             .iter()
             .filter(|target| marking::still_marked(&target.key, &shown, marks))
             .collect();
-        let mut queued = Vec::with_capacity(marked.len());
-        for target in marked {
-            let key = &target.key;
+        let mut targets = Vec::with_capacity(marked.len());
+        let mut asks = false;
+        for row in marked {
+            let key = &row.key;
             if matches!(
                 outcome::in_flight(key, cx),
                 Some(Work::Restart | Work::Replace)
             ) {
                 continue;
             }
-            let (work, label) = match target.how {
-                Ok(how) => (how.work(), how.label()),
-                Err(_) => (Work::Replace, How::REPLACE),
-            };
             // The live registry can still rule a row out, but it can't add one to the batch the user saw.
             // Prefer current advice when both exclude it. Deletion may have started since suspension.
             let refusal = super::environment::of_key(key, cx)
                 .and_then(start_refusal)
-                .or(target.environment_refusal);
-            match (refusal, target.how) {
-                // Deletion keeps its own reason ahead of this (start_refusal returns it instead of the frozen one).
-                (Some(ENVIRONMENT_FROZEN), Err(CannotStart::NeedsEdit(why))) => {
-                    leave_line(key, work, label, &frozen_needs_edit(why), cx)
+                .or(row.environment_refusal);
+            match (&row.target, refusal) {
+                (Ok(target), None) => {
+                    asks |= row.asks;
+                    targets.push(target.clone());
                 }
-                (Some(reason), _) => leave_line(key, work, label, reason, cx),
-                (None, Err(CannotStart::WouldEnd)) => {
-                    leave_line(key, work, label, REPLACE_WOULD_END, cx)
+                (Ok(target), Some(refusal)) => {
+                    leave_line(key, target.work(), target.label(), refusal, cx)
                 }
-                (None, Err(CannotStart::NeedsEdit(reason))) => {
-                    leave_line(key, work, label, &format!("not started. {reason}."), cx)
-                }
-                (None, Ok(how)) => queued.push(Queued::Start(QueuedStart {
-                    key: key.clone(),
-                    host: target.host,
-                    how,
-                    skipped: drawn.skipped,
-                    mark,
-                })),
+                (Err(cannot), refusal) => leave_line(
+                    key,
+                    Work::Replace,
+                    How::REPLACE,
+                    &cannot_start(refusal, *cannot),
+                    cx,
+                ),
             }
         }
-        if queued.is_empty() {
+        if targets.is_empty() {
+            return;
+        }
+        if asks {
+            self.ask_bulk(Action::Start, targets.into(), &mark, window, cx);
             return;
         }
         if self.marking.start_focus().is_focused(window) {
             let count = self.marking.count_focus().clone();
             focus::focus_control(&count, &mark, window, cx);
         }
-        self.run_batch(queued, window, cx);
+        self.run_batch(targets, mark, window, cx);
     }
 
     // ---- Rewording -----------------------------------------------------------------------------------------------------
@@ -1586,9 +1702,10 @@ struct Words {
 
 /// The bulk question's [`Words`] for `action` on `targets`. A whole-environment Delete changes the title and the
 /// answer, so the destructive scope is never only in the rows; environment Deletes that ask their Farhelm keep the
-/// ordinary title, since each still deletes just its session unless it is the last, and say so in the help.
-fn words(action: Lifecycle, targets: &[Target]) -> Words {
-    if action == Lifecycle::Delete && targets.iter().any(Target::whole) {
+/// ordinary title, since each still deletes just its session unless it is the last, and say so in the help. A
+/// Restart/Replace that does both counts each in the title, since only its Replaces end anything for good.
+fn words(action: Action, targets: &[Target]) -> Words {
+    if targets.iter().any(Target::whole) {
         return Words {
             title: "Delete marked sessions and whole environments?".to_owned(),
             answer: "Delete sessions and environments".to_owned(),
@@ -1597,12 +1714,31 @@ fn words(action: Lifecycle, targets: &[Target]) -> Words {
                 .to_owned(),
         };
     }
-    let verb = action.label();
-    let noun = if targets.len() == 1 {
-        "session"
-    } else {
-        "sessions"
+    let noun = |count: usize| if count == 1 { "session" } else { "sessions" };
+    let verb = match action {
+        Action::Lifecycle(action) => action.label(),
+        Action::Start => {
+            let restarts = targets
+                .iter()
+                .filter(|target| target.work() == Work::Restart)
+                .count();
+            match (restarts, targets.len() - restarts) {
+                (0, _) => How::REPLACE,
+                (_, 0) => How::RESTART,
+                (restarts, replaces) => {
+                    return Words {
+                        title: format!(
+                            "Restart {restarts} {} and replace {replaces}?",
+                            noun(restarts)
+                        ),
+                        answer: "Restart and replace sessions".to_owned(),
+                        help: "Restart and replace the listed sessions".to_owned(),
+                    };
+                }
+            }
+        }
     };
+    let noun = noun(targets.len());
     let help = if targets.iter().any(|target| target.environment.is_some()) {
         "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too."
             .to_owned()
@@ -1627,13 +1763,13 @@ fn drawn(targets: &[Target]) -> Vec<&Target> {
         .collect()
 }
 
-/// The bulk question about `targets`: "Stop 2 sessions?" or "Delete 1 session?" ([`words`]), with one row per drawn
-/// target in its body ([`drawn`]), and the old dialog's answers and their help. Its answer acts on `targets` as frozen
-/// here. A bulk Delete starts on Cancel if any target destroys an entire environment, since that can also destroy work
-/// in unmarked sessions. Rewording keeps the open question's focus. The asker sets where closing returns focus
-/// ([`SessionList`]'s `ask_bulk`).
-fn question(action: Lifecycle, targets: Targets) -> Question<Targets> {
-    let whole_delete = action == Lifecycle::Delete && targets.iter().any(Target::whole);
+/// The bulk question about `targets`: "Stop 2 sessions?" or "Restart 1 session and replace 2?" ([`words`]), with one
+/// row per drawn target in its body ([`drawn`]), and the old dialog's answers and their help. Its answer acts on
+/// `targets` as frozen here. A bulk Delete starts on Cancel if any target destroys an entire environment, since that
+/// can also destroy work in unmarked sessions. Rewording keeps the open question's focus. The asker sets where closing
+/// returns focus ([`SessionList`]'s `ask_bulk`).
+fn question(action: Action, targets: Targets) -> Question<Targets> {
+    let whole_delete = targets.iter().any(Target::whole);
     let Words {
         title,
         answer,
@@ -1654,7 +1790,7 @@ fn question(action: Lifecycle, targets: Targets) -> Question<Targets> {
     .scroll_stop("Sessions affected")
     .body(move |targets: &Targets, _, cx| {
         let targets = targets.clone();
-        cx.new(|_| Rows { action, targets })
+        cx.new(|_| Rows { targets })
     });
     if whole_delete {
         question.starts_on_cancel()
@@ -1665,7 +1801,6 @@ fn question(action: Lifecycle, targets: Targets) -> Question<Targets> {
 
 /// The bulk question's body: one row per target, as the question froze them.
 struct Rows {
-    action: Lifecycle,
     targets: Targets,
 }
 
@@ -1731,7 +1866,7 @@ impl Render for Rows {
                     .child(div().mt(px(8.)).child(
                         HostSentence::new(id("consequence")).text(target.consequence.clone()),
                     ))
-                    .when(self.action == Lifecycle::Delete && target.managed, |row| {
+                    .when(target.managed, |row| {
                         // A sentence too, so a screen reader gets this warning like the one above it (R-R6TZG).
                         row.child(
                             div().mt(px(8.)).child(

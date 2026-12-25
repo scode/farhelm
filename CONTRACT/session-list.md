@@ -89,17 +89,19 @@ sessions-lifecycle, and the main pane in session-view.
   and every such row has ended or lost its terminal.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
   available (R-2RVX3). Its hover help says "Restart when possible, Replace when not".
-- R-4B1FS: Restart/Replace runs on the click with no question; each request is the row's unasked one (Restart with an
-  unasked click's consent, Replace with the displayed row's Delete guard).
-- R-HEN3Y: Restart/Replace leaves out a row whose Replace would end something possibly running, with a line pointing to
-  its own Replace, unless session confirmations are skipped.
+- R-4B1FS: Restart/Replace runs on the click with no question, unless a session it would replace shows an open terminal
+  tab: then one question covers the whole press, whether or not session confirmations are skipped. Each request is the
+  row's unasked one (Restart with an unasked click's consent, Replace with the displayed row's Delete guard).
+- R-HEN3Y: Restart/Replace leaves out a row whose Replace would end an agent that may still be running, with a line
+  pointing to its own Replace, unless session confirmations are skipped; an open terminal tab does not leave a row out,
+  but makes the press ask (R-4B1FS).
 - R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
-  change. A row reached while the host change is in flight is not sent, and a row that would now get a different action
-  is skipped with a line saying why.
+  change. A row reached while the host change is in flight is not sent, and a row that by then shows another run or
+  would get a different action is skipped with a line saying why.
 - R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row, and
-  a keyboard press moves focus to the marked count.
+  a keyboard press that asks nothing moves focus to the marked count (focus after a question: R-0Q647, R-WDCMN).
 
 **Row and group menus**
 
@@ -577,24 +579,41 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_re
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_replace_is_refused_even_when_confirmations_are_skipped,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_can_resume_a_legacy_session_but_never_copies_one
 
-### R-4B1FS: Restart/Replace asks nothing
+### R-4B1FS: When Restart/Replace asks
 
 It runs on the click as Restart of an ended session does.
 
+The question lists every session it would act on. A session whose listed failed run is no longer the one shown, whose
+agent runs again, or that can no longer be started from here leaves it with a line on its row. Cancel sends nothing and
+keeps the marks.
+
+A session waiting for its turn after the press or the answer is not sent either if its row then shows another run or a
+different action (R-T6SEX), or is no longer one Restart/Replace is offered for (R-3V5KZ).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_press_that_would_close_tabs_still_asks,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_sessions_tabs_do_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_replaced_session_whose_failed_run_changed_leaves_the_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_session_whose_failed_run_changed_leaves_the_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_listed_failed_run_that_ends_stays_in_the_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_whose_agent_runs_again_leaves_the_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_restart_is_not_sent_to_a_newer_failed_run,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_restart_is_not_sent_to_an_agent_that_came_back,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_suspended_environment_takes_its_session_out_of_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent,
 review
 
-### R-HEN3Y: Rows whose Replace would end something running
+### R-HEN3Y: Rows whose Replace would end a running agent
 
-Because Replace's own question is skipped, a row whose Replace would end something that may still be running, such as an
-open terminal tab, is left out with a not-started line pointing to its own Replace. With Skip session confirmations on,
-such a row is sent.
+A row whose Replace would end an agent that may still be running is left out with a not-started line pointing to its own
+Replace. With Skip session confirmations on, such a row is sent.
 
 Why: the helm creates a replacement before it removes the source, so a refused removal would leave both sessions.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_possibly_running_agent_stays_out_of_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent
 
 ### R-QJK5S: Rows Restart/Replace leaves out
@@ -612,13 +631,15 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_in_a
 
 While no marked session could start, the button is unavailable and says why. While a host change is in flight the button
 waits, with that reason as its help, and a row reached in that state is not sent; nor is a row whose state changed while
-it waited so that it would now get something else, which says so instead.
+it waited so that it now shows another run or would get something else, which says so instead.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::the_button_is_unavailable_while_no_marked_session_could_start,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_waits_for_a_host_change,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting,
-test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_row_that_changes_while_it_waits_is_not_sent
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_row_that_changes_while_it_waits_is_not_sent,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_restart_is_not_sent_to_a_newer_failed_run,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_restart_is_not_sent_to_an_agent_that_came_back
 
 ### R-E517W: Restart/Replace progress and focus
 

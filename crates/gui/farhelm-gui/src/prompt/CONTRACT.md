@@ -81,7 +81,8 @@ never on what is current when the answer arrives.
 
 **Rewording in place**
 
-- R-BW9DK: The centered bulk Stop, Delete, Suspend and Stop and suspend questions can be reworded in place.
+- R-BW9DK: The centered bulk Stop, Delete, Restart/Replace, Suspend and Stop and suspend questions can be reworded in
+  place.
 - R-DAVT7: A reword replaces the words and the frozen value together; layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
 - R-0Q647: Dismissing a bulk question returns focus where it was before it opened (R-DK175), whether asked from the
