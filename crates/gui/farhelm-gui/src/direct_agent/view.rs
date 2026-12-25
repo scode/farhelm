@@ -8273,6 +8273,31 @@ impl DirectAgentView {
         time.shown(self.drawn_at, self.is_live())
     }
 
+    /// The time to draw beside `row`, with the width it takes. None for a row without one, or if none can be told.
+    fn row_time(
+        &self,
+        row: &Row,
+        zone: local_time::Zone,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(Pixels, AnyElement)> {
+        let time = row.timing?;
+        let text = self.time_shown(time)?;
+        tally::count(Stage::TimesShown, 1);
+        let width = terminal_width(
+            window,
+            text.clone().into(),
+            self.secondary_size(),
+            gpui::FontWeight::NORMAL,
+        );
+        let width = if matches!(time, Timing::Waited(_)) {
+            width.min(px(150.))
+        } else {
+            width
+        };
+        Some((width, time.label(row, text, zone, window, cx)))
+    }
+
     /// Pin the oldest waiting request above the editor (R-N40W8), showing the action exactly as the request carries
     /// it: its title, paths and body, never the call's drawer, whose copy may be cut, trimmed away or describe the
     /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
@@ -9225,15 +9250,14 @@ impl DirectAgentView {
             // A row behind a pinned heading isn't the one being read.
             let covered = self.tables.shown.readable_from();
             let top = self.geometry.first_below(covered - self.scroll.offset().y);
-            let (old, row, stands_in) =
-                if !cache.tables.is_empty() && previous.same(&cache.positions) {
-                    // The rows are the same ones, but a table's can still change height, as its columns do with the
-                    // pane.
-                    (top, top, false)
-                } else {
-                    let place = previous.survivor(&cache.positions, top)?;
-                    (place.old, place.new, place.stands_in)
-                };
+            let (old, row, stands_in) = if previous.same(&cache.positions) {
+                // The rows are the same ones, but their heights can still change, as lines wrap with the pane. What
+                // the frame holds still is also what it draws around ([`Self::reach`]).
+                (top, top, false)
+            } else {
+                let place = previous.survivor(&cache.positions, top)?;
+                (place.old, place.new, place.stands_in)
+            };
             let table = cache.tables.iter().find(|table| table.rows.contains(&row));
             let mut top = self.geometry.top(old)?;
             if stands_in {
@@ -9287,8 +9311,14 @@ impl DirectAgentView {
                 row: anchor.row,
                 at: anchor.top + self.scroll.offset().y.min(px(0.)),
             },
-            // Among the prompts that wait below the transcript, with nothing of it in view.
-            None if self.geometry.end_above(-self.scroll.offset().y) => Look::End,
+            // Among the prompts that wait below the transcript, with nothing of it in view that isn't behind a table's
+            // heading. [`Self::follow_tail`] finds no row to hold still there, as it doesn't look behind one either.
+            None if self
+                .geometry
+                .end_above(self.tables.shown.readable_from() - self.scroll.offset().y) =>
+            {
+                Look::End
+            }
             None => Look::All,
         };
         // The transcript's own height may not be what it was in the last frame, but it stays within the window's.
@@ -9508,28 +9538,29 @@ impl Render for DirectAgentView {
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut row_links = BTreeMap::new();
         if let Some(cache) = &self.cache {
-            let mut grids = grids.iter().enumerate().peekable();
             let mut next = 0;
-            while let Some(row) = cache.rows.get(next) {
-                let index = next;
-                let timing = row.timing.and_then(|time| {
-                    let text = self.time_shown(time)?;
-                    tally::count(Stage::TimesShown, 1);
-                    let width = terminal_width(
-                        window,
-                        text.clone().into(),
-                        self.secondary_size(),
-                        gpui::FontWeight::NORMAL,
-                    );
-                    let width = if matches!(time, Timing::Waited(_)) {
-                        width.min(px(150.))
-                    } else {
-                        width
+            // Each table with the rows before it, and at last the rows after them all.
+            for table in grids.iter().enumerate().map(Some).chain([None]) {
+                let until = table.map_or(cache.rows.len(), |(_, grid)| grid.rows.start);
+                for piece in self.geometry.run(next..until, &reach) {
+                    let index = match piece {
+                        Piece::Row(index) => index,
+                        Piece::Gap(gap) => {
+                            rows.push(gap.into_any_element());
+                            continue;
+                        }
                     };
-                    Some((width, time.label(row, text, zone, window, cx)))
-                });
-                if let Some(table) = grids.next_if(|(_, grid)| grid.rows.start == index) {
+                    tally::count(Stage::RowsVisited, 1);
+                    let row = &cache.rows[index];
+                    let timing = self.row_time(row, zone, window, cx);
+                    let sentence = &cache.sentences[index];
+                    let (child, links) = self.row(index, row, sentence, timing, window, cx);
+                    rows.push(self.placed(index, child));
+                    row_links.extend(links.map(|links| (index, (RowIdentity::of(row), links))));
+                }
+                if let Some(table) = table {
                     next = table.1.rows.end;
+                    let timing = self.row_time(&cache.rows[until], zone, window, cx);
                     rows.push(self.table(
                         table,
                         (cache, &reach),
@@ -9538,13 +9569,6 @@ impl Render for DirectAgentView {
                         window,
                         cx,
                     ));
-                } else {
-                    next += 1;
-                    tally::count(Stage::RowsVisited, 1);
-                    let sentence = &cache.sentences[index];
-                    let (child, links) = self.row(index, row, sentence, timing, window, cx);
-                    rows.push(self.placed(index, child));
-                    row_links.extend(links.map(|links| (index, (RowIdentity::of(row), links))));
                 }
             }
         }

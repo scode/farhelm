@@ -51,12 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Keep long conversations and tables responsive in the Farhelm interface.** Follow the
-  [rendering brief](efforts/direct-agent-experience.md#render-only-the-rows-in-reach). Limit repeated layout and drawing
-  to the rows in reach. Preserve offscreen reading, keyboard access, selection, copying and scroll position. Measure
-  streaming separately from redraws. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-viewport-rendering.md`.
-
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
   create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
   to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.

@@ -638,6 +638,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   it is laid out, except for the pane's size, and for that enough rows are drawn at any size. Lighter rows for assistive
   technology were dropped too. They would have to give the same roles, names, indices, actions and focus as the drawn
   ones, and nothing but a second way of building every row could. Source: plan `direct-agent-viewport-rendering`.
+- 2026-12-25 (R-9AFFA): rows of prose out of reach aren't drawn either, by the same rule as a table's. Nothing in one
+  can take focus, so none has to stay for the Tab order, and a table's tools, heading and scrollbar stay as before.
+  Source: plan `direct-agent-viewport-rendering`.
+- 2026-12-25 (R-Q76YA): the reader's row stays in place when the pane's width or the text size changes, in every
+  transcript. Until now only one with a table did that, and in others the text moved away under the reader. The rows to
+  draw are chosen around the place that a frame holds still, so every frame needs one. Source: plan
+  `direct-agent-viewport-rendering`.
 - 2026-12-25 (R-F20D9): the four steps a second were chosen on 2026-12-22, when each step laid out and drew the whole
   transcript. Ten a second took another tenth of a CPU core even over a short transcript, and four took nothing
   measurable beyond the redraws of the sidebar's pulse. The cadence stays, now for the pulse it shares. Source: plan
