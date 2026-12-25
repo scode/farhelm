@@ -78955,3 +78955,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vykvrrvsuwpn`, bookmark
   `plan/terminal-links-open-whole/06-one-click-one-act`,
   [#6579](https://github.com/scode/farhelm/pull/6579/changes).
+
+## top-message-click-acts-underneath.md
+
+- Outcome: `fix code`
+- Assessment: A message is shown across the top of a terminal and you click it to make it go away. The click also
+  reaches the hidden terminal text, so it can open a link you could not see or land in the agent's program. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. message_line in
+  crates/gui/farhelm-gui/src/terminal/disclosure.rs:278-316 neither handles nor blocks the pointer, and its box
+  (attached.rs ~2478-2490) spans the pane. The press handler (~4120) clears the message and also records the link
+  beneath. In the chat view, links.rs capture_press (~1133), click_visibility (1168-1178) and pressed (1188) act the
+  same. The tunnel notice in the same place already blocks the pointer. R-FQ0R9 covers only the status pills; R-9XT34
+  says a failure stays until the next click. Not verified: The chat view's exact layout, and the finding's claim that a
+  heading there can fold. Bucket: `other`. Other fits, near its top.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Let the message take the click and dismiss itself, while the wheel still scrolls the terminal. Do
+  it with attachment-message-click-opens-link.md. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `kpuumtvvomsx`, bookmark
+  `plan/terminal-links-open-whole/07-top-message`,
+  [#6580](https://github.com/scode/farhelm/pull/6580/changes).

@@ -91,6 +91,7 @@ const TRANSCRIPT_REFUSAL: RefusalOwner<DirectAgentView> = RefusalOwner {
         let links = &view.links;
         links.raises() && links.refusal.as_ref() == Some(expected)
     },
+    put_away: |view, window, cx| view.links.clear_refusal(window, cx),
 };
 
 /// What a click on one transcript link does.
@@ -870,12 +871,17 @@ impl TranscriptLinks {
 
     /// The line over the top of the transcript: a refused click's explanation, raised above the approval cards while
     /// its link is held back ([`RefusalLine`]), or else the file links' status line (`FileLinks::status_line`), as a
-    /// terminal shows them. Called every frame, the inert one included, so a raised copy is taken down as soon as it
-    /// should go. `look` is the transcript's own text style, which the explanation's raised copy must carry with it
-    /// ([`LineLook`]); the status line inherits it in place.
+    /// terminal shows them. A press on the line puts it away and reaches nothing under it, except while the explanation
+    /// is raised. While a selection is `dragging`, the status line lets the pointer through: a drag grows by the rows the
+    /// pointer reaches, those under the line among them.
+    ///
+    /// Called every frame, the inert one included, so a raised copy is taken down as soon as it should go.
+    /// `look` is the transcript's own text style, which the explanation's raised copy must carry with it ([`LineLook`]);
+    /// the status line inherits it in place.
     pub(super) fn message(
         &mut self,
         look: LineLook,
+        dragging: bool,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) -> Option<AnyElement> {
@@ -887,7 +893,24 @@ impl TranscriptLinks {
         let text = self.refusal.clone();
         self.refusal_line
             .draw(TRANSCRIPT_REFUSAL, text, look, raise, window, cx)
-            .or_else(|| self.files.read(cx).status_line(cx))
+            .or_else(|| {
+                let line = self.files.read(cx).status_line(cx)?;
+                if dragging {
+                    return Some(line);
+                }
+                Some(self.refusal_line.presses.taken_by(
+                    line,
+                    cx.listener(|view, _: &MouseDownEvent, _, cx| {
+                        view.links.files.update(cx, |files, cx| files.put_away(cx));
+                    }),
+                ))
+            })
+    }
+
+    /// What keeps the rest of a double-click on that line from the rows under it
+    /// ([`disclosure::MessagePresses::guard`]).
+    pub(super) fn message_guard(&self) -> Option<gpui::Div> {
+        self.refusal_line.presses.guard()
     }
 
     /// Whether the explanation is raised now: there is one, its link is still held back, and nothing lowered it.
@@ -1196,6 +1219,15 @@ impl TranscriptLinks {
         self.raise_refusal = false;
     }
 
+    /// Take a refused click's explanation away, raised or not, for a new press in the transcript or on the line itself.
+    fn clear_refusal(&mut self, window: &mut Window, cx: &mut Context<DirectAgentView>) {
+        self.refusal_line.hide(window, cx);
+        self.raise_refusal = false;
+        if self.refusal.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Before anything handles a press in the transcript (the layer manager closes the display on a press outside
     /// it), record whether the display of the link under it was fully visible, and clear what a press clears: a
     /// refused click's explanation, raised or not, and a failed transfer's status line. The hold stays: only the
@@ -1220,11 +1252,7 @@ impl TranscriptLinks {
                     .is_some_and(|(link, _)| link == hover.link)
             })
             .map(|hover| self.click_visibility(hover, window, cx));
-        self.refusal_line.hide(window, cx);
-        self.raise_refusal = false;
-        if self.refusal.take().is_some() {
-            cx.notify();
-        }
+        self.clear_refusal(window, cx);
         self.files.update(cx, |files, cx| files.pressed(cx));
         if let Some(shown) = &mut self.disclosure {
             shown.pressed = true;

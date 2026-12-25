@@ -1065,8 +1065,8 @@ fn output_replacing_a_held_back_over_limit_path_checks_the_new_path(cx: &mut Tes
 #[gpui::test]
 fn a_click_whose_file_details_are_not_fully_visible_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.show(vec![row(0, "/work/report.pdf", false)], None);
-    let on = h.at_cell(3, 0);
+    h.show(vec![row(6, "/work/report.pdf", false)], None);
+    let on = h.at_cell(3, 6);
     h.rest_on(on);
     let answer = h.check("/work/report.pdf");
     h.answer(answer, ready("/work/report.pdf", 2000));
@@ -1080,7 +1080,7 @@ fn a_click_whose_file_details_are_not_fully_visible_is_refused(cx: &mut TestAppC
     );
     assert!(!h.shown(), "the display does not sit over the explanation");
 
-    let again = h.at_cell(5, 0);
+    let again = h.at_cell(5, 6);
     h.rest_on(again);
     let answer = h.check("/work/report.pdf");
     h.answer(answer, ready("/work/report.pdf", 2000));
@@ -1096,12 +1096,12 @@ fn a_file_panel_held_back_over_its_pointer_explains_the_refusal(cx: &mut TestApp
     h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
     h.show(
         vec![
-            row(0, "/work/report.pdf", false),
-            row(1, "notes.txt", false),
+            row(6, "/work/report.pdf", false),
+            row(7, "notes.txt", false),
         ],
         None,
     );
-    let previous = h.at_cell(3, 1);
+    let previous = h.at_cell(3, 7);
     h.checked(previous, "notes.txt", 10);
     h.click(previous);
     h.save(Ok(saved(
@@ -1109,7 +1109,7 @@ fn a_file_panel_held_back_over_its_pointer_explains_the_refusal(cx: &mut TestApp
         OpenOutcome::NotAsked,
     )));
     assert!(h.status().is_some(), "an earlier save is still on screen");
-    let on = h.at_cell(3, 0);
+    let on = h.at_cell(3, 6);
     h.rest_on(on);
     let answer = h.check("/work/report.pdf");
     let resolved = format!("/work/{}report.pdf", "deep/".repeat(420));
@@ -1128,9 +1128,9 @@ fn a_file_panel_held_back_over_its_pointer_explains_the_refusal(cx: &mut TestApp
     );
     assert_eq!(h.refusal().as_deref(), Some(FILE_REFUSAL));
 
-    h.rewrite(vec![row(0, "/work/plans.pdf", false)], None, 2);
+    h.rewrite(vec![row(6, "/work/plans.pdf", false)], None, 2);
     let intervening = h.check("/work/plans.pdf");
-    h.rewrite(vec![row(0, "/work/report.pdf", false)], None, 3);
+    h.rewrite(vec![row(6, "/work/report.pdf", false)], None, 3);
     assert!(intervening.abandoned(), "the old hover's check was retired");
     let pending = h.check("/work/report.pdf");
     h.click(on);
@@ -1374,18 +1374,18 @@ fn a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_chan
 ) {
     let mut h = harness(cx);
     h.show(
-        vec![row(0, "notes.txt", false), row(1, "other", false)],
+        vec![row(6, "notes.txt", false), row(7, "other", false)],
         None,
     );
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, 6);
     h.checked(on, "notes.txt", 10);
-    h.rewrite(vec![row(0, "notes.txt", false)], None, 2);
+    h.rewrite(vec![row(6, "notes.txt", false)], None, 2);
     assert!(
         h.checks().is_empty(),
         "the same text on its own row is the same hover"
     );
     h.click(on);
-    h.rewrite(vec![row(1, "other", false)], None, 3);
+    h.rewrite(vec![row(7, "other", false)], None, 3);
     assert!(
         h.checks().is_empty(),
         "and so is the same text on the row below"
@@ -1393,7 +1393,7 @@ fn a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_chan
     h.click(on);
     assert_eq!(h.admitted(), ["/work/notes.txt", "/work/notes.txt"]);
 
-    h.rewrite(vec![row(0, "plans.txt", false)], None, 4);
+    h.rewrite(vec![row(6, "plans.txt", false)], None, 4);
     let fresh = h.check("plans.txt");
     h.assert_silent_hover();
     h.click(on);
@@ -1787,8 +1787,8 @@ fn saved(path: &str, open: OpenOutcome) -> SavedDownload {
 #[gpui::test]
 fn a_click_saves_into_downloads_and_the_line_says_where(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.show(vec![row(0, "notes.txt", false)], None);
-    let on = h.at_cell(2, 0);
+    h.show(vec![row(6, "notes.txt", false)], None);
+    let on = h.at_cell(2, 6);
     h.checked(on, "notes.txt", 10);
     h.click(on);
     assert_eq!(h.last_save(), ("/work/notes.txt".to_owned(), false));
@@ -1918,8 +1918,8 @@ fn an_alt_click_on_a_path_moves_the_cursor_only_without_a_ready_file(cx: &mut Te
 #[gpui::test]
 fn a_success_fades_and_a_failure_stays_until_the_next_press_or_download(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.show(vec![row(0, "notes.txt", false)], None);
-    let (on, blank) = (h.at_cell(2, 0), h.at_cell(40, 5));
+    h.show(vec![row(6, "notes.txt", false)], None);
+    let (on, blank) = (h.at_cell(2, 6), h.at_cell(40, 11));
     h.checked(on, "notes.txt", 10);
     h.click(on);
     h.save(Ok(saved(
@@ -1994,10 +1994,10 @@ fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) 
     let owner = h.owner.clone();
     h.cx.update(|_, cx| owner.update(cx, |owner, _| owner.set_platform(Platform::Linux)));
     h.show(
-        vec![row(0, "notes.txt", false), row(1, "data.bin", false)],
+        vec![row(6, "notes.txt", false), row(7, "data.bin", false)],
         None,
     );
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, 6);
     h.checked(on, "notes.txt", 10);
     let saved_to = "/home/u/Downloads/notes.txt";
     h.click_with(on, ctrl);
@@ -2019,7 +2019,7 @@ fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) 
     h.click_with(on, cmd);
     assert!(!h.last_save().1, "Cmd is not the modifier off a Mac");
 
-    let other = h.at_cell(2, 1);
+    let other = h.at_cell(2, 7);
     h.rest_on(other);
     let answer = h.check("data.bin");
     let mut unlisted = ready("/work/data.bin", 10);
@@ -2040,7 +2040,7 @@ fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) 
 
     // On a Mac. The hover takes the platform when its display next changes, so the pointer leaves and comes back.
     h.cx.update(|_, cx| owner.update(cx, |owner, _| owner.set_platform(Platform::Mac)));
-    let away = h.at_cell(40, 5);
+    let away = h.at_cell(40, 11);
     h.rest_on(away);
     h.checked(on, "notes.txt", 10);
     h.click_with(on, cmd);
@@ -2125,8 +2125,8 @@ impl Files<'_> {
 fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.on(Platform::Mac);
-    h.show(vec![row(0, "notes.txt", false)], None);
-    let on = h.at_cell(2, 0);
+    h.show(vec![row(6, "notes.txt", false)], None);
+    let on = h.at_cell(2, 6);
     h.checked(on, "notes.txt", 10);
     h.click_with(on, copy_chord(Platform::Mac));
     assert_eq!(
@@ -2223,10 +2223,10 @@ fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestApp
     let mut h = harness(cx);
     h.on(Platform::Mac);
     h.show(
-        vec![row(0, "shot.png", false), row(1, "notes.txt", false)],
+        vec![row(6, "shot.png", false), row(7, "notes.txt", false)],
         None,
     );
-    let (image, text) = (h.at_cell(2, 0), h.at_cell(2, 1));
+    let (image, text) = (h.at_cell(2, 6), h.at_cell(2, 7));
     h.checked(image, "shot.png", 16);
     h.click_with(image, copy_chord(Platform::Mac));
     h.read_back(Ok(png.clone()));
@@ -2238,7 +2238,7 @@ fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestApp
 
     // On Linux. The hover takes the platform when its display next changes, so the pointer leaves and comes back.
     h.on(Platform::Linux);
-    let away = h.at_cell(40, 5);
+    let away = h.at_cell(40, 11);
     h.rest_on(away);
     h.checked(image, "shot.png", 16);
     let writes = h.writes();
@@ -2354,16 +2354,16 @@ fn a_later_clipboard_write_in_the_app_cancels_a_pending_copy(cx: &mut TestAppCon
     let mut h = harness(cx);
     h.on(Platform::Mac);
     h.show(
-        vec![row(0, "big.log", false), row(1, "some other text", false)],
+        vec![row(6, "big.log", false), row(7, "some other text", false)],
         None,
     );
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, 6);
 
     for later in ["a selection", "Cmd+C", "OSC 52", "a copy control"] {
         h.start_copy(on, "big.log");
         match later {
             "a selection" => {
-                let (from, to) = (h.at_cell(0, 1), h.at_cell(8, 1));
+                let (from, to) = (h.at_cell(0, 7), h.at_cell(8, 7));
                 h.drag(from, to, Modifiers::none());
             }
             "Cmd+C" => {
@@ -2413,7 +2413,7 @@ fn a_later_clipboard_write_in_the_app_cancels_a_pending_copy(cx: &mut TestAppCon
         "a failed read after a newer write is skipped, not reported"
     );
 
-    let away = h.at_cell(40, 5);
+    let away = h.at_cell(40, 11);
     h.rest_on(away);
     h.checked(on, "big.log", 9_000_000);
     let before = h.writes();
@@ -2749,10 +2749,10 @@ fn a_copy_outcome_leaving_while_a_save_runs_goes_back_to_downloading(cx: &mut Te
     let mut h = harness(cx);
     h.on(Platform::Mac);
     h.show(
-        vec![row(0, "notes.txt", false), row(1, "data.txt", false)],
+        vec![row(6, "notes.txt", false), row(7, "data.txt", false)],
         None,
     );
-    let (notes, data, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    let (notes, data, blank) = (h.at_cell(2, 6), h.at_cell(2, 7), h.at_cell(40, 11));
     h.checked(notes, "notes.txt", 10);
     h.click(notes);
     h.checked(data, "data.txt", 6);
@@ -2805,10 +2805,10 @@ fn with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_cl
     let mut h = harness(cx);
     h.on(Platform::Mac);
     h.show(
-        vec![row(0, "notes.txt", false), row(1, "data.txt", false)],
+        vec![row(6, "notes.txt", false), row(7, "data.txt", false)],
         None,
     );
-    let (notes, data, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    let (notes, data, blank) = (h.at_cell(2, 6), h.at_cell(2, 7), h.at_cell(40, 11));
     h.checked(notes, "notes.txt", 10);
     h.click(notes);
     h.click(notes);
@@ -2887,8 +2887,8 @@ fn two_paths_that_look_like_one_cut_path_are_each_offered(cx: &mut TestAppContex
         "/work/reports/february/sales-by-region.csv",
     );
     let joined = format!("{one}{two}");
-    h.show(vec![row(0, one, false), row(1, two, false)], None);
-    let (upper, lower, off) = (h.at_cell(8, 0), h.at_cell(8, 1), h.at_cell(40, 5));
+    h.show(vec![row(6, one, false), row(7, two, false)], None);
+    let (upper, lower, off) = (h.at_cell(8, 6), h.at_cell(8, 7), h.at_cell(40, 11));
     for status in [
         DownloadFileStatus::NotFound,
         DownloadFileStatus::NotReadable,
@@ -3028,8 +3028,8 @@ impl Files<'_> {
 #[gpui::test]
 fn a_save_failing_behind_a_refusal_shows_its_failure(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.show(vec![row(0, "notes.txt", false)], None);
-    let on = h.at_cell(2, 0);
+    h.show(vec![row(6, "notes.txt", false)], None);
+    let on = h.at_cell(2, 6);
     h.checked(on, "notes.txt", 10);
     h.click(on);
     h.stage_off_window();
@@ -3055,10 +3055,10 @@ fn a_save_failing_behind_a_refusal_shows_its_failure(cx: &mut TestAppContext) {
 fn a_refusal_takes_the_status_lines_place(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.show(
-        vec![row(0, "notes.txt", false), row(1, "click here", true)],
+        vec![row(6, "notes.txt", false), row(7, "click here", true)],
         Some("https://example.com/page"),
     );
-    let (on, web, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    let (on, web, blank) = (h.at_cell(2, 6), h.at_cell(2, 7), h.at_cell(40, 11));
     for refused in [on, web] {
         h.checked(on, "notes.txt", 10);
         h.click(on);
@@ -3082,13 +3082,319 @@ fn a_refusal_takes_the_status_lines_place(cx: &mut TestAppContext) {
     }
 }
 
+// ---- Presses on the message line -------------------------------------------------------------------------------------
+
+/// The message line's two contents, by the element a test finds them under: a transfer's status and a refused click's
+/// explanation. One helper gives both their press handling, but each is wired to its owner separately.
+const STATUS_LINE: &str = "terminal-file-message-line";
+const REFUSAL_LINE: &str = "terminal-link-refusal";
+
+/// The row the file link is on in these tests: below the message line at its tallest, so the line never covers it.
+const FILE_ROW: u16 = 6;
+
+impl Files<'_> {
+    /// Show an address on each of the top rows, where the message line goes, and `notes.txt` on [`FILE_ROW`], with the
+    /// program's mouse reporting `reporting`. Returns the point on the file.
+    fn show_addresses_under_the_line(&mut self, reporting: &str) -> Point<Pixels> {
+        let address = |line| {
+            format!(
+                "https://example.com/{line}/{}",
+                "under-the-message/".repeat(3)
+            )
+        };
+        let mut rows: Vec<_> = (0u64..3)
+            .map(|line| row(line, &address(line), false))
+            .collect();
+        rows.push(row(FILE_ROW.into(), "notes.txt", false));
+        self.show(rows, None);
+        self.h.fake().output(mouse_mode(reporting));
+        settle(self.cx);
+        self.at_cell(2, FILE_ROW)
+    }
+
+    /// Put the message drawn under `line` on screen, about a click on the file at `on`, with the pointer moved off the
+    /// file afterwards: a refusal is raised above the approval cards until then and takes no press (R-FV5SS). Returns
+    /// the middle of the line.
+    fn raise_message(&mut self, line: &'static str, on: Point<Pixels>) -> Point<Pixels> {
+        self.checked(on, "notes.txt", 10);
+        if line == REFUSAL_LINE {
+            self.stage_off_window();
+            self.click(on);
+        } else {
+            self.click(on);
+            self.save(Err(TransferError::Lost("connection reset".into())));
+        }
+        let blank = self.at_cell(40, 12);
+        self.rest_on(blank);
+        assert!(
+            test_support::label(self.cx, line).is_some(),
+            "the premise: the message shows"
+        );
+        test_support::center(self.cx, line)
+    }
+}
+
+/// Why this matters: the message is a solid box over the top of the terminal, and a click on it used to go through to
+/// text the user couldn't see: it opened an address, moved a selection or was reported to the program, while the message
+/// went away as if it had been the target (R-GJ3JZ).
+///
+/// Specified: over rows of addresses, a single and a double click on a failed download's line, and on a refused click's
+/// explanation, open nothing, select nothing, send the program nothing and leave focus in the other terminal, and the
+/// message is gone. The first press of a double-click already takes the message away, so the second one lands where the
+/// text is in view again. That holds with mouse reporting off and on. Afterwards the address that was under it can be
+/// hovered and opened, and a double-click on it selects a word as usual.
+#[gpui::test]
+fn a_click_on_the_message_line_only_puts_it_away(cx: &mut TestAppContext) {
+    let none = Modifiers::none();
+    for line in [STATUS_LINE, REFUSAL_LINE] {
+        for (reporting, count) in [("off", 1), ("off", 2), ("click", 1), ("click", 2)] {
+            let case = format!("{line}, reporting {reporting}, click {count}");
+            let mut app = cx.new_app();
+            let mut h = selected(attached::tests::harness_connected(
+                &mut app,
+                true,
+                Vec::new(),
+            ));
+            let file = h.show_addresses_under_the_line(reporting);
+            let over = h.raise_message(line, file);
+            let second = h.second_terminal();
+            h.choose(&second);
+            let _ = h.sent();
+            let selection = h.selection();
+
+            h.rest_on(over);
+            for press in 1..=count {
+                h.nth_click_at(over, press, none);
+                redraw(h.cx);
+            }
+            assert_eq!(test_support::label(h.cx, line), None, "{case}: gone");
+            assert_eq!(h.cx.opened_url(), None, "{case}: nothing opens");
+            assert_eq!(h.selection(), selection, "{case}: nothing is selected");
+            assert_eq!(h.sent(), [], "{case}: the program hears nothing");
+            assert!(h.focused(&second), "{case}: focus stays");
+
+            let blank = h.at_cell(40, 12);
+            h.rest_on(blank);
+            let under = h.hover_at(over);
+            assert!(under.is_some(), "{case}: an address was under the line");
+            h.click_at(over);
+            assert_eq!(h.cx.opened_url(), under, "{case}: and opens now");
+            if reporting == "off" {
+                h.nth_click_at(over, 2, none);
+                assert_ne!(h.selection(), selection, "{case}: a word is selected again");
+            }
+            app.quit();
+        }
+    }
+}
+
+/// Why this matters: a progress line stays up for as long as the transfer runs, which can be minutes, so putting it away
+/// is only useful if it stays away; and the outcome is the news the user waits for, so it must still come (R-GJ3JZ,
+/// R-9XT34).
+///
+/// Specified: a click on "Downloading…" removes it, and it hasn't come back ten seconds later; the save's outcome then
+/// shows, and a click removes that too. On a Mac, with a save and a copy running, a click removes "Copying…"; the copy's
+/// failure then shows, and a click on it leaves "Downloading…", since the save still runs.
+#[gpui::test]
+fn a_progress_line_clicked_away_stays_away_and_the_outcome_still_shows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(6, "notes.txt", false), row(7, "data.txt", false)],
+        None,
+    );
+    let (notes, data, blank) = (h.at_cell(2, 6), h.at_cell(2, 7), h.at_cell(40, 12));
+    let put_away = |h: &mut Files<'_>| {
+        let over = test_support::center(h.cx, STATUS_LINE);
+        h.click_at(over);
+        redraw(h.cx);
+        h.rest_on(blank);
+    };
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"), "the premise");
+    put_away(&mut h);
+    assert_eq!(h.status(), None);
+    advance(h.cx, Duration::from_secs(10));
+    redraw(h.cx);
+    assert_eq!(h.status(), None, "it stays away");
+    let path = "/home/u/Downloads/notes.txt";
+    h.save(Ok(saved(path, OpenOutcome::NotAsked)));
+    assert_eq!(h.status(), Some(format!("Saved to {path}")));
+    put_away(&mut h);
+    assert_eq!(h.status(), None);
+
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    h.checked(data, "data.txt", 6);
+    h.click_with(data, copy_chord(Platform::Mac));
+    assert_eq!(h.status().as_deref(), Some("Copying…"), "the premise");
+    put_away(&mut h);
+    assert_eq!(h.status(), None);
+    h.read_back(Err(TransferError::Lost("connection reset".into())));
+    let failed = h.status();
+    assert!(
+        failed.is_some_and(|line| line.starts_with("Copy failed: ")),
+        "the copy's outcome shows"
+    );
+    put_away(&mut h);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"));
+}
+
+/// Why this matters: people double-click file names out of habit. On the top rows, "Downloading…" comes up under the
+/// pointer after the first press, and if the second one put it away, the user would see nothing more until the save ends
+/// (R-GJ3JZ).
+///
+/// Specified: a double-click on a file on the top row saves it once and leaves "Downloading…" up; a single click on the
+/// line then puts it away.
+#[gpui::test]
+fn a_double_click_on_a_file_under_the_message_line_keeps_its_progress(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(0, "notes.txt", false)], None);
+    let on = h.at_cell(2, 0);
+    h.checked(on, "notes.txt", 10);
+    h.nth_click_at(on, 1, Modifiers::none());
+    redraw(h.cx);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"), "the premise");
+    assert!(
+        test_support::bounds(h.cx, STATUS_LINE).contains(&on),
+        "the premise: the line lies under the pointer"
+    );
+    h.nth_click_at(on, 2, Modifiers::none());
+    redraw(h.cx);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"));
+    assert_eq!(h.admitted().len(), 1, "one save");
+    h.nth_click_at(on, 1, Modifiers::none());
+    redraw(h.cx);
+    assert_eq!(h.status(), None);
+}
+
+/// Why this matters: the line takes the pointer's presses, but someone reading back through the output shouldn't have to
+/// move the pointer off it first (R-GJ3JZ).
+///
+/// Specified: with "Downloading…" up, a wheel turn over it scrolls the terminal back, and the line stays.
+#[gpui::test]
+fn the_wheel_over_the_message_line_scrolls_the_terminal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let history = vec!["older output"; 40];
+    h.show_with_history(&history, vec![row(6, "notes.txt", false)]);
+    let on = h.at_cell(2, 6);
+    h.checked(on, "notes.txt", 10);
+    h.click(on);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"), "the premise");
+    assert!(h.following(), "the premise: at the bottom");
+    let over = test_support::center(h.cx, STATUS_LINE);
+    h.wheel_at(over, 3.);
+    assert!(!h.following(), "it scrolled back");
+    assert_eq!(h.status().as_deref(), Some("Downloading…"));
+}
+
+/// Why this matters: a link's display near the top of the terminal lies partly over the message line, and a click on a
+/// link counts only while nothing covers its display (R-7RPY1, R-2B4KQ). The line takes the pointer now, so if it were
+/// taken for a cover, a file near the top couldn't be downloaded while a failure is up.
+///
+/// Specified: in a window with room for the display only above the link, a file link's display overlaps a long failure's
+/// line, and a click on the link still saves the file.
+#[gpui::test]
+fn a_display_over_the_message_line_still_lets_its_link_be_clicked(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(4, "notes.txt", false)], None);
+    let on = h.at_cell(2, 4);
+    h.checked(on, "notes.txt", 10);
+    h.click(on);
+    let long = "the host said that the connection was reset by the other side. ".repeat(5);
+    h.save(Err(TransferError::Lost(long)));
+    let blank = h.at_cell(40, 4);
+    h.rest_on(blank);
+    let bottom = on.y + px(24.);
+    h.cx.simulate_resize(gpui::size(px(816.), bottom));
+    settle(h.cx);
+    h.checked(on, "notes.txt", 10);
+    let line = test_support::bounds(h.cx, STATUS_LINE);
+    let display = test_support::bounds(h.cx, PANEL_ID);
+    assert!(
+        line.intersects(&display),
+        "the premise: they overlap, {line:?} and {display:?}"
+    );
+    h.click(on);
+    assert_eq!(h.admitted().len(), 2, "the click saved the file again");
+    assert_eq!(h.refusal(), None);
+}
+
+/// Why this matters: the hint about a drag that copied nothing is dropped once the user does something else in that
+/// terminal, and a click on the message is something else, though the terminal's own press handling never sees it
+/// (R-CVZHA, R-5QGED).
+///
+/// Specified: with the program taking the mouse and "Downloading…" up, a drag followed by a right-click on the line
+/// shows no hint when its waiting time ends; a click on the line after the hint has appeared closes it.
+#[gpui::test]
+fn a_click_on_the_message_line_ends_the_drag_hint(cx: &mut TestAppContext) {
+    let grace = crate::terminal::drag_notice::GRACE;
+    for (shown, button) in [(false, MouseButton::Right), (true, MouseButton::Left)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.show(vec![row(6, "notes.txt", false)], None);
+        h.fake().output(mouse_mode("click"));
+        settle(h.cx);
+        let on = h.at_cell(2, 6);
+        h.checked(on, "notes.txt", 10);
+        h.click(on);
+        h.plain_drag();
+        if shown {
+            h.wait(grace);
+        }
+        assert_eq!(h.notice().is_some(), shown, "the premise");
+        let over = test_support::center(h.cx, STATUS_LINE);
+        h.cx.simulate_mouse_move(over, None, Modifiers::none());
+        redraw(h.cx);
+        h.cx.simulate_mouse_down(over, button, Modifiers::none());
+        h.cx.simulate_mouse_up(over, button, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.status(), None, "the premise: the line took the click");
+        h.wait(grace);
+        assert_eq!(h.notice(), None, "{button:?}");
+        app.quit();
+    }
+}
+
+/// Why this matters: a click on a link in the top rows brings the message up under the pointer itself. To the terminal
+/// the pointer then leaves the link, and it must not take that for a link display that covered its own pointer: that
+/// holds the display back until the pointer moves to another cell, so the link would seem dead once the message was gone
+/// (R-8CCXS, R-GJ3JZ).
+///
+/// Specified: a click on a file on the top row saves it, and "Downloading…" lies under the pointer. After a click on
+/// that, resting on the same cell checks the file and shows its display again, and a click saves it again.
+#[gpui::test]
+fn a_message_that_comes_up_under_the_pointer_holds_nothing_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(0, "notes.txt", false)], None);
+    let on = h.at_cell(2, 0);
+    h.checked(on, "notes.txt", 10);
+    h.click(on);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"), "the premise");
+    assert!(
+        test_support::bounds(h.cx, STATUS_LINE).contains(&on),
+        "the premise: the line lies under the pointer"
+    );
+    redraw(h.cx);
+    h.click(on);
+    assert_eq!(h.status(), None, "the click put the line away");
+    h.rest_on(on);
+    let (_, answer) = h.checks().pop().expect("the file is checked again");
+    h.answer(answer, ready("/work/notes.txt", 10));
+    assert!(h.display_counts(), "the display is back");
+    h.click(on);
+    assert_eq!(h.admitted().len(), 2, "and a click saves the file again");
+}
+
 // ---- A save that outlives its terminal --------------------------------------------------------------------------------
 
 impl Files<'_> {
-    /// Attach the terminal, which prints `notes.txt`, and click it: one save, still unanswered.
+    /// Attach the terminal, which prints `notes.txt` on row 6, and click it: one save, still unanswered. The row is clear
+    /// of the message line, which would take a second click there (R-GJ3JZ).
     fn start_a_save(&mut self) {
-        self.show(vec![row(0, "notes.txt", false)], None);
-        let on = self.at_cell(2, 0);
+        self.show(vec![row(6, "notes.txt", false)], None);
+        let on = self.at_cell(2, 6);
         self.checked(on, "notes.txt", 10);
         self.click(on);
         assert_eq!(self.admitted(), ["/work/notes.txt"], "one save went out");
@@ -3099,7 +3405,7 @@ impl Files<'_> {
     /// Two saves of the same file, both running.
     fn start_two_saves(&mut self) {
         self.start_a_save();
-        let on = self.at_cell(2, 0);
+        let on = self.at_cell(2, 6);
         self.click(on);
         assert_eq!(
             self.admitted().len(),
@@ -3258,7 +3564,7 @@ fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContex
         h.status().as_deref(),
         Some("Saved to /home/u/Downloads/notes.txt")
     );
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, 6);
     h.click(on);
     h.save(Err(TransferError::Lost("connection reset".into())));
     assert!(
@@ -3386,7 +3692,7 @@ fn failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed
     let mut h = titled(cx, "Build artifacts");
     h.on(Platform::Mac);
     h.start_two_saves();
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, 6);
     h.start_copy(on, "notes.txt");
     for save in 0..2 {
         h.end(save, Err(TransferError::Lost(format!("reason {save}"))));
@@ -3589,10 +3895,10 @@ fn history_message(lines: &[&str]) -> serde_json::Value {
 fn a_pending_check_survives_output_that_does_not_touch_its_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.show(
-        vec![row(0, "notes.txt", false), row(2, "idle", false)],
+        vec![row(6, "notes.txt", false), row(8, "idle", false)],
         None,
     );
-    let (on, away) = (h.at_cell(2, 0), h.at_cell(40, 5));
+    let (on, away) = (h.at_cell(2, 6), h.at_cell(40, 11));
     h.rest_on(on);
     let pending = h.check("notes.txt");
 
@@ -3602,7 +3908,7 @@ fn a_pending_check_survives_output_that_does_not_touch_its_line(cx: &mut TestApp
         .output(serde_json::from_value(cursor_only).unwrap());
     settle(h.cx);
     redraw(h.cx);
-    h.rewrite(vec![row(2, "busy...", false)], None, 3);
+    h.rewrite(vec![row(8, "busy...", false)], None, 3);
     assert!(h.checks().is_empty(), "output elsewhere starts no check");
     assert!(!pending.abandoned(), "and keeps the one in flight");
     h.answer(pending, ready("/work/notes.txt", 10));
@@ -3613,7 +3919,7 @@ fn a_pending_check_survives_output_that_does_not_touch_its_line(cx: &mut TestApp
     h.rest_on(away);
     h.rest_on(on);
     let pending = h.check("notes.txt");
-    h.rewrite(vec![row(0, "plans.txt", false)], None, 4);
+    h.rewrite(vec![row(6, "plans.txt", false)], None, 4);
     assert!(pending.abandoned(), "a changed path drops its check");
     let _fresh = h.check("plans.txt");
     h.assert_silent_hover();

@@ -1471,6 +1471,11 @@ retired: R-976QA
   outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`, executed
   by the `questions-need-a-fresh-click` plan. The same decision stops such a click from closing a further tab (R-Z8SP5);
   source: triage outcome `second-close-click-ends-next-tab.md`.
+- 2026-12-24 (R-6V6DF, R-GJ3JZ): the later clicks of a double-click on the file status line at the top of a terminal or
+  transcript, or on a refused click's explanation in its place, reach nothing under it, although the first click already
+  put it away. This applies the maintainer's decision to ignore stray input, and is one more exception to a fresh press
+  after a dismissal counting as ordinary input. Without it the second click acted on the text that the message had
+  covered. Source: triage outcome `top-message-click-acts-underneath.md`, executed by plan `terminal-links-open-whole`.
 - 2026-12-24 (R-R42A3): the gap in what an approval card tells a screen reader shrank. Values that wrap, the text inside
   the command, wrapper and message boxes, and the reason an answer was refused are now read out, because each is drawn
   as a host sentence, which has an accessible name. That came with the fix for right-to-left text (R-V21EK). The rest of

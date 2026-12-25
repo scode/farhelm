@@ -21,7 +21,9 @@
 //! - A failure is the user's only explanation for a transfer that did nothing, so a success finishing behind it (an
 //!   earlier save, say) does not replace it; only the next press, download or copy does, or a newer failure.
 //! - When a success fades or a failure is pressed away while a save or the copy still runs, the line goes back to
-//!   "Downloading…" or "Copying…" rather than to nothing, so a transfer in flight is never left unannounced.
+//!   "Downloading…" or "Copying…" rather than to nothing.
+//! - A click on the line puts it away and does nothing else ([`FileLinks::put_away`]). A progress line put away like
+//!   that stays away until a save or copy starts or ends.
 //! - A refused click still takes the line outright: the refusal is the newest thing the user did, and its explanation
 //!   replaces the line whatever it said, as before.
 //!
@@ -310,9 +312,22 @@ impl FileLinks {
         }
     }
 
+    /// A press on the status line itself, which reaches nothing else: put away what it says. An outcome leaves as if its
+    /// time were up, back to what still runs ([`FileLinks::status_left`]). A progress line goes for good, since it would
+    /// otherwise put itself back; the save or copy speaks again when it ends.
+    pub(crate) fn put_away(&mut self, cx: &mut Context<Self>) {
+        if self.status_leaves() == Some(Leaves::Replaced) {
+            self.clear_status(cx);
+        } else {
+            self.status_left(cx);
+        }
+    }
+
     /// The status line, for the owner to draw at the top of the terminal, where a refused click's explanation goes:
     /// the old `.terminal-file-message`, as the owner's refusal line draws it too, clear of the newest output at the
-    /// bottom and at most three lines tall. It takes no pointer and no room: the owner overlays it.
+    /// bottom and at most three lines tall. It takes no room: the owner overlays it, and wraps it so that a press on it
+    /// puts it away ([`FileLinks::put_away`]) rather than reaching the text under it
+    /// ([`crate::terminal::disclosure::MessagePresses`]).
     pub(crate) fn status_line(&self, cx: &App) -> Option<AnyElement> {
         let status = self.status.as_ref()?;
         let label = status.line.accessible_name();

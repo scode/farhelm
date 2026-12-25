@@ -32,8 +32,8 @@ use std::rc::Rc;
 use farhelm_grid_model::{LinkDisclosure, WarningReason};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, FontWeight, HighlightStyle,
-    HitboxBehavior, HitboxId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    Render, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    HitboxBehavior, HitboxId, InteractiveElement, IntoElement, MouseDownEvent, ParentElement,
+    Pixels, Point, Render, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -329,6 +329,66 @@ fn message_line_in(
         .into_any_element()
 }
 
+/// The presses on the messages over the top of one terminal or transcript. A message's box is solid and covers whole
+/// rows, so a click there is meant for the message, a double-click included, although its first press already takes the
+/// message away ([`MessagePresses::guard`]).
+#[derive(Clone, Default)]
+pub(crate) struct MessagePresses {
+    /// Whether the last press put a message away, so that the next one may belong to the same double-click.
+    put_away: Rc<Cell<bool>>,
+}
+
+impl MessagePresses {
+    /// `line`, a message, taking the presses that land on it: `put_away` clears it, and nothing underneath hears of the
+    /// press or gets the hover. Focus stays where it is, and the wheel still scrolls the surface. The surface's own
+    /// press handlers don't see such a press, so anything of theirs that it should do as well belongs in `put_away`.
+    ///
+    /// Only the first press of a double-click puts the message away. A click on a link can bring a message up under the
+    /// pointer, and the second press of that double-click isn't about the message.
+    pub(crate) fn taken_by(
+        &self,
+        line: AnyElement,
+        put_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let pressed = self.put_away.clone();
+        div()
+            .block_mouse_except_scroll()
+            .on_any_mouse_down(move |event, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                if event.click_count <= 1 {
+                    pressed.set(true);
+                    put_away(event, window, cx);
+                }
+            })
+            .child(line)
+            .into_any_element()
+    }
+
+    /// Once a press has put a message away, what keeps the rest of its double-click from the text that was under the
+    /// message. Draw it over the surface and below the messages. It hides nothing from the pointer, and the next single
+    /// press goes through and ends it.
+    ///
+    /// It stops the press only as it bubbles, so that the handlers that watch every press in the window still hear it.
+    pub(crate) fn guard(&self) -> Option<Div> {
+        let pressed = self.put_away.clone();
+        pressed.get().then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .on_any_mouse_down(move |event, window, cx| {
+                    // A frame drawn before the press that ended it can still be on screen for the press after.
+                    if pressed.get() && event.click_count > 1 {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    } else {
+                        pressed.set(false);
+                    }
+                })
+        })
+    }
+}
+
 /// Shared by the visible status and the layout placeholder for a status drawn by the layer manager. The placeholder
 /// omits the status role and label so assistive technology sees only the live line.
 pub(super) fn message_frame(cx: &App) -> Div {
@@ -378,6 +438,8 @@ pub(crate) struct RefusalOwner<T> {
     /// Whether the owner still wants explanation `text` raised, asked again after the frame because a move, a new
     /// press or a retirement can come first.
     pub(crate) still_raised: fn(&T, &gpui::SharedString, &App) -> bool,
+    /// A press on the ordinary line: clear the owner's explanation, as a press in the surface does.
+    pub(crate) put_away: fn(&mut T, &mut Window, &mut Context<T>),
 }
 
 impl<T> Clone for RefusalOwner<T> {
@@ -396,7 +458,8 @@ impl<T> Copy for RefusalOwner<T> {}
 /// The owner decides when to raise; this owns the handoff between the two rungs. While raised, the ordinary line stays
 /// as an invisible placeholder of the same height, so the tunnel notice stacked under it keeps its place and the raised
 /// copy has an anchor, and exactly one of the two is the announced status in every frame, the frame that takes the
-/// raised copy down included. The raised copy is display only (R-FQ0R9): a press on it reaches the card under it.
+/// raised copy down included. The raised copy is display only (R-FQ0R9): a press on it reaches the card under it. The
+/// ordinary line takes the press and goes ([`MessagePresses`]), but not while a copy is raised or about to be.
 ///
 /// The owner must also keep two rules this cannot see: raise only while the link's display is held back, so the raised
 /// line never paints over a reopened display the cover check cannot see it on (R-2B4KQ), and take the raised copy down
@@ -405,6 +468,8 @@ impl<T> Copy for RefusalOwner<T> {}
 pub(crate) struct RefusalLine {
     /// The raised copy, while the layer manager shows it.
     pill: Option<crate::layers::PillId>,
+    /// The presses on the ordinary line, and on the surface's other message in its place, the file links' status line.
+    pub(crate) presses: MessagePresses,
 }
 
 impl RefusalLine {
@@ -449,6 +514,7 @@ impl RefusalLine {
             anchor: anchor_id,
             slot,
             still_raised,
+            put_away,
         } = owner;
         if let Some(id) = self.pill.filter(|_| !raise) {
             let owner = cx.weak_entity();
@@ -465,11 +531,12 @@ impl RefusalLine {
         }
         let text = text?;
         if !raise && self.pill.is_none() {
-            return Some(message_line_in(
-                look.apply(message_frame(cx)),
-                line_id,
-                text.clone(),
-                text,
+            let line = message_line_in(look.apply(message_frame(cx)), line_id, text.clone(), text);
+            return Some(self.presses.taken_by(
+                line,
+                cx.listener(move |owner, _: &MouseDownEvent, window, cx| {
+                    put_away(owner, window, cx)
+                }),
             ));
         }
         let anchor = crate::layers::Anchor::for_element(anchor_id, window, cx);
@@ -496,7 +563,9 @@ impl RefusalLine {
                 });
             });
         }
-        // The placeholder only measures the text and tracks its bounds; the announced status is the raised copy.
+        // The placeholder only measures the text and tracks its bounds; the announced status is the raised copy. The line
+        // drawn for the one frame before the copy is up takes no pointer either: over a refused link on the top rows it
+        // would end the hover that the raise depends on, and the copy would never go up.
         let line = if self.pill.is_some() {
             look.apply(message_frame(cx))
                 .invisible()

@@ -2607,7 +2607,7 @@ impl Render for AttachedTerminal {
         // a refusal stands in for it ([`FileLinks::status_line`]).
         let refusal = self
             .refusal_line(window, cx)
-            .or_else(|| self.files.read(cx).status_line(cx));
+            .or_else(|| self.files_line(cx));
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         // The attachments' strip, over the bottom right of the grid's area: it takes no room, so it never resizes the
         // program. It blocks no press, but a click there does nothing ([`AttachedTerminal::press`]). Under the veil it
@@ -2847,6 +2847,7 @@ impl Render for AttachedTerminal {
                     // inset shadow lay beneath the terminal's content.
                     .children(self.frame.map(|color| host_frame(color, cx)))
                     .child(body)
+                    .children(self.refusal_line.presses.guard())
                     .children(overlay)
                     .children(bottom),
             )
@@ -3764,6 +3765,28 @@ impl AttachedTerminal {
             .draw(TERMINAL_REFUSAL, text, look, raise, window, cx)
     }
 
+    /// The file links' status line, which a press on it puts away. That press is one in this terminal too, so it ends
+    /// the drag-copy notice, shown or due (R-CVZHA, R-5QGED).
+    fn files_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = self.files.read(cx).status_line(cx)?;
+        Some(self.refusal_line.presses.taken_by(
+            line,
+            cx.listener(|owner, _: &MouseDownEvent, window, cx| {
+                owner.drag_notice_pressed(window, cx);
+                owner.files.update(cx, |files, cx| files.put_away(cx));
+            }),
+        ))
+    }
+
+    /// Take a refused click's explanation away, raised or not, for a new press in the terminal or on the line itself.
+    fn clear_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refusal_line.hide(window, cx);
+        if self.refusal.take().is_some() {
+            cx.notify();
+        }
+        self.refusal_target = None;
+    }
+
     /// Compare the hovered link itself. A redraw can change the link while leaving the pointer in its former cells.
     fn refusal_still_raised(&self, cx: &App) -> bool {
         match &self.refusal_target {
@@ -3812,6 +3835,11 @@ const TERMINAL_REFUSAL: super::disclosure::RefusalOwner<AttachedTerminal> =
                 && owner.refusal_waits_for_hover
                 && !owner.inert
                 && owner.refusal.as_ref() == Some(expected)
+        },
+        // Like a press on the file links' line ([`AttachedTerminal::files_line`]).
+        put_away: |owner, window, cx| {
+            owner.drag_notice_pressed(window, cx);
+            owner.clear_refusal(window, cx);
         },
     };
 
@@ -4402,11 +4430,7 @@ impl AttachedTerminal {
         // count here so the recording pill still gets its own clicks.
         actions::cancel_modifier_combo(window, cx);
         // A refused click's explanation stays until the next press in the terminal, as the old app's did.
-        self.refusal_line.hide(window, cx);
-        if self.refusal.take().is_some() {
-            cx.notify();
-        }
-        self.refusal_target = None;
+        self.clear_refusal(window, cx);
         // So does a failed download's line ([`FileLinks::pressed`]).
         self.files.update(cx, |files, cx| files.pressed(cx));
         if let Some(shown) = &mut self.disclosure {

@@ -242,6 +242,7 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_after_a_fo
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_program_clipboard_write_in_the_grace_window_suppresses_the_notice,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_codex_sessions_notice_names_codexs_own_copy_key,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_key_in_the_grace_window_leaves_the_notice_and_a_press_in_the_terminal_drops_it,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_on_the_message_line_ends_the_drag_hint,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_once_the_terminal_takes_no_input,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_notice_is_dropped_when_a_dialog_is_open_as_the_grace_window_ends,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_notice_opens_while_a_link_destination_display_is_open,
@@ -262,7 +263,8 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_drawn_notice_sit
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_notice_goes_after_thirty_seconds,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_notices_x_puts_it_away_keeping_focus_and_sending_nothing,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_next_press_in_the_terminal_puts_the_notice_away,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_press_on_the_notice_reaches_the_terminal_and_puts_it_away
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_press_on_the_notice_reaches_the_terminal_and_puts_it_away,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_on_the_message_line_ends_the_drag_hint
 
 ### R-VSRPH: The web link choice
 

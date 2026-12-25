@@ -420,7 +420,7 @@ impl Harness<'_> {
     }
 
     /// The user chooses this terminal's session: the focus coordinator makes `owner` home and focuses it.
-    fn choose(&mut self, owner: &Entity<AttachedTerminal>) {
+    pub(in crate::terminal) fn choose(&mut self, owner: &Entity<AttachedTerminal>) {
         let handle = self
             .cx
             .update(|_, cx| owner.read(cx).focus_handle().clone());
@@ -435,8 +435,13 @@ impl Harness<'_> {
         );
     }
 
+    /// The second terminal of a harness made with two ([`harness_connected`]).
+    pub(in crate::terminal) fn second_terminal(&self) -> Entity<AttachedTerminal> {
+        self.second.clone().expect("the harness has two").0
+    }
+
     /// Whether `owner`'s pane holds focus now.
-    fn focused(&mut self, owner: &Entity<AttachedTerminal>) -> bool {
+    pub(in crate::terminal) fn focused(&mut self, owner: &Entity<AttachedTerminal>) -> bool {
         let handle = self
             .cx
             .update(|_, cx| owner.read(cx).focus_handle().clone());
@@ -3389,7 +3394,7 @@ impl Harness<'_> {
 
     /// [`Self::wheel`] with the pointer at `position`. A notch is as many lines as the platform sends for one: three on
     /// Linux, one on a Mac.
-    fn wheel_at(&mut self, position: Point<Pixels>, notches: f32) {
+    pub(in crate::terminal) fn wheel_at(&mut self, position: Point<Pixels>, notches: f32) {
         let lines_per_notch = match THIS_PLATFORM {
             Platform::Mac => 1.,
             Platform::Linux => 3.,
@@ -4518,7 +4523,7 @@ impl Harness<'_> {
 
     /// A click at `at`, the pointer having come to rest there first, as a real pointer does, long enough for what the
     /// hover drew to reach the screen.
-    fn click_at(&mut self, at: Point<Pixels>) {
+    pub(in crate::terminal) fn click_at(&mut self, at: Point<Pixels>) {
         self.cx.simulate_mouse_move(at, None, Modifiers::none());
         test_support::show_next_frame(self.cx);
         self.cx
@@ -4844,7 +4849,7 @@ impl Harness<'_> {
     }
 
     /// Rest the pointer on `at` ([`Harness::rest_on`]) and say which link the view says it rests on.
-    fn hover_at(&mut self, at: Point<Pixels>) -> Option<String> {
+    pub(in crate::terminal) fn hover_at(&mut self, at: Point<Pixels>) -> Option<String> {
         self.rest_on(at);
         self.hovered()
     }
@@ -5071,6 +5076,9 @@ const TOO_LARGE: &str =
 /// The refusal of a click made before the link's panel had been on screen in full, or with no panel open.
 const NOT_SHOWN: &str = "Can't open link: the link preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
 
+/// A row clear of the message line at the top of the terminal, which takes the pointer from the rows under it.
+const CLEAR_ROW: u16 = 6;
+
 impl Harness<'_> {
     /// Click at `on`, where a click was just refused, without moving the pointer: the press puts the earlier explanation
     /// away, and the click opens nothing and is refused with `words`.
@@ -5094,8 +5102,14 @@ impl Harness<'_> {
 
     /// Attach a screen whose first row is `text`, all of it a program's hyperlink (OSC 8) to `uri`.
     fn attach_hyperlink(&mut self, text: &str, uri: &str) {
+        self.attach_hyperlink_on(0, text, uri);
+    }
+
+    /// [`Harness::attach_hyperlink`], with the link on row `line`. A test that hovers the link again after a refusal
+    /// needs it on [`CLEAR_ROW`]: once the pointer moves, the explanation over the top rows takes it (R-GJ3JZ).
+    fn attach_hyperlink_on(&mut self, line: u16, text: &str, uri: &str) {
         self.attach_rows(
-            serde_json::json!([[0, {"w":false,"r":[[0,text.chars().count(),text,[0,-1,-1],0]]}]]),
+            serde_json::json!([[line, {"w":false,"r":[[0,text.chars().count(),text,[0,-1,-1],0]]}]]),
             serde_json::json!([["1", uri]]),
         );
     }
@@ -5271,9 +5285,9 @@ fn a_program_hyperlink_needs_its_panel_shown_before_the_press(cx: &mut TestAppCo
         h.owner
             .clone()
             .update(h.cx, |owner, _| owner.set_platform(platform));
-        h.attach_hyperlink("https://bank.example/", "https://evil.example/");
+        h.attach_hyperlink_on(CLEAR_ROW, "https://bank.example/", "https://evil.example/");
         h.choose(&h.owner.clone());
-        let (on, again) = (h.at_cell(2, 0), h.at_cell(4, 0));
+        let (on, again) = (h.at_cell(2, CLEAR_ROW), h.at_cell(4, CLEAR_ROW));
         h.draw_hover(on);
         assert_eq!(
             h.disclosure_shown(),
@@ -5415,12 +5429,12 @@ fn a_panel_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_c
     use crate::approvals::region_tests::{push, stop, waiting};
     let mut h = harness_connected(cx, false, vec![waiting(&[])]);
     let uri = format!("https://example.com/{}", "a-long-path-".repeat(12));
-    h.attach_hyperlink("click here", &uri);
+    h.attach_hyperlink_on(CLEAR_ROW, "click here", &uri);
     h.choose(&h.owner.clone());
     h.cx.update(crate::approvals::region::install);
     push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
     settle(h.cx);
-    let (on, again) = (h.at_cell(2, 0), h.at_cell(4, 0));
+    let (on, again) = (h.at_cell(2, CLEAR_ROW), h.at_cell(4, CLEAR_ROW));
     h.rest_on(on);
     assert_eq!(
         h.link_visibility(on),
@@ -5586,9 +5600,14 @@ impl Harness<'_> {
     /// The program rewrites row 0 as `text`, all of it hyperlink `1` to `uri` again, as live output at revision `rev`:
     /// the same link, relabelled.
     fn relabel_hyperlink(&mut self, text: &str, uri: &str, rev: u64) {
+        self.relabel_hyperlink_on(0, text, uri, rev);
+    }
+
+    /// [`Harness::relabel_hyperlink`] for a link on row `line` ([`Harness::attach_hyperlink_on`]).
+    fn relabel_hyperlink_on(&mut self, line: u16, text: &str, uri: &str, rev: u64) {
         let rows: GridOutput = serde_json::from_value(serde_json::json!({
             "t":"rows",
-            "rows":[[0,{"w":false,"r":[[0,text.chars().count(),text,[0,-1,-1],0]]}]],
+            "rows":[[line,{"w":false,"r":[[0,text.chars().count(),text,[0,-1,-1],0]]}]],
             "links":[["1",uri]]
         }))
         .unwrap();
@@ -6127,9 +6146,9 @@ fn a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window(cx: &mut Te
     let mut h = harness(cx);
     h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
     let long = format!("https://example.com/{}", "a".repeat(1980));
-    h.attach_hyperlink("click here", &long);
+    h.attach_hyperlink_on(CLEAR_ROW, "click here", &long);
     h.choose(&h.owner.clone());
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, CLEAR_ROW);
     h.rest_on(on);
     assert_eq!(
         h.disclosure_shown(),
@@ -6138,7 +6157,7 @@ fn a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window(cx: &mut Te
     );
     assert_eq!(h.link_visibility(on), Err(Hidden::NotVisible));
 
-    h.relabel_hyperlink("click now!", &long, 2);
+    h.relabel_hyperlink_on(CLEAR_ROW, "click now!", &long, 2);
     redraw(h.cx);
     assert_eq!(
         h.link_visibility(on),
@@ -6147,7 +6166,7 @@ fn a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window(cx: &mut Te
     );
 
     let short = "https://example.com/page";
-    h.relabel_hyperlink("click now!", short, 3);
+    h.relabel_hyperlink_on(CLEAR_ROW, "click now!", short, 3);
     redraw(h.cx);
     test_support::show_next_frame(h.cx);
     assert_eq!(
@@ -6167,7 +6186,7 @@ fn a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window(cx: &mut Te
         Some(NOT_SHOWN)
     );
 
-    let beside = h.at_cell(3, 0);
+    let beside = h.at_cell(3, CLEAR_ROW);
     h.rest_on(beside);
     assert_eq!(h.disclosure_shown(), (true, false), "the control: it fits");
     h.click_at(beside);
@@ -6486,10 +6505,10 @@ fn a_sibling_row_rewrite_refreshes_the_hover_and_invalidates_a_press() {
 #[gpui::test]
 fn hovering_again_after_a_refusal_shows_the_display_and_a_click_opens(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.attach_hyperlink("click here", "https://example.com/page");
+    h.attach_hyperlink_on(CLEAR_ROW, "click here", "https://example.com/page");
     let owner = h.owner.clone();
     h.choose(&owner);
-    let on = h.at_cell(2, 0);
+    let on = h.at_cell(2, CLEAR_ROW);
     h.rest_on(on);
     h.cx.update(|_, cx| {
         let shown = owner.read(cx).disclosure.as_ref().unwrap().drawn.clone();
@@ -6505,7 +6524,7 @@ fn hovering_again_after_a_refusal_shows_the_display_and_a_click_opens(cx: &mut T
         (false, false),
         "no display while the pointer stays put"
     );
-    let next = h.at_cell(3, 0);
+    let next = h.at_cell(3, CLEAR_ROW);
     h.cx.simulate_mouse_move(next, None, Modifiers::none());
     settle(h.cx);
     assert_eq!(
@@ -7216,10 +7235,13 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
 fn a_hinted_address_whose_display_is_not_fully_visible_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.on_a_mac();
-    h.attach_showing(LOOPBACK_LINE);
+    h.attach_rows(
+        serde_json::json!([[CLEAR_ROW, text_row(LOOPBACK_LINE, false)]]),
+        serde_json::json!([]),
+    );
     let owner = h.owner.clone();
     h.choose(&owner);
-    let on = h.at_cell(12, 0);
+    let on = h.at_cell(12, CLEAR_ROW);
     h.rest_on(on);
     h.answer_tunnel_read(true);
     let off_screen = |h: &mut Harness<'_>| {
@@ -7239,7 +7261,7 @@ fn a_hinted_address_whose_display_is_not_fully_visible_is_refused(cx: &mut TestA
         h.cx.debug_bounds("terminal-link-refusal").is_some(),
         "and says why"
     );
-    let back = h.at_cell(13, 0);
+    let back = h.at_cell(13, CLEAR_ROW);
     h.rest_on(back);
     off_screen(&mut h);
     h.click_with(back, cmd());
@@ -10005,7 +10027,7 @@ impl Harness<'_> {
 
     /// A plain primary drag across row 15, from column 2 to column 30: deep enough in the pane for the notice to fit
     /// three rows above its release, and well past the drag threshold. Returns the release point.
-    fn plain_drag(&mut self) -> Point<Pixels> {
+    pub(in crate::terminal) fn plain_drag(&mut self) -> Point<Pixels> {
         let (from, to) = (self.at_cell(2, 15), self.at_cell(30, 15));
         self.drag(from, to, Modifiers::none());
         to
@@ -10013,7 +10035,7 @@ impl Harness<'_> {
 
     /// Let `duration` pass and draw the frames that follow (the notice's layer opens after the frame that draws its
     /// anchor, and a put-away notice's layer closes after the next).
-    fn wait(&mut self, duration: std::time::Duration) {
+    pub(in crate::terminal) fn wait(&mut self, duration: std::time::Duration) {
         advance(self.cx, duration);
         redraw(self.cx);
         redraw(self.cx);
@@ -10021,7 +10043,7 @@ impl Harness<'_> {
 
     /// The notice's text, if its layer is open and drawn; `None` otherwise. Checks that the owner's state and what is
     /// drawn agree.
-    fn notice(&mut self) -> Option<String> {
+    pub(in crate::terminal) fn notice(&mut self) -> Option<String> {
         let owner = self.owner.clone();
         let open = self
             .cx
