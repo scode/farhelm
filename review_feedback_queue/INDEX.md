@@ -762,10 +762,6 @@ consequences.
   container and Tensorlake requests use the ordered lane (`operations.rs:262`), so one slow host stalls launch, restart,
   rename, tabs and saves everywhere for up to 20 s each, adding up in Update all (`R-AHFM9`).
 
-- [`late-delete-replace-failure-only-logged.md`](late-delete-replace-failure-only-logged.md) — After the 20-second
-  reply, a failed Delete or Replace is only logged (`log_late_failure`, `sessions.rs:4081`), so the row keeps saying it
-  is still running and Replace's 'both sessions exist' is lost (borderline `high`/`other`).
-
 - [`replace-with-says-not-launched-after-create.md`](replace-with-says-not-launched-after-create.md) — When Replace with
   created its session but couldn't remove the source, the launcher (`launcher/launch.rs:861`) says 'Not launched.' and
   keeps the draft armed, so Launch again starts a duplicate agent (`R-WBB7X`).

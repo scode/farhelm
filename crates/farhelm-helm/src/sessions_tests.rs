@@ -3,7 +3,7 @@
 //! `#[path]` keeps this as `sessions::tests`, preserving private-item access without widening
 //! production visibility.
 
-use super::{resolve_owner, store};
+use super::{ReplaceUnconfirmed, environment_retained, resolve_owner, store};
 use crate::rest_harness::{self, WsTestClient, silent_supervisor};
 use std::time::Duration;
 
@@ -2696,126 +2696,33 @@ async fn delete_session_passes_the_supervisors_notice_to_the_caller() {
 /// notice can tell the user where the supervisor left the source checkout.
 #[farhelm_testtrace::test]
 async fn a_late_delete_keeps_its_checkout_notice_in_the_feed() {
-    assert_late_checkout_notice("DELETE", "/api/sessions/sess-1", "").await;
-    let body = r#"{"with":{"cwd":"/sess-1","command":{"command":"sh","yolo":false}}}"#;
-    assert_late_checkout_notice("POST", "/api/sessions/sess-1/replace", body).await;
+    assert_late_checkout_notice("DELETE").await;
+    assert_late_checkout_notice("POST").await;
 }
 
 /// Both routes must persist the same source checkout notice when the wire
 /// Delete answers after the helm already returned a 504.
-async fn assert_late_checkout_notice(method: &'static str, path: &str, body: &'static str) {
-    use farhelm_proto::ControlMsg;
-    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
-    use tower::ServiceExt;
-
+async fn assert_late_checkout_notice(method: &'static str) {
     let detail = "The managed checkout at /work/late-1 was not archived";
-    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
-    let (delete_seen, seen) = tokio::sync::oneshot::channel();
-    let (finish_delete, finish) = tokio::sync::oneshot::channel();
-    let (close_peer, close) = tokio::sync::oneshot::channel();
-    let peer = tokio::spawn(async move {
-        let (r, w) = tokio::io::split(peer_side);
-        let mut reader = FrameReader::new(r);
-        let mut writer = FrameWriter::new(w);
-        handshake(&mut reader, &mut writer, "supervisor")
-            .await
-            .unwrap();
-        if method == "POST" {
-            let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-            let ControlMsg::CreateSession { req_id, cwd, .. } = request else {
-                panic!("expected replacement create, got {request:?}");
-            };
-            assert_eq!(cwd, "/sess-1");
-            let mut session = rest_harness::session("replacement", 1_700_000_001);
-            session.cwd = cwd;
-            writer
-                .write_control(&ControlMsg::SessionCreated { req_id, session })
-                .await
-                .unwrap();
-        }
-        let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-        let ControlMsg::DeleteSession {
-            req_id, session_id, ..
-        } = request
-        else {
-            panic!("expected DeleteSession, got {request:?}");
-        };
-        assert_eq!(session_id, "sess-1");
-        delete_seen.send(()).unwrap();
-        finish.await.unwrap();
-        writer
-            .write_control(&ControlMsg::SessionDeleted {
+    let mut late = LateRemoval::begin(method).await;
+    let notice = late
+        .notice_once_ended(|late| {
+            late.answer(move |req_id| farhelm_proto::ControlMsg::SessionDeleted {
                 req_id,
                 archived: false,
                 notice: Some(detail.into()),
-            })
-            .await
-            .unwrap();
-        close.await.unwrap();
-    });
-
-    let harness = rest_harness::spliced_helm(client_side).await;
-    let router = harness.router();
-    let request = axum::http::Request::builder()
-        .method(method)
-        .uri(harness.local_session_uri(path))
-        .header("host", "127.0.0.1:7433")
-        .header("content-type", "application/json")
-        .body(axum::body::Body::from(body))
-        .unwrap();
-    tokio::time::pause();
-    let waiting = tokio::spawn(async move {
-        let start = tokio::time::Instant::now();
-        (router.oneshot(request).await.unwrap(), start.elapsed())
-    });
-    rest_harness::within_reply_bound(seen)
-        .await
-        .expect("the supervisor fixture received Delete");
-    let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
-    rest_harness::assert_answered_at_reply_bound(waited, "checkout Delete reply");
-    assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
-    let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
-        .await
-        .unwrap();
-    if method == "DELETE" {
-        assert!(String::from_utf8_lossy(&body).contains("notices bell"));
-    }
-    tokio::time::resume();
-    // The supervisor can publish removal before replying. Forget the row
-    // first so an ordinary cache wake cannot stand in for the notice's wake.
-    let host = rest_harness::local_id(&harness.store).await;
-    harness
-        .fleet
-        .edit(host, |script| script.sessions.retain(|s| s.id != "sess-1"));
-    let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
-    harness
-        .manager
-        .forget_session(&claim, "sess-1")
-        .await
-        .unwrap();
-    let mut revisions = harness.manager.events().subscribe();
-    assert!(harness.store.notices().await.unwrap().notices.is_empty());
-    finish_delete.send(()).unwrap();
-
-    let notice = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            revisions.changed().await.unwrap();
-            let notices = harness.store.notices().await.unwrap().notices;
-            if let Some(notice) = notices.into_iter().next() {
-                break notice;
-            }
-        }
-    })
-    .await
-    .expect("committing the notice must wake the feed");
+            });
+        })
+        .await;
     assert_eq!(
         notice.content,
         farhelm_proto::notices::NoticeContent::LateDelete {
-            detail: detail.into()
+            detail: detail.into(),
+            problem: None,
         }
     );
     assert!(!notice.read && !notice.resolved);
-    let db = harness.store.connection_for_test();
+    let db = late.harness.store.connection_for_test();
     let key: String = db
         .lock()
         .query_row(
@@ -2825,8 +2732,553 @@ async fn assert_late_checkout_notice(method: &'static str, path: &str, body: &'s
         )
         .unwrap();
     assert_eq!(key, "sess-1");
-    close_peer.send(()).unwrap();
-    peer.await.unwrap();
+    late.finish().await;
+}
+
+/// The timeout told the user to wait for the result, so a Delete or Replace
+/// that then fails must say so somewhere, or the user believes for good that
+/// it is still running (R-CP3RF).
+///
+/// Specified: when the supervisor refuses the removal after the 504, the feed
+/// gains an unread notice under the session's host that says the action failed,
+/// carries the session's title from when the request began (the helm lists the
+/// session no longer), and gives the supervisor's reason. Replace's detail also
+/// names both sessions. A Replace whose original is gone is reported like any
+/// other failure, but only a refused removal is known to leave both sessions.
+#[farhelm_testtrace::test]
+async fn a_late_delete_or_replace_failure_reaches_the_feed() {
+    use farhelm_proto::ErrorKind;
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+
+    const REASON: &str = "the host would not let go of the session";
+    for (method, kind, action) in [
+        ("DELETE", ErrorKind::Conflict, LateAction::Delete),
+        ("POST", ErrorKind::Conflict, LateAction::Replace),
+        ("POST", ErrorKind::NotFound, LateAction::Replace),
+    ] {
+        let mut late = LateRemoval::begin(method).await;
+        let notice = late
+            .notice_once_ended(|late| {
+                late.answer(move |req_id| farhelm_proto::ControlMsg::Error {
+                    req_id,
+                    kind,
+                    message: REASON.into(),
+                    create_unaccepted: false,
+                });
+            })
+            .await;
+        assert_eq!(notice.host, Some(late.host), "{method} {kind:?}");
+        assert!(!notice.read && !notice.resolved, "{method} {kind:?}");
+        let NoticeContent::LateDelete {
+            detail,
+            problem: Some(problem),
+        } = notice.content
+        else {
+            panic!("{method} {kind:?}: {notice:?}");
+        };
+        assert_eq!(
+            (problem.action, problem.outcome),
+            (action, LateOutcome::Failed),
+            "{method} {kind:?}: {detail}"
+        );
+        assert_eq!(problem.session_title, LateRemoval::TITLE);
+        assert!(detail.contains(REASON), "{method} {kind:?}: {detail}");
+        if method == "POST" {
+            assert!(
+                detail.contains("sess-1") && detail.contains("replacement"),
+                "{detail}"
+            );
+            if kind == ErrorKind::Conflict {
+                assert!(detail.ends_with("both sessions still exist"), "{detail}");
+            }
+        }
+        late.finish().await;
+    }
+}
+
+/// A connection that ends after the removal was sent leaves its outcome
+/// unknown: the supervisor may have deleted the session and lost only the
+/// answer. A notice that called this a failure would tell the user that a
+/// session still exists when it may not (R-WBB7X).
+///
+/// Specified: when the connection ends after the 504 with the removal
+/// unanswered, the notice says that the action could not be confirmed, and
+/// Replace's detail says that the original's fate is unknown, not that both
+/// sessions exist.
+#[farhelm_testtrace::test]
+async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+
+    for (method, action) in [
+        ("DELETE", LateAction::Delete),
+        ("POST", LateAction::Replace),
+    ] {
+        let mut late = LateRemoval::begin(method).await;
+        let notice = late
+            .notice_once_ended(|late| late.harness.fleet.kill_connection(late.host))
+            .await;
+        let NoticeContent::LateDelete {
+            detail,
+            problem: Some(problem),
+        } = notice.content
+        else {
+            panic!("{method}: {notice:?}");
+        };
+        assert_eq!(
+            (problem.action, problem.outcome),
+            (action, LateOutcome::Unconfirmed),
+            "{method}: {detail}"
+        );
+        assert_eq!(problem.session_title, LateRemoval::TITLE);
+        if method == "POST" {
+            assert!(
+                detail.contains("unknown") && !detail.contains("both sessions still exist"),
+                "{detail}"
+            );
+        }
+        late.finish().await;
+    }
+}
+
+/// The supervisor may have started the replacement and lost only the answer,
+/// and by the time the bell says so the user has moved on. The transport's own
+/// words would leave them not knowing which session it is about, that it is
+/// still there, or that sending Replace again may start a second replacement
+/// (R-0GZCQ, R-WBB7X).
+///
+/// Specified: when the connection ends after the 504 with Replace's create
+/// unanswered, the notice says that Replace could not be confirmed, that the
+/// original was not removed, and that a replacement may have started.
+#[farhelm_testtrace::test]
+async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+
+    let mut late = LateRemoval::begin_held(Held::Create).await;
+    let notice = late
+        .notice_once_ended(|late| late.harness.fleet.kill_connection(late.host))
+        .await;
+    let NoticeContent::LateDelete {
+        detail,
+        problem: Some(problem),
+    } = notice.content
+    else {
+        panic!("the notice reports a problem");
+    };
+    assert_eq!(
+        (problem.action, problem.outcome),
+        (LateAction::Replace, LateOutcome::Unconfirmed),
+        "{detail}"
+    );
+    assert_eq!(problem.session_title, LateRemoval::TITLE);
+    assert!(
+        detail.contains("the original session sess-1 was not removed")
+            && detail.contains("replacement may have started"),
+        "{detail}"
+    );
+    late.finish().await;
+}
+
+/// Replace in a sandbox or container opens its error with a line about the
+/// environment. Under a notice that says the outcome could not be confirmed,
+/// "did not finish" would contradict it and may be false (R-WBB7X).
+///
+/// Specified: that line says that Replace did not finish for a refusal, and
+/// that Farhelm could not confirm it once an answer was lost. Both say that the
+/// environment was kept.
+#[test]
+fn an_environments_replace_error_claims_a_failure_only_when_it_is_known() {
+    use anyhow::Error;
+
+    let refused = Error::new(crate::SupervisorError::helm(
+        farhelm_proto::ErrorKind::Conflict,
+        "refused".into(),
+    ));
+    let lost = Error::new(ReplaceUnconfirmed("the original's fate is unknown".into()));
+    for (error, opening) in [
+        (refused, "Replace did not finish."),
+        (lost, "Farhelm could not confirm that Replace finished."),
+    ] {
+        let said = environment_retained("box", &error);
+        assert!(said.starts_with(opening), "{said}");
+        assert!(
+            said.ends_with("Environment box and its files were kept"),
+            "{said}"
+        );
+    }
+}
+
+/// A Delete exists to make the session go away, so finding it already gone is
+/// not a problem to report (R-068V0).
+///
+/// Specified: when the supervisor answers a timed-out Delete that no such
+/// session exists, the Delete ends and the feed stays empty.
+#[farhelm_testtrace::test]
+async fn a_late_delete_of_a_session_already_gone_adds_nothing_to_the_feed() {
+    let mut late = LateRemoval::begin("DELETE").await;
+    let key = store::SessionKey::new(late.host, "sess-1");
+    let deleting = || late.harness.state.approvals.session_is_being_deleted(&key);
+    assert!(deleting(), "premise: the Delete still runs after its reply");
+    late.answer(|req_id| farhelm_proto::ControlMsg::Error {
+        req_id,
+        kind: farhelm_proto::ErrorKind::NotFound,
+        message: "no such session: sess-1".into(),
+        create_unaccepted: false,
+    });
+    let deleting = || late.harness.state.approvals.session_is_being_deleted(&key);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while deleting() {
+            // sleep-ok: polling interval, bounded by the timeout around it.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the supervisor's answer ends the Delete");
+    assert_feed_stays_empty(&late.harness, "a Delete of a session already gone").await;
+    late.finish().await;
+}
+
+/// A failure that arrives in time is shown where the user acted, so a notice
+/// would only repeat it (R-068V0). The helm's own deadline and a supervisor's
+/// timeout refusal both answer 504, so the status cannot tell them apart.
+///
+/// Specified: a Delete, and a Replace whose create is refused, that the
+/// supervisor refuses at once answer with that refusal and leave the feed
+/// empty, also when the refusal is itself a 504.
+#[farhelm_testtrace::test]
+async fn a_timely_delete_or_replace_failure_adds_nothing_to_the_feed() {
+    use axum::http::StatusCode;
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    use tower::ServiceExt;
+
+    const REASON: &str = "refused at once";
+    for (method, path) in [
+        ("DELETE", "/api/sessions/sess-1"),
+        ("POST", "/api/sessions/sess-1/replace"),
+    ] {
+        for (kind, expected) in [
+            (ErrorKind::Conflict, StatusCode::CONFLICT),
+            (ErrorKind::Timeout, StatusCode::GATEWAY_TIMEOUT),
+        ] {
+            let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+            let (close_peer, close) = tokio::sync::oneshot::channel::<()>();
+            let peer = tokio::spawn(async move {
+                let (r, w) = tokio::io::split(peer_side);
+                let mut reader = FrameReader::new(r);
+                let mut writer = FrameWriter::new(w);
+                handshake(&mut reader, &mut writer, "supervisor")
+                    .await
+                    .unwrap();
+                let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+                let (ControlMsg::DeleteSession { req_id, .. }
+                | ControlMsg::CreateSession { req_id, .. }) = request
+                else {
+                    panic!("expected the removal or the replacement's create, got {request:?}");
+                };
+                writer
+                    .write_control(&ControlMsg::Error {
+                        req_id,
+                        kind,
+                        message: REASON.into(),
+                        create_unaccepted: false,
+                    })
+                    .await
+                    .unwrap();
+                let _ = close.await;
+            });
+            let harness = rest_harness::spliced_helm(client_side).await;
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(harness.local_session_uri(path))
+                .header("host", "127.0.0.1:7433")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = harness.router().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected, "{method} {kind:?}");
+            let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(
+                body.contains(REASON),
+                "premise: the supervisor's own refusal answered: {body}"
+            );
+            assert_feed_stays_empty(&harness, &format!("{method} {kind:?}")).await;
+            drop(close_peer);
+            peer.await.unwrap();
+        }
+    }
+}
+
+/// Whether a notice says "failed" or "could not be confirmed" decides whether
+/// the user goes to look for a session that may be gone, so the line between
+/// the two is pinned for every way a request can end (R-068V0).
+///
+/// Specified: only a request that went out without a usable answer is
+/// unconfirmed. A refusal, a request that was never sent, and any failure of a
+/// read made before the first change are not. For the Delete of a session in an
+/// environment, a request that was never sent says that nothing was deleted,
+/// and one that was sent never does.
+#[farhelm_testtrace::test]
+fn only_a_request_that_may_have_been_acted_on_is_unconfirmed() {
+    use super::outcome_is_unconfirmed;
+    use super::sandbox::EnvironmentUnasked;
+    use crate::SupervisorTransportError as Lost;
+    use anyhow::Error;
+
+    let sent = [
+        Lost::SentUnanswered,
+        Lost::SentWrongReply {
+            request: "DeleteSession",
+            reply: "SessionRenamed",
+        },
+        Lost::SentInvalidReply {
+            request: "CreateSession",
+            reply: "SessionCreated",
+            problem: "an empty id",
+        },
+    ];
+    for lost in sent {
+        let error = Error::new(lost).context("deleting");
+        assert!(outcome_is_unconfirmed(&error), "{error:#}");
+        let environment = Error::new(EnvironmentUnasked::after(&error));
+        assert!(outcome_is_unconfirmed(&environment), "{environment:#}");
+        assert!(
+            !format!("{environment:#}").contains("nothing was deleted"),
+            "{environment:#}"
+        );
+        let read = error.context(crate::agent_requests::ReadOnlyPhase("reading the session"));
+        assert!(!outcome_is_unconfirmed(&read), "{read:#}");
+    }
+
+    let unsent = Error::new(Lost::NotSent);
+    assert!(!outcome_is_unconfirmed(&unsent));
+    let environment = Error::new(EnvironmentUnasked::after(&unsent));
+    assert!(!outcome_is_unconfirmed(&environment), "{environment:#}");
+    assert!(
+        format!("{environment:#}").contains("so nothing was deleted"),
+        "{environment:#}"
+    );
+    let refused = Error::new(crate::SupervisorError::helm(
+        farhelm_proto::ErrorKind::Conflict,
+        "refused".into(),
+    ));
+    assert!(!outcome_is_unconfirmed(&refused));
+}
+
+/// Fail if a notice reaches `harness`'s feed shortly after `what`. A notice is
+/// written by a task that outlives the reply, so the feed being empty at the
+/// reply proves nothing by itself.
+async fn assert_feed_stays_empty(harness: &rest_harness::Harness, what: &str) {
+    // sleep-ok: an observation window, since a notice that is never written announces nothing.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let notices = harness.store.notices().await.unwrap().notices;
+    assert!(notices.is_empty(), "{what}: {notices:?}");
+}
+
+/// Builds the supervisor's reply to a held removal from its request ID.
+type RemovalAnswer = Box<dyn FnOnce(u64) -> farhelm_proto::ControlMsg + Send>;
+
+/// Which request of a Delete or Replace a [`LateRemoval`]'s supervisor leaves
+/// unanswered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    /// The `DeleteSession` of an operation sent with this HTTP method.
+    Removal(&'static str),
+    /// The `CreateSession` of a Replace with, so its removal is never sent.
+    Create,
+}
+
+/// A Delete of `sess-1`, or a Replace with of it, whose host reply bound has
+/// passed while the supervisor still holds the removal's `DeleteSession`, or
+/// Replace's create ([`Held`]): the state in which whatever the operation ends with can no longer reach its
+/// client. The clock runs again, and the supervisor's side stays connected until
+/// [`Self::finish`].
+///
+/// The helm has already forgotten the session. So an ordinary cache wake cannot
+/// stand in for a notice's own wake of the feed, and a notice can name the
+/// session only by what was read when the request began.
+struct LateRemoval {
+    harness: rest_harness::Harness,
+    host: store::HostId,
+    reply: Option<tokio::sync::oneshot::Sender<RemovalAnswer>>,
+    close: tokio::sync::oneshot::Sender<()>,
+    peer: tokio::task::JoinHandle<()>,
+}
+
+impl LateRemoval {
+    /// The session's title, unlike its ID so that a notice naming only the ID
+    /// is told apart.
+    const TITLE: &'static str = "Fix the flaky build";
+
+    /// Send the Delete (`"DELETE"`) or the Replace with (`"POST"`) and wait out
+    /// its bound, checking that it answered its 504 there, which points to the
+    /// notices bell for a failure, with the removal already at the supervisor.
+    async fn begin(method: &'static str) -> Self {
+        Self::begin_held(Held::Removal(method)).await
+    }
+
+    /// [`Self::begin`] with `held` the request that the supervisor keeps. A
+    /// held create can't be [answered](Self::answer), only lost.
+    async fn begin_held(held_request: Held) -> Self {
+        use farhelm_proto::ControlMsg;
+        use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+        use tower::ServiceExt;
+
+        let method = match held_request {
+            Held::Removal(method) => method,
+            Held::Create => "POST",
+        };
+        let (path, body) = match method {
+            "DELETE" => ("/api/sessions/sess-1", ""),
+            _ => (
+                "/api/sessions/sess-1/replace",
+                r#"{"with":{"cwd":"/sess-1","command":{"command":"sh","yolo":false}}}"#,
+            ),
+        };
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let (request_held, seen) = tokio::sync::oneshot::channel();
+        let (reply, held) = tokio::sync::oneshot::channel::<RemovalAnswer>();
+        let (close, closed) = tokio::sync::oneshot::channel::<()>();
+        let peer = tokio::spawn(async move {
+            let (r, w) = tokio::io::split(peer_side);
+            let mut reader = FrameReader::new(r);
+            let mut writer = FrameWriter::new(w);
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+            if method == "POST" {
+                let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+                let ControlMsg::CreateSession { req_id, cwd, .. } = request else {
+                    panic!("expected replacement create, got {request:?}");
+                };
+                assert_eq!(cwd, "/sess-1");
+                if held_request == Held::Create {
+                    request_held.send(()).unwrap();
+                    let _ = closed.await;
+                    return;
+                }
+                let mut session = rest_harness::session("replacement", 1_700_000_001);
+                session.cwd = cwd;
+                writer
+                    .write_control(&ControlMsg::SessionCreated { req_id, session })
+                    .await
+                    .unwrap();
+            }
+            let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+            let ControlMsg::DeleteSession {
+                req_id, session_id, ..
+            } = request
+            else {
+                panic!("expected DeleteSession, got {request:?}");
+            };
+            assert_eq!(session_id, "sess-1");
+            request_held.send(()).unwrap();
+            // Without an answer, the test ends the connection instead.
+            if let Ok(answer) = held.await {
+                writer.write_control(&answer(req_id)).await.unwrap();
+            }
+            let _ = closed.await;
+        });
+
+        let mut session = rest_harness::session("sess-1", 1_700_000_000);
+        session.title = Self::TITLE.into();
+        let harness = rest_harness::spliced_helm_listing(client_side, vec![session]).await;
+        let host = rest_harness::local_id(&harness.store).await;
+        let router = harness.router();
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(harness.local_session_uri(path))
+            .header("host", "127.0.0.1:7433")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        tokio::time::pause();
+        let waiting = tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            (router.oneshot(request).await.unwrap(), start.elapsed())
+        });
+        rest_harness::within_reply_bound(seen)
+            .await
+            .expect("the supervisor fixture received the request it holds");
+        let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
+        rest_harness::assert_answered_at_reply_bound(waited, "the operation's reply");
+        assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
+            .await
+            .unwrap();
+        let timed_out = String::from_utf8_lossy(&body);
+        assert!(
+            timed_out.contains("fails or can't be confirmed, Notifications will say why"),
+            "{timed_out}"
+        );
+        tokio::time::resume();
+
+        harness
+            .fleet
+            .edit(host, |script| script.sessions.retain(|s| s.id != "sess-1"));
+        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        harness
+            .manager
+            .forget_session(&claim, "sess-1")
+            .await
+            .unwrap();
+        Self {
+            harness,
+            host,
+            reply: Some(reply),
+            close,
+            peer,
+        }
+    }
+
+    /// Let the supervisor answer the held removal.
+    fn answer(&mut self, answer: impl FnOnce(u64) -> farhelm_proto::ControlMsg + Send + 'static) {
+        let reply = self.reply.take().expect("the removal is answered once");
+        assert!(
+            reply.send(Box::new(answer)).is_ok(),
+            "the supervisor fixture still holds the removal"
+        );
+    }
+
+    /// End the operation with `end` and return the notice that this puts in the
+    /// feed, which was empty until then. The feed is read only after a wake, so
+    /// this also requires the notice to wake it once it is saved.
+    async fn notice_once_ended(
+        &mut self,
+        end: impl FnOnce(&mut Self),
+    ) -> farhelm_proto::notices::Notice {
+        let mut revisions = self.harness.manager.events().subscribe();
+        assert!(
+            self.harness
+                .store
+                .notices()
+                .await
+                .unwrap()
+                .notices
+                .is_empty()
+        );
+        end(self);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                revisions.changed().await.unwrap();
+                let notices = self.harness.store.notices().await.unwrap().notices;
+                if let Some(notice) = notices.into_iter().next() {
+                    break notice;
+                }
+            }
+        })
+        .await
+        .expect("committing the notice must wake the feed")
+    }
+
+    /// Let the supervisor's side go, and surface any failure in it.
+    async fn finish(self) {
+        drop(self.reply);
+        drop(self.close);
+        self.peer.await.unwrap();
+    }
 }
 
 /// The supervisor can protect an unseen tab or a restarted agent only if

@@ -2,6 +2,7 @@
 summary = "App-wide messages and alerts: persistent condition notices (stable keys, read/resolved, trash failures by incarnation, session ceiling, login PATH), the durable announcement queue (release table, signed feed v1), and ntfy alerts (connection-local waiting policy, grace and withdrawals, one bounded fleet queue, quiet hours, blocked alerts, write-only settings)."
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
+implements_rules = ["R-5ET5A"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -81,10 +82,12 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   and diagnostics, and a host-wide diagnostic prevents all resolution from that listing; a queued Retry, an old host's
   listing, unreachability and cleanup receipts resolve nothing.
 - R-DEVQF: Resolving a notice also marks it read, so reopening retained history never re-alerts it.
-- R-068V0: Once the helm's reply deadline for a Delete or Replace has passed, a late cleanup notice is saved under the
-  host and session and wakes the notices feed; a timely client reply adds nothing to the notice history (an agent
-  Delete's notice is still saved even when its reply is timely: R-3SVK0).
-- R-T383X: Marking a late Delete's notice read also resolves it.
+- R-068V0: Once the helm's reply deadline for a Delete or Replace has passed, a late cleanup notice, or the reason the
+  operation failed or could not be confirmed, is saved under the host and session and wakes the notices feed (a
+  whole-environment Delete follows R-3575J); a timely client reply adds nothing to the notice history (an agent Delete's
+  notice is still saved even when its reply is timely: R-3SVK0).
+- R-T383X: Marking a late Delete's notice read also resolves it, as it does for a late Delete or Replace that failed or
+  could not be confirmed.
 - R-359X4: Historical login PATH notices remain readable with a fixed message. The helm stores no PATH values or failure
   details in them and never creates a new one.
 - R-GFYXA: `GET /api/notices` returns history newest first; `POST /api/notices/marks` needs an explicit action and exact
@@ -169,19 +172,35 @@ review
 enforced_by:
 test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting
 
-### R-068V0: Late Delete notices
+### R-068V0: Late Delete and Replace notices
 
-Beyond R-CP3RF (a timed-out Delete's or Replace's checkout notice reaches the bell once the host reports): if the helm's
-reply deadline expires, it saves any late cleanup notice under the host and the removed session's ID and wakes the
-notices feed after committing it. This includes Replace's source Delete. A timely client reply carries its own notice
-and adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely (R-3SVK0).
+Beyond R-CP3RF (a timed-out Delete's or Replace's checkout notice, or the reason it failed or could not be confirmed,
+reaches the bell once the operation ends): if the helm's reply deadline expires, it saves any late cleanup notice, or
+the reason a late Delete or Replace failed or could not be confirmed, under the host and the session's ID and wakes the
+notices feed after committing it. This includes Replace's source Delete and the Delete of one session in an environment;
+a whole-environment Delete follows R-3575J. A failed or unconfirmed one names the session and is marked as such:
+unconfirmed when the request was sent, or may have been, and no usable answer came. It never hides a later cleanup
+notice. A newer one for the same session and action replaces it as a new row, so that marking the old one read cannot
+hide the new one (as in R-809DX). A late Delete's answer that the session no longer exists adds nothing; a Replace that
+fails because its source is gone is saved like any other failure. A timely client reply, a failure included, carries its
+own text and adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely
+(R-3SVK0).
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed, review
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_of_a_session_already_gone_adds_nothing_to_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_timely_delete_or_replace_failure_adds_nothing_to_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_a_request_that_may_have_been_acted_on_is_unconfirmed,
+test:crates/farhelm-helm/src/agent_requests.rs::a_late_environment_delete_that_does_not_succeed_says_why_in_the_bell,
+test:crates/farhelm-helm/src/notices.rs::a_mark_for_an_older_late_failure_leaves_a_newer_one_unread,
+test:crates/farhelm-helm/src/notices.rs::late_problems_and_cleanup_notices_never_hide_each_other, review
 
 ### R-T383X: Read resolves a late Delete's notice
 
-A late Delete's notice has no later condition to resolve it, because the Delete it reports has already finished; the
-read mark is what resolves it.
+A late Delete or Replace notice has no later condition to resolve it, even when its outcome could not be confirmed: a
+cleanup notice that still arrives (R-5T0NE) is a notice of its own and resolves nothing; the read mark is what resolves
+it.
 
 enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
 

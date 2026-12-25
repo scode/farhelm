@@ -26,7 +26,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
   or Clone on it is refused; opening it stays possible, even while its Delete is pending.
 - R-FYHV7: Lifecycle actions and their results survive switching sessions; a failure or partial result shows on the
-  source row and at the top when reopened.
+  source row and at the top when reopened (past the reply deadline, the failure or cleanup notice of a Replace or of one
+  session's Delete shows in the notices bell instead).
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -114,7 +115,8 @@ the environments-sandbox-sessions and environments-containers parts.
   command launch reruns its saved start command.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched; if the following removal
-  fails, the reply names both sessions and the user resolves it by hand (accepted gap in detail).
+  fails, the reply (past the reply deadline, the notice in the notices bell) names both sessions and the user resolves
+  it by hand (accepted gap in detail).
 - R-2RVX3: Replace is offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or
   declared Cursor (R-HPYP7) or old Grok offers only Replace with.
 - R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
@@ -190,7 +192,11 @@ review
 
 ### R-FYHV7: Results survive switching sessions
 
-Switching to another session does not cancel or lose a lifecycle action or its result.
+Switching to another session does not cancel or lose a lifecycle action or its result. When the Delete of one session or
+a Replace ends after the helm's reply deadline, its failure or cleanup notice appears in the notices bell instead
+(R-CP3RF). The row keeps the message that the operation is still running until the session's next operation, a window
+reset, or the row goes. The Delete of a session in an environment leaves no such message on the row
+(`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
@@ -486,7 +492,8 @@ review
 ### R-5ET5A: Create first, then delete
 
 Replace, plain or with an override, runs the create before the delete. If the create succeeds and the removal that
-follows fails, the reply names both sessions.
+follows fails, the reply names both sessions. Past the reply deadline, the notice in the notices bell names them instead
+(R-CP3RF).
 
 Accepted gap: whether the source is still there after a failed removal depends on how the removal failed; the user
 checks or removes it by hand. Replace never rolls the create back, which would kill an agent the caller just asked for,
@@ -494,7 +501,8 @@ and never claims success, which would hide a session or an uncertainty the calle
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_create_fails_leaves_the_source_untouched,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed
 
 ### R-2RVX3: Where Replace is offered
 

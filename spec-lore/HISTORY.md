@@ -1537,6 +1537,10 @@ retired: R-ZP6WB
   until the user dismisses it or the window's session with its helm is reset, notices from several Deletes are shown
   together, and a later Delete's result never replaces one; source: triage outcome
   `delete-notice-band-drops-left-behind-paths.md` and planning answers for `deletes-finish-or-say-why`.
+- 2026-12-24 (R-CP3RF): the maintainer approved that when Delete or Replace already timed out, the notices bell also
+  gives the reason it failed or could not be confirmed, not only the checkout it left behind. This extends the
+  2026-09-28 confirmation; source: the `deletes-finish-or-say-why` plan (triage outcome
+  `late-delete-replace-failure-only-logged.md`).
 
 ## Restart and resume
 

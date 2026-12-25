@@ -216,8 +216,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   before counting sessions or sealing the environment. Whole-environment Delete refuses the check.
 - R-GMSJ7: When the request was not sent or got no timely answer, the helm returns `ENVIRONMENT_UNASKED_HEADER` and the
   client offers the warned whole-environment Delete.
-- R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record
-  (list in detail).
+- R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record,
+  and a session Delete that failed or could not be confirmed also in the notices bell (list in detail).
 - R-5T0NE: A late non-final Delete reply that carries a cleanup notice still puts that notice in the bell.
 - R-3575J: A late failure of the whole-environment Delete reaches only the helm's log, except on a host whose seal the
   helm already knew, where the seal record keeps it with Retry.
@@ -907,12 +907,14 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_delete_that_cannot_be_decided_
 
 - A late `Deleted` removes the session from the pushed list, without its count.
 - A late seal shows through the seal record: the host shows `Deleting`, then is gone, or failed with Retry. A late Retry
-  shows the same way.
-- A late "nothing decided" or refusal leaves the session listed; the next Delete takes the warned lane once the host
-  shows as not connected.
+  shows the same way. If the session Delete itself runs the destruction and it fails, the reason is also in the bell
+  (R-068V0). A destruction started later from the listing (R-R77B1) shows only on the host.
+- A late "nothing decided" or refusal leaves the session listed, with the reason in the notices bell (R-068V0); the next
+  Delete takes the warned lane once the host shows as not connected.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/farhelm-helm/src/agent_requests.rs::a_late_environment_delete_that_does_not_succeed_says_why_in_the_bell,
 review
 
 ### R-5T0NE: Late cleanup notices
