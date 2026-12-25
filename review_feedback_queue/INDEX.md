@@ -19,10 +19,9 @@ consequences.
   of #5954 (borderline `highest`/`other`, elevated from reviewer's `other`).
 
 - [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
-  After a supervisor restart, if a direct agent's host dies while its output is replayed
-  (`direct_agent/runtime.rs:3940`), bulk Replace sees no conversation and deletes a resumable session (or, after a
-  failed Delete that ended the host, `KnownRun` forgets it, `:2800`; two faults; `R-XJFA6` may accept it; borderline,
-  elevated from reviewer's `other`).
+  If a direct agent names its first conversation while no supervisor runs and its host ends too, bulk Replace sees no
+  conversation and deletes a resumable session (what is left of a finding fixed otherwise; refusing would refuse every
+  such session after a reboot; `R-XJFA6` may accept it; borderline, elevated from reviewer's `other`).
 
 - [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
   When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the

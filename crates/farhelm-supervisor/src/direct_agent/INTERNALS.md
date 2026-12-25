@@ -140,7 +140,8 @@ either, so the runtime drops the core, replaces the channel and marks its link g
 refused from then on; a Restart then has no transcript to carry from this runtime
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5). A host refused for good is retired in
 the same one step. What a later read still needs is kept: the queued prompts, the last accepted model and effort, the
-agent's last error output, and whether it can continue a conversation.
+agent's last error output, whether it can continue a conversation, and, for a marked Replace alone
+(`crates/farhelm-proto/CONTRACT.md`, R-M429Y), the conversation it last named and whether it left output unread.
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step

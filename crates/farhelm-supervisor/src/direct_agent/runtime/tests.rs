@@ -1219,6 +1219,8 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         followed: true,
         replaced_launch: false,
         dropped_config_overrides: None,
+        last_named: None,
+        unread: false,
         dropped_stderr_tail: None,
     };
     sync_viewers(&mut state);
@@ -3408,6 +3410,8 @@ fn shared_with_history() -> SharedState {
         followed: true,
         replaced_launch: false,
         dropped_config_overrides: None,
+        last_named: None,
+        unread: false,
         dropped_stderr_tail: None,
     };
     sync_viewers(&mut state);
@@ -9663,6 +9667,10 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         recordings: Vec::new(),
         prompt_id: None,
     };
+    let named = NamedConversation {
+        conversation: "s1".to_string(),
+        offset: 9,
+    };
     for (carried, root) in [(pinned, Some(pinned)), (reused, None)] {
         let handle = DirectAgentHandle::start(config_at(
             socket.clone(),
@@ -9673,6 +9681,8 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
                 queued: vec![held.clone()],
                 followed: true,
                 replaced_launch: false,
+                last_named: Some(named.clone()),
+                unread: true,
                 continues_none: true,
                 refused: false,
             },
@@ -9695,6 +9705,12 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         assert_eq!(handle.carried_run().queued, std::slice::from_ref(&held));
         assert!(handle.continues_no_conversation());
         assert!(kept.followed && handle.followed_a_run());
+        assert_eq!(kept.last_named.as_ref(), Some(&named));
+        assert!(kept.unread && handle.reading().unread);
+        assert_eq!(
+            handle.reading().conversation.as_ref(),
+            Some(&named.conversation)
+        );
     }
 }
 
@@ -9741,6 +9757,16 @@ pub(crate) struct StandInAgentHost {
     pub(crate) mute: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// What a [`StandInAgentHost`] does when a client asks for its output.
+#[derive(Clone)]
+enum OnRead {
+    /// End the connection and go on serving new ones.
+    HangUp,
+    /// Go for good, having sent this checkpoint and none of the output its
+    /// `Info` says follows: a host that dies while a client catches up.
+    SendCheckpointAndDie(Vec<u8>),
+}
+
 impl StandInAgentHost {
     /// [`Self::serve`] with pid 1 for its child, which is never a host's
     /// child and so is never pinned, as when the child's identity cannot be
@@ -9755,6 +9781,28 @@ impl StandInAgentHost {
     /// else ends the connection. Requires a Tokio runtime, and `socket`'s
     /// directory to exist.
     pub(crate) fn serve(socket: &std::path::Path, tag: Vec<u8>, child_pid: u32) -> Self {
+        Self::answering(socket, tag, child_pid, OnRead::HangUp)
+    }
+
+    /// [`Self::serve`], but a host that dies as a client reads its output,
+    /// right after its stored `checkpoint`: one byte of output is still to
+    /// come, so the client has not caught up, and its socket is gone before
+    /// the client can tell.
+    fn dying_mid_read(
+        socket: &std::path::Path,
+        tag: Vec<u8>,
+        child_pid: u32,
+        checkpoint: Vec<u8>,
+    ) -> Self {
+        Self::answering(
+            socket,
+            tag,
+            child_pid,
+            OnRead::SendCheckpointAndDie(checkpoint),
+        )
+    }
+
+    fn answering(socket: &std::path::Path, tag: Vec<u8>, child_pid: u32, on_read: OnRead) -> Self {
         use agent_host::protocol::{ClientMessage, HostMessage, Info, StdinState, encode_host};
         use tokio::io::AsyncWriteExt as _;
 
@@ -9763,10 +9811,17 @@ impl StandInAgentHost {
         let seen = Arc::clone(&shut_down);
         let mute = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let muted = Arc::clone(&mute);
+        let path = socket.to_path_buf();
+        let end = match on_read {
+            OnRead::HangUp => 0,
+            OnRead::SendCheckpointAndDie(_) => 1,
+        };
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.expect("accept");
                 let tag = tag.clone();
+                let on_read = on_read.clone();
+                let path = path.clone();
                 let seen = Arc::clone(&seen);
                 let muted = Arc::clone(&muted);
                 tokio::spawn(async move {
@@ -9787,12 +9842,24 @@ impl StandInAgentHost {
                                 checkpoint_seq: 1,
                                 checkpoint_offset: 0,
                                 tail_start: 0,
-                                end: 0,
+                                end,
                                 input_accepted: 0,
                                 input_written: 0,
                                 stdin: StdinState::Open,
                                 tag: tag.clone(),
                             }),
+                            Some(ClientMessage::Read(_)) => {
+                                if let OnRead::SendCheckpointAndDie(blob) = on_read {
+                                    std::fs::remove_file(&path).expect("take the socket away");
+                                    let record = HostMessage::CheckpointRecord {
+                                        seq: 1,
+                                        offset: 0,
+                                        blob,
+                                    };
+                                    let _ = stream.write_all(&encode_host(&record)).await;
+                                }
+                                return;
+                            }
                             Some(ClientMessage::Shutdown) => {
                                 seen.store(true, std::sync::atomic::Ordering::SeqCst);
                                 let _ = stream.write_all(&encode_host(&HostMessage::Goodbye)).await;
@@ -10081,4 +10148,138 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
         })
     );
     stand_in.task.abort();
+}
+
+/// A runtime whose host answered, gave it `core`'s state as its checkpoint,
+/// and died with output still to send, so that no run was ever published
+/// (its link reads `Gone`), started from `known`.
+async fn lost_mid_read(mut core: Core, known: KnownRun) -> DirectAgentHandle {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let agents = crate::hosts::ensure_agents_dir(dir.path()).expect("the agent directory");
+    let socket = crate::hosts::HostName::random()
+        .expect("a host name")
+        .socket_in(&agents);
+    let config = config_at(socket.clone(), known);
+    // This process stands in for the agent: a child that can be pinned.
+    let stand_in = StandInAgentHost::dying_mid_read(
+        &socket,
+        config.tag.encode().expect("a tag"),
+        std::process::id(),
+        checkpoint::encode(core.checkpoint_body()),
+    );
+    let handle = DirectAgentHandle::start(config);
+    until(&handle, "the host to read as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert!(!handle.followed_a_run(), "premise: it never caught up");
+    assert!(handle.adopted_process().is_some(), "premise: it was read");
+    stand_in.task.abort();
+    handle
+}
+
+/// [`lost_mid_read`] of an agent that had named no conversation in what was
+/// read of its output, for the service's tests of bulk Replace.
+pub(crate) async fn nameless_run_lost_mid_read() -> DirectAgentHandle {
+    let core = core();
+    assert_eq!(core.status().conversation, None, "premise: none was named");
+    lost_mid_read(core, KnownRun::default()).await
+}
+
+/// Why: bulk Replace deletes the session it replaces, and what a run still
+/// catching up with its host had named went with it unseen when that host
+/// died, so the session read as having named no conversation and was started
+/// over (R-M429Y). The conversation must not be shown or saved instead: such
+/// a run can hold one it already left (R-K32D7).
+///
+/// Specified: a host whose checkpoint names `s1` dies before a runtime has
+/// caught up with it. The runtime publishes no run and carries no
+/// conversation, but its reading for bulk Replace names `s1`, and so does
+/// that of a runtime reopened from what it knew. A host whose checkpoint
+/// names none leaves none. Both readings say that output was left unread,
+/// since the host had more to send, where the agent could have named one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_lost_while_catching_up_leaves_its_conversation_to_the_reading() {
+    for (core, named) in [(idle_with_history(), Some("s1")), (core(), None)] {
+        assert_eq!(core.status().conversation.as_deref(), named, "premise");
+        let handle = lost_mid_read(core, KnownRun::default()).await;
+        assert_eq!(handle.status().core, None, "nothing is published");
+        assert_eq!(handle.carried_run().conversation, None);
+        assert_eq!(handle.reading().conversation.as_deref(), named);
+        assert!(handle.reading().unread, "the host had more to send");
+
+        let socket = handle.socket().to_path_buf();
+        let reopened = DirectAgentHandle::start(config_at(socket, handle.known_run()));
+        until(&reopened, "the host to read as gone again", |status| {
+            status.link == Link::Gone
+        })
+        .await;
+        assert_eq!(reopened.status().core, None);
+        assert_eq!(reopened.reading().conversation.as_deref(), named);
+        assert!(reopened.reading().unread);
+    }
+}
+
+/// Why: a run whose output waits for room (R-PS4ZX) is published although it
+/// stopped short of what its host holds, and it is behind for a moment more
+/// while that output is read again. If the host then goes, the rest is lost,
+/// and the agent may have named a conversation in it, so bulk Replace must
+/// not take the session for one that never had any (R-M429Y).
+///
+/// Specified: once the host of such a run is gone, the reading says output
+/// was left unread, and so does what a reopened runtime is started with,
+/// taken before or after the host went. The same holds for a run reading
+/// again that has not reached the end its host gave. A run that has read to
+/// that end leaves nothing unread.
+#[test]
+fn a_host_lost_while_its_output_waits_leaves_it_unread() {
+    for (waits, behind) in [(true, 0), (false, 5), (false, 0)] {
+        let unread = waits || behind > 0;
+        let mut core = core();
+        assert_eq!(core.status().conversation, None, "premise: none was named");
+        core.deferred = waits;
+        core.replay_end = core.offset() + behind;
+        let handle = serving(core);
+        assert_eq!(handle.reading().unread, unread);
+        assert_eq!(handle.known_run().unread, unread);
+        retire(&handle.shared, Link::Gone);
+        assert_eq!(handle.reading().unread, unread);
+        assert_eq!(handle.known_run().unread, unread);
+    }
+}
+
+/// Why: a reconnect reads the host's output again beside the run it is to
+/// replace, so both can be dropped when the host goes, in either order. The
+/// one that read less can name a conversation the agent already left, and
+/// bulk Replace would then miss the newer one, or refuse over one that was
+/// recorded and left (R-M429Y).
+///
+/// Specified: a dropped run's conversation replaces one named at the same
+/// place in the host's output or an earlier one, never one named further on,
+/// and a run that names none leaves what was known.
+#[test]
+fn the_conversation_named_furthest_into_the_output_is_kept() {
+    let core_naming = idle_with_history();
+    let at = core_naming.offset();
+    let named = |conversation: &str, offset| {
+        Some(NamedConversation {
+            conversation: conversation.to_string(),
+            offset,
+        })
+    };
+    let own = named("s1", at);
+    assert!(at > 0, "premise: it read some output");
+    assert_eq!(last_named(None, &core_naming), own);
+    assert_eq!(last_named(named("s0", at - 1), &core_naming), own);
+    assert_eq!(last_named(named("s0", at), &core_naming), own);
+    let later = named("s2", at + 1);
+    assert_eq!(last_named(later.clone(), &core_naming), later);
+    assert_eq!(last_named(later.clone(), &core()), later);
+    assert_eq!(last_named(None, &core()), None);
+
+    let handle = serving(core_naming);
+    handle.shared.state.lock().expect("state").last_named = later.clone();
+    assert_eq!(handle.known_run().last_named, later);
+    retire(&handle.shared, Link::Gone);
+    assert_eq!(handle.reading().conversation.as_deref(), Some("s2"));
 }
