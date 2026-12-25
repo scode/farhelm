@@ -3392,7 +3392,7 @@ mod voice {
         cx.update(|_, cx| {
             for _ in 0..farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS {
                 let (id, _) = recordings::six_seconds("a", "Listen.", cx);
-                view.update(cx, |view, cx| view.voice_attach(id, cx));
+                view.update(cx, |view, cx| view.voice_attach(id, None, cx));
             }
         });
         click(cx, "voice-send");
@@ -3715,6 +3715,124 @@ mod voice {
             ),
             "{sent:?}"
         );
+    }
+
+    /// Run `/clear` in the open chat and check that it reached the agent.
+    fn clear_chat(cx: &mut VisualTestContext, agent: &mut FakeDirectAgent) {
+        agent.received();
+        cx.simulate_input("/clear");
+        settle(cx);
+        keys(cx, "enter");
+        settle(cx);
+        let sent = agent.received();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [FakeDirectAgentRequest::Input {
+                    input: DirectAgentInput::NewConversation,
+                    delivered: true,
+                }]
+            ),
+            "{sent:?}"
+        );
+    }
+
+    /// The fresh conversation makes the chat attach again, as a dropped link does.
+    fn reattach_chat(cx: &mut VisualTestContext, agent: &mut FakeDirectAgent) {
+        agent.drop_proven_link();
+        settle(cx);
+        agent.attach();
+        agent.output(ready_snapshot(vec![]));
+        agent.replay_complete();
+        settle(cx);
+    }
+
+    /// The dictated prompts the agent was given since the last look, by attachment.
+    fn dictated_prompts(agent: &mut FakeDirectAgent) -> Vec<String> {
+        agent
+            .received()
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeDirectAgentRequest::Input {
+                    input: DirectAgentInput::SendPrompt { attachments, .. },
+                    delivered: true,
+                } => Some(attachments.join(" ")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Send counts from the press, not from the upload that follows once the
+    /// recorder has delivered its last audio. A `/clear` in that gap ends the
+    /// conversation the prompt was for, so it may not send itself.
+    #[gpui::test]
+    fn voice_clear_while_the_last_audio_drains_sends_nothing(cx: &mut TestAppContext) {
+        let (cx, view, mic, mut agent, _helm, mut transfers) = live_chat(cx);
+        send_from_chat(cx, &mic, 0);
+        clear_chat(cx, &mut agent);
+        assert!(transfers.take().is_empty(), "the recorder isn't done");
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![3],
+                capped: false,
+            })
+            .unwrap();
+        settle(cx);
+        let (_, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!(bytes, voice::wav(&[1, 2, 3]));
+        answer.answer(Ok("/srv/voice.wav".into()));
+        settle(cx);
+        assert_eq!(dictated_prompts(&mut agent), [""; 0]);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.chips()),
+            ["/srv/voice.wav"]
+        );
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.draft(cx)).as_deref(),
+            Some(farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE)
+        );
+        assert!(test_support::label(cx, "voice-kept-status").is_none());
+    }
+
+    /// The fresh conversation makes the view attach again, which closes the
+    /// microphone whether the user was still talking or had just pressed Send.
+    /// Either way what they said waits at the session, and one Send of theirs
+    /// puts it into the new conversation.
+    #[gpui::test]
+    fn voice_clear_that_reattaches_keeps_the_recording(cx: &mut TestAppContext) {
+        let (cx, _view, mic, mut agent, _helm, mut transfers) = live_chat(cx);
+        for (index, sent) in [false, true].into_iter().enumerate() {
+            if sent {
+                send_from_chat(cx, &mic, index);
+            } else {
+                assert!(cx.update(controller::press));
+                cx.update(controller::release);
+                for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
+                    mic.starts.borrow()[index].events.try_send(event).unwrap();
+                }
+                settle(cx);
+            }
+            clear_chat(cx, &mut agent);
+            assert_eq!(
+                cx.update(|_, cx| controller::active(cx)),
+                !sent,
+                "a clear alone leaves an open recording running"
+            );
+            assert!(!mic.starts.borrow()[index].events.is_closed());
+            reattach_chat(cx, &mut agent);
+            assert!(mic.starts.borrow()[index].events.is_closed());
+            assert!(transfers.take().is_empty());
+            assert!(test_support::label(cx, "voice-kept-status").is_some());
+            click(cx, "voice-kept-send");
+            settle(cx);
+            let (_, bytes, answer) = recording_upload(&mut transfers);
+            assert_eq!(bytes, voice::wav(&[1, 2]));
+            answer.answer(Ok("/srv/voice.wav".into()));
+            settle(cx);
+            assert_eq!(dictated_prompts(&mut agent), ["/srv/voice.wav"]);
+            assert!(test_support::label(cx, "voice-kept-status").is_none());
+        }
     }
 
     /// Opening another session takes a chat's view apart, unlike opening a tab

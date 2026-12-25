@@ -600,7 +600,7 @@ impl Uploaded {
         self.voice.as_ref().map(|voice| voice.left)
     }
 
-    /// The direct agent checks whether the user left its surface during this upload.
+    /// The direct agent checks whether its view was lost or a `/clear` ran since Send.
     pub(crate) fn direct_guard(&self) -> Option<u64> {
         match self.voice.as_ref()?.submit_guard {
             SubmitGuard::Direct(guard) => Some(guard),

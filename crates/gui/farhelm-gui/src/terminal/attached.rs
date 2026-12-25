@@ -1906,14 +1906,14 @@ impl AttachedTerminal {
     /// Start watching for input and dialogs that would make an automatic Enter unsafe. Call this as soon as the
     /// user sends, since they can already type while the recorder delivers its last buffer. `window` must be the
     /// one drawing this terminal, because its open dialogs are part of the snapshot.
-    pub(crate) fn voice_guard(&self, window: &Window, cx: &App) -> VoiceGuard {
-        VoiceGuard {
+    pub(crate) fn voice_guard(&self, window: &Window, cx: &App) -> attachments::SubmitGuard {
+        attachments::SubmitGuard::Terminal(VoiceGuard {
             destination: self.voice_destination,
             input: self.user_inputs,
             window: window.window_handle(),
             layer: layers::last_focus_layer(window, cx),
             can_submit: !layers::focus_layer_open(window, cx) && self.marked.is_none(),
-        }
+        })
     }
 
     /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it. Pass the `guard` taken at
@@ -1924,21 +1924,17 @@ impl AttachedTerminal {
     pub(crate) fn voice_attach(
         &mut self,
         id: RecordingId,
-        guard: Option<VoiceGuard>,
+        guard: Option<attachments::SubmitGuard>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
         // Typing and dialogs since Send leave a changed count or layer for `recording_input` to find. A composition the
         // user abandons before the upload finishes sends no input and leaves nothing, so look for one here too.
-        guard.can_submit &= self.marked.is_none();
-        self.offer(
-            vec![Offered::Recording(
-                id,
-                attachments::SubmitGuard::Terminal(guard),
-            )],
-            cx,
-        );
+        if let attachments::SubmitGuard::Terminal(guard) = &mut guard {
+            guard.can_submit &= self.marked.is_none();
+        }
+        self.offer(vec![Offered::Recording(id, guard)], cx);
     }
 
     /// What to type for a finished recording. One input group keeps Enter behind the complete paste on the same
