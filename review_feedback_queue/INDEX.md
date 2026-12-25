@@ -2830,10 +2830,6 @@ consequences.
   `terminal-host/SPEC.md` says the host reads at most `MAX_SPEC + 4` bytes from stdin, but `start()` (`spawn.rs:55`)
   reads up to `MAX_SPEC + 5`, as the agent host's `R-B3W16` correctly says.
 
-- [`terminal-host-decoder-limits-untested.md`](terminal-host-decoder-limits-untested.md) — Test gap:
-  `terminal-host/tests/protocol_codec.rs:579,670` claim every refusal, but no test covers the tag, snapshot, dimension
-  and host-field limits or the edges of the journal cap.
-
 - [`stale-installer-lock-cleanup-untested.md`](stale-installer-lock-cleanup-untested.md) — Test gap:
   `locks_held_by_others_refuse_before_anything_changes` (`installation/install/tests.rs:864`) never creates a marked
   lock folder, and the one test that does can skip itself (`R-3WG6J`, `R-1172X`).
