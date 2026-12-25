@@ -1,6 +1,62 @@
-# Redesign direct-agent slash commands and `/clear` to end edge-case whack-a-mole
+# Redesign how direct agents queue, send, stop and clear messages to end edge-case whack-a-mole
 
 Status: open
+
+## Direction settled on 2026-12-24
+
+The objective is wider than slash commands and `/clear`: end the stream of bugs in how the chat view queues, sends,
+stops and clears messages. Opus, Neon and Astra looked at the open findings, the landed fixes and the queued plans
+again, on `main` as of that day. The sections below this one record the first assessment. Where they differ, this
+section wins.
+
+### What is fundamentally wrong
+
+Three things are not recorded anywhere, so the code guesses them from order, text and timing:
+
+- **What became of a message.** The host knows, but does not say so by ID. The app infers it in about ten places.
+- **What a draft means.** The same text can be Farhelm's `/clear`, the agent's own, or a message sent an hour ago.
+- **What a stop is aimed at.** A cancel names no turn, so it hits whichever is open when it arrives.
+
+`/clear` made every wrong guess expensive, because it threw waiting messages away.
+
+### What was decided
+
+- `/clear` refuses on a busy agent instead of discarding, provided that Escape always gets the agent to idle. In the
+  maintainer's words: "The user has to be able to be like, 'Stop doing shit. I want to clear right now,' but it is
+  totally fine that I can't just /clear without first canceling in-flight work." This settles the split between
+  discarding and clearing: there is no discard any more.
+- The host keeps one record of every message's fate, and the app settles its own copy by ID.
+- The slash menu is rebuilt around a recorded pick, not only frozen. One Enter still runs a command.
+- With a form open, the first Escape puts it away and the next one stops the agent.
+- `/clear` for Antigravity later sets up the new conversation in the background and switches when it is ready. This
+  comes after Codex, which needs the same thing.
+
+### The order of the work
+
+`stop-first-then-clear`, then `keep-typed-messages`, then `slash-menu-keeps-the-pick`, then `direct-agent-codex` (which
+belongs to `efforts/direct-agent-experience.md`), then the background `/clear`. Each of the first three removes
+bookkeeping that the next one would otherwise have to carry along.
+
+### Checked on a real agent
+
+Antigravity 1.6.4 on 2026-12-24, each case once: one cancel ended a turn waiting on a foreground command in 26 ms, and a
+turn kept open by a background command in 38 ms. Both commands were gone, and a new conversation could be opened right
+after. An agent that hangs was not tested.
+
+### Before planning the background `/clear`
+
+- Does one `agy acp` process keep two conversations open at once, with mode, model and effort separate for each? If they
+  are shared by the process, preparing a conversation could change what the live Guarded one may do.
+- Is the wait for a `/clear` long enough to notice? Until then it only makes a failed `/clear` harmless.
+- What did the Codex plan build that can be reused?
+
+### Questions for reassessment
+
+- Do new findings in this area still come from guessing, or are they ordinary bugs? Search the code for the names that
+  `keep-typed-messages` said must be gone.
+- Is `R-51AQN` as short as `slash-menu-keeps-the-pick` promised?
+
+## The first assessment, 2026-12-23
 
 Direct-agent slash commands and `/clear` landed on 2026-12-11
 ([#5279](https://github.com/scode/farhelm/pull/5279/changes)–[#5281](https://github.com/scode/farhelm/pull/5281/changes),
@@ -29,9 +85,8 @@ and supervisor `/clear` lifecycle—without sacrificing responsive, low-friction
 - **No two-Enter slash menu (rejected by the maintainer on 2026-12-23).** Requiring the user to hit Enter twice when
   picking `/clear` (or another command) from the slash menu is off the table as unacceptable UX. Any desktop redesign
   must preserve single-step execution from the menu (or find another mechanism that does not add an extra Enter).
-- **Queue discard vs. `/clear` split is undecided.** Whether `/clear` while busy should refuse and leave the queue alone
-  (splitting queue discard into its own action) or keep its combined behavior is open—do not assume either way without
-  settling it with the maintainer.
+- **`/clear` never discards messages (settled on 2026-12-24).** On a busy agent it refuses and leaves the queue alone,
+  and Escape gets the agent to idle.
 - **Keep the existing supervisor runtime architecture unless a live probe forces otherwise.** Both assessments advise
   keeping the single host queue, serialized driver, write-ahead delivery, checkpoint-before-publication, and the same
   running agent process. Spawning a new process per `/clear` is a fallback only if a provider cannot isolate
@@ -309,6 +364,9 @@ in `TODO.md`, from the review of `lost-tool-details`). The Guarded `/clear` outp
   `efforts/direct-agent-experience.md` (planned Codex `/clear` design using separate candidate IDs).
 
 ## Reassessment guidance
+
+NOTE: This was written on 2026-12-23, before the direction was settled. The questions to ask now are in "Direction
+settled on 2026-12-24".
 
 Uncertainty is high right now: the two-Enter desktop option is ruled out, the queue-discard split is undecided, and live
 Antigravity multi-conversation semantics are unverified. Do not queue a broad stack of implementation plans yet. In the
