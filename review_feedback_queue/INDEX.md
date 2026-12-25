@@ -340,10 +340,6 @@ consequences.
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
 
-- [`trailing-config-import-modeless-open-panel.md`](trailing-config-import-modeless-open-panel.md) — Interacting with
-  Settings while the modeless Open file panel is up can open the import question over another section or Close prompt,
-  leave the visible page blank, and hide the import outcome/warning.
-
 - [`trailing-direct-agent-scroller-missing-hover-modality.md`](trailing-direct-agent-scroller-missing-hover-modality.md)
   — Direct-agent transcript scroller omits InputModalityIndependent hover mode, so any key press drops hover, breaks
   Escape dismissal, disables wheel/output hover tracking, and lowers raised refusals.

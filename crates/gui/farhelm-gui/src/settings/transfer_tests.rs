@@ -29,6 +29,7 @@ use super::tests::{
 };
 use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID, TUNNELS_ID};
 use crate::actions::THIS_PLATFORM;
+use crate::notices::{DroppedTransfer, Notice};
 use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{any_open, bounds, click, focused_id, frame, keys, settle};
@@ -964,6 +965,373 @@ fn moving_on_while_the_file_is_checked_opens_no_question(cx: &mut TestAppContext
         line.starts_with("Import cancelled because you moved"),
         "{line}"
     );
+}
+
+/// The one inspection the GUI started since the last call, of [`bundle_file`]: its answer.
+fn one_inspection(fake: &mut FakeTransfers) -> FakeAnswer<ConfigBundleInspection> {
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one inspection: {started:?}");
+    match started.remove(0) {
+        FakeTransfer::InspectConfigImport { file, answer } => {
+            assert_eq!(file, bundle_file());
+            answer
+        }
+        other => panic!("expected an inspection, got {other:?}"),
+    }
+}
+
+/// Press Import configuration… and leave the Open panel up, as a system that keeps Settings usable behind it does.
+fn hold_the_open_panel(cx: &mut VisualTestContext) {
+    super::tests::into_view(cx, IMPORT_ID);
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_paths(), "the Open panel is open");
+}
+
+/// Check that the file chosen in the Open panel imported nothing and that exactly the one notice about it is up.
+pub(super) fn assert_import_dropped(cx: &mut VisualTestContext) {
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::posted(cx)),
+        [Notice::TransferDropped(DroppedTransfer::ImportCovered)]
+    );
+}
+
+/// Check that the line under the buttons is on screen, inside the body's visible part.
+fn assert_outcome_in_view(cx: &mut VisualTestContext, when: &str) {
+    assert!(
+        shows_whole(cx, OUTCOME_ID, DIALOG_BODY),
+        "{when}: the outcome line {:?} is inside the body's visible part {:?}",
+        bounds(cx, OUTCOME_ID),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
+/// R-818J3: Settings can stay usable behind the Open panel. A question about replacing everything, opened over an
+/// unrelated page, would leave its result where the user is not looking, and the import would blank the page they see.
+/// Specified: with the panel open, type a name on Add custom agent, or search, in a window of the smallest size, and
+/// only then choose a file. Export & import is back at once, with the line saying that the file is being checked on
+/// screen and focus on something that is drawn, although the field that held it is gone. The import question opens over
+/// the page once the helm has checked the file, and after the import the page's result line is on screen.
+#[gpui::test]
+fn choosing_a_file_shows_export_and_import_again(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    for searching in [false, true] {
+        hold_the_open_panel(cx);
+        if searching {
+            search(cx, "tunnel");
+        } else {
+            click_section(cx, Section::AddCustomAgent);
+            super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+            // Every text field's inner element has this id.
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("input-state"),
+                "the premise: focus is in the field just typed into"
+            );
+        }
+        assert!(
+            !super::tests::drawn(cx, IMPORT_ID),
+            "the premise: the page is gone (searching: {searching})"
+        );
+        cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+        settle(cx);
+        assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+        assert_eq!(
+            label_of(cx, OUTCOME_ID).as_deref(),
+            Some("Checking the file…")
+        );
+        assert_outcome_in_view(cx, "while the file is checked");
+        assert!(focused_id(cx).is_some(), "a drawn control holds focus");
+        one_inspection(&mut fake).answer(Ok(inspection("1.2.3", "1.2.3")));
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "prompt").as_deref(),
+            Some("Replace this Farhelm's configuration?")
+        );
+        click(cx, "prompt-confirm");
+        settle(cx);
+        let (_, _, answer) = one_import(&mut fake);
+        answer.answer(Ok(imported()));
+        settle(cx);
+        assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+        let line = label_of(cx, OUTCOME_ID).expect("the import's outcome line");
+        assert!(line.starts_with("Imported "), "{line}");
+        assert_outcome_in_view(cx, "after the import");
+        assert!(focused_id(cx).is_some(), "a drawn control holds focus");
+    }
+}
+
+/// R-R6TZG and R-97RYH: the notice is all that is left of a file the user chose, so a screen reader has to get its words
+/// too. Specified: the banner speaks the whole sentence, which says that nothing was imported and what to do, and
+/// offers Dismiss.
+#[gpui::test]
+fn the_notice_about_a_dropped_import_is_spoken(cx: &mut TestAppContext) {
+    let cx = crate::test_support::open(cx, |_, _| {
+        crate::main_view::banner(Notice::TransferDropped(DroppedTransfer::ImportCovered))
+    });
+    let spoken = labels(cx);
+    for words in [
+        "Nothing was imported because something else was open or still running. Finish or close it, then import again.",
+        "Dismiss",
+    ] {
+        assert!(
+            spoken.iter().any(|label| label == words),
+            "{words:?} is among {spoken:?}"
+        );
+    }
+}
+
+/// R-818J3: a save the user pressed while the panel was open can be refused after the import question has opened, and a
+/// refused save shows its own page. The import then empties that page, so the user would be left with a blank page and
+/// no result. Specified: with the panel open, press Save on a Checkouts draft and choose a file before the helm answers
+/// the save; once the question is open the helm refuses the save. Confirming the import ends on Export & import with
+/// its result line on screen.
+#[gpui::test]
+fn a_save_refused_under_the_import_question_does_not_hide_the_result(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    hold_the_open_panel(cx);
+    super::tests::type_a_checkout_draft(&mut helm, cx);
+    click(cx, super::tests::CHECKOUTS_SAVE);
+    let saves = sent(&mut helm);
+    assert_eq!(saves.len(), 1, "the premise: the save is out: {saves:?}");
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    one_inspection(&mut fake).answer(Ok(inspection("1.2.3", "1.2.3")));
+    settle(cx);
+    assert!(
+        label_of(cx, "prompt").is_some(),
+        "the premise: the import question is open"
+    );
+    helm.reply(
+        saves[0].id,
+        503,
+        Some(serde_json::json!("fixture save refused")),
+    );
+    settle(cx);
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Checkouts"),
+        "the premise: the refused save shows its page under the question"
+    );
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(&mut fake);
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    let line = label_of(cx, OUTCOME_ID).expect("the import's outcome line");
+    assert!(line.starts_with("Imported "), "{line}");
+    assert_outcome_in_view(cx, "after the import");
+}
+
+/// R-818J3 and R-0GZCQ: the same refused save can come earlier, while the file is still being checked. The question
+/// must not open over an unrelated page, and a file that cannot be read opens no question, so the reason on the page is
+/// all the user gets. Specified, for a file the helm accepts and one it refuses: with the panel open, press Save on a
+/// Checkouts draft and choose a file; the helm refuses the save, then answers about the file. Export & import is back,
+/// with the import question over it or the reason on screen.
+#[gpui::test]
+fn a_save_refused_while_the_file_is_checked_does_not_hide_the_answer(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    for accepted in [true, false] {
+        hold_the_open_panel(cx);
+        if accepted {
+            super::tests::type_a_checkout_draft(&mut helm, cx);
+        } else {
+            // The refusal dropped the first round's draft and read the command again, so answer that and retype.
+            let read = super::tests::sent_reads(&mut helm);
+            assert_eq!(read.len(), 1, "the premise: one read-back: {read:?}");
+            helm.reply(read[0].0, 200, Some(serde_json::json!({ "command": null })));
+            click_section(cx, Section::Checkouts);
+            super::tests::fill(cx, "checkout-post-clone", "make setup");
+        }
+        click(cx, super::tests::CHECKOUTS_SAVE);
+        let saves = sent(&mut helm);
+        assert_eq!(saves.len(), 1, "the premise: the save is out: {saves:?}");
+        cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+        settle(cx);
+        helm.reply(
+            saves[0].id,
+            503,
+            Some(serde_json::json!("fixture save refused")),
+        );
+        settle(cx);
+        assert_eq!(
+            heading(cx).as_deref(),
+            Some("Checkouts"),
+            "the premise: the refused save shows its page (accepted: {accepted})"
+        );
+        let inspected = one_inspection(&mut fake);
+        if accepted {
+            inspected.answer(Ok(inspection("1.2.3", "1.2.3")));
+            settle(cx);
+            assert_eq!(
+                label_of(cx, "prompt").as_deref(),
+                Some("Replace this Farhelm's configuration?")
+            );
+            click(cx, "prompt-cancel");
+            settle(cx);
+            assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+        } else {
+            inspected.answer(Err(TransferError::Refused {
+                status: 400,
+                message: "not a Farhelm configuration".to_owned(),
+            }));
+            settle(cx);
+            assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+            let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+            assert!(line.ends_with("not a Farhelm configuration"), "{line}");
+            assert_outcome_in_view(cx, "after the refusal");
+        }
+    }
+}
+
+/// R-818J3 and R-NR1D5: Save in the question about unsaved changes closes Settings once the save is done. A file chosen
+/// meanwhile is newer than that answer, and Settings closing anyway would take the reason the file was refused with it.
+/// Specified: with the panel open, answer the close question with Save and choose a file; the helm refuses the file and
+/// then finishes the save. Settings is still open on Export & import with the reason.
+#[gpui::test]
+fn choosing_a_file_takes_back_a_close_whose_save_is_out(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    hold_the_open_panel(cx);
+    let save = super::tests::start_a_closing_checkout_save(&mut helm, cx);
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    one_inspection(&mut fake).answer(Err(TransferError::Refused {
+        status: 400,
+        message: "not a Farhelm configuration".to_owned(),
+    }));
+    settle(cx);
+    super::tests::finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(any_open(cx), "Settings stays open");
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+    assert!(line.ends_with("not a Farhelm configuration"), "{line}");
+}
+
+/// R-818J3: Close pressed while a save is out waits for it and asks about drafts later. If a file is chosen after that
+/// press, the choice is newer, and a close that went on anyway would put its question over the import question.
+/// Specified: with the panel open, a draft on Add custom agent and a switch's save out, press Close, then choose a
+/// file. Once the save and the inspection have both answered, the import question is the one open, and cancelling it
+/// leaves Settings open with nothing else asked.
+#[gpui::test]
+fn choosing_a_file_takes_back_a_close_that_is_still_waiting(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    hold_the_open_panel(cx);
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Sessions);
+    click(cx, Choice::SkipSessionConfirmations.id());
+    let (save, _) = super::tests::one_save(&mut helm);
+    click(cx, "settings-close");
+    assert!(
+        any_open(cx) && label_of(cx, "prompt").is_none(),
+        "the premise: the close waits for the save"
+    );
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    helm.reply(save, 204, None);
+    settle(cx);
+    one_inspection(&mut fake).answer(Ok(inspection("1.2.3", "1.2.3")));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Replace this Farhelm's configuration?")
+    );
+    click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(any_open(cx), "Settings stays open");
+    assert!(label_of(cx, "prompt").is_none(), "and asks nothing else");
+}
+
+/// R-818J3 and R-0GZCQ: a file the helm cannot read opens no question, so the line under the buttons is all the user
+/// gets. Specified: in a window of the smallest size, with the panel open, move to Sessions and choose a file: the
+/// page is back, and when the helm refuses the file the line that says why is on screen.
+#[gpui::test]
+fn a_chosen_file_the_helm_refuses_says_so_in_view(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    hold_the_open_panel(cx);
+    click_section(cx, Section::Sessions);
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    one_inspection(&mut fake).answer(Err(TransferError::Refused {
+        status: 400,
+        message: "not a Farhelm configuration".to_owned(),
+    }));
+    settle(cx);
+    let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+    assert!(line.ends_with("not a Farhelm configuration"), "{line}");
+    assert_outcome_in_view(cx, "after the refusal");
+}
+
+/// R-818J3, R-2805S and R-97RYH: choosing a file must not put a second question over one the user still has to answer,
+/// nor lose the choice without a word. The answer can close Settings, and a line on the page with it, so a notice says
+/// so. Specified: with the panel open and a draft typed on Add custom agent, Close asks about the draft; choosing a
+/// file then sends nothing, leaves that question alone and posts one notice, and the notice is still up after Discard
+/// has closed Settings. Pressing Import configuration… again, which is what the notice asks for, takes it down.
+#[gpui::test]
+fn a_file_chosen_under_the_close_question_imports_nothing_and_says_so(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    hold_the_open_panel(cx);
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    super::tests::ask_to_close_over_a_draft(cx);
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    assert!(fake.take().is_empty(), "nothing is sent");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the question is still the one that was open"
+    );
+    assert_import_dropped(cx);
+    click(cx, "prompt-alternative-0");
+    settle(cx);
+    assert!(!any_open(cx), "Discard closes Settings");
+    assert!(fake.take().is_empty(), "nothing is sent later either");
+    assert_import_dropped(cx);
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    hold_the_open_panel(cx);
+    assert_eq!(cx.update(|_, cx| crate::notices::posted(cx)), []);
+}
+
+/// R-818J3: a dialog opened from an approval card covers Settings without belonging to it, so asking whether Settings
+/// has a question of its own would miss it. Specified: with the panel open, open a dialog and mark it as opened from an
+/// approval card; choosing a file sends nothing, leaves that dialog open and posts the notice.
+#[gpui::test]
+fn a_file_chosen_under_an_approval_cards_dialog_imports_nothing(cx: &mut TestAppContext) {
+    use crate::test_support::{is_open, open_dialog};
+    let (mut fake, cx) = open_transfer(cx);
+    hold_the_open_panel(cx);
+    let button = cx.update(|_, cx| cx.focus_handle().tab_stop(true));
+    let (dialog, _, _) = open_dialog(cx, vec![("card-dialog-button", button.clone())], &button);
+    cx.update(|window, cx| crate::layers::opened_from_approval_card(dialog, window, cx));
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    assert!(fake.take().is_empty(), "nothing is sent");
+    assert!(is_open(cx, dialog), "the card's dialog is left alone");
+    assert!(label_of(cx, "prompt").is_none(), "no import question");
+    assert_import_dropped(cx);
 }
 
 // ---- What refuses an import and what it holds -----------------------------------------------------------------------

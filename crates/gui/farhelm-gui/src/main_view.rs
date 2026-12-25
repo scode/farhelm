@@ -579,6 +579,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::VoiceInputFailed(_)
         | Notice::KeptRecording(_)
+        | Notice::TransferDropped(_)
         | Notice::InterruptedUpload(_) => true,
         Notice::LateAnswer { .. } => false,
     }
@@ -683,6 +684,11 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::VoiceInputFailed(message) => Banner::new(gpui::Text::new(
             SharedString::from(format!("voice-notice-{message}")).into(),
             message.clone(),
+        )),
+        // Its page may be out of view or gone, so the words are a screen-reader node of their own (R-R6TZG).
+        Notice::TransferDropped(dropped) => Banner::new(gpui::Text::new(
+            SharedString::from(format!("transfer-notice-{dropped:?}")).into(),
+            notice.text(),
         )),
         // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".

@@ -844,9 +844,9 @@ pub(crate) struct SettingsDialog {
     shown: Section,
     /// Search temporarily replaces the page. Keep its scroll offset in the dialog so clearing the query restores it.
     page_scroll: ScrollHandle,
-    /// How the page drawn next scrolls to the refusal that stopped a waiting close ([`editing::CloseScroll`]), taken
-    /// by that render. Navigation and search supersede it before layout: they drop it, since the page they show is
-    /// not the refusal's.
+    /// How the page drawn next scrolls to the refusal that stopped a waiting close ([`editing::CloseScroll`]), or to an
+    /// import's outcome ([`SettingsDialog::show_import_outcome`]), taken by that render. Navigation and search
+    /// supersede it before layout: they drop it, since the page they show is not the refusal's.
     close_scroll: Option<editing::CloseScroll>,
     /// The footer's Close button. It is the one control a close stopped by missed hosts can leave focus on without
     /// scrolling the Credentials page, so that page's editor asks focus recovery for it ([`credentials::Credentials`]).

@@ -1310,7 +1310,7 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "notice-banner",
-        size: (760., 64.),
+        size: (760., 128.),
         draw: notice_banner,
         setup: focus_ring_setup,
     },

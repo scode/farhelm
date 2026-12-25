@@ -472,8 +472,8 @@ linux/muted-waiting-dot-hover--dark.png 83045aa61985ce36ac182ccd6fb0cf8a916b7c7b
 linux/muted-waiting-dot-hover--light.png e041995c128beb6df41653575ce6edf72bd9b31a
 linux/new-group-dialog--dark.png f3814887d4b3180e6f9054f9af3d3c197474f701
 linux/new-group-dialog--light.png 176c94ecc1bd0c8667ef8c6435de03bd1d473118
-linux/notice-banner--dark.png 39774eb81c90fb8773bcf388197f50a5ce639510
-linux/notice-banner--light.png 75b250b874e975c9ee1a50db54959f7bb8b80eba
+linux/notice-banner--dark.png 013cb11dc8341b8c701ca0e77edf95bfa98a41ce
+linux/notice-banner--light.png 3599af679b0438bc2eb7e7af06afb8823925eda1
 linux/notices-alerting--dark.png 45a59390a938a2efd8d5b18a5678643aef59201a
 linux/notices-alerting--light.png 8433c69b5f8aff26a2e964f12f8718590f7fee46
 linux/notices-announcements-refused--dark.png e07912220938dba6ee22b2e2fdfda3290201afe7

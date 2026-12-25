@@ -14,7 +14,7 @@ use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::identity::host_mark;
 use crate::layers::{self, Anchor, Popover};
-use crate::notices::{InterruptedUploads, KeptRecording, Notice};
+use crate::notices::{DroppedTransfer, InterruptedUploads, KeptRecording, Notice};
 use crate::prompt::{self, Answer, Question};
 use crate::theme;
 use crate::ticker;
@@ -993,13 +993,18 @@ pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) 
         .into_any_element()
 }
 
-/// The connection-lost notice as the main view draws it, full width, with its Dismiss button focused from the keyboard
-/// (the scene's setup is the focus-ring scene's Tab), so the golden pins the banner's red band and the white ring its
-/// button wears there instead of the accent ring.
+/// Two notices as the main view draws them, full width: the lost connection, and an import Settings dropped. The first
+/// one's Dismiss button is focused from the keyboard (the scene's setup is the focus-ring scene's Tab), so the golden
+/// pins the banner's red band and the white ring its button wears there instead of the accent ring.
 pub(super) fn notice_banner(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
     div()
         .w_full()
+        .flex()
+        .flex_col()
         .child(crate::main_view::banner(Notice::ConnectionLost))
+        .child(crate::main_view::banner(Notice::TransferDropped(
+            DroppedTransfer::ImportCovered,
+        )))
         .into_any_element()
 }
 

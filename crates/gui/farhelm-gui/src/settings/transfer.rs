@@ -12,9 +12,11 @@
 //!   says where the file went, or why it was not written.
 //! - **Import, step one: inspect.** **Import configuration…** asks for a file in the system's Open panel, sends it to
 //!   the helm to inspect, and asks the import question only from that inspection, which is what says what the file
-//!   holds and which version wrote it. Nothing changes before the user answers. The question is the centered, fallible
-//!   kind ([`prompt::ask_fallible`]): it starts on Cancel (R-4PAGG), its confirming answer is danger-tier, and a
-//!   refusal keeps it open with the helm's reason (R-D49ES).
+//!   holds and which version wrote it. Nothing changes before the user answers. Settings can stay usable behind the
+//!   panel, so a chosen file first brings this page back, or, when something else waits for an answer first,
+//!   drops the import with a notice ([`come_back`], R-818J3). The question is the centered, fallible kind
+//!   ([`prompt::ask_fallible`]): it starts on Cancel (R-4PAGG), its confirming answer is danger-tier, and a refusal
+//!   keeps it open with the helm's reason (R-D49ES).
 //! - **Import, step two: replace.** The answer authorizes only the inspected file: the import request carries the
 //!   inspection's SHA-256, frozen into the question, and accepts a version mismatch only from the question that warned
 //!   about it. The operation store runs the request on its key ([`OpKey::config_import`]) as [`Work::ImportConfig`],
@@ -56,7 +58,8 @@ use super::{Section, SettingsDialog, card, choices, editing};
 use crate::components::{Button, Checkbox, HoverHelp, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
-use crate::layers::Subject;
+use crate::layers::{self, Subject};
+use crate::notices::{self, DroppedTransfer, Notice};
 use crate::operations::{NotStarted, OpKey, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
@@ -262,6 +265,15 @@ impl Transfer {
         cx.notify();
     }
 
+    /// Bring the outcome line into view, if this page is on screen. Coming back to the page shows it from its top
+    /// ([`come_back`]), which can leave the line below the fold. Deferred, since the dialog reads this page for it.
+    fn reveal_outcome(&self, cx: &mut Context<Self>) {
+        let dialog = self.dialog.clone();
+        cx.defer(move |cx| {
+            let _ = dialog.update(cx, |dialog, cx| dialog.show_import_outcome(cx));
+        });
+    }
+
     /// Something a waiting close may depend on settled: let the dialog resume it, showing this page if `failed`.
     ///
     /// The failure is the outcome line under the buttons, this page's last, so the refusal names the Import button:
@@ -427,6 +439,7 @@ impl Transfer {
             self.set_outcome(not_connected("Nothing was imported."), Tone::Failed, cx);
             return;
         };
+        notices::withdraw(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -453,8 +466,25 @@ impl Transfer {
                     return;
                 }
             };
+            // First, so that whatever comes of the file (a refusal here, a failed check, the question) is in view.
+            let back = cx.update(|cx| {
+                let page = this.upgrade()?;
+                let window = page.read(cx).window;
+                window
+                    .update(cx, |_, window, cx| come_back(&page, window, cx))
+                    .ok()
+            });
+            if back != Some(true) {
+                return;
+            }
             if file.to_str().is_none() {
-                cx.update(|cx| this.update(cx, |page, cx| page.not_utf8(&file, cx)).ok());
+                cx.update(|cx| {
+                    this.update(cx, |page, cx| {
+                        page.not_utf8(&file, cx);
+                        page.reveal_outcome(cx);
+                    })
+                    .ok()
+                });
                 return;
             }
             // R-P7CB7: the native panel was the user's last action, so the question may open only if nothing else
@@ -465,6 +495,9 @@ impl Transfer {
                     .update(cx, |page, cx| {
                         page.phase = Phase::Inspecting;
                         cx.notify();
+                        // Only now does the page have the line that says the file is being checked: scrolled any
+                        // earlier, it would stop short of it.
+                        page.reveal_outcome(cx);
                     })
                     .is_ok();
                 (mark, started)
@@ -474,6 +507,12 @@ impl Transfer {
             }
             let inspected = transfers.inspect_config_import(file.clone()).await;
             cx.update(|cx| {
+                // Someone who has moved on keeps the page they went to.
+                if !focus::has_moved_on(&mark, cx)
+                    && let Ok(dialog) = this.read_with(cx, |page, _| page.dialog.clone())
+                {
+                    show_again(&dialog, cx);
+                }
                 let asking = this
                     .update(cx, |page, cx| page.inspected(&file, inspected, &mark, cx))
                     .ok()
@@ -514,6 +553,9 @@ impl Transfer {
                     .host(&reason(&error));
                 self.set_outcome(line, Tone::Failed, cx);
                 self.settled(true, cx);
+                if !focus::has_moved_on(mark, cx) {
+                    self.reveal_outcome(cx);
+                }
                 return None;
             }
         };
@@ -602,7 +644,51 @@ impl Transfer {
     fn refused(&mut self, line: HostSentence, attempt: Attempt, cx: &mut Context<Self>) {
         attempt.failed(line.clone().with_id(REFUSAL_ID), cx);
         self.set_outcome(line, Tone::Failed, cx);
+        self.reveal_outcome(cx);
     }
+}
+
+/// The Open panel returned a file for `page`: show Export & import again, and say whether the import may go on
+/// (R-818J3).
+///
+/// Settings can stay usable behind the panel, so the user may have moved to another page or to search since. Choosing
+/// the file is their latest action, so the page comes back for it. It does not come back over something they still have
+/// to answer: with a question, dialog or menu open over Settings, or a leftover list's Delete waiting or running, the
+/// import stops here. A notice says so, since a line on this page could be out of view, and could go with Settings
+/// once that question is answered.
+///
+/// The top layer is compared, not the layers opened from Settings: a dialog opened from an approval card covers
+/// Settings but belongs to no layer.
+fn come_back(page: &gpui::Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool {
+    let Some(dialog) = page.read(cx).dialog.upgrade() else {
+        return false;
+    };
+    let settings = dialog.read(cx);
+    if layers::top_layer(window, cx) != settings.layer || settings.leftover_delete_active(cx) {
+        page.update(cx, |page, cx| page.idle(cx));
+        notices::post(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
+        return false;
+    }
+    dialog.update(cx, |dialog, cx| {
+        // A close still waiting for a save is older than this choice. Left to go on, it could open its own question
+        // over the import question, or close Settings over the reason a file was refused.
+        dialog.take_back_close();
+        dialog.show_page(Section::Transfer, window, cx);
+    });
+    true
+}
+
+/// Show Export & import again for what came of a chosen file (R-818J3). A save that was out when the file was chosen
+/// can have been refused since, and a refused save shows its own page.
+fn show_again(dialog: &WeakEntity<SettingsDialog>, cx: &mut App) {
+    let Ok(window) = dialog.read_with(cx, |dialog, _| dialog.window) else {
+        return;
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.show_page(Section::Transfer, window, cx)
+        })
+    });
 }
 
 /// The question's line for a refused import.
@@ -632,6 +718,7 @@ fn imported(
     // Before the question closes, so focus returns to a page that already shows the imported state.
     if replaced {
         let _ = dialog.update(cx, |dialog, cx| dialog.configuration_replaced(cx));
+        show_again(dialog, cx);
     }
     let (line, tone) = match &result {
         Ok(imported) => (imported_line(imported), Tone::Done),
@@ -659,6 +746,7 @@ fn imported(
         page.phase = Phase::Idle;
         page.set_outcome(line, tone, cx);
         page.settled(false, cx);
+        page.reveal_outcome(cx);
     });
 }
 

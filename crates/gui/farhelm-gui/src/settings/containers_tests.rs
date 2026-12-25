@@ -18,8 +18,9 @@ use super::recipe_tests::{pressable, words as painted_words};
 use super::tensorlake_tests::press;
 use super::tests::{
     InFront, ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading,
-    label_of, open_rail, open_rail_with, open_rail_with_hosts, open_settings, painted, push_hosts,
-    reach, section_button, sent, sent_reads, start_a_closing_checkout_save, type_a_checkout_draft,
+    label_of, open_rail, open_rail_serving, open_rail_with, open_rail_with_hosts, open_settings,
+    painted, push_hosts, reach, section_button, sent, sent_reads, start_a_closing_checkout_save,
+    type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
 use crate::test_support::{any_open, click, focused_id, keys, settle};
@@ -841,6 +842,43 @@ fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAp
         drawn(cx, "prompt-confirm"),
         "the question is still waiting for its answer"
     );
+}
+
+/// R-818J3 and R-4F46F: a leftover's inline Delete question is part of its page, not a layer over Settings, so a file
+/// chosen while it waits has to look for it as well: bringing Export & import back, or importing, would drop it.
+/// Specified: with Import configuration…'s Open panel up and a leftover's Delete question then opened on Containers,
+/// choosing a file sends nothing and posts the notice, with Containers still shown and the question still waiting.
+#[gpui::test]
+fn a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing(cx: &mut TestAppContext) {
+    let (mut transfers, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[],
+        json!([leftover("Interrupted launch", None)]),
+    );
+    click(cx, section_button(Section::Transfer));
+    click(cx, super::transfer::IMPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_paths(), "the Open panel is open");
+    click(cx, section_button(Section::Containers));
+    click(cx, LEFTOVER_DELETE);
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: the Delete question is open"
+    );
+    cx.simulate_path_prompt_response(|_| Some(vec!["/fixture/configuration.tar.gz".into()]));
+    settle(cx);
+    assert!(transfers.take().is_empty(), "nothing is sent to inspect");
+    assert_eq!(sent(&mut helm), [], "nothing else is sent");
+    assert_eq!(heading(cx).as_deref(), Some("Containers"));
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the question is still waiting for its answer"
+    );
+    super::transfer_tests::assert_import_dropped(cx);
 }
 
 /// R-56SP9 holds Settings open over a leftover Delete only when a closing Save finishes. An ordinary close does not
