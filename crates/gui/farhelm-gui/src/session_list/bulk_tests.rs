@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
 use super::delete::{MANAGED_CHECKOUT, deleted_here};
 use super::delete_notice::TEXT_ID;
+use super::environment_delete_tests::SANDBOX_SESSION_LINE;
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
@@ -2145,7 +2146,7 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
     for key in ["a", "b"] {
         assert_eq!(
             label_of(cx, &format!("bulk-target-consequence-{key}")).as_deref(),
-            Some(sandbox().session_delete_consequence()),
+            Some(SANDBOX_SESSION_LINE),
             "{key}"
         );
     }
@@ -2269,7 +2270,7 @@ fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAp
     );
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
-        Some(sandbox().session_delete_consequence())
+        Some(SANDBOX_SESSION_LINE)
     );
 
     test_support::click(cx, "prompt-confirm");
@@ -2817,7 +2818,7 @@ fn a_reword_keeps_the_lane_the_question_was_asked_in(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
-        Some(sandbox().session_delete_consequence())
+        Some(SANDBOX_SESSION_LINE)
     );
 
     show_next_frame(cx);

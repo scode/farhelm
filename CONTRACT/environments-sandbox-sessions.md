@@ -132,8 +132,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-GF2WF: A sealed sandbox permanently refuses every new session and run from any source, with or without a helm (list
   in detail).
 - R-TQ7SN: The seal survives a restart of the sandbox's Farhelm and is never lifted.
-- R-CGF1W: The sandbox session Delete confirmation states both outcomes (session only, or whole sandbox if last) and is
-  never skipped.
+- R-CGF1W: The sandbox session Delete confirmation states both outcomes (the session and its checkout, permanently and
+  not to the trash, or the whole sandbox if last) and is never skipped.
 - R-T5Y4Q: A sandbox session's Delete confirmations are never skipped.
 - R-KDK57: The Delete confirmation says it stops the session's running processes and closes its tabs, even in a sandbox
   or container that stays.
@@ -675,9 +675,9 @@ enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::the_seal_ou
 
 ### R-CGF1W: The Delete confirmation
 
-The confirmation says that the session and its checkout are deleted, and that if it is the last session in the sandbox,
-the sandbox, every process and file in it and its snapshots are deleted too. Its action is **Delete session**. Skip
-session confirmations does not skip it.
+The confirmation says that the session and its checkout are deleted, the checkout permanently and not to the trash
+unless another session uses it, and that if it is the last session in the sandbox, the sandbox, every process and file
+in it and its snapshots are deleted too. Its action is **Delete session**. Skip session confirmations does not skip it.
 
 Why: it may destroy the sandbox.
 

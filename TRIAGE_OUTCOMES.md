@@ -287,23 +287,6 @@
 - Completion criteria: One fixed sentence saying so; about 15–25 lines. Covered by a test. The rule states the behavior.
 - Execution: planned in `plans/queue/warnings-name-the-loss.md`
 
-## environment-delete-discards-checkout.md
-
-- Outcome: `fix spec+code`
-- Assessment: On an ordinary host a deleted checkout goes to Trash. In a sandbox or container it is erased. The question
-  says the checkout is deleted, but not that Trash is skipped. Partly correct: deliberate and described elsewhere in the
-  app, just not in the question. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like
-  `other`.
-- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
-  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
-  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
-  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
-  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
-  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-CGF1W and R-3GKXF.
-- Completion criteria: Add “permanently, not to Trash”; about 15–25 lines. Covered by a test. The rule states the
-  behavior.
-- Execution: planned in `plans/queue/warnings-name-the-loss.md`
-
 ## offline-uninstall-ends-surviving-sessions.md
 
 - Outcome: `fix spec+code`

@@ -1293,17 +1293,21 @@ impl ProviderUi {
     /// session lane). Nothing on this side knows whether the session is the environment's last, so it states both
     /// outcomes, and it is never skipped, since one of them destroys the environment. Both outcomes stop any
     /// processes and close any terminals in the selected session, even when another session keeps the environment.
+    ///
+    /// It says that the checkout skips Trash because an ordinary session's Delete moves it there (R-CGF1W): someone who
+    /// knows that one would expect to get uncommitted work back from Trash here too.
     pub(crate) fn session_delete_consequence(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
-                 another session uses the same checkout, the files stay). If this is the last session in the sandbox, \
-                 the entire sandbox, its files, and its snapshots will be permanently deleted."
+                "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
+                 unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
+                 the last session in the sandbox, the entire sandbox, its files, and its snapshots will be \
+                 permanently deleted."
             }
             ProviderKind::Podman => {
-                "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
-                 another session uses the same checkout, the files stay). If this is the last session in the \
-                 container, the entire container and its files will be permanently deleted."
+                "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
+                 unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
+                 the last session in the container, the entire container and its files will be permanently deleted."
             }
         }
     }
