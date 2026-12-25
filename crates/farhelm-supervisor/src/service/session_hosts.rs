@@ -68,7 +68,8 @@
 //! - **something that does not answer usefully** (stopped, wedged, busy,
 //!   another protocol, a tag this build cannot read) but whose process is
 //!   known (the connection's peer credentials, or the process naming the
-//!   socket): a guarded Delete cannot tell what runs there and refuses; an
+//!   socket): a guarded Delete cannot tell what runs there and refuses,
+//!   even when its warning covered the tabs and the record is a tab's; an
 //!   unconditional one, after the sweep, ends that process with the
 //!   verified signal, without connecting again. It gives no sweep root of its
 //!   own, so its program is reached by the marker sweep, the scope kill and
@@ -226,6 +227,47 @@ use terminal_host::protocol::Info;
 /// connect. Records and hosts are each handled at once, so each budget
 /// bounds the slowest of its phase, not their sum.
 pub(crate) const DELETE_HOST_END_BUDGET: Duration = Duration::from_secs(60);
+
+/// What a Delete does about a terminal tab whose host its runtime cannot
+/// read, so that nobody can tell whether the tab's shell still runs.
+///
+/// This is about consent and about knowing what to end, and only of the tabs
+/// the session holds a handle for. A record no handle stands for refuses
+/// every guarded Delete, whatever this says (R-JTD92).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadTabs {
+    /// End it, whatever its handle knows: an unconditional Delete, or one of
+    /// the failed run on screen whose warning covered the tabs.
+    End,
+    /// End it if its handle still holds the process its runtime adopted, and
+    /// refuse otherwise (R-9BG71, R-FECXS). The user agreed to close every
+    /// tab, so an unanswering one is covered, but only that process is
+    /// known to be this tab's.
+    EndAdopted,
+    /// Refuse: the user was shown no tab, so none may be closed unseen.
+    Refuse,
+}
+
+impl UnreadTabs {
+    /// What `guard` allows, for a guard whose checks run. An unconditional
+    /// Delete runs none of them and uses [`Self::End`].
+    pub(crate) fn under(guard: farhelm_proto::DeleteGuard) -> Self {
+        if guard.warned_about_tabs() {
+            UnreadTabs::EndAdopted
+        } else {
+            UnreadTabs::Refuse
+        }
+    }
+
+    /// Whether `tab`, found unreadable, keeps the Delete from going ahead.
+    fn refuse(self, tab: &HostTab) -> bool {
+        match self {
+            UnreadTabs::End => false,
+            UnreadTabs::EndAdopted => tab.host.adopted_process().is_none(),
+            UnreadTabs::Refuse => true,
+        }
+    }
+}
 
 /// One recorded host of the session that no runtime holds, as settling its
 /// record found it.
@@ -841,29 +883,40 @@ impl SessionHosts {
     /// whose child has been reaped gives no root, never its old pid; an
     /// unreadable host gives none without a previously pinned root (module docs).
     ///
-    /// A guarded Delete refuses a held tab whose host became unreadable
-    /// before we took its root, except a tab whose close confirmed its host
-    /// ended ([`HostTab::host_ended`]), as [`Self::untold`] does (R-FECXS).
-    /// An unconditional Delete can use the pinned
-    /// child even then. A child can outlive a host known to be gone, so
+    /// `unread` says whether a held tab whose host became unreadable before
+    /// we took its root refuses, as it did for [`Self::untold`], and as
+    /// there a tab whose close confirmed its host ended
+    /// ([`HostTab::host_ended`]) never does (R-FECXS). When it does not
+    /// refuse, its pinned child is still its root. The check runs again
+    /// here, under a warning that covered the tab too, because a tab that
+    /// answered a moment ago may have no adopted process: a platform can
+    /// refuse to name the peer. Ending such a tab would mean trusting
+    /// whatever serves its socket now, and here is the last point where a
+    /// refusal still leaves the session whole.
+    ///
+    /// A child can outlive a host known to be gone, so
     /// both kinds of Delete still check the pinned child in that case.
     /// Preserve the tab role even when the process table hides its marker.
     ///
     /// An error when a host stops answering, or says its child runs while
     /// the child cannot be read: a child that may still run without a root
     /// is unexamined, and the caller refuses rather than sweep without it.
-    pub(super) async fn sweep_roots(&mut self, guarded: bool) -> anyhow::Result<HostSweepRoots> {
+    pub(super) async fn sweep_roots(
+        &mut self,
+        unread: UnreadTabs,
+    ) -> anyhow::Result<HostSweepRoots> {
         let mut roots = HostSweepRoots::default();
         for tab in self.tabs.iter().chain(&self.placeholder_tabs) {
             let status = tab.host.status();
             // A startup placeholder can never answer, so the guard settled
             // its host from the launch record instead and counted what it
             // found. Nothing settled the host of any other tab, one whose
-            // re-adoption failed included, so an unreadable one refuses.
+            // re-adoption failed included, so `unread` decides on an
+            // unreadable one.
             // A tab whose close saw its host end is not unreadable in that
             // sense: its runtime was aborted before it could read the host
             // dead, and the tab strip already hides it.
-            if guarded
+            if unread.refuse(tab)
                 && !tab.host_ended
                 && !tab.host.is_startup_placeholder()
                 && let Liveness::Unavailable { reason, .. } = &status.liveness
@@ -986,6 +1039,10 @@ impl SessionHosts {
     /// every guarded Delete refuses it, and only an unconditional one ends
     /// it (R-JTD92).
     ///
+    /// `unread` excuses a tab runtime that lost its host, when the user
+    /// agreed to close it and its handle still knows which process to end.
+    /// It excuses nothing else here.
+    ///
     /// A tab whose close confirmed its host ended ([`HostTab::host_ended`])
     /// is not asked about: its runtime was aborted before it read the host
     /// dead, so it may read "unavailable" while the host is known gone, and
@@ -998,8 +1055,10 @@ impl SessionHosts {
     /// socket file is missing, without looking for a process, and Delete
     /// does not settle such a tab's record (it would have found the process).
     /// So its shell may still run, unseen by the user (R-FECXS). The refusal
-    /// lasts until the reap's close of the tab has ended the host.
-    pub(crate) fn untold(&self) -> Option<String> {
+    /// lasts until the reap's close of the tab has ended the host. A
+    /// warning that covered the tabs does not cover this one, since the
+    /// user was not shown it.
+    pub(crate) fn untold(&self, unread: UnreadTabs) -> Option<String> {
         self.hosts
             .iter()
             .find_map(|host| match host {
@@ -1013,11 +1072,13 @@ impl SessionHosts {
             .or_else(|| self.unreadable_agent_host())
             .or_else(|| {
                 self.tabs.iter().filter(|tab| !tab.host_ended).find_map(|tab| match tab.host.liveness() {
-                    Liveness::Unavailable { reason, .. } => Some(format!(
-                        "terminal tab {}'s host cannot be read ({reason}), so whether its shell \
-                         is still running cannot be told",
-                        tab.tab_id
-                    )),
+                    Liveness::Unavailable { reason, .. } => unread.refuse(tab).then(|| {
+                        format!(
+                            "terminal tab {}'s host cannot be read ({reason}), so whether its \
+                             shell is still running cannot be told",
+                            tab.tab_id
+                        )
+                    }),
                     // An unreadable process table cannot say it ended.
                     Liveness::Gone
                         if tab
@@ -1540,16 +1601,16 @@ mod tests {
             placeholder_tabs: Vec::new(),
             budget: Duration::from_secs(1),
         };
-        let untold = hosts(false).untold();
+        let untold = hosts(false).untold(UnreadTabs::Refuse);
         assert!(
             untold
                 .as_deref()
                 .is_some_and(|why| why.contains("terminal tab t1")),
             "premise: an unreadable tab is untold: {untold:?}"
         );
-        assert_eq!(hosts(true).untold(), None);
+        assert_eq!(hosts(true).untold(UnreadTabs::Refuse), None);
 
-        let refused = hosts(false).sweep_roots(true).await.map(drop);
+        let refused = hosts(false).sweep_roots(UnreadTabs::Refuse).await.map(drop);
         assert!(
             refused
                 .as_ref()
@@ -1557,7 +1618,7 @@ mod tests {
             "premise: an unreadable tab refuses a guarded sweep: {refused:?}"
         );
         let roots = hosts(true)
-            .sweep_roots(true)
+            .sweep_roots(UnreadTabs::Refuse)
             .await
             .expect("a tab whose host ended does not refuse the sweep");
         assert_eq!(roots.tabs, Vec::from_iter(shell));
@@ -1570,7 +1631,8 @@ mod tests {
     /// its host would block Delete on something nobody can see or fix. Spec:
     /// the same process and pid, as the running process and then under
     /// another start identity (which is how a reused pid looks), give a
-    /// refusal and none.
+    /// refusal and none, whether or not the warning covered the tabs: the
+    /// user was not shown this one (R-9BG71).
     #[farhelm_testtrace::test]
     async fn a_gone_tab_is_untold_only_while_its_adopted_host_runs() {
         let running = crate::hosts::HostProcess::current(std::process::id())
@@ -1579,7 +1641,7 @@ mod tests {
             start: running.start.wrapping_add(1),
             ..running
         };
-        let untold = |adopted| {
+        let untold = |adopted, unread| {
             SessionHosts {
                 session_id: uuid::Uuid::new_v4().to_string(),
                 hosts: Vec::new(),
@@ -1597,10 +1659,86 @@ mod tests {
                 placeholder_tabs: Vec::new(),
                 budget: Duration::from_secs(1),
             }
-            .untold()
+            .untold(unread)
         };
-        assert!(untold(running).is_some_and(|why| why.contains("lost its connection")));
-        assert_eq!(untold(ended), None);
+        for unread in [UnreadTabs::Refuse, UnreadTabs::EndAdopted] {
+            let refused = untold(running, unread);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_some_and(|why| why.contains("lost its connection")),
+                "{unread:?}: {refused:?}"
+            );
+            assert_eq!(untold(ended, unread), None, "{unread:?}");
+        }
+    }
+
+    /// A tab that stopped answering stops holding a Delete back only when
+    /// the warning covered the tabs and its handle still knows the process
+    /// it adopted, at the guard's check and at the one before the sweep.
+    ///
+    /// Why: a user who agreed to close every tab was refused over the one
+    /// that had hung, with no way to be rid of it. What must still refuse is
+    /// a tab nobody was told about, and one whose process was never known,
+    /// where ending "the tab" would mean trusting whatever serves its socket
+    /// by now (R-9BG71, R-FECXS). Spec: one unavailable tab, whose handle
+    /// holds this process or holds none. With tabs covered and a process
+    /// held, neither check refuses; with none held, or with tabs not
+    /// covered, both checks refuse and name the tab. (The handle with no
+    /// process is a runtime's on a platform that names no peer. A startup
+    /// placeholder is never among these tabs: its record is settled instead,
+    /// and refuses when its host does not answer.)
+    #[farhelm_testtrace::test]
+    async fn a_hung_tab_is_let_through_only_when_covered_and_its_process_is_known() {
+        let running = crate::hosts::HostProcess::current(std::process::id())
+            .expect("this process has an identity");
+        let busy = || crate::hosts::terminal::Unavailability::Busy;
+        let hosts = |held: bool| SessionHosts {
+            session_id: uuid::Uuid::new_v4().to_string(),
+            hosts: Vec::new(),
+            agent_hosts: Vec::new(),
+            tabs: vec![HostTab {
+                tab_id: "t1".to_owned(),
+                created_ns: 0,
+                scoped: false,
+                host: if held {
+                    HostTerminal::gone_for_test(running).unavailable_again(busy(), None)
+                } else {
+                    HostTerminal::unnamed_for_test(busy())
+                },
+                end_failed: false,
+                host_ended: false,
+                failed_ends: 0,
+                retry_at: None,
+            }],
+            placeholder_tabs: Vec::new(),
+            budget: Duration::from_secs(1),
+        };
+        assert_eq!(hosts(true).untold(UnreadTabs::EndAdopted), None);
+        hosts(true)
+            .sweep_roots(UnreadTabs::EndAdopted)
+            .await
+            .expect("a covered tab whose process is known does not refuse the sweep");
+        for (held, unread) in [
+            (true, UnreadTabs::Refuse),
+            (false, UnreadTabs::EndAdopted),
+            (false, UnreadTabs::Refuse),
+        ] {
+            let refused = hosts(held).untold(unread);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_some_and(|why| why.contains("terminal tab t1")),
+                "held={held}, {unread:?}: {refused:?}"
+            );
+            let refused = hosts(held).sweep_roots(unread).await.map(drop);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.to_string().contains("terminal tab t1")),
+                "held={held}, {unread:?}: the sweep refuses too: {refused:?}"
+            );
+        }
     }
 
     /// The bounded join reports what finished and gives up on the rest at

@@ -78,9 +78,10 @@ behind these promises are in this module's INTERNALS.
   place and the other hosts' checked connections through cleanup, and roots and ends verified unheld recorded agent
   hosts without refusing its consent guard over them.
 - R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
-  while its shell runs, "cannot tell" when unreadable or when it reads gone while the host it adopted may still run, and
-  neither once a close confirmed its host ended; a verified unheld recorded host whose tag names a tab counts as open
-  while its shell runs and is rooted and ended the same way.
+  while its shell runs, "cannot tell" when unreadable (which refuses a guarded Delete unless its warning covered all
+  tabs and the runtime's handle still holds the process it adopted) or when it reads gone while the host it adopted may
+  still run, and neither once a close confirmed its host ended; a verified unheld recorded host whose tag names a tab
+  counts as open while its shell runs and is rooted and ended the same way.
 - R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
   Delete or a confirmed end of its host.
 - R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`, or `farhelm launch agent-host 1` for
@@ -195,8 +196,9 @@ review
 ### R-FECXS: Tab runtimes are treated as the agent's
 
 A tab runtime's child, as pinned at adoption, is a sweep root; its tag's scope is named for cleanup; Delete's guard
-counts it as an open tab while its shell runs, and as "cannot tell" when it cannot read its host; and it is ended by the
-same path as the agent's host. A tab that reads gone also counts as "cannot tell" while the host process its runtime
+counts it as an open tab while its shell runs, and as "cannot tell" when it cannot read its host, which refuses unless
+the warning covered all tabs and the runtime's handle still holds the process it adopted (R-9BG71); and it is ended by
+the same path as the agent's host. A tab that reads gone also counts as "cannot tell" while the host process its runtime
 adopted still runs or the process table cannot say, since a missing socket file does not prove its shell ended
 (R-9BG71). A tab's startup placeholder is settled from its record like the rest. A verified recorded host whose tag
 names a tab of this session (`HostRole::Tab`) and that no runtime holds counts as an open tab while its shell runs, its
@@ -212,6 +214,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gone,
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_gone_tab_is_untold_only_while_its_adopted_host_runs,
+test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_hung_tab_is_let_through_only_when_covered_and_its_process_is_known,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_confirmed_delete_of_an_ended_session_ends_its_hung_tab,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
 
 ### R-CKFZJ: Host records outlive the startup sweep
@@ -276,10 +281,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_uncon
 Something at a recorded socket that does not answer usefully (stopped, wedged, busy, another protocol, or for a terminal
 host a valid `Info` with a tag this build cannot read, which nothing but the socket's name ties to the record), whose
 process is known (the connection's peer credentials, or the process naming the socket): a guarded Delete refuses, since
-whether its program runs cannot be told; an unconditional Delete ends that process with the verified signal after the
-sweep, without connecting again, and gives the sweep no root, so the program is reached by the marker sweep, the scope
-kill and its hangup. One whose process is not known: Delete refuses. A recorded agent host that answers with a valid
-`Info` whose tag this build cannot read stays refused even on unconditional Delete (R-FYA95;
+whether its program runs cannot be told (for an ended agent, also when its warning covered all tabs and the record is a
+tab's; a tab that a handle still holds follows R-FECXS); an unconditional Delete ends that process with the verified
+signal after the sweep, without connecting again, and gives the sweep no root, so the program is reached by the marker
+sweep, the scope kill and its hangup. One whose process is not known: Delete refuses. A recorded agent host that answers
+with a valid `Info` whose tag this build cannot read stays refused even on unconditional Delete (R-FYA95;
 `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 This applies to a recorded agent host that no runtime holds as it does to a terminal host. The host the session's
@@ -414,8 +420,11 @@ or that is not the session's, and an agent host whose tag the session's runtime 
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
-Retrying with the same evidence still cannot rule out a tab. A direct agent's Error whose failed run cannot be
-identified, while the listing does not show its agent ended, also keeps the app's Delete and Replace refusing (R-JGQCF).
+Retrying with the same evidence still cannot rule out a tab. A Delete or Replace of a session whose agent has ended also
+keeps refusing, even when its warning covered the tabs, while a tab's host that the supervisor could not reconnect to
+after its restart does not answer. A Delete while the agent runs ends that host if its process is known. A direct
+agent's Error whose failed run cannot be identified, while the listing does not show its agent ended, also keeps the
+app's Delete and Replace refusing (R-JGQCF).
 
 A recorded agent host no runtime holds that does not answer usefully, though its process is known (a terminal host of
 another launch generation, or another run's agent host of a direct agent), keeps the app's Delete of a session outside a

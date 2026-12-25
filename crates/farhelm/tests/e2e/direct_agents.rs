@@ -3342,13 +3342,14 @@ async fn a_named_create_resumes_the_named_conversation() {
 /// session, conversation and failure message all match again. A fresh
 /// action can stop the failed agent. Once its exit is witnessed the row
 /// keeps the run but lists the agent ended, so a fresh Delete takes the
-/// ended-agent guard and, like any exited session's, refuses a tab whose
-/// host went unreadable. A run guard sent before the exit, covering that
-/// tab, still deletes the session and ends the unreadable tab host.
+/// ended-agent guard instead of the run's. A Delete that was shown no tab
+/// refuses over one whose host went unreadable. A run guard sent before
+/// the exit, covering that tab, still deletes the session and ends the
+/// unreadable tab host.
 ///
 /// Why: the listed run must stay matchable after the exit, or a request
 /// already in flight would be refused for the exit alone, while new
-/// requests from the ended row must not keep the failed-run exemption.
+/// requests from the ended row must be checked as an ended agent's.
 #[farhelm_testtrace::test]
 async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way() {
     use farhelm_proto::{DeleteGuard, FailedRun};
@@ -3492,12 +3493,13 @@ async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way
     assert!(shell.child_root().is_some(), "the tab shell runs");
     crate::host_tabs::make_tab_unreadable(&shell).await;
     let pid = crate::host_terminals::host_process(shell.socket()).expect("the tab host still runs");
-    // The ended-agent guard cannot tell whether the unreadable tab still
-    // runs, so it refuses as it would for any exited session (R-JTD92).
+    // A Delete that was shown no tab has nobody's consent to close this
+    // one, so it refuses (R-9BG71, R-NNGTQ). The Delete drawn from the
+    // listed row did cover the tab and would end it, so it isn't used here.
     h.client
-        .delete_session_with(id, DeleteGuard::for_session(&shown))
+        .delete_session_with(id, DeleteGuard::NothingAlive)
         .await
-        .expect_err("a fresh ended-agent Delete refuses the unreadable tab");
+        .expect_err("a Delete that was shown no tab refuses the unreadable one");
     assert!(
         !process_is_gone(pid),
         "the refused Delete left the tab host"

@@ -8117,6 +8117,133 @@ async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run()
     );
 }
 
+/// Why: a Delete drawn from a failed run on screen names that run rather
+/// than an ended agent. If the run's host goes before the request arrives,
+/// the request falls back to the checks of an ended agent, and must then
+/// treat a hung tab as those do: end it when the user was told about the
+/// tabs and Farhelm knows its process, refuse when it never reached that
+/// tab (R-9BG71).
+///
+/// Specified: a reloaded direct session whose agent failed and whose agent
+/// host is then killed, with one tab whose host does not answer usefully,
+/// and a Delete guarded on that run whose warning covered the tabs. When
+/// the tab's runtime had adopted its host, the guard passes and teardown
+/// keeps the tab's shell as a root. When the tab is a placeholder left by
+/// startup, the Delete is refused, naming the host its record names.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents() {
+    use super::super::host_launch::LaunchHostRecord;
+    use super::super::host_tabs::HostTab;
+    use super::host_terminals::wait_for;
+    use crate::hosts::terminal::test_host::{adopt_test_host_at, start_test_host_at};
+    use crate::hosts::{
+        HostName, HostProcess, HostRole, HostTag, HostTerminal, Liveness, Unavailability,
+        ensure_hosts_dir,
+    };
+
+    for adopted in [true, false] {
+        let state = StateDir::new();
+        let stored = stored_direct_session_running(&state, "exit 0", launch(None), None).await;
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        let run = until_failed_run_shown(&stored, &runtime)
+            .await
+            .failed_run()
+            .expect("the row names its failed run");
+        let agent_host = runtime.adopted_process().expect("the runtime's own host");
+        // SAFETY: `kill` takes no pointers; the pid is this test's own agent
+        // host, as the runtime that adopted it identified it.
+        unsafe { libc::kill(agent_host.pid as libc::pid_t, libc::SIGKILL) };
+        until(&runtime, "the runtime to read its host as gone", |status| {
+            status.host_missing()
+        })
+        .await;
+
+        let name = HostName::random().expect("a socket name");
+        let socket = name.socket_in(&ensure_hosts_dir(state.path()).expect("the socket directory"));
+        let tag = HostTag {
+            session_id: stored.id.clone(),
+            created_ns: 1,
+            role: HostRole::Tab {
+                tab_id: "t1".into(),
+                scoped: false,
+            },
+        }
+        .encode()
+        .expect("the tab's tag");
+        let mut starter = std::process::Command::new("true")
+            .spawn()
+            .expect("start a first stage that ends");
+        let record = LaunchHostRecord {
+            socket: name,
+            starter: HostProcess {
+                pid: starter.id(),
+                start: 0,
+            },
+        };
+        starter.wait().expect("reap it");
+        let path = crate::launch::tab_host_record_path(state.path(), &stored.id, "t1");
+        std::fs::create_dir_all(path.parent().unwrap()).expect("the launch directory");
+        std::fs::write(path, record.encode()).expect("the tab's record");
+        let (host, peer) = if adopted {
+            let (host, peer) = adopt_test_host_at(&socket, tag, None).await;
+            peer.become_unreadable();
+            wait_for(&host, "the tab becoming unreadable", |host| {
+                matches!(host.liveness(), Liveness::Unavailable { .. })
+            })
+            .await;
+            (host, peer)
+        } else {
+            // A reason the background retries leave alone.
+            let reason = Unavailability::Unidentified("not adopted at startup".into());
+            let peer = start_test_host_at(&socket, tag, true);
+            (HostTerminal::unavailable(&socket, reason, None), peer)
+        };
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        entry.session.host_tabs.lock().unwrap().push(HostTab {
+            tab_id: "t1".into(),
+            created_ns: 1,
+            scoped: false,
+            host,
+            end_failed: false,
+            host_ended: false,
+            failed_ends: 0,
+            retry_at: None,
+        });
+
+        let _admission = stored.sup.working_copy_operations.lock().await;
+        let _lifecycle = stored.sup.lifecycle_locks.claim(&stored.id).await;
+        let (refused, hosts) = stored
+            .sup
+            .still_alive_for_delete(
+                &entry,
+                farhelm_proto::DeleteGuard::FailedRun {
+                    run,
+                    refuse_if_tabs_open: false,
+                },
+            )
+            .await
+            .expect("the check itself succeeds");
+        if adopted {
+            assert_eq!(refused, None);
+            assert!(hosts.is_some(), "the guarded Delete settled its hosts");
+            let Ok(prepared) = stored.sup.prepare_teardown(&entry, &stored.id, hosts).await else {
+                panic!("the user agreed to close this tab");
+            };
+            let roots: Vec<u32> = prepared.tab_roots().iter().map(|root| root.pid).collect();
+            assert_eq!(roots, [peer.child_pid()]);
+        } else {
+            let refused = refused.expect("nothing says what runs in this tab");
+            assert!(
+                refused.contains(&socket.display().to_string())
+                    && refused.contains("cannot be read"),
+                "{refused}"
+            );
+            assert!(hosts.is_none(), "a refusal must not authorize teardown");
+        }
+    }
+}
+
 /// Why: Delete shuts each verified earlier-run host down over the
 /// connection its preflight checked, so it never ends a replacement at the
 /// socket (R-FYA95). When that host dies between the preflight and the end,

@@ -2053,6 +2053,19 @@ impl HostTerminal {
         )
     }
 
+    /// A runtime that adopted its host without learning its process, as on a
+    /// platform that names no peer, and then lost it for `reason`. Unlike a
+    /// startup placeholder it did hold the host, so nothing settles that host
+    /// from its launch record.
+    #[cfg(test)]
+    pub(crate) fn unnamed_for_test(reason: Unavailability) -> HostTerminal {
+        let mut host = Self::fixed_for_test(Liveness::Unavailable { reason, peer: None });
+        Arc::get_mut(&mut host.inner)
+            .expect("nothing else holds a new handle")
+            .placeholder = false;
+        host
+    }
+
     /// A retry failed without disproving the host process pinned by this
     /// handle. Keep that identity through every failed retry: a later
     /// missing socket still cannot prove the original process ended.

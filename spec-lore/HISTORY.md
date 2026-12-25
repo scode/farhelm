@@ -867,6 +867,17 @@ retired: R-CVE73
   closes tabs unasked with the switch on. This supersedes "a single session" in the 2026-12-13 R-0CP42 entry above; the
   rest of that entry stands. Source: the maintainer's planning answers of 2026-12-22, which confirmed the four rule
   texts word for word, for the `bulk-delete-open-tabs-confirm` plan.
+- 2026-12-24 (R-9BG71, R-NNGTQ, R-FECXS, R-JTD92, R-1P2ZG, R-06A3M): the maintainer agreed with the council decision of
+  2026-12-23 (`product-council/decisions/2026-12-23-delete-session-with-hung-tab.md`) that a confirmed Delete whose
+  question covered the open tabs also ends a tab that stopped answering, without a second question. It still refuses
+  when a tab was open but the question didn't mention it, when the agent runs again, or when Farhelm lost track of the
+  tab's process. For that last case the maintainer chose to keep refusing over a hung tab that Farhelm could not
+  reconnect to after its own restart, also for Replace, and approved the wording of the six rules. An agent's Delete
+  carries the same guard and follows it. This is an exception to the maintainer's word-for-word confirmation of
+  2026-12-13 that open tabs and unreadable recorded hosts refuse, which otherwise stands. Before, the user was refused
+  over the very tab they had just agreed to close, and only a Restart first got rid of it; source: triage outcome
+  `trailing-hung-shell-tab-blocks-close-and-delete.md` and the maintainer's planning answers of 2026-12-24 for the
+  `deletes-finish-or-say-why` plan.
 
 ## Keyboard focus rulebook
 

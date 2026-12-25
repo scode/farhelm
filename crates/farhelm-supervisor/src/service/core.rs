@@ -86,6 +86,7 @@ use super::launch_artifacts::{
     read_launch_sentinel, sentinel_could_still_apply, stopped_before_start, sweep_launch_dir,
     wrapper_failure_detail,
 };
+use super::session_hosts::UnreadTabs;
 use super::sweep::{
     Reaped, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor, launch_scope_unit,
     reap_process_tree, stop_live_agent,
@@ -15118,6 +15119,12 @@ impl Supervisor {
     /// which has no such process, check what serves its socket now.
     /// Uncertainty about any tab or other recorded host still refuses.
     ///
+    /// A Delete whose warning covered the tabs also ends a tab whose
+    /// runtime lost its host, as long as that runtime's handle still holds
+    /// the process it adopted ([`UnreadTabs::EndAdopted`], R-9BG71). A tab
+    /// this supervisor never reached, a tab the app no longer shows and a
+    /// recorded host that does not answer still refuse.
+    ///
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
     /// whose launch the supervisor never finished. A tab-role host counts
@@ -15294,7 +15301,8 @@ impl Supervisor {
             )
             .await
             .context("settling this session's recorded hosts")?;
-        if let Some(untold) = hosts.untold() {
+        let unread_tabs = UnreadTabs::under(guard);
+        if let Some(untold) = hosts.untold(unread_tabs) {
             return Ok((Some(untold), None));
         }
         if !require_no_tabs {
@@ -15314,7 +15322,7 @@ impl Supervisor {
         // A running tab can become unreadable after the check above. Count
         // first, then refuse uncertainty, so it cannot escape both the
         // earlier check and this count without renewed consent.
-        if let Some(untold) = hosts.untold() {
+        if let Some(untold) = hosts.untold(unread_tabs) {
             return Ok((Some(untold), None));
         }
         Ok(match live_tabs {

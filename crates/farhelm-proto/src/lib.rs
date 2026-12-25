@@ -3544,6 +3544,25 @@ impl DeleteGuard {
         }
     }
 
+    /// Whether the user was warned about the session's open tabs, so that
+    /// this consent covers closing every one of them, a tab that has
+    /// stopped answering included (R-9BG71).
+    ///
+    /// A guard that allows no tabs carries no such consent: the screen
+    /// showed none, so there was nothing to warn about. Nor does
+    /// [`Self::Unconditional`], which describes no screen at all; whoever
+    /// handles it ends the tabs without asking this.
+    pub fn warned_about_tabs(self) -> bool {
+        match self {
+            Self::AgentEnded => true,
+            Self::FailedRun {
+                refuse_if_tabs_open,
+                ..
+            } => !refuse_if_tabs_open,
+            Self::Unconditional | Self::NoTabs | Self::NothingAlive => false,
+        }
+    }
+
     /// Refuse an already stale Replace before creating another session.
     /// The supervisor must still check the source again at deletion.
     /// Checked against the source's raw failed run
@@ -6575,10 +6594,31 @@ mod tests {
         assert_eq!(with_tabs.failed_run(), Some(FailedRun::Id([2; 16])));
         assert!(!with_tabs.refuse_if_tabs_open());
         assert!(!with_tabs.only_if_agent_ended() && !with_tabs.only_if_nothing_alive());
+        assert!(with_tabs.warned_about_tabs() && !shown.warned_about_tabs());
         row.agent_kind = AgentKind::Generic;
         assert_eq!(row.failed_run_guard(), None);
         assert_eq!(row.failed_run(), None);
         assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
+    }
+
+    /// Why: the supervisor ends a tab that stopped answering only under
+    /// consent that covered the tabs (R-9BG71). A guard wrongly counted as
+    /// such consent would close a shell nobody was told about.
+    ///
+    /// Specified: consent given over an ended agent with tabs showing
+    /// covers them; a guard that allows no tabs, and one that describes no
+    /// screen, do not say so. The failed-run guards are checked with the
+    /// rows they are drawn from.
+    #[test]
+    fn only_a_guard_drawn_beside_open_tabs_covers_them() {
+        assert!(DeleteGuard::AgentEnded.warned_about_tabs());
+        for guard in [
+            DeleteGuard::Unconditional,
+            DeleteGuard::NoTabs,
+            DeleteGuard::NothingAlive,
+        ] {
+            assert!(!guard.warned_about_tabs(), "{guard:?}");
+        }
     }
 
     /// Why: the helm caches these rows across upgrades and keeps a cached

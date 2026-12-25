@@ -60,7 +60,7 @@
 use super::connection::notify_detached;
 use super::core::{SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
-use super::session_hosts::{HostSweepRoots, SessionHosts};
+use super::session_hosts::{HostSweepRoots, SessionHosts, UnreadTabs};
 use super::sweep::{ScopeUnits, SweepTarget, reap_process_tree};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
@@ -124,7 +124,8 @@ pub(crate) enum CheckoutDisposition {
 
 /// Keep the guard with the hosts it checked. If the main terminal goes
 /// silent before teardown takes its sweep root, only a guard that
-/// allowed stopping the agent can still let Delete proceed.
+/// allowed stopping the agent can still let Delete proceed, and for a tab
+/// only one whose warning covered the tabs ([`UnreadTabs::under`]).
 pub(crate) struct GuardedDelete {
     pub(super) guard: farhelm_proto::DeleteGuard,
     pub(super) hosts: SessionHosts,
@@ -170,6 +171,16 @@ pub(crate) struct PreparedTeardown<'a> {
     /// serving a runtime's socket, when the runtime knows no adopted process
     /// and the host stops answering (R-JTD92, R-FYA95).
     unguarded: bool,
+}
+
+#[cfg(test)]
+impl PreparedTeardown<'_> {
+    /// The tab shells this teardown would sweep from, for tests that check a
+    /// shell is still reached once its tab stopped answering, with a
+    /// stand-in host no real teardown could end.
+    pub(crate) fn tab_roots(&self) -> &[crate::hosts::terminal::ProcessRoot] {
+        &self.host_roots.tabs
+    }
 }
 
 /// Why a Delete left its checkout unarchived, as the notice will tell it.
@@ -386,8 +397,12 @@ impl Supervisor {
         // Only a guarded Delete brings settled hosts. When its liveness
         // probes ran (`GuardedDelete::recheck`), they may have passed just
         // before the agent or a tab went silent. Check each runtime on the
-        // snapshot we take its root from (R-NNGTQ).
-        let guarded = found.as_ref().is_some_and(|checked| checked.recheck);
+        // snapshot we take its root from (R-NNGTQ). A tab the user agreed to
+        // close may go silent in between, as long as we know what to end.
+        let unread_tabs = match &found {
+            Some(checked) if checked.recheck => UnreadTabs::under(checked.guard),
+            Some(_) | None => UnreadTabs::End,
+        };
         // Only an unconditional Delete (and a test's direct teardown)
         // arrives without checked hosts: the one consent that covers ending a
         // host whose agent's state cannot be read (R-JTD92).
@@ -450,7 +465,7 @@ impl Supervisor {
                 .map_err(TeardownError::HostDiscovery)?,
         };
         let mut host_roots = hosts
-            .sweep_roots(guarded)
+            .sweep_roots(unread_tabs)
             .await
             .map_err(TeardownError::HostDiscovery)?;
         // A directly integrated agent's root is its agent host's child as

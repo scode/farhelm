@@ -98,6 +98,12 @@ retired: R-PEZB3
   terminal's host don't apply to it. For a tab that reads gone, settling its record was what found a host still running,
   so R-FECXS now says a guarded Delete refuses while that host may run; source: triage of
   `trailing-readoption-placeholder-drops-adopted-process`, plan `readoption-placeholder-adopted-process`.
+- 2026-12-24 (R-FECXS, R-JTD92, R-1P2ZG): a guarded Delete refused over any tab whose host could not be read. Under a
+  warning that covered the tabs it now ends one whose handle holds an adopted process, since the user agreed to close it
+  and nothing else is signalled. A tab known only from its record keeps refusing when the agent must have ended, because
+  the process at its socket is not known to be the tab's; R-1P2ZG now lists that as a state only a Delete while the
+  agent runs ends. Close stopped advising "deleting the session ends it" for such a tab; source: plan
+  deletes-finish-or-say-why, PR 6, and `spec-lore/HISTORY.md`, "Destructive consent".
 
 ## Host records at startup
 

@@ -174,6 +174,11 @@ kind = "summary"
 reason = "the rules on confirmed cleanup, in the summary wording the maintainer approved with plan require-systemd-linux, take the part just past the 5.0 KB summary cap"
 
 [[allowance]]
+file = "CONTRACT/destructive-consent.md"
+kind = "summary"
+reason = "the summary of R-9BG71, in the wording the maintainer approved with plan deletes-finish-or-say-why, takes the part 11 bytes past the 5.0 KB summary cap"
+
+[[allowance]]
 file = "CONTRACT/sessions-restart.md"
 kind = "size"
 reason = "Restart spans every harness and both supervisors; 49 rules, 28.6 KB, just over the 25 KB part budget"

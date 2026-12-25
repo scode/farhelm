@@ -70,3 +70,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the gap that comes with not looking: if that peer is a shell tab, its shell keeps running after the session is gone
   (R-9BG71); source: triage of `trailing-readoption-placeholder-drops-adopted-process`, plan
   `readoption-placeholder-adopted-process`.
+- 2026-12-24 (R-NNGTQ): every guarded Delete had refused over an unreadable tab host. A Delete whose warning covered all
+  tabs now ends one whose handle still holds its adopted process, both when the guard looks and when the kill root is
+  taken; checking only the first would have refused a tab that went silent in between, which the same consent covers;
+  source: plan deletes-finish-or-say-why, PR 6, and `spec-lore/HISTORY.md`, "Destructive consent".
