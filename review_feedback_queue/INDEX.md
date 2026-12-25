@@ -93,10 +93,6 @@ consequences.
   stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
   rule lists this as a discard (borderline `highest`/`other`, raised from `other`).
 
-- [`double-click-delete-session-deletes-sandbox.md`](double-click-delete-session-deletes-sandbox.md) — If a sandbox
-  disconnects while its session's Delete question is open, a double-click can also accept the whole-sandbox question
-  that reopens in the same place (`session_list/environment_delete.rs:315`; timing unverified).
-
 - [`approval-card-hides-initial-prompt.md`](approval-card-hides-initial-prompt.md) — In an ordinary window an approval
   card can hide the whole first message an agent wants to send, with no sign that there is one, while Allow stays in
   view (`approvals/card.rs:145`; heights estimated).

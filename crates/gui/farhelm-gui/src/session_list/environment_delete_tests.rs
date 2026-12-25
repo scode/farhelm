@@ -492,6 +492,11 @@ fn reply_unasked(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
 /// When the helm could not ask the sandbox's Farhelm, the row offers the warned whole-sandbox Delete. A fresh Enter
 /// dismisses the new question without sending anything, since the user only agreed to the session-lane request.
 /// The warning replaces the row's outcome line, and an explicit confirmation on a retry sends the whole Delete.
+///
+/// The second click of a double-click on that first Delete session is not such a confirmation. The new question's
+/// button can be under it, and taking it would delete every session and file in the sandbox when the user asked for one
+/// session (R-45WFZ). Specified: a second click of a double-click on "Delete session and sandbox" sends nothing and
+/// leaves the question up.
 #[gpui::test]
 fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -520,6 +525,18 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
 
     choose_delete(cx, "session-menu-a");
     reply_unasked(&mut fake, cx);
+    let at = test_support::center(cx, "prompt-confirm");
+    test_support::click_again(cx, at);
+    assert_eq!(
+        deletes(&mut fake),
+        [],
+        "a double-click's second click sends no whole-sandbox Delete"
+    );
+    assert_eq!(
+        label_of(cx, "session-delete-consequence-a").as_deref(),
+        Some(SANDBOX_WHOLE_LINE),
+        "and leaves the question up to be read"
+    );
     test_support::click(cx, "prompt-confirm");
     let id = one_delete(&mut fake, "/api/sessions/a?delete_sandbox=true");
     fake.reply(id, 200, Some(json!({})));

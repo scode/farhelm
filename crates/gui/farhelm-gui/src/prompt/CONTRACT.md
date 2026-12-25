@@ -392,7 +392,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_takes_n
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_second_click_of_a_double_click_answers_nothing,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
-test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_double_click_on_launch_leaves_the_yolo_question_unanswered
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_double_click_on_launch_leaves_the_yolo_question_unanswered,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_rows_unasked_delete_offers_the_whole_sandbox_delete
 
 ### R-0Q647: Where the bulk question returns focus
 
