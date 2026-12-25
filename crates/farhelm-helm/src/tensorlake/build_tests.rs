@@ -3006,7 +3006,7 @@ async fn an_in_use_refusal_after_the_reply_bound_keeps_the_recipe_and_logs_why()
     .expect("the refused deletion ends after its reply");
     assert_eq!(f.listed().await, [RECIPE]);
     // The late-failure line comes last, so its arrival means the work is over.
-    assert!(late_failure_logged().await.is_some());
+    assert!(crate::test_capture::late_failure_reply().await.is_some());
     let events = crate::test_capture::current();
     let refused = crate::test_capture::matching(&events, "recipe not deleted: hosts started using");
     let [event] = &refused[..] else {
@@ -3014,26 +3014,6 @@ async fn an_in_use_refusal_after_the_reply_bound_keeps_the_recipe_and_logs_why()
     };
     assert_eq!(event.field("recipe"), Some(RECIPE));
     assert_eq!(event.field("hosts"), Some("1"));
-}
-
-/// Wait for the late failure log and return its reply text. The caller
-/// already got the deadline reply and cannot see this diagnostic.
-///
-/// The log comes from a task of its own that wakes once the request's work
-/// ends, so it may still be queued when the test sees the work's feed bump.
-/// The wait yields to the runtime a bounded number of times rather than
-/// sleeping: the paused clock would make any sleep instant anyway, and the
-/// log task needs only to be scheduled, not any time to pass.
-async fn late_failure_logged() -> Option<String> {
-    const LATE_FAILURE: &str = "a request ended without success after the helm's deadline reply";
-    let events = crate::test_capture::current();
-    for _ in 0..1000 {
-        if let Some(event) = crate::test_capture::matching(&events, LATE_FAILURE).pop() {
-            return event.field("reply").map(str::to_owned);
-        }
-        tokio::task::yield_now().await;
-    }
-    None
 }
 
 /// Why: once the Delete has answered that the deletion carries on, a cleanup
@@ -3101,7 +3081,7 @@ async fn a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why() {
         [RECIPE],
         "the failed deletion keeps the recipe"
     );
-    let logged = late_failure_logged().await;
+    let logged = crate::test_capture::late_failure_reply().await;
     assert!(
         logged.as_deref().is_some_and(|reply| reply
             .contains("Recipe cleanup failed on Tensorlake:")

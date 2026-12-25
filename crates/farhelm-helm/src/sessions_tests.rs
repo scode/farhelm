@@ -2788,6 +2788,38 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
     }
 }
 
+/// A refusal that comes after the 504 is written to the helm's log in the
+/// supervisor's words. A supervisor on another machine is not trusted
+/// (R-BN9KY), and the log's formatter prints a field's text as it is, so an
+/// unescaped reason could forge entries that Farhelm never wrote, or send
+/// commands to the terminal that shows the log.
+///
+/// Specified: the entry for a late refusal shows a line break, an escape
+/// character and a direction-changing character in its reason as escapes, and
+/// holds none of them raw.
+#[farhelm_testtrace::test]
+async fn a_late_refusals_log_entry_escapes_the_supervisors_words() {
+    let mut late = LateRemoval::begin("DELETE").await;
+    late.notice_once_ended(|late| {
+        late.answer(|req_id| farhelm_proto::ControlMsg::Error {
+            req_id,
+            kind: farhelm_proto::ErrorKind::Conflict,
+            message: "busy\nWARN \u{1b}[31mforged \u{202e}entry".into(),
+            create_unaccepted: false,
+        });
+    })
+    .await;
+    let reply = crate::test_capture::late_failure_reply()
+        .await
+        .expect("a late refusal is logged");
+    assert!(
+        reply.contains(r"busy\nWARN \u{1b}[31mforged \u{202e}entry"),
+        "{reply}"
+    );
+    assert!(!reply.contains(['\n', '\u{1b}', '\u{202e}']), "{reply}");
+    late.finish().await;
+}
+
 /// A connection that ends after the removal was sent leaves its outcome
 /// unknown: the supervisor may have deleted the session and lost only the
 /// answer. A notice that called this a failure would tell the user that a

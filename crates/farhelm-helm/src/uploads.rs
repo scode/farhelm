@@ -37,6 +37,7 @@
 
 use crate::client::UploadGuard;
 use crate::manager::activity::MutationGuard;
+use crate::manager::peer_text;
 use crate::sessions::{resolve_session_ref, route_active_session};
 use crate::{AppState, SupervisorError, http_error};
 use axum::extract::{Path as AxPath, Query, State};
@@ -171,7 +172,7 @@ pub(crate) async fn upload_attachment(
     let channel = relayed.upload.channel();
     match relayed.upload.commit().await {
         Ok(path) => {
-            info!(session_id = %id, channel, bytes = relayed.sent, "attachment upload published");
+            info!(session_id = %peer_text(&id), channel, bytes = relayed.sent, "attachment upload published");
             axum::Json(UploadReply { path }).into_response()
         }
         Err(failure) => {
@@ -331,7 +332,7 @@ async fn relay_body(
             // leg of PLAN_M4.md item 4's per-hop timeout.
             UploadStep::Stalled => {
                 warn!(
-                    session_id = %id, channel,
+                    session_id = %peer_text(id), channel,
                     "attachment upload stalled: no body progress from the client"
                 );
                 let stalled = farhelm_proto::UPLOAD_ABORT_REASON_STALLED.to_string();
@@ -344,7 +345,7 @@ async fn relay_body(
             // than leaving it waiting for bytes that will never arrive.
             UploadStep::Body(Some(Err(e))) => {
                 warn!(
-                    session_id = %id, channel, error = %e,
+                    session_id = %peer_text(id), channel, error = %e,
                     "attachment upload body ended before Content-Length was reached"
                 );
                 upload.abort(format!("client body failed: {e}")).await;
@@ -374,7 +375,7 @@ async fn relay_body(
         browser_deadline = None;
         if sent.saturating_add(chunk.len() as u64) > size {
             warn!(
-                session_id = %id, channel, declared = size,
+                session_id = %peer_text(id), channel, declared = size,
                 "attachment upload body exceeded its declared Content-Length"
             );
             upload
