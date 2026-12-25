@@ -268,8 +268,8 @@ pub(super) struct Target {
     host: i64,
     /// The session's title, escaped from the row as read.
     title: HostText,
-    /// The host's full name as the helm names it (`Local (this machine)` for the local host), `None` when it sent none.
-    host_name: Option<HostText>,
+    /// The host's full name ([`host_name`]).
+    host_name: HostText,
     /// What the row's status said when the target was frozen.
     status: Status,
     /// What the action does to the session: the row question's own consequence.
@@ -282,6 +282,18 @@ pub(super) struct Target {
     /// hosts read at draw time picked it (the module docs' "Environment sessions"); `None` for an ordinary session and
     /// for every Stop. Kept through every reword, so the answer sends the lane its row said.
     environment: Option<environment_delete::Asked>,
+}
+
+/// `row`'s host, as a question about several sessions names it: the name the helm sent with the session,
+/// "Local (this machine)" for the helm's own machine, and "Unknown host" when it sent none. The questions here and the
+/// one in [`super::bulk_environment`] both use it, so one session never reads as being on two different hosts
+/// (R-MVW5B).
+pub(super) fn host_name(row: &SessionRow, collections: &Collections) -> HostText {
+    if row.host_name.is_empty() {
+        return HostText::from_host("Unknown host");
+    }
+    let local = row_marks::locality(row, collections) == Some(Locality::Local);
+    identity::named(&row.host_name, local)
 }
 
 /// What a target's status says in the question: a live word, an ended status's words, or "Unknown" for one nobody
@@ -440,12 +452,11 @@ impl Target {
         consequence: String,
         guard: Guard,
     ) -> Target {
-        let local = row_marks::locality(row, collections) == Some(Locality::Local);
         Target {
             key: key.to_owned(),
             host: row.host,
             title: HostText::from_host(row.info.title.as_str()),
-            host_name: (!row.host_name.is_empty()).then(|| identity::named(&row.host_name, local)),
+            host_name: host_name(row, collections),
             status: Status::of(row),
             consequence,
             managed: false,
@@ -1144,15 +1155,23 @@ impl DrawnAction {
 }
 
 impl SessionList {
+    /// Whether the list as a whole shows no session now: Hosts is open in its place, or `collections` hold no listing
+    /// the helm could read. No mark counts then, however the sessions themselves are doing (R-PTEYX).
+    pub(super) fn list_out_of_sight(&mut self, collections: &Collections, cx: &App) -> bool {
+        self.current.current(cx).hosts_shown
+            || collections
+                .meta(Collection::Sessions)
+                .is_none_or(|meta| meta.availability != Availability::Available)
+    }
+
     /// The marked sessions the last frame showed that the list still shows, by `collections` as they are now. A push
     /// can take a row away before the next frame does, and so can the switch to Hosts. The helm can also carry the open
     /// session outside the order it serves for the current query, so a row in the store is not yet a row in the list.
     pub(super) fn shown_now(&mut self, collections: &Collections, cx: &App) -> Vec<String> {
-        let hosts_shown = self.current.current(cx).hosts_shown;
-        let Some(meta) = collections
-            .meta(Collection::Sessions)
-            .filter(|meta| !hosts_shown && meta.availability == Availability::Available)
-        else {
+        if self.list_out_of_sight(collections, cx) {
+            return Vec::new();
+        }
+        let Some(meta) = collections.meta(Collection::Sessions) else {
             return Vec::new();
         };
         let listed: HashSet<&String> = meta.order.iter().collect();
@@ -1815,10 +1834,6 @@ impl Render for Rows {
                 let key = &target.key;
                 let id = |part: &str| SharedString::from(format!("bulk-target-{part}-{key}"));
                 let status = target.status.line(id("status"));
-                let host: Line = match &target.host_name {
-                    Some(name) => HostSentence::new(id("host")).host(name).into(),
-                    None => "Unknown host".into(),
-                };
                 let selector = format!("bulk-target-{key}");
                 // `.bulk-delete-row`: 14 pixels above and below, ruled off from the row before it; the identity line
                 // (status, then the title wrapping in what is left), the host under it, then what the action does.
@@ -1859,7 +1874,7 @@ impl Render for Rows {
                         div()
                             .mt(px(4.))
                             .text_color(theme::color(palette.fg_2))
-                            .child(host),
+                            .child(HostSentence::new(id("host")).host(&target.host_name)),
                     )
                     // A sentence of the app's own words, so a test can read a row's whole consequence by its id: an
                     // environment row's says which of its two Deletes it gets.

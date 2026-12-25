@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     components::{HoverHelp, Tier},
-    environment_ui::{self, CHECKING, ProviderUi},
+    environment_ui::{self, CHECKING, EARLIER_CHECK, ProviderUi},
     focus::{self, Mark},
     host_text::{HostSentence, HostText},
     layers,
@@ -137,7 +137,7 @@ impl Row {
         Self {
             key: key.to_owned(),
             host: row.host,
-            host_name: HostText::from_host(row.host_name.as_str()),
+            host_name: bulk::host_name(row, collections),
             title: HostText::from_host(row.info.title.as_str()),
             status: Status::of(row),
             guard: stop::guard(row),
@@ -301,8 +301,12 @@ impl DrawnEnvAction {
         }
     }
 
-    /// A host cannot join two activity checks through the same row. Leave all of its marks out together.
-    fn exclude_reading(&mut self, cx: &App) {
+    /// A host cannot join two activity checks at once. Leave all of its marks out together and say so on their rows
+    /// (R-87FAP).
+    ///
+    /// The lines go on now, not when this press's own check ends. By then the earlier check may have written how it
+    /// ended, and that must stay ([`Self::explain`]).
+    fn exclude_reading(&mut self, cx: &mut App) {
         let busy: HashSet<_> = self
             .rows
             .iter()
@@ -311,15 +315,22 @@ impl DrawnEnvAction {
             .collect();
         for row in &mut self.rows {
             if busy.contains(&row.host) && row.eligibility.is_ok() {
-                row.eligibility = Err(CHECKING);
+                row.eligibility = Err(EARLIER_CHECK);
+                let reason = format!("skipped — {EARLIER_CHECK}");
+                bulk::leave_line(&row.key, work(self.verb), "", &reason, cx);
             }
         }
     }
 
-    /// Explain exclusions even when no modal was needed or the last eligible host just dropped out.
+    /// Leave a line on each row this action skips, with its reason, and `otherwise`, if given, on each it would still
+    /// have acted on. Explain exclusions even when no modal was needed or the last eligible host just dropped out.
+    ///
+    /// A session left out for an earlier check got its line at the press ([`Self::exclude_reading`]). Writing it again
+    /// could replace the one that says how that check ended.
     fn explain(&self, otherwise: Option<&str>, cx: &mut App) {
         for row in &self.rows {
             let reason = match row.eligibility {
+                Err(EARLIER_CHECK) => continue,
                 Err(why) => format!("skipped — {why}"),
                 Ok(_) => match otherwise {
                     Some(why) => why.to_owned(),
@@ -390,6 +401,13 @@ fn work(verb: Verb) -> Work {
 
 type Activity = HashMap<i64, HostActivity>;
 
+/// The line on a row whose activity check finished while the list was out of sight. Nobody knows by then whether the
+/// action would have asked at all, so it says nothing about confirming.
+const NOT_STARTED: &str = "not started. Try again.";
+
+/// The line on a row whose activity check found something to ask about, when the question could no longer open.
+const NOT_CONFIRMED: &str = "not started. To confirm this action, try again.";
+
 /// The last reply resumes the press. Clear reading flags before updating a window that
 /// may already have closed (R-6HJWY, R-KEJ14).
 struct Checking {
@@ -425,6 +443,32 @@ impl SessionList {
         self.still_shown(&mut action, collections, cx);
         action.require_complete_stops(drawn);
         action
+    }
+
+    /// The rows of `drawn` to explain when its check finishes while the list shows no row at all, because Hosts is open
+    /// or the listing failed ([`SessionList::list_out_of_sight`]); `None` while the list shows its rows.
+    ///
+    /// [`SessionList::recheck`] would leave nothing then: hidden marks are never acted on (R-PTEYX), so nothing is
+    /// sent, and without a row there is nowhere to say so. The user pressed Suspend though, and a billed sandbox they
+    /// think is suspended keeps running. These rows carry the explanation for when the list is back (R-KS7NC, R-87FAP).
+    /// A session proven gone has no row to carry it, and one the user unmarked needs none.
+    ///
+    /// A list that is back but not drawn yet counts as out of sight too ([`marking::Kept::can_mark`]): no mark can
+    /// count before that frame, so the press would be dropped just the same. No test covers that part, because a test
+    /// window draws before anything else can run.
+    fn checked_out_of_sight(
+        &mut self,
+        drawn: &DrawnEnvAction,
+        collections: &Collections,
+        cx: &App,
+    ) -> Option<DrawnEnvAction> {
+        if !self.list_out_of_sight(collections, cx) && self.marking.can_mark() {
+            return None;
+        }
+        let mut action = drawn.checked(collections, Stage::Frozen, cx);
+        let marks = &self.current.current(cx).marks;
+        action.rows.retain(|row| marks.contains(&row.key));
+        Some(action)
     }
 
     /// Resume is unconditional once admitted. Freezing an environment needs an unfiltered
@@ -530,6 +574,10 @@ impl SessionList {
             return;
         };
         let collections = store.read(cx).collections();
+        if let Some(action) = self.checked_out_of_sight(drawn, collections, cx) {
+            action.explain(Some(NOT_STARTED), cx);
+            return;
+        }
         let action = self.recheck(drawn, collections, cx);
         if !action.offered() {
             action.explain(None, cx);
@@ -552,7 +600,7 @@ impl SessionList {
             return;
         }
         if focus::has_moved_on(&mark, cx) || self.bulk_question_open(window, cx) {
-            action.explain(Some("not started. To confirm this action, try again."), cx);
+            action.explain(Some(NOT_CONFIRMED), cx);
             return;
         }
         let action = action.checked(store.read(cx).collections(), Stage::Question, cx);

@@ -1848,14 +1848,6 @@ consequences.
   (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
   recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
 
-- [`trailing-marked-bar-env-buttons-disabled-drops-focus.md`](trailing-marked-bar-env-buttons-disabled-drops-focus.md) —
-  Marked-bar environment buttons (`session_list/marking.rs:593`) pass `.disabled(disabled)` instead of `.busy(disabled)`
-  during `CHECKING` activity checks, dropping keyboard focus and defeating `after_activity` focus transfer (`R-0Q647`).
-
-- [`trailing-bulk-env-skipped-rows-raw-host-name.md`](trailing-bulk-env-skipped-rows-raw-host-name.md) — Skipped rows in
-  the bulk environment confirmation (`session_list/bulk_environment.rs:145`) render raw `row.host_name` (`"local"` /
-  empty gap) instead of full host identity (`"Local (this machine)"` / `"Unknown host"`, `R-MVW5B`).
-
 - [`trailing-seen-dot-hardcodes-busy-on-delete-failure.md`](trailing-seen-dot-hardcodes-busy-on-delete-failure.md) —
   `seen::dot` (`session_list/seen.rs:165`) hardcodes `Blocker::Busy.reason()` whenever `menu::refused` is true, telling
   users to wait for a current action even when environment deletion failed
@@ -2673,10 +2665,6 @@ consequences.
 - [`shared-environment-delete-refusal-on-one-row.md`](shared-environment-delete-refusal-on-one-row.md) — `run_batch`
   (`session_list/bulk.rs:1190`) sends one whole-environment Delete for several marked sessions, so a refusal shows on
   the first row only while the others silently lose their marks (`R-87FAP`).
-
-- [`opening-hosts-cancels-marked-suspend-silently.md`](opening-hosts-cancels-marked-suspend-silently.md) — `still_shown`
-  (`session_list/bulk_environment.rs:405`) clears every row when Hosts opens or the listing fails during the activity
-  check, so a marked Suspend ends with no line on any row (`R-BTHWQ`).
 
 - [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
