@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [in-flight 776578] `direct-approvals-show-the-action.md` — Show an agent's whole request or cancel it, and refuse wrong conversations and unconfirmed settings in the Farhelm interface. (after `chat-answers-match-the-screen.md`)
 - [pending] `direct-history-survives-restart.md` — Keep conversations in the Farhelm interface through a Restart, reconnects and slow links, and clean up after failed launches. (after `failed-restart-keeps-conversation.md`)
-- [in-flight 50cf69] `restart-finds-the-conversation.md` — Bring back the right conversation on Restart, and say so when a new Claude conversation has to start.
+- [blocked] `restart-finds-the-conversation.md` — Bring back the right conversation on Restart, and say so when a new Claude conversation has to start.
 - [pending] `approval-cards-tell-everything.md` — Make approval cards name the checkout, the fresh start and any refusal, and keep the keyboard on a request you open. (after `approvals-show-hidden-text.md`, `card-presses-hit-their-target.md`)
 - [pending] `bulk-actions-cover-what-you-see.md` — Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused. (after `always-ask-before-hidden-loss.md`)
 - [complete] `deletes-finish-or-say-why.md` — Let a confirmed Delete finish past hung tabs and sandbox launches, and report late failures and everything left behind.

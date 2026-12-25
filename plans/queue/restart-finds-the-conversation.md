@@ -871,3 +871,74 @@ Update the `enforced_by` lists of the edited rules with the new and renamed test
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 50cf69).
+
+### What is done
+
+Restart could lose the conversation a session was in. Claude started over without a word when Farhelm didn't find its
+saved file. Claude, Codex and Grok could lose Restart, or fall back to an earlier conversation, because one read failed.
+Grok was refused on hosts with a slow login shell. Long wrappers and long session file paths were refused too. On
+2026-12-24 you decided that Restart resumes a conversation it once saw, says so when it has to start fresh, and tries a
+failed read again.
+
+All of it is built, in seven draft pull requests: [#6185](https://github.com/scode/farhelm/pull/6185/changes),
+[#6188](https://github.com/scode/farhelm/pull/6188/changes),
+[#6202](https://github.com/scode/farhelm/pull/6202/changes),
+[#6204](https://github.com/scode/farhelm/pull/6204/changes),
+[#6220](https://github.com/scode/farhelm/pull/6220/changes), [#6221](https://github.com/scode/farhelm/pull/6221/changes)
+and [#6231](https://github.com/scode/farhelm/pull/6231/changes). The tests that cover it pass, and the code reviews and
+the spec-compliance reviews are finished. A draft of the report is in the plan's record
+(`plan/restart-finds-the-conversation`).
+
+### What is missing
+
+A plan that changes text users see gets one last review of that wording. The repository's rules allow only one reviewer
+for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out on the
+machine this plan ran on. So this wording has not had that review. Here is all the text for users that the plan adds or
+changes; the numbers are examples.
+
+- In the session's bell, when Restart started a new Claude conversation: "Restart did not resume this session's previous
+  Claude conversation, <conversation ID>, because Farhelm found no saved copy of it." Then one of two endings, in which
+  "Restart with" and "Replace with" are the names of actions in the session's menu.
+  - For a session started with the agent options: "If you had used it, try reopening it by that ID with Restart with. If
+    you moved it to another folder, try a new Claude session there instead. That isn't possible in a session's own
+    sandbox or container."
+  - For a session started from a command: "If you had used it, try opening it by that ID in a new Claude session in this
+    folder, or in the folder you moved it to, with the same wrapper if you use one. In a session's own sandbox or
+    container, use Replace with and choose Claude instead, which works only for this folder."
+- When Restart of a Grok session is refused because of time:
+  - "Farhelm couldn't check the Grok version because the login shell on this host took more than 10 seconds to start."
+  - "Farhelm couldn't check the Grok version because `grok --version` didn't answer within 5 seconds."
+- When a conversation ID or a session file path is refused that a user typed in the app or an agent passed with
+  `--conversation`. Each message starts with "conversation ID", "session file path" or "conversation ID or session file
+  path", followed by one of:
+  - "must not be empty"
+  - "must not start with a dash"
+  - "must not be a Farhelm placeholder"
+  - "must not start with pi:, which Farhelm reserves for itself" (or another reserved word)
+  - "may contain only printable ASCII characters, without spaces, quotes or backslashes"
+  - "is 4097 characters long, and the limit is 4096"
+- When a command is too long, not counting its wrapper:
+  - "resume command has 65 elements besides its wrapper, exceeding the 64-element limit". Only "besides its wrapper" is
+    new, and it is left out when there is no wrapper.
+  - "named conversation start has 65 elements besides its wrapper, exceeding the 64-element limit", when a new session
+    is started on a conversation named by its ID. This one is new as a whole.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in**, over the whole stack (commits
+   `973e8ebf7e26ed6b373fa7d24c8ebc22cebe0017..2850c938b897e68d013f6ac76a598f9a4195687b`), and put its findings in the
+   answer. The landing monitor did this for earlier plans on its own machine. The next agent to take this plan applies
+   the findings, reruns the tests that quote the messages, and delivers. If no machine is signed in, it costs you one
+   sign-in.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The wording can be changed later. Until then the risk is mostly in the
+   bell's text: it tells people how to get back a conversation that Restart did not resume, so unclear advice there
+   could leave someone without it. The other messages only explain a refusal, and nothing is lost when one is clumsy.
+
+Recommendation: the first, even if it costs you a sign-in, because of the bell's text.
