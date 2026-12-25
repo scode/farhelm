@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
+  Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
+  could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either
+  way. Source: triage outcome `claude-custom-settings-flag-overridden.md`, settled with the other gaps that leave a
+  secret or permission in place or destroy files and work ("Close them all").
 - 2026-12-24 (R-DMFXM): the maintainer decided that a paste into a terminal drops the ASCII control characters it hides,
   keeping tabs and line breaks. Until then only ESC was removed, and the rule promised pasted text as ordinary input
   without naming that exception. Source: triage outcome `paste-keeps-hidden-interrupt-character.md`, settled with the

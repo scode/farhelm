@@ -61873,3 +61873,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vsnmkxtn`, bookmark
   `plan/paste-flags-and-proxy-secrets/01-drop-control-characters-from-pastes`,
   [#6141](https://github.com/scode/farhelm/pull/6141/changes).
+
+## claude-custom-settings-flag-overridden.md
+
+- Outcome: `fix spec+code`
+- Assessment: You start Claude with your own settings file of deny rules. Farhelm adds a second one of its own. If
+  Claude honors only the last, your rules silently stop applying. Partly correct: Farhelm does add it, but which one
+  Claude honors wasn't confirmed. Refusing the flag is safe either way. Checked on main (`c755f4a1f`) by source
+  inspection, not reproduced. Bucket: Provisional until Claude's behavior is checked.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-QTED7.
+- Completion criteria: Refuse that flag with an explanation; about 50–70 lines. Covered by a test. The rule states the
+  behavior.
+- Execution: Fixed as decided. Change `vnmznvum`, bookmark
+  `plan/paste-flags-and-proxy-secrets/02-refuse-claude-settings-flag`,
+  [#6142](https://github.com/scode/farhelm/pull/6142/changes).

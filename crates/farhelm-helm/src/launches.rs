@@ -820,8 +820,27 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
                 );
             }
         }
-        LaunchHarness::Claude
-        | LaunchHarness::Muse
+        LaunchHarness::Claude => {
+            // The supervisor passes its conversation hooks to Claude with
+            // `--settings`, so a user's own would make two, and either the
+            // user's rules or Farhelm's hooks could be lost without a word.
+            // This refuses the flag whichever of the two Claude would honor.
+            // Only the exact name counts: `--setting-sources` is another
+            // option, and words after `--` are operands, as above.
+            if words
+                .iter()
+                .take_while(|word| word.as_str() != "--")
+                .any(|word| word.split('=').next() == Some("--settings"))
+            {
+                return Err(
+                    "Remove the --settings option from Custom permission flags. \
+                     Farhelm uses --settings itself to follow the conversation. \
+                     Put your settings in Claude's own settings files instead."
+                        .into(),
+                );
+            }
+        }
+        LaunchHarness::Muse
         | LaunchHarness::Cursor
         | LaunchHarness::OpenCode
         | LaunchHarness::Goose
@@ -4709,6 +4728,74 @@ mod tests {
         }
         for harmless in [&["--sandbox", "read-only"][..], &["--search"][..]] {
             let mut choice = selection(LaunchHarness::Codex);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags =
+                Some(harmless.iter().map(|word| (*word).to_string()).collect());
+            super::compile(choice).expect("other options are the user's");
+        }
+    }
+
+    /// Why: Farhelm passes Claude its conversation hooks with `--settings`. A
+    /// user's own `--settings` in Custom flags, with deny rules or guard
+    /// hooks in it, used to start beside it, and one of the two could be
+    /// lost with nothing said.
+    ///
+    /// Spec (R-QTED7, R-DHX8N): Claude Custom flags holding `--settings`,
+    /// with its value separate or joined, before a bare `--` are refused with
+    /// a message that says Farhelm uses the flag itself and where to put the
+    /// settings instead. `--setting-sources` is a different option and is
+    /// accepted, and so are the same words after `--`, in a wrapper prefix,
+    /// and on another harness. In the launch with the `--`,
+    /// `{farhelm_args}` stands before it.
+    #[test]
+    fn claude_custom_flags_refuse_a_settings_option_before_the_delimiter() {
+        let spellings: [&[&str]; 3] = [
+            &["--settings", "mine.json"],
+            &["--settings=mine.json"],
+            &["--permission-mode", "plan", "--settings", "{}"],
+        ];
+        for words in spellings {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();
+            let mut choice = selection(LaunchHarness::Claude);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(words.clone());
+            let error = super::compile(choice.clone()).unwrap_err();
+            assert!(
+                error.contains("Farhelm uses --settings itself")
+                    && error.contains("Claude's own settings files"),
+                "{words:?}: {error}"
+            );
+
+            let mut other = choice.clone();
+            other.harness = LaunchHarness::Antigravity;
+            super::compile(other).expect("the settings option is reserved only on Claude");
+
+            let mut delimited = vec!["--permission-mode".to_string(), "plan".into(), "--".into()];
+            delimited.extend(words.iter().cloned());
+            choice.permission_flags = Some(delimited);
+            choice.wrapper_prefix = Some(words.clone());
+            let launch =
+                super::compile(choice).expect("operands and wrapper words are not scanned");
+            let mut expected = words.clone();
+            expected.extend(
+                [
+                    "claude",
+                    "--permission-mode",
+                    "plan",
+                    FARHELM_ARGS_PLACEHOLDER,
+                    "--",
+                ]
+                .map(str::to_string),
+            );
+            expected.extend(words);
+            assert_eq!(launch.start_argv().unwrap(), expected);
+        }
+        for harmless in [
+            &["--setting-sources", "user"][..],
+            &["--setting-sources=user"][..],
+            &["--permission-mode", "plan"][..],
+        ] {
+            let mut choice = selection(LaunchHarness::Claude);
             choice.permissions = Some(LaunchPermission::Custom);
             choice.permission_flags =
                 Some(harmless.iter().map(|word| (*word).to_string()).collect());
