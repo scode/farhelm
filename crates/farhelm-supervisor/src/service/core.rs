@@ -9067,10 +9067,10 @@ impl Supervisor {
         }
         sweep_legacy_snapshots_dir(&self.state_dir).await;
         // The attachments tree's own reconciliation, which needs the same
-        // authoritative session set the launch-dir sweep does: staging
-        // files a hard crash stranded, directories a delete parked but
-        // never discarded, and whole session directories whose session no
-        // longer exists (see `attachments::reconcile_at_startup`).
+        // session set the launch-dir sweep does: staging files a hard crash
+        // stranded in a known session's folder, and folders a delete parked
+        // but never discarded. A folder whose session is not in the set is
+        // kept and logged (see `attachments::reconcile_at_startup`).
         let known_ids: std::collections::HashSet<String> = known_sessions.keys().cloned().collect();
         crate::attachments::reconcile_at_startup(&self.state_dir, &known_ids).await;
         // This supervisor's own cadence (PLAN_M6_75.md item 1), started

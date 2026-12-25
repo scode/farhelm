@@ -46,7 +46,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
   directory.
 - R-A24HN: Attachment files are removed when their session is deleted; a failing Delete may remove them first, with a
   visible failure and no rollback.
-- R-FGZ0Q: Stop does not remove attachment files.
+- R-FGZ0Q: Neither Stop nor a supervisor start removes attachment files, even if its database (such as a restored older
+  one) does not list the session; a start only finishes an interrupted Delete (detail).
 - R-49MEY: Attachment bytes go client → helm → supervisor; there is no direct client-to-supervisor path, and the window
   only needs to reach the helm's machine.
 
@@ -201,11 +202,18 @@ Accepted gap: a Delete that fails after removing the attachments leaves the sess
 enforced_by: test:crates/farhelm/tests/e2e/attachment_uploads.rs::deleting_a_session_removes_its_attachments_directory,
 review
 
-### R-FGZ0Q: Stop keeps attachments
+### R-FGZ0Q: Stop and start-up keep attachments
 
-Only deleting the session removes them.
+Only deleting the session removes them. If a crash interrupts a Delete that had already set the files aside, the next
+start removes them if the database does not list the session (R-A24HN), and otherwise puts them back if it can. If the
+supervisor starts with a database that does not list a session, for example an older one restored from a backup, that
+session's attachment folder is kept and logged at every start. It stays until the user removes it, or until a database
+that lists the session is restored and the session is deleted.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/attachments.rs::reconciliation_keeps_the_attachments_of_unlisted_sessions,
+test:crates/farhelm-supervisor/src/attachments.rs::reconciliation_removes_the_quarantined_attachments_of_deleted_sessions,
+review
 
 ### R-49MEY: Attachments ride the existing edges
 

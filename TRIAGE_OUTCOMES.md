@@ -296,18 +296,6 @@
   out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## startup-sweep-deletes-attachments-after-db-restore.md
-
-- Outcome: `fix code`
-- Assessment: You restore an older Farhelm database on a host, as Farhelm's own message suggests. At the next start it
-  deletes the attachments of every session that database doesn't know. Confirmed. Rare, but permanent. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-- Completion criteria: Keep unknown folders and log it; about 30–50 lines. Covered by a test.
-- Execution: planned in `plans/queue/restored-backup-keeps-newer-work.md`
-
 ## restart-stops-hidden-working-agent-unasked.md
 
 - Outcome: `fix spec+code`
@@ -14926,25 +14914,6 @@
   already have, within R-6E396's version limits. Simply retiring older links is not safe, as the finding explains. About
   90 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
-## attachment-orphan-test-has-no-orphan.md
-
-- Outcome: `fix code`
-- Assessment: When a session is deleted, its uploaded files must go too, even if Farhelm crashed midway. That works, and
-  another test checks it. This smaller test claims to check it as well but covers only half, so it could mislead a
-  maintainer. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  reconciliation_removes_orphans_and_quarantined_directories (crates/farhelm-supervisor/src/attachments.rs:760-790)
-  moves its only deleted session's folder into quarantine before reconciling, so the branch for a folder without a
-  session (469-481) never runs, and `orphan` is never asserted. The branch is covered by
-  startup_reconciliation_sweeps_staging_and_keeps_published_attachments (attachment_uploads.rs:1351, assertion near
-  1412). Bucket: `other`. other is right, at the low end.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Use two deleted sessions, leave one's folder in place and quarantine the other's, and require
-  that both are gone. About 12 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## upload-tests-miss-their-property.md
 

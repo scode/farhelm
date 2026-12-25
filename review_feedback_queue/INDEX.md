@@ -106,10 +106,6 @@ consequences.
   (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
   (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).
 
-- [`startup-sweep-deletes-attachments-after-db-restore.md`](startup-sweep-deletes-attachments-after-db-restore.md) —
-  After `supervisor.db` is restored from an older copy or goes missing, the next start deletes the attachments of every
-  session it lacks (`attachments.rs:472`), even while their agents run; the app's own message advises such a restore.
-
 - [`restart-stops-hidden-working-agent-unasked.md`](restart-stops-hidden-working-agent-unasked.md) — After an older
   `supervisor.db` is restored, Restart on a session shown as ended stops its still-working agent without asking
   (`service/core.rs:13644`), although `R-9BG71` requires consent for a working agent.
@@ -3004,10 +3000,6 @@ consequences.
 - [`agent-command-hangs-on-dead-link.md`](agent-command-hangs-on-dead-link.md) — `owning_helm_link`
   (`service/agent_relay.rs:683`) falls back to a dead older connection once the newest one ends, so `farhelm agent`
   commands hang for up to 39.5 minutes instead of being refused as not connected.
-
-- [`attachment-orphan-test-has-no-orphan.md`](attachment-orphan-test-has-no-orphan.md) — Test gap:
-  `reconciliation_removes_orphans_and_quarantined_directories` (`attachments.rs:760`) quarantines its only orphan before
-  reconciling, so the orphan branch never runs (an e2e test does cover it).
 
 - [`upload-tests-miss-their-property.md`](upload-tests-miss-their-property.md) — Test gap: three tests in
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a

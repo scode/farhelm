@@ -1337,7 +1337,8 @@ async fn a_finished_upload_channel_can_be_attached_as_a_terminal() {
 
 /// Startup reconciliation removes a crashed transfer's staging file and
 /// keeps every published attachment — including one whose NAME looks
-/// exactly like staging debris.
+/// exactly like staging debris, and one whose session the database does
+/// not list.
 ///
 /// In-process cleanup covers every path a live supervisor can take, so
 /// this is specifically about the one it cannot: a `kill -9` between
@@ -1346,20 +1347,20 @@ async fn a_finished_upload_channel_can_be_attached_as_a_terminal() {
 /// under a sweep that recognized debris by NAME rather than by LOCATION,
 /// a user's perfectly ordinary filename would be deleted on every
 /// restart. That is data loss, and no other test in this suite would see
-/// it.
+/// it. The unlisted session's file is what the start after restoring an
+/// older `supervisor.db` finds, which used to delete it (R-FGZ0Q).
 #[farhelm_testtrace::test]
 async fn startup_reconciliation_sweeps_staging_and_keeps_published_attachments() {
     let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
     let sup = supervisor_on(state.path()).await.expect("supervisor");
 
-    // A session the supervisor knows nothing about: its whole directory
-    // is debris a delete never finished removing, and reconciliation must
-    // take it (the sessions it DOES know are covered by the live
-    // upload tests, which all end with their published files intact).
-    let deleted = farhelm_supervisor::attachments::session_dir(state.path(), "deleted-session");
-    std::fs::create_dir_all(&deleted).expect("attachments dir");
-    std::fs::write(deleted.join("gone.png"), b"orphan").expect("plant orphan session file");
+    // A session the supervisor's database does not list, as after an older
+    // one was restored: its folder is all that is left of those uploads.
+    let unlisted = farhelm_supervisor::attachments::session_dir(state.path(), "unlisted-session")
+        .join("shot.png");
+    std::fs::create_dir_all(unlisted.parent().expect("attachments dir")).expect("attachments dir");
+    std::fs::write(&unlisted, b"the only copy").expect("plant the unlisted session's file");
 
     // ...and a session that does exist, with debris of its own.
     let (session, _work) = {
@@ -1409,9 +1410,10 @@ async fn startup_reconciliation_sweeps_staging_and_keeps_published_attachments()
         !staged.exists(),
         "startup must sweep an interrupted transfer's staging file"
     );
-    assert!(
-        !deleted.exists(),
-        "startup must remove the attachments of a session that no longer exists"
+    assert_eq!(
+        std::fs::read(&unlisted).expect("the unlisted session's file"),
+        b"the only copy",
+        "startup must keep the attachments of a session the database does not list"
     );
     assert_eq!(
         std::fs::read(&published).expect("published file"),
