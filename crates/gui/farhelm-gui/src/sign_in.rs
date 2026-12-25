@@ -557,7 +557,7 @@ impl RenderOnce for Action {
                     .collections()
                     .get::<HostView>(&HostView::key(id_host))
                     .is_some_and(|host| host.state == HostStateView::SignInNeeded)
-            }) && crate::hosts::remedies::retry(id_host, mark, window, cx)
+            }) && crate::hosts::remedies::retry(id_host, false, mark, window, cx)
             {
                 started(id_host, mark, window, cx);
             }

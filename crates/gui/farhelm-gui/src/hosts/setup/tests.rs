@@ -852,13 +852,27 @@ fn answer_registered_question(helm: &mut FakeHelm, question: String, cx: &mut Vi
 
 /// A detached question must leave Remove available while the host is asking. A Ready that arrives during a refused
 /// Remove still belongs to the same host and must replay once the Delete reply frees the command slot.
+///
+/// Remove is then the only command that can act, and the menu must not start on it: Enter pressed from habit would
+/// remove the host, without a question where the user turned that off. Specified for this: the menu opened with a click,
+/// and with Up on its toggle, starts on Retry.
 #[gpui::test]
 fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
     let _sign_in = cx.update(crate::sign_in::SignIn::attach);
     let question = wait_on_registered_question(&mut helm, cx);
     let key = OpKey::host("2");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     click(cx, "host-menu-toggle-2");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
+    keys(cx, "escape");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-menu-toggle-2"),
+        "the premise: Up is pressed on the toggle"
+    );
+    keys(cx, "up");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
     click(cx, "host-menu-remove");
     assert_eq!(
         label(cx, "prompt").as_deref(),

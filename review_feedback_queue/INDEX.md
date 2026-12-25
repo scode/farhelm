@@ -414,10 +414,6 @@ consequences.
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
   `/review-pr` if the agent lists that first.
 
-- [`host-menu-opens-on-remove.md`](host-menu-opens-on-remove.md) — While a host's setup, update or uninstall check waits
-  for a sign-in answer, its menu opens on Remove (`hosts/menu.rs:194`), so Enter starts forgetting the host, at once if
-  removal questions are off (borderline `high`/`other`).
-
 - [`host-command-refusal-hidden-from-rail.md`](host-command-refusal-hidden-from-rail.md) — During a session launch,
   Update, Re-run, Uninstall, Remove, Retry, Adopt and Take over chosen from a sidebar host do nothing, with the reason
   only in the closed Hosts panel (`hosts/remedies.rs:225`; borderline `high`/`other`).
@@ -1701,10 +1697,6 @@ consequences.
 - [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
-
-- [`host-retry-can-send-deletion.md`](host-retry-can-send-deletion.md) — `remedies::retry` (`hosts/remedies.rs:180`)
-  picks reconnect or delete-again from live state at the press, so Retry on a sandbox or container can send the one the
-  menu did not name (`R-DT3YT`; `R-NX2GG` may accept it).
 
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective

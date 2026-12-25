@@ -165,7 +165,13 @@ pub(super) fn toggle(
 /// command would put focus where the menu draws no highlight (a greyed item takes none), so the user could not see
 /// where Enter goes. The arrow keys still walk every command, the greyed ones included, as the old menu's did. The
 /// same holds from the other end: Up starts on the last command that can act, which is the destructive group's last
-/// on an idle host. When no command can act, either end falls back to the command drawn there, greyed or not.
+/// on an idle host.
+///
+/// Neither key starts on a destructive command unless a harmless one can act too. When none can, the menu starts on its
+/// first command, greyed as it is, whichever key opened it. That is a host that is busy, on which Remove can come to
+/// life under the focus: it can act while a check of the host waits for a sign-in answer (R-RKE1Q). A user who opens the
+/// menu and presses Enter from habit expects Retry, as on any other host, and with removals set not to ask, that Enter
+/// would forget the host.
 ///
 /// Returns the menu's layer, or `None` when nothing opened.
 pub fn open_menu(
@@ -193,37 +199,44 @@ pub fn open_menu(
     // and can act whenever the host is idle, so that is almost always Retry, where the old menu always opened; Adopt,
     // which comes next, can act only when Retry can, so it is never where focus starts. While an environment is being
     // deleted (no Retry), it is the first of Re-run, the live Update and Settings that can act. A greyed command (the
-    // local host's Update, or its Re-run of a failed Update) is never where it starts while another can act (see
-    // `open_menu`'s docs). When none can act (the host is busy), it starts on the first command drawn: Retry, else a
+    // local host's Update, or its Re-run of a failed Update) is never where it starts while a harmless one can act (see
+    // `open_menu`'s docs). When none can (the host is busy), it starts on the first command drawn: Retry, else a
     // greyed Re-run, Update or Settings. Up walks the same commands from the end, so on an idle host it starts on the
     // destructive group's last (Remove, or the provider's Delete). Adopt and Suspend or Resume are left out: the one
     // never starts (above), and the other sits between Retry and Adopt, so Up reaches it only when nothing after it
-    // can act and Down never does. Settings can act exactly when the host is idle, as can each destructive command, so
-    // none of those three is where Down starts while Settings, before them, cannot act.
-    let mut walk: Vec<(&FocusHandle, bool)> = [
-        (&retry_focus, offered.retry),
+    // can act and Down never does. The last three are the destructive ones, marked so in the walk.
+    let mut walk: Vec<(&FocusHandle, bool, bool)> = [
+        (&retry_focus, offered.retry, false),
         (
             &rerun_focus,
             rerun(&view, &offered).map(|(_, enabled)| enabled),
+            false,
         ),
-        (&update_focus, offered.update.map(Update::acts)),
-        (&settings_focus, Some(offered.settings_enabled)),
-        (&uninstall_focus, offered.uninstall),
-        (&remove_focus, offered.remove),
-        (&delete_focus, offered.delete.map(|(_, enabled)| enabled)),
+        (&update_focus, offered.update.map(Update::acts), false),
+        (&settings_focus, Some(offered.settings_enabled), false),
+        (&uninstall_focus, offered.uninstall, true),
+        (&remove_focus, offered.remove, true),
+        (
+            &delete_focus,
+            offered.delete.map(|(_, enabled)| enabled),
+            true,
+        ),
     ]
     .into_iter()
-    .filter_map(|(focus, acts)| acts.map(|acts| (focus, acts)))
+    .filter_map(|(focus, acts, destructive)| acts.map(|acts| (focus, acts, destructive)))
     .collect();
-    if start == MenuStart::Last {
+    let harmless_acts = walk
+        .iter()
+        .any(|(_, acts, destructive)| *acts && !destructive);
+    if start == MenuStart::Last && harmless_acts {
         walk.reverse();
     }
     // Settings is always drawn, so the walk is never empty.
     let start = walk
         .iter()
-        .find(|(_, acts)| *acts)
+        .find(|(_, acts, _)| *acts && harmless_acts)
         .or(walk.first())
-        .map_or_else(|| settings_focus.clone(), |(focus, _)| (*focus).clone());
+        .map_or_else(|| settings_focus.clone(), |(focus, ..)| (*focus).clone());
     let name = row_name(&view);
     let menu = cx.new(|_| HostMenu {
         host,
@@ -308,7 +321,8 @@ pub(crate) struct HostMenu {
     /// The control the menu was opened from, which the settings dialog names as its opener: closing it returns focus
     /// there only if it held focus as the menu opened (R-DK175).
     opener: FocusHandle,
-    /// Retry's focus handle, where the menu starts whenever Retry can be chosen, and when nothing can act.
+    /// Retry's focus handle, where the menu starts whenever Retry can be chosen, and when nothing but a destructive
+    /// command can act, if that.
     retry_focus: FocusHandle,
     /// Adopt's focus handle. Never where the menu starts: Adopt can be chosen only when Retry, before it, can.
     adopt_focus: FocusHandle,
@@ -333,7 +347,7 @@ pub(crate) struct HostMenu {
     /// can act, and the last fallback.
     settings_focus: FocusHandle,
     /// The destructive group's focus handles (Uninstall, Remove, the provider's Delete), where Up on the closed toggle
-    /// starts: on the last of them that is drawn and can act.
+    /// starts while a harmless command can act too: on the last of them that is drawn and can act.
     uninstall_focus: FocusHandle,
     remove_focus: FocusHandle,
     /// A menu redraw cannot give a pending press consent to forget a host without its question.
@@ -388,8 +402,10 @@ impl Render for HostMenu {
         // Retry, first in the old order, in every phase but an environment's deletion.
         let retry = offered.retry.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
-            // On a failed deletion Retry deletes again, and says so in the words the row's details use for it.
-            let (help, description) = if super::remedies::deletes_again(&view.state) {
+            // On a failed deletion Retry deletes again, and says so in the words the row's details use for it. The press
+            // carries which of the two was drawn, so that it never does the other (R-G9KB0).
+            let deletes_again = super::remedies::deletes_again(&view.state);
+            let (help, description) = if deletes_again {
                 ("Try deleting this host again", "Finish the deletion")
             } else {
                 ("Reconnect to this host now", "Try the connection again")
@@ -408,7 +424,7 @@ impl Render for HostMenu {
                 // The mark of this click, taken before the menu closes; a refusal opens only through it.
                 let mark = Mark::take(cx);
                 close(&menu, window, cx);
-                super::remedies::retry(host, mark, window, cx);
+                super::remedies::retry(host, deletes_again, mark, window, cx);
             })
         });
         // Suspend or Resume, on a sandbox or container: after Retry, in the old order. `help` is `Some` wherever the

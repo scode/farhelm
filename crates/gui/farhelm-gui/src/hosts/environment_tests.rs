@@ -119,10 +119,10 @@ fn panel(
     (helm, cx)
 }
 
-/// Push `gpubox` in `state` as the helm does when its phase changes.
-fn push_sandbox(helm: &mut FakeHelm, state: HostStateView) {
+/// `gpubox` in `state`, as the helm pushes a change of its phase.
+fn sandbox_changes(state: HostStateView) -> farhelm_proto::ui_channel::CollectionChanges {
     let view = sandbox(state);
-    helm.push(farhelm_proto::ui_channel::CollectionChanges {
+    farhelm_proto::ui_channel::CollectionChanges {
         collection: Collection::Hosts,
         meta: meta(&["1", "2", "3", "4", "5"]),
         upsert: vec![KeyedEntry {
@@ -130,7 +130,12 @@ fn push_sandbox(helm: &mut FakeHelm, state: HostStateView) {
             value: serde_json::to_value(&view).expect("a host view encodes"),
         }],
         remove: Vec::new(),
-    });
+    }
+}
+
+/// Push `gpubox` in `state` as the helm does when its phase changes.
+fn push_sandbox(helm: &mut FakeHelm, state: HostStateView) {
+    helm.push(sandbox_changes(state));
 }
 
 /// Whether the operation store holds no failure under host `id`'s key, so that nothing shows it later either.
@@ -700,6 +705,48 @@ fn a_failed_deletion_closes_the_menu_opened_before_it(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty());
     click(cx, "host-menu-toggle-4");
     assert!(painted(cx).contains("Finish the deletion"));
+}
+
+/// Why this matters: a press can arrive after the helm's push and before the redraw that shows it (R-G9KB0). A Retry
+/// drawn as a reconnect would then destroy the sandbox's machine again, which the user did not ask for with that press.
+/// Another window can also have started the deletion, or started it again, and then the row offers no Retry at all.
+/// Specified: `gpubox`'s menu is open and shows what Retry does. The store takes a failed deletion where the sandbox was
+/// connected, or a deletion under way where it was connected or its deletion had failed, and Retry is pressed before the
+/// redraw. The press reaches Retry, which closes the menu, and nothing is sent, not even the thing that was drawn.
+#[gpui::test]
+fn a_retry_pressed_before_the_redraw_does_nothing_once_its_meaning_changed(
+    cx: &mut TestAppContext,
+) {
+    let failed = || HostStateView::Deleting {
+        failure: Some("Tensorlake refused the termination".into()),
+    };
+    let deleting = || HostStateView::Deleting { failure: None };
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    for (drawn, words, now) in [
+        (connected(), "Try the connection again", failed()),
+        (connected(), "Try the connection again", deleting()),
+        (failed(), "Finish the deletion", deleting()),
+    ] {
+        push_sandbox(&mut helm, drawn);
+        settle(cx);
+        click(cx, "host-menu-toggle-4");
+        test_support::show_next_frame(cx);
+        assert!(painted(cx).contains(words), "the premise: drawn as {words}");
+        let retry = test_support::center(cx, "host-menu-retry");
+        let changes = farhelm_helm_client::collections::decode_changes(sandbox_changes(now));
+        cx.update(|window, cx| {
+            let store = session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&changes.unwrap(), cx));
+            test_support::click_before_redraw(retry, window, cx);
+            // The changed menu closes itself too, but only once it is drawn, so this shows that the press landed.
+            assert!(
+                !crate::layers::any_open(window, cx),
+                "{words}: Retry closed the menu"
+            );
+        });
+        settle(cx);
+        assert!(helm.commands().is_empty(), "{words}: nothing was sent");
+    }
 }
 
 // ---- A sandbox's Re-run --------------------------------------------------------------------------------------------
