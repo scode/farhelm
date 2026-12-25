@@ -2504,7 +2504,7 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
 /// wherever it sits in the stack. Only the raised layer itself counts, not the layers opened over it, which are drawn
 /// above the region with it but were not raised by their own openers. Today that is only R-NM54E's tunnel warning,
 /// which an approval card's Tunnel and open reads this as (`approvals::tunnel`): raising a second kind of layer would
-/// hold that press back too.
+/// hold that press back too, and keep the card's line about it up (`approvals::region`).
 pub fn above_approval_region_open(window: &Window, cx: &App) -> bool {
     stack(window, cx)
         .is_some_and(|stack| stack.read(cx).layers.iter().any(|layer| layer.above_region))

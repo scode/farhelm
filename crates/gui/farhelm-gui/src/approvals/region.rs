@@ -40,7 +40,7 @@ use gpui::{
 use super::answers::{self, Arming};
 use super::card::{self, CardMeasure, CardState, MAX_WIDTH};
 use super::host_add::AgentRequest;
-use super::model::{self, Card};
+use super::model::{self, Card, TunnelOffer};
 use super::tunnel;
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::focus::Mark;
@@ -298,8 +298,24 @@ fn same_bounds(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 
 /// Install the approval region in `window`, once, at window start: the main view does, as it attaches the layer stack.
 pub fn install(window: &mut Window, cx: &mut App) {
-    let region = cx.new(Region::new);
+    install_offering(tunnel::offer(crate::actions::THIS_PLATFORM), window, cx);
+}
+
+/// [`install`] with the platform's tunnel offer given, so that a test can press Tunnel and open on Linux too.
+pub(super) fn install_offering(tunnel: TunnelOffer, window: &mut Window, cx: &mut App) {
+    let region = cx.new(|cx| Region::new(tunnel, cx));
     layers::install_approval_region(region.into(), window, cx);
+}
+
+/// Why a press on a card came to nothing, in the app's words, for the card's refusal line.
+struct Refused {
+    /// The request whose card was pressed.
+    id: String,
+    /// The words, drawn on the card's refusal line like the helm's.
+    words: HostText,
+    /// The words say that another tunnel action is in progress, which is true only while a tunnel warning is open.
+    /// Once none is, the entry is dropped ([`Region::drop_settled_refusal`]).
+    about_open_warning: bool,
 }
 
 /// The region's view: what the user did there; everything else is read from the store as it draws.
@@ -308,10 +324,12 @@ pub struct Region {
     chosen: Option<String>,
     /// The answer bar's pause, shared with the Add host dialog an agent's host add opens.
     arming: Entity<Arming>,
+    /// Whether link cards offer Tunnel and open here.
+    tunnel: TunnelOffer,
     /// Why the card's last action came to nothing (Add host: another dialog is open, or another host change is in
-    /// progress; Tunnel and open: a tunnel warning is already up), shown on that
-    /// request's card until the next press.
-    refused: Option<(String, HostText)>,
+    /// progress; Tunnel and open: a tunnel warning is already up), shown on that request's card until the next press,
+    /// and in the last case only until the warning closes.
+    refused: Option<Refused>,
     /// What a dialog opened from a card names as where focus returns when nothing held focus at the press; a click on
     /// the card's button doesn't focus it (R-EN4P4). Never drawn, so closing falls back to what held focus when the
     /// dialog opened, or to the focus coordinator's recovery.
@@ -334,7 +352,7 @@ pub struct Region {
 }
 
 impl Region {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(tunnel: TunnelOffer, cx: &mut Context<Self>) -> Self {
         let arming = cx.new(|_| Arming::default());
         let mut observed = vec![cx.observe(&arming, |_, _, cx| cx.notify())];
         if let Some(notices) = notices::entity(cx) {
@@ -344,6 +362,7 @@ impl Region {
         Region {
             chosen: None,
             arming,
+            tunnel,
             refused: None,
             home: cx.focus_handle(),
             list_scroll: gpui::ScrollHandle::new(),
@@ -385,7 +404,7 @@ impl Region {
         if self
             .refused
             .as_ref()
-            .is_some_and(|(id, _)| !waiting.iter().any(|approval| approval.id == *id))
+            .is_some_and(|refused| !waiting.iter().any(|approval| approval.id == refused.id))
         {
             self.refused = None;
         }
@@ -404,6 +423,23 @@ impl Region {
         self.observe(cx);
     }
 
+    /// Drop "Another tunnel action is already in progress" once no tunnel warning is open: it is about that warning and
+    /// goes away with it. Left up, it would be false after Cancel, and after Allow it would hide why the helm refused
+    /// the answer.
+    ///
+    /// The entry is removed and not just left undrawn, because the next warning, about something else, would bring it
+    /// back. Closing a layer draws the window again, so doing this as the region is drawn is soon enough.
+    fn drop_settled_refusal(&mut self, window: &Window, cx: &App) {
+        if self
+            .refused
+            .as_ref()
+            .is_some_and(|refused| refused.about_open_warning)
+            && !layers::above_approval_region_open(window, cx)
+        {
+            self.refused = None;
+        }
+    }
+
     /// The expanded card for `approval`, one of `waiting` requests, in a region at `place`.
     fn card(
         &mut self,
@@ -412,19 +448,22 @@ impl Region {
         place: Place,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let model = Card::of(approval, tunnel::offer(crate::actions::THIS_PLATFORM));
+        let model = Card::of(approval, self.tunnel);
         let key = OpKey::approval(&approval.id);
         let operations = session::current_operations(cx);
         let answering = operations
             .as_ref()
             .is_some_and(|operations| operations.read(cx).in_flight(&key).is_some());
-        // The card's own refusal first (it is the newer: it was set by the last press), then the helm's refusal of the
-        // last answer, which stays on the request's key.
+        // The card's own refusal first, then the helm's refusal of the last answer, which stays on the request's key.
+        // The card's own is about the last press on it. Two answers go out without such a press. A tunnel warning's Allow
+        // closes the warning, and the line about it goes at the same time ([`Self::drop_settled_refusal`]), so a refusal
+        // of that answer shows. The Add host dialog answers its request too, and shows a refusal of that itself; the card
+        // may still show an older line of its own then.
         let refusal = self
             .refused
             .as_ref()
-            .filter(|(id, _)| *id == approval.id)
-            .map(|(_, words)| words.clone())
+            .filter(|refused| refused.id == approval.id)
+            .map(|refused| refused.words.clone())
             .or_else(|| {
                 operations.and_then(|operations| {
                     operations
@@ -485,19 +524,23 @@ impl Region {
                     crate::hosts::add::open_for_agent(request, &opener, &mark, window, cx)
                         .err()
                         .and_then(NotOpened::reason);
-                // The app's own words, drawn as text on the card's refusal line like the helm's.
-                self.refused = refused.map(|words| (id, HostText::from_host(words)));
+                self.refused = refused.map(|words| Refused {
+                    id,
+                    words: HostText::from_host(words),
+                    about_open_warning: false,
+                });
             }
             (_, ApprovalAnswer::TunnelAndOpen) => {
                 // A refused consent save is the warning's to show, inside itself (`tunnel::tunnel_and_open`); the
                 // card's line says only what the press itself came to.
                 let pressed = tunnel::tunnel_and_open(approval, &self.arming, &mark, window, cx);
                 match pressed {
-                    // The app's own words, drawn as text on the card's refusal line like the helm's.
                     Ok(pressed) => {
-                        if let Some(words) = pressed.reason() {
-                            self.refused = Some((id, HostText::from_host(words)));
-                        }
+                        self.refused = pressed.reason().map(|words| Refused {
+                            id,
+                            words: HostText::from_host(words),
+                            about_open_warning: pressed == tunnel::Pressed::AnotherTunnelAction,
+                        });
                     }
                     Err(not_started) => {
                         tracing::debug!(?not_started, "Tunnel and open not started")
@@ -562,6 +605,7 @@ impl Region {
 
 impl Render for Region {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drop_settled_refusal(window, cx);
         let waiting = Self::waiting(cx);
         let late = notices::posted(cx)
             .into_iter()

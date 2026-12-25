@@ -114,8 +114,9 @@ const DESTINATION_MARGIN: f32 = 16.;
 /// `.host-settings-body`'s `gap: 20px` between the destination and the explanation.
 const BODY_GAP: f32 = 20.;
 
-/// The old confirmation's explanation of what removing does.
-const EXPLANATION: &str = "Farhelm will remove this host from your list. Its supervisor and sessions keep running, \
+/// What removing a host does, in the app's words. An agent's Remove card says exactly this too (R-H5QRN), so the
+/// approvals module uses this constant, and a rewording here changes the question and the card together.
+pub(crate) const EXPLANATION: &str = "Farhelm will remove this host from your list. Its supervisor and sessions keep running, \
                            and you can add the host again anytime to reconnect.";
 
 /// The menu item's and the Remove answer's hover help, the old Remove answer's.

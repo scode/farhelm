@@ -2331,14 +2331,6 @@ consequences.
   (`farhelm-input-mapping/src/pointer.rs:214`) takes one line as one notch, but GPUI on Linux sends three lines per
   notch, so the wheel moves history 150 pixels instead of 50 and Alt+wheel 750.
 
-- [`agent-host-remove-card-words-differ.md`](agent-host-remove-card-words-differ.md) — An agent's host remove card words
-  the consequence differently from the app's Remove question, although `R-H5QRN` says it repeats that question's words
-  (`approvals/model.rs:1209`).
-
-- [`stale-tunnel-busy-line-hides-refusal.md`](stale-tunnel-busy-line-hides-refusal.md) — After a second Tunnel and open
-  press, the card keeps saying that another tunnel action is in progress, and that line hides the reason if the card's
-  own answer is then refused (`approvals/region.rs:310`; `R-0GZCQ`).
-
 - [`approval-refusal-reason-below-fold.md`](approval-refusal-reason-below-fold.md) — On a tall approval card a refused
   answer's reason is drawn at the end of the scrolling body, out of sight, and nothing scrolls to it
   (`approvals/card.rs:158`; `R-J5RH7`; heights estimated).
@@ -3141,10 +3133,6 @@ consequences.
 - [`template-aimed-at-environment-host-untested.md`](template-aimed-at-environment-host-untested.md) — Test gap:
   `ordinary_agents_cannot_delete_or_target_other_environments` (`agent_requests.rs:16872`) never uses a template aimed
   at a session-owned host, so removing that filter (`agent_launch.rs:71`) would pass.
-
-- [`host-remove-card-wording-drift.md`](host-remove-card-wording-drift.md) — The host-remove approval card
-  (`approvals/model.rs:1212`) kept its old words when #5669 reworded the Remove dialog (`hosts/remove.rs:114`), against
-  `R-H5QRN`; its test compares with a literal.
 
 - [`upload-short-frames-overflow-receive-queue.md`](upload-short-frames-overflow-receive-queue.md) — The upload sender
   limits unacknowledged bytes (`client.rs:4611`) but the supervisor's queue holds 129 frames (`service/uploads.rs:39`),

@@ -69488,3 +69488,62 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lzoxllkx`, bookmark
   `plan/direct-transcript-reads-right/08-long-edits`,
   [#6279](https://github.com/scode/farhelm/pull/6279/changes).
+
+## agent-host-remove-card-words-differ.md
+
+- Outcome: `fix code`
+- Assessment: When you remove a host yourself, Farhelm explains it in one set of words; when an agent asks to remove it,
+  the approval card uses another. Both are accurate, but a later correction to one could leave the other wrong.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. approvals/model.rs:1212 ("Farhelm will
+  forget this host. ...") and hosts/remove.rs:114 ("Farhelm will remove this host from your list. ...") are separate
+  literals. Commit 6add9ae0f reworded the question and left the card. model_tests.rs pins the start of the old wording
+  (`starts_with("Farhelm will forget this host.")`). Same finding as `host-remove-card-wording-drift.md`; one fix
+  settles both. Bucket: `other`. `other` is right; no one is misled today. What settles it: R-H5QRN
+  (CONTRACT/agent-cli-launch.md): "A host remove card repeats the GUI remove dialog's own words."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Let the card and the question share one constant, and compare against it in the test. About 25
+  lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `tqyoltvt`, bookmark `plan/approval-cards-tell-everything/01-card-words`,
+  [#6280](https://github.com/scode/farhelm/pull/6280/changes).
+
+## host-remove-card-wording-drift.md
+
+- Outcome: `fix code`
+- Assessment: When an agent asks to remove a host, the approval card describes the removal in older words than Farhelm's
+  own Remove question. Both say the same thing, so you just read two descriptions of one action. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. Duplicate of `agent-host-remove-card-words-differ.md`:
+  approvals/model.rs:1212 against hosts/remove.rs:114. Confirmed with git that 6add9ae0f reworded only the question.
+  model_tests.rs compares the note with a literal, not with the question's text, so the tests passed through the change.
+  Bucket: `other`. `other` is right; wording only. What settles it: R-H5QRN (CONTRACT/agent-cli-launch.md): "A host
+  remove card repeats the GUI remove dialog's own words."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: The same change as for `agent-host-remove-card-words-differ.md`: one shared constant that the
+  test compares against. Execute the two together. About 25 lines, tests included. Size gate: if the diff goes over
+  about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
+  fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `tqyoltvt`, bookmark `plan/approval-cards-tell-everything/01-card-words`,
+  [#6280](https://github.com/scode/farhelm/pull/6280/changes).
+
+## stale-tunnel-busy-line-hides-refusal.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac you press Tunnel and open twice, so a line on the card says that another tunnel action is in
+  progress. The line stays after you cancel or allow the tunnel warning, when it is no longer true. If the link then
+  fails to open, the old line hides the real reason. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. approvals/region.rs: `refused` is set for `AnotherTunnelAction` in `answer` and cleared only by another
+  press, by choosing another header or when the request goes. `card` shows it before the helm's refusal, on the premise
+  that it is the newer. approvals/tunnel.rs sends the answer from the warning's Allow through `send`, past
+  `Region::answer`, so that premise fails there. The queued plans on double-clicks guard questions and tabs, not a
+  card's button. Bucket: `other`. `other` is right; nothing is lost.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Clear the line when the tunnel warning closes or when an answer for that request starts. Showing
+  the helm's refusal ahead of the card's own line is even smaller, but leaves the false line after Cancel. About 40
+  lines, tests included.
+- Execution: Fixed as decided. Change `tqyoltvt`, bookmark `plan/approval-cards-tell-everything/01-card-words`,
+  [#6280](https://github.com/scode/farhelm/pull/6280/changes).
