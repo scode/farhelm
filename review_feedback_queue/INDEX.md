@@ -2574,10 +2574,6 @@ consequences.
   `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session
   waiting, so removing the check that drops the signal (`R-11XY6`) fails nothing.
 
-- [`parked-session-waits-out-reconnect.md`](parked-session-waits-out-reconnect.md) — `SessionPane::sync`
-  (`session_pane.rs:633`) nudges only the open session when its host returns, so a parked direct-agent session, and the
-  same one reopened, waits out a retry of up to 30 seconds (`R-58N4A`).
-
 - [`unavailable-card-tests-skip-host-states.md`](unavailable-card-tests-skip-host-states.md) — Test gap:
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
   cause but skips five host states and three evidence lines.

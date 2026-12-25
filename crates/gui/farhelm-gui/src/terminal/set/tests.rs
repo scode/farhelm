@@ -7576,6 +7576,83 @@ fn a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
+/// How often direct-agent stream `index` was asked to end a reconnect's wait since its requests were last read.
+fn agent_reconnect_nows(agents: &OpenedAgents, index: usize) -> usize {
+    use farhelm_helm_client::fake::terminal::FakeDirectAgentRequest;
+    agents.borrow_mut()[index]
+        .0
+        .received()
+        .iter()
+        .filter(|request| **request == FakeDirectAgentRequest::ReconnectNow)
+        .count()
+}
+
+/// R-58N4A: returning to a session kept in the background ends its stream's reconnect wait.
+///
+/// Why: nobody watches the host of a parked session, so its return went unnoticed. A user who came back to the session
+/// on a connected host looked at "reconnecting" for up to 30 seconds. The host has to come back while the other session
+/// is open: with a's own card showing, the pane sees it happen and asked for the reconnect already.
+///
+/// Specified: with "first" sent while a starts and b open, a's stream loses its link and fails attempts until it waits
+/// 15 seconds, and a's row goes stale and fresh again. Nothing is asked of the stream meanwhile. Opening a then asks it
+/// once to end its wait, and opens no second stream.
+#[gpui::test]
+fn returning_to_a_parked_session_reconnects_it_at_once(cx: &mut TestAppContext) {
+    let (mut window, agents, _view) = sent_while_starting(cx);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    push_direct_a(&mut window, |row| row["stale"] = json!(true));
+    for _ in 0..6 {
+        agents.borrow_mut()[0].0.drop_link();
+        settle(window.cx);
+    }
+    push_direct_a(&mut window, |row| row["stale"] = json!(false));
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Reconnecting,
+        "the premise: a is parked, waiting out a reconnect"
+    );
+    assert_eq!(
+        agent_reconnect_nows(&agents, 0),
+        0,
+        "the premise: nothing watches a parked session's host"
+    );
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(agent_reconnect_nows(&agents, 0), 1);
+    assert_eq!(agents.borrow().len(), 1, "on the same stream");
+}
+
+/// A parked session that comes back with a live stream is left on it.
+///
+/// Why: the pane takes a parked set back as if its host had just answered (R-58N4A), and a stream that never lost its
+/// link has nothing to reconnect: ending a live attachment would close what the user is reading.
+///
+/// Specified: with "first" sent while a starts and b open, opening a again leaves a's stream attached, and the surface
+/// shows no reconnect card. The stream is asked for nothing.
+#[gpui::test]
+fn returning_to_a_live_parked_session_reconnects_nothing(cx: &mut TestAppContext) {
+    let (window, agents, view) = sent_while_starting(cx);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "the same attachment"
+    );
+    let view = view.upgrade().expect("the surface came back");
+    assert!(
+        window
+            .cx
+            .update(|_, cx| view.read(cx).is_live() && !view.read(cx).reconnecting())
+    );
+    assert_eq!(agent_reconnect_nows(&agents, 0), 0);
+    assert_eq!(agents.borrow().len(), 1, "no second stream");
+}
+
 /// A parked set exists only so its session can be selected again; once the store proves the session gone (a Delete
 /// from another window, say), nothing can, and a set kept anyway would hold its lease and stream for nobody.
 /// Specified: with "first" sent while a starts and b open, a complete listing without a closes a's direct-agent

@@ -57,6 +57,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   the same user may have written the files. The maintainer accepted that a Grok hook file under a custom `GROK_HOME`
   that uninstall can't see is not mentioned. Source: triage outcome `uninstall-leaves-grok-and-antigravity-hooks.md` and
   question `custom-grok-folder`, planning of `host-uninstall-is-complete`.
+- 2026-12-24 (R-58N4A): the maintainer decided to fix a session kept in the background waiting out its reconnect delay
+  after its host returned, and the outcome asks only for a retry when the session is shown again. The rule promised a
+  prompt retry for every retained terminal, so it was narrowed. Watching the hosts of hidden sessions, which would send
+  a waiting message without a return, was not built. Source: the triage outcome of
+  `parked-session-waits-out-reconnect.md`, plan `hosts-reconnect-with-reasons`.
 - 2026-12-24 (R-QC2AG, R-W601X, R-EGQGR, R-6J06Y): the maintainer decided that a sandbox suspended before its setup
   finished shows as Suspended and offers Resume, and that the user then runs setup again. Charges start only on Resume,
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
