@@ -17,9 +17,10 @@ and the text at `crates/farhelm-supervisor/src/service/notifications.rs:258` is 
 kind of failure does include its reason (`notifications.rs:296-303`).
 
 A second notification covers a helper file whose contents differ from the version Farhelm ships
-(`notifications.rs:349-357`). It names no file. New launches do not cure it, because a differing file is never
-overwritten (`crates/farhelm-supervisor/src/pi_extension.rs:93-120`). A missing file is written again, so by source,
-deleting that file and launching again should help, and the user is not told.
+(`notifications.rs:349-357`). It names no file. New launches do not cure it, because a file with other contents is never
+overwritten (`crates/farhelm-supervisor/src/pi_extension.rs`, `materialize_asset`); only an empty or cut-short one is. A
+missing file is written again, so by source, deleting that file and launching again should help, and the user is not
+told.
 
 To verify, make the helper file's folder unwritable for a test supervisor and start Pi.
 
@@ -30,8 +31,8 @@ Suggested bucket: other. The session runs and only its Restart is lost. Confiden
 and the dropped reason; the remedy for the differing file was read and not tried.
 
 Possible cover: R-S25PS asks a notification to say what the user can do, and allows naming only the loss when nothing
-can be done. R-KX083 specifies the OMP notification without mentioning a remedy. The queued item
-`torn-pi-omp-extension-never-repaired.md`, planned in `agents-start-behind-wrappers`, repairs an empty or cut file and
-does not change these words for other causes.
+can be done. R-KX083 specifies the OMP notification without mentioning a remedy. An empty or cut-short file is repaired
+at the next launch since triage outcome `torn-pi-omp-extension-never-repaired.md`, which did not change these words for
+other causes.
 
 Found by the whole-product user-experience review of the commit above, by reading source and rules; nothing was run.

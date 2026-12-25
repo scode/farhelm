@@ -457,7 +457,7 @@ pub use grok::{
 pub use records::{RecordCorrelators, format_rfc3339, now_unix, parse_rfc3339, read_record};
 pub(crate) use records::{
     read_complete as read_complete_bounded_regular_file, read_first_line as read_record_header,
-    read_prefix as read_bounded_regular_file,
+    read_prefix as read_bounded_regular_file, read_start as read_file_start,
 };
 
 /// The launch placeholders, defined beside [`SessionLaunch`] because the

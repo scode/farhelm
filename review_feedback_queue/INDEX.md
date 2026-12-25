@@ -619,10 +619,6 @@ consequences.
   `fetch --prune --prune-tags` (`spare_take.rs:88`) does not force tags, so a moved `nightly` or `v1` tag likely fails
   the launch with no fallback clone (Git behavior read, not run).
 
-- [`torn-pi-omp-extension-never-repaired.md`](torn-pi-omp-extension-never-repaired.md) — `materialize_asset`
-  (`pi_extension.rs:100`) publishes the shared Pi/OMP extension without fsync and refuses a mismatch forever, so a crash
-  after the first launch can end conversation capture and Restart on that host.
-
 - [`codex-wrapper-prompt-blocks-launch.md`](codex-wrapper-prompt-blocks-launch.md) — The Codex home probe runs the
   wrapper in a background process group (`bounded_command.rs:85`), so one that prompts on the terminal is stopped and
   every launch is refused after 30 s (job control assumed; `high`/`other`).

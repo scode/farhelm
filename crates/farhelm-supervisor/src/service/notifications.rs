@@ -372,8 +372,9 @@ pub(crate) enum ReporterMismatch {
     /// The launch installed an older reporter than this build's (it started
     /// before an upgrade). A new launch gets the current one.
     OlderReporter,
-    /// The reporter file Farhelm installed differs from this build's. Farhelm
-    /// does not overwrite it, so a new launch does not fix this.
+    /// The reporter file Farhelm installed differs from this build's. The
+    /// next launch writes it again only when it is empty or cut short
+    /// (R-EAW2W); with any other contents a new launch does not fix this.
     FileDiffers,
 }
 

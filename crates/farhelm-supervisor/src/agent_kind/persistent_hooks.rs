@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use farhelm_proto::AgentKind;
 use serde_json::Value;
-use tokio::io::AsyncReadExt as _;
 
 use super::{antigravity, grok, records};
 
@@ -41,15 +40,10 @@ impl HookFile {
 
     /// Read at most one byte beyond the intended content. A matching prefix of a longer file still needs replacement.
     async fn matches(&self) -> bool {
-        let Ok(Some(file)) = records::open_regular_file(&self.path).await else {
-            return false;
-        };
-        let mut actual = Vec::new();
-        file.take(self.bytes.len() as u64 + 1)
-            .read_to_end(&mut actual)
-            .await
-            .is_ok()
-            && actual == self.bytes
+        matches!(
+            records::read_start(&self.path, self.bytes.len() + 1).await,
+            Ok(Some(actual)) if actual == self.bytes
+        )
     }
 
     /// Publish each file in one rename. Agents running alongside this launch can keep reading their open files.

@@ -147,7 +147,7 @@ until the harness crate exists.
 - R-EEHQN: A fresh Goose launch registers one stdio MCP server `farhelm-reporter`; a resumed launch adds no second
   reporter and supplies only the current launch's controls.
 - R-EAW2W: Pi loads a versioned TypeScript extension that Farhelm materializes with private permissions under its state
-  directory.
+  directory, and writes again when the file there is empty or cut short.
 - R-HDRT8: The Pi extension serializes its `session_start` and `agent_end` reports; it includes the exact absolute path
   of the session file only after Pi has persisted that file.
 - R-SY25Z: The database keeps a bounded, versioned Pi locator (ID plus optional file); listing and status inspect only
@@ -725,9 +725,13 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::goose_injection
 
 ### R-EAW2W: Pi's extension
 
-Beyond R-A3KJQ.
+Beyond R-A3KJQ. A file that already holds the expected bytes is used as it is. A power loss can leave the file empty or
+as a shorter beginning of the expected bytes. Farhelm writes such a file again. Anything else at that path, a link
+included, is refused. OMP's asset follows the same rule (R-YT575).
 
-enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::exact_artifact_is_private_and_reusable,
+enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::an_incomplete_artifact_is_written_again,
+test:crates/farhelm-supervisor/src/pi_extension.rs::only_an_incomplete_artifact_is_written_again,
+test:crates/farhelm-supervisor/src/pi_extension.rs::exact_artifact_is_private_and_reusable,
 test:crates/farhelm-supervisor/src/pi_extension.rs::mismatched_existing_artifact_is_refused
 
 ### R-HDRT8: Pi's reports
