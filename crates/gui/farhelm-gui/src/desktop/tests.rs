@@ -1539,6 +1539,36 @@ fn the_notices_item_opens_one_window_and_brings_it_forward(cx: &mut TestAppConte
     assert_ne!(main.update(|_, cx| licenses::window(cx)), Some(handle));
 }
 
+/// Why this matters: the window holds 16,600 lines and nothing else, so without a stop a keyboard user could read only
+/// its first page (R-W4PPP); and with nothing else to focus, having to press Tab first would only be a riddle
+/// (R-C6Q1P).
+///
+/// Specified: once the window has opened, with no Tab before, Page Down moves the first line out of view, End draws the
+/// last one, and Home the first again.
+#[gpui::test]
+fn the_notices_scroll_from_the_keyboard_as_soon_as_they_open(cx: &mut TestAppContext) {
+    use super::licenses;
+    test_support::install(cx);
+    cx.update(|cx| super::keep_licenses(many_notices, cx));
+    cx.update(licenses::open);
+    cx.run_until_parked();
+    let handle = cx.update(|cx| licenses::window(cx)).expect("it opened");
+    let mut notices = gpui::VisualTestContext::from_window(handle, cx);
+    test_support::settle(&mut notices);
+    let shows = |notices: &mut gpui::VisualTestContext, line: &str| {
+        crate::session_list::tests::painted(&test_support::frame(notices))
+            .iter()
+            .any(|text| text == line)
+    };
+    assert!(shows(&mut notices, "notice line 0"), "the premise");
+    test_support::keys(&mut notices, "pagedown");
+    assert!(!shows(&mut notices, "notice line 0"), "Page Down moved on");
+    test_support::keys(&mut notices, "end");
+    assert!(shows(&mut notices, "notice line 2999"), "End");
+    test_support::keys(&mut notices, "home");
+    assert!(shows(&mut notices, "notice line 0"), "Home");
+}
+
 /// Why this matters: GPUI opens a window from a task, so between a choice and its window there is a moment with nothing
 /// to bring forward. A second choice in that moment (a double press of a menu item) used to be impossible; one that
 /// only looked for an open window would open a second copy, and only the last could ever be brought forward again.
