@@ -519,3 +519,45 @@ becomes:
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 152888).
+
+### What is done
+
+This plan makes Farhelm check a Linux host again when you confirm a setup or an Update and no Farhelm answers there, and
+repairs fourteen gaps in the tests of host setup, Update and Uninstall. It settles fifteen review findings. Everything
+is built and reviewed, and tested except for one measurement that needs a real Mac, in seven draft pull requests,
+[#6522](https://github.com/scode/farhelm/pull/6522/changes) to
+[#6528](https://github.com/scode/farhelm/pull/6528/changes). A finished draft of the delivery report is in the notes of
+the plan's record (`plan/tests-host-setup`).
+
+One step is left that this run can't do itself: the review of the wording.
+
+### Question: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+The plan changes two messages. A setup or an Update shows one of them as the reason it failed, when the host turns out
+to be different at the moment you confirm. Until now only Macs were checked, so the messages spoke of a Mac. They now
+cover Linux hosts too. On 2026-12-24 you decided to fix all findings about adding, updating, removing and resuming
+hosts, and this check is one of them.
+
+- Setup, before: "the Mac setup target changed while awaiting confirmation. Start setup again." Now: "the host changed
+  while setup was waiting for confirmation. Start setup again."
+- Update, before: "the Mac Update target changed after planning. Start Update again." Now: "the host changed after
+  Update was planned. Start Update again."
+
+No other text in the app changes.
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `3462c90d40f44bda418259d6b432da2c841a388f..1dd7a396aa5da79a64f4b993718039991b5ef920`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
+   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+2. **Accept the two messages as they are, for this plan only.** The next agent delivers without the review, and the
+   report says so. The risk is small: each message keeps its shape and its advice, and names the host instead of a Mac.
+
+If no machine is signed in and that can't change soon, take the second.
