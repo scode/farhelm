@@ -1403,9 +1403,6 @@ consequences.
 - [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
   Discard runs restore() while a save or delete is in flight.
 
-- [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
-  Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
-
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
 
@@ -1661,14 +1658,6 @@ consequences.
 - [`new-permission-mode-guard-test-gap.md`](new-permission-mode-guard-test-gap.md) — Test gap:
   `permission_modes_cover_agents_with_permission_choices` (`drift/permission_modes.rs:400`) never walks the offered
   permissions, so an agent can gain a mode without a drift case.
-
-- [`codex-trust-drift-outside-git.md`](codex-trust-drift-outside-git.md) — Maintainer tooling, unverified:
-  `drift/workspace_trust.rs:41` runs trusted Codex in a plain directory, while `screen_status.rs:192-194` says Codex
-  asks only about a git repository; one of the two is wrong.
-
-- [`codex-status-drift-answers-model-menu.md`](codex-status-drift-answers-model-menu.md) — Maintainer tooling: when the
-  reworded `/model` menu reads as Idle, `Session::submit` (`drift/screen_status.rs:740`) presses Enter up to five more
-  times, picking a model and hiding the misread menu.
 
 - [`mouse-mode-forwarding-untested.md`](mouse-mode-forwarding-untested.md) — Test gap: the mapping in `terminal_state`
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it

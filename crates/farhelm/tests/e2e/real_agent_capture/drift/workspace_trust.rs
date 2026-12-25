@@ -44,6 +44,15 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
     let private = (evidence == TrustEvidence::ClaudeConfig)
         .then_some(private_config::PrivateConfig::prepare_claude_trust as ExtraPrivateConfig);
     with_drift_supervisor(profile, selection, private, async |env, launch| {
+        // Trust a new git project, as the `base` probes and `screen_status`'s untrusted launch use. The untrusted
+        // launch here keeps the plain directory.
+        let project = env.work.join("project");
+        let env = if evidence == TrustEvidence::CodexProfile && trusted {
+            git_init(&project).await?;
+            env.in_work(&project)
+        } else {
+            env.in_work(env.work)
+        };
         if evidence == TrustEvidence::PiExtension {
             write_pi_extension(env.work)?;
         }

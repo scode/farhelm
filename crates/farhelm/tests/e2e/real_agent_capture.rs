@@ -101,7 +101,8 @@ impl StreamText {
 /// per-launch profile into that home (R-T7RS3); the drift cases, its only
 /// callers, Delete every session they create whatever the check did, which
 /// unlinks it. A supervisor crash mid-case can still leave one behind. A case that wants a private home puts
-/// `CODEX_HOME` in `seams.launch_env` (`drift::codex_home_launch_env`).
+/// `CODEX_HOME` in `seams.launch_env` (`drift::codex_home_launch_env`) and, unless its shell skips the user's
+/// startup files, in the launch's wrapper prefix too (`drift::codex_home_wrapper`).
 async fn serving_supervisor(
     state: &std::path::Path,
     seams: SupervisorSeams,
