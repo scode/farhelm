@@ -3266,6 +3266,10 @@ retired: R-0TFT7
   approved both rules' wording. When saving "don't ask again" fails after an edit took the YOLO question away, the
   launcher now gives the reason. Until then only the host's row in Hosts showed it. Source: triage outcome
   `trailing-failed-retired-yolo-write-silently-dropped.md` and the planning answers for `launcher-environments-explain`.
+- 2026-12-24 (R-N40W8): the maintainer decided that a permission question doesn't say when the agent also sent details
+  that Farhelm can't show ("No, only write it in the rule"). The product promise now names that accepted gap, which only
+  the supervisor's R-2G0T3 did before. The alternative was a line in the question itself. Source: triage outcome
+  `trailing-raw-input-approval-spec-conflict.md` and the planning answers for the `rules-terminal-and-agents` plan.
 
 ## Agent CLI
 
