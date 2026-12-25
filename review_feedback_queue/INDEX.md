@@ -531,10 +531,6 @@ consequences.
   (`provisioning/macos.rs:93`) or local, get no `LANG` or `LC_*` from Farhelm, so without one in startup files programs
   likely run as plain ASCII, unlike over SSH (`R-06JRG`; macOS premise unverified).
 
-- [`older-protocol-host-hides-other-owner.md`](older-protocol-host-hides-other-owner.md) — A protocol refusal never
-  reports the owner, so Update (automatic by default) replaces the supervisor of a host another Farhelm owns
-  (`provisioning/service.rs:3745`) and locks that Farhelm out (`R-QPEP8`).
-
 - [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.

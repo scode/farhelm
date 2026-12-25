@@ -374,7 +374,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 115;
+pub(crate) const SCHEMA_VERSION: i64 = 116;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -430,6 +430,26 @@ const HOST_TUNNELS_COLUMN: (&str, &str) = (
      AND tensorlake_sandbox IS NULL AND environment_provider IS NULL \
      AND json_valid(tunnels_json)))",
 );
+
+/// Schema 116: what this helm knows about who manages the host, as a
+/// [`KnownManager`]; NULL for nothing known (R-F3K7T).
+/// Appended without rebuilding `hosts`, like the columns above. See
+/// [`MARK_KNOWN_MANAGERS_SQL`] for what existing rows start with.
+const MANAGED_BY_COLUMN: (&str, &str) = ("managed_by", "managed_by TEXT");
+
+/// The 115 → 116 step's judgment on which hosts this helm has connected to,
+/// so that hosts in use keep their automatic updates (R-39HEM).
+///
+/// An identity is the first sign, but an import carries identities of hosts
+/// this helm has never reached. So an ordinary SSH host also needs a
+/// credential delivery record, which a first connection writes and no import
+/// carries (R-HK5RP). `?1` lifts that second condition for a database that
+/// was below schema 108 when this upgrade began: such a version recorded no
+/// delivery for ordinary SSH hosts, and it could not import either.
+const MARK_KNOWN_MANAGERS_SQL: &str = "UPDATE hosts SET managed_by = ?2
+     WHERE managed_by IS NULL AND host_identity IS NOT NULL
+       AND (?1 OR kind <> 'ssh' OR tensorlake_sandbox IS NOT NULL OR environment_provider IS NOT NULL
+            OR tensorlake_credential_delivery IS NOT NULL)";
 
 /// Schema 110: `session_seen.seen_marked_at`, the helm's own wall-clock time
 /// (Unix seconds) of the latest seen mark, beside the host activity stamp the
@@ -1632,6 +1652,12 @@ pub struct HostRow {
     /// [`HelmStore::clear_sign_in_needed`] and by the connection-settings
     /// writes that change how the host is reached.
     pub sign_in_needed: bool,
+    /// Who this helm knows to manage the host: `None` until it connected
+    /// with the current connection settings or a refusal named another
+    /// Farhelm. Set by [`HelmStore::record_host_manager`], and cleared by
+    /// every write after which the row may mean another installation: a
+    /// change of the connection settings, adoption and import (R-F3K7T).
+    pub known_manager: Option<KnownManager>,
     /// Whether the host starts YOLO sessions without asking. `false` (asks first) for every
     /// host until [`HelmStore::set_yolo_without_asking`] says otherwise.
     pub yolo_without_asking: bool,
@@ -1773,7 +1799,54 @@ type RawHostRow = (
     bool,
     // Schema 113: the cause paired with the completion time above.
     Option<String>,
+    // Schema 116: who this helm knows to manage the host.
+    Option<String>,
 );
+
+/// Who manages a host, as far as this helm knows.
+///
+/// A supervisor answers one helm at a time. Automatic updates need to know
+/// that it is this one (R-39HEM), and the last answer may be older than this
+/// process, so the host's row keeps it (R-F3K7T).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownManager {
+    /// This helm: it has connected with the row's current settings, and has
+    /// heard of no other owner since.
+    ThisFarhelm,
+    /// Another Farhelm, by the display tag the supervisor reported for it.
+    Other(String),
+}
+
+impl KnownManager {
+    /// How [`Self::ThisFarhelm`] is stored. Longer than the four characters
+    /// of a tag, so no other Farhelm can be mistaken for this one.
+    const THIS_FARHELM: &str = "this-farhelm";
+
+    fn as_stored(&self) -> &str {
+        match self {
+            KnownManager::ThisFarhelm => Self::THIS_FARHELM,
+            KnownManager::Other(tag) => tag,
+        }
+    }
+
+    /// Text this build doesn't know names someone else: the answer that
+    /// keeps automatic updates away.
+    fn from_stored(value: String) -> Self {
+        if value == Self::THIS_FARHELM {
+            KnownManager::ThisFarhelm
+        } else {
+            KnownManager::Other(value)
+        }
+    }
+
+    /// The other Farhelm's tag, for the texts that name it.
+    pub fn other(&self) -> Option<&str> {
+        match self {
+            KnownManager::ThisFarhelm => None,
+            KnownManager::Other(tag) => Some(tag),
+        }
+    }
+}
 
 /// Which command authority an approval grants to the requesting installation.
 /// The narrow grant must never write the fleet-wide permission as a side effect.
@@ -3639,6 +3712,8 @@ pub struct HelmStore {
 /// - 114: voice dictation preferences, all unset on upgrade.
 /// - 115: forget what each environment host was last delivered, so its next
 ///   connection writes or removes both credential files once (R-FZTH7).
+/// - 116: `hosts.managed_by`, who this helm knows to manage each host. See
+///   [`MANAGED_BY_COLUMN`] and [`MARK_KNOWN_MANAGERS_SQL`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3646,6 +3721,9 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
     let mut version: i64 = tx
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("reading schema version")?;
+    // Schema 116's step judges a row by what the version before the whole
+    // upgrade was able to record, which the ladder below overwrites.
+    let upgraded_from = version;
     if version == 0 {
         // Plain `CREATE TABLE`/`CREATE INDEX` — no `IF NOT EXISTS` — is
         // safe here specifically BECAUSE `BEGIN IMMEDIATE` above already
@@ -3992,7 +4070,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 115;",
+              PRAGMA user_version = 116;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -4020,6 +4098,9 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         add_suspension_columns(&tx)?;
         // After the idle timeout, matching schema 114's migration order.
         add_voice_columns(&tx)?;
+        // After the suspend cause, matching schema 116's migration order.
+        add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
+            .context("adding who manages each host")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -6206,6 +6287,18 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         .context("migrating helm.db to schema version 115")?;
         version = 115;
     }
+    if version == 115 {
+        add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
+            .context("adding who manages each host")?;
+        tx.execute(
+            MARK_KNOWN_MANAGERS_SQL,
+            rusqlite::params![upgraded_from < 108, KnownManager::ThisFarhelm.as_stored()],
+        )
+        .context("marking the hosts this helm has connected to")?;
+        tx.execute_batch("PRAGMA user_version = 116;")
+            .context("migrating helm.db to schema version 116")?;
+        version = 116;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -8234,7 +8327,7 @@ impl HelmStore {
                      tensorlake_sandbox, tensorlake_sandbox_id, tensorlake_recipe, \
                      tensorlake_resources, environment_suspended_at, tensorlake_pending_create_at, own_sessions_without_asking, session_owned \
                      , environment_provider, place_host, podman_container_id, podman_user, podman_home, podman_uid,
-                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed, environment_suspend_cause FROM hosts ORDER BY id ASC",
+                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed, environment_suspend_cause, managed_by FROM hosts ORDER BY id ASC",
                 )
                 .context("preparing host list query")?;
                     let raw: Vec<RawHostRow> = stmt
@@ -8275,6 +8368,7 @@ impl HelmStore {
                                 r.get(32)?,
                                 r.get(33)?,
                                 r.get(34)?,
+                                r.get(35)?,
                             ))
                         })
                         .context("querying hosts")?
@@ -8318,6 +8412,7 @@ impl HelmStore {
                                 tailscale,
                                 sign_in_needed,
                                 environment_suspend_cause,
+                                managed_by,
                             )| {
                                 let host_kind =
                                     HostKind::from_columns(&kind, tensorlake_sandbox.as_deref(), environment_provider.as_deref())?;
@@ -8356,6 +8451,7 @@ impl HelmStore {
                                     host_identity,
                                     cache_truncated,
                                     sign_in_needed,
+                                    known_manager: managed_by.map(KnownManager::from_stored),
                                     yolo_without_asking,
                                     commands_without_asking,
                                     own_sessions_without_asking,
@@ -8786,8 +8882,9 @@ impl HelmStore {
     /// Only the Tensorlake setup executor uses this write for initial
     /// admission. Both coordinates become durable together, opening the
     /// connection actor's gate; no discovered identity is adopted here.
-    /// Reruns may refresh an already admitted install's paths. Returns false
-    /// if the host is gone or no longer a Tensorlake row.
+    /// Reruns may refresh an already admitted install's paths; other paths
+    /// select another supervisor, so who manages the host is unknown again
+    /// (R-F3K7T). Returns false if the host is gone or no longer a Tensorlake row.
     pub(crate) async fn admit_tensorlake_install(
         &self,
         host: HostId,
@@ -8800,7 +8897,9 @@ impl HelmStore {
         let remote_state_dir = remote_state_dir.to_string();
         self.conn.call("admit Tensorlake install task panicked", move |conn| {
             Ok(conn.execute(
-                "UPDATE hosts SET remote_farhelm = ?2, remote_state_dir = ?3, tensorlake_prepared_install_json = NULL \
+                "UPDATE hosts SET remote_farhelm = ?2, remote_state_dir = ?3, tensorlake_prepared_install_json = NULL, \
+                 managed_by = CASE WHEN remote_farhelm IS NOT ?2 OR remote_state_dir IS NOT ?3 \
+                 THEN NULL ELSE managed_by END \
                  WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake')",
                 rusqlite::params![host, remote_farhelm, remote_state_dir],
             )? == 1)
@@ -8852,6 +8951,7 @@ impl HelmStore {
             new_entry,
             false,
             None,
+            false,
         )
         .await
     }
@@ -8859,6 +8959,10 @@ impl HelmStore {
     /// Converge the proved SSH route and identity. When discovery started from a registered host, commit only against
     /// that entry and destination. Remove and retarget can finish while the probe is away, and the old reply must
     /// neither recreate its row nor update a replacement that has taken its destination.
+    ///
+    /// `dialed_through_entry` says that the probe used the stored entry's own settings, as Update's does, not ones that
+    /// came with an Add. A path the entry left out is then only spelled out: it names the supervisor that the entry
+    /// already reached, so who manages the host stays known (R-F3K7T).
     #[expect(
         clippy::too_many_arguments,
         reason = "the probe's route, identity, and registration preconditions commit together"
@@ -8872,6 +8976,7 @@ impl HelmStore {
         new_entry: Option<&NewHostEntry>,
         tailscale: bool,
         expected_host: Option<(HostId, &str)>,
+        dialed_through_entry: bool,
     ) -> anyhow::Result<(HostId, bool)> {
         require_usable_destination(destination).map_err(anyhow::Error::new)?;
         if tailscale {
@@ -8973,17 +9078,27 @@ impl HelmStore {
                         // Changed remote paths select another supervisor, a
                         // connection-settings change like a retarget, so they
                         // lift a persisted sign-in freeze in the same write
-                        // (R-SKZ9H). Unchanged paths leave it alone.
+                        // (R-SKZ9H). Who manages the host is unknown again for
+                        // the same reason (R-F3K7T). Unchanged paths leave both
+                        // alone. Filling in a path that the probe resolved from
+                        // this very entry (`?5`) selects nothing new, and
+                        // forgetting the record then would end a host's
+                        // automatic updates when the first one fails.
                         tx.execute(
                             "UPDATE hosts SET remote_farhelm = ?2, remote_state_dir = ?3, \
                      host_identity = COALESCE(host_identity, ?4), \
                      sign_in_needed = CASE WHEN remote_farhelm IS NOT ?2 OR remote_state_dir IS NOT ?3 \
-                     THEN 0 ELSE sign_in_needed END WHERE id = ?1",
+                     THEN 0 ELSE sign_in_needed END, \
+                     managed_by = CASE \
+                     WHEN remote_farhelm IS NOT ?2 AND NOT (?5 AND remote_farhelm IS NULL) THEN NULL \
+                     WHEN remote_state_dir IS NOT ?3 AND NOT (?5 AND remote_state_dir IS NULL) THEN NULL \
+                     ELSE managed_by END WHERE id = ?1",
                             rusqlite::params![
                                 host,
                                 remote_farhelm,
                                 remote_state_dir,
-                                host_identity
+                                host_identity,
+                                dialed_through_entry
                             ],
                         )
                         .context("converging the discovered ssh host")?;
@@ -9442,12 +9557,14 @@ impl HelmStore {
                     // another attempt). The actor lifts its own freeze when the
                     // registry sync nudges it; clearing here as well means the
                     // edit still wins if the helm stops before that happens.
+                    // Who manages the new destination's host is not known yet
+                    // (R-F3K7T).
                     if retargeted {
                         tx.execute(
-                            "UPDATE hosts SET sign_in_needed = 0 WHERE id = ?1",
+                            "UPDATE hosts SET sign_in_needed = 0, managed_by = NULL WHERE id = ?1",
                             [host],
                         )
-                        .context("lifting the sign-in freeze on retarget")?;
+                        .context("clearing what the old destination left on the row")?;
                     }
                     // A check rolls the update back by dropping the transaction.
                     if !matches!(write, DestinationWrite::Check) {
@@ -9495,9 +9612,10 @@ impl HelmStore {
                 podman::refuse_referenced_place(&tx, host)?;
                 tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [host])?;
                 // The route mode is a connection setting, so changing it lifts
-                // a persisted sign-in freeze, as a retarget does.
+                // a persisted sign-in freeze and clears who manages the host,
+                // as a retarget does.
                 tx.execute(
-                    "UPDATE hosts SET tailscale = ?2, sign_in_needed = 0 WHERE id = ?1",
+                    "UPDATE hosts SET tailscale = ?2, sign_in_needed = 0, managed_by = NULL WHERE id = ?1",
                     rusqlite::params![host, tailscale],
                 )?;
                 tx.commit().context("committing Tailscale SSH mode")?;
@@ -10354,6 +10472,44 @@ impl HelmStore {
             .await
     }
 
+    /// Remember who manages the host, as a dial with the configuration
+    /// `dialed` learned it (R-F3K7T).
+    ///
+    /// Guarded like [`Self::set_sign_in_needed`] and for the same reason: an
+    /// answer from the old endpoint says nothing about an edited row's host,
+    /// and marking that one as this helm's would let an automatic update at
+    /// it (R-39HEM). Returns whether the row holds `manager` now; `false`
+    /// covers a reconfigured row and a removed one.
+    pub(crate) async fn record_host_manager(
+        &self,
+        host: HostId,
+        dialed: &DialedAs,
+        manager: KnownManager,
+    ) -> anyhow::Result<bool> {
+        let dialed = dialed.clone();
+        self.conn
+            .call(
+                "record host manager task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<bool> {
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .context("beginning host manager transaction")?;
+                    let current = read_identity_and_config(&tx, host)?;
+                    let holds = current.is_some_and(|(_, configured)| configured == dialed);
+                    if holds {
+                        tx.execute(
+                            "UPDATE hosts SET managed_by = ?2 WHERE id = ?1 AND managed_by IS NOT ?2",
+                            rusqlite::params![host, manager.as_stored()],
+                        )
+                        .context("recording who manages the host")?;
+                    }
+                    tx.commit().context("committing who manages the host")?;
+                    Ok(holds)
+                },
+            )
+            .await
+    }
+
     /// Check a refused hello before offering a takeover. This read neither
     /// claims the identity nor changes the registry's existing collision rule.
     pub(crate) async fn host_identity_claimant(
@@ -10484,7 +10640,8 @@ impl HelmStore {
                     // Both command grants and both browser permissions reset too:
                     // the user's "without asking" choices judged the install being
                     // replaced. Its outbound tunnels, credential choices and
-                    // record of delivery to that install reset with them.
+                    // record of delivery to that install reset with them, and so
+                    // does who manages it: that was the replaced install's word.
                     //
                     // Only the record's state-file stamps go
                     // ([`FORGET_STATE_FILE_STAMPS_SQL`]): they are the ones that
@@ -10502,7 +10659,7 @@ impl HelmStore {
                         &format!(
                             "UPDATE hosts SET host_identity = ?2, cache_truncated = 0, yolo_without_asking = 0, \
                              commands_without_asking = 0, own_sessions_without_asking = 0, links_without_asking = 0, \
-                             local_links_without_asking = 0, credentials_json = NULL, tunnels_json = NULL, \
+                             local_links_without_asking = 0, credentials_json = NULL, tunnels_json = NULL, managed_by = NULL, \
                              tensorlake_credential_delivery = {FORGET_STATE_FILE_STAMPS_SQL} WHERE id = ?1"
                         ),
                         rusqlite::params![host, new],
@@ -12720,7 +12877,10 @@ mod tests {
         }
         drop(store);
         let migrated = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
-        assert_eq!(migrated.list_hosts().await.unwrap(), before_hosts);
+        assert_eq!(
+            migrated.list_hosts().await.unwrap(),
+            marked_by_schema_116(before_hosts)
+        );
         assert_eq!(
             migrated.folder_history(host, "identity-a").await.unwrap(),
             before_folders
@@ -19880,8 +20040,8 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str =
-        "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN managed_by;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
              ALTER TABLE hosts DROP COLUMN tunnels_json;
              ALTER TABLE hosts DROP COLUMN credentials_json;
              ALTER TABLE hosts DROP COLUMN sign_in_needed;
@@ -19905,7 +20065,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                "ALTER TABLE hosts DROP COLUMN managed_by;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed;
@@ -19964,7 +20125,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                "ALTER TABLE hosts DROP COLUMN managed_by;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
@@ -20063,7 +20225,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                "ALTER TABLE hosts DROP COLUMN managed_by;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
             )
@@ -20495,6 +20658,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
                  PRAGMA user_version = 112;",
@@ -20685,7 +20849,8 @@ mod tests {
         {
             let conn = store.conn.lock();
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                "ALTER TABLE hosts DROP COLUMN managed_by;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
             )
             .unwrap();
@@ -21182,6 +21347,276 @@ mod tests {
         );
         assert!(store.set_ssh_tailscale(&row, true).await.unwrap());
         assert!(!frozen(&store, host).await, "a route mode change lifts it");
+    }
+
+    /// Who `host`'s row says manages it.
+    async fn known_manager(store: &HelmStore, host: HostId) -> Option<KnownManager> {
+        let rows = store.list_hosts().await.unwrap();
+        rows.into_iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .known_manager
+    }
+
+    /// What `rows` read as after an upgrade from before schema 108: schema 116 counts a recorded
+    /// identity as an earlier connection there (R-F3K7T). For migration tests that compare whole
+    /// rows and are about something else.
+    fn marked_by_schema_116(mut rows: Vec<HostRow>) -> Vec<HostRow> {
+        for row in &mut rows {
+            if row.host_identity.is_some() && row.known_manager.is_none() {
+                row.known_manager = Some(KnownManager::ThisFarhelm);
+            }
+        }
+        rows
+    }
+
+    /// Record `manager` through the guarded writer, as a dial of the current row would.
+    async fn know_manager(store: &HelmStore, host: HostId, manager: KnownManager) {
+        assert!(
+            store
+                .record_host_manager(host, &dialed_as(store, host).await, manager.clone())
+                .await
+                .unwrap()
+        );
+        assert_eq!(known_manager(store, host).await, Some(manager));
+    }
+
+    /// Why: this record is what lets a host be updated without asking (R-39HEM), so it must
+    /// describe the machine the row reaches now. Kept across an edit that points the row
+    /// elsewhere, it would vouch for a machine this helm never connected to; lost on a restart,
+    /// it would forget that another Farhelm took the host over.
+    ///
+    /// Specified (R-F3K7T): both kinds of record survive reopening the store. A dry-run
+    /// destination check, saving the same destination and discovery finding the same remote
+    /// paths keep it, and so does an entry's own probe filling in paths the entry left out.
+    /// Another destination, other remote paths, another Tailscale mode and adopting an identity
+    /// each clear it in their own write, and an answer to a dial from before the edit records
+    /// nothing.
+    #[farhelm_testtrace::test]
+    async fn who_manages_a_host_survives_reopen_and_goes_with_a_connection_edit() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "build@node.example", "identity-old").await;
+        assert_eq!(known_manager(&store, host).await, None, "nothing known yet");
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        let other = KnownManager::Other("ab12".into());
+        know_manager(&store, host, other.clone()).await;
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(known_manager(&store, host).await, Some(other.clone()));
+
+        let before_edits = dialed_as(&store, host).await;
+        store
+            .check_ssh_destination(host, "build@elsewhere.example")
+            .await
+            .unwrap();
+        store
+            .update_ssh_destination(host, "build@node.example")
+            .await
+            .unwrap();
+        assert_eq!(known_manager(&store, host).await, Some(other.clone()));
+        store
+            .update_ssh_destination(host, "build@elsewhere.example")
+            .await
+            .unwrap();
+        assert_eq!(known_manager(&store, host).await, None, "retargeted");
+        assert!(
+            !store
+                .record_host_manager(host, &before_edits, KnownManager::ThisFarhelm)
+                .await
+                .unwrap(),
+            "the old destination's answer says nothing about the new one"
+        );
+        assert_eq!(known_manager(&store, host).await, None);
+
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        let converge = |farhelm, state_dir| {
+            store.register_probed_ssh_host(
+                "build@elsewhere.example",
+                farhelm,
+                state_dir,
+                None,
+                None,
+            )
+        };
+        converge(None, None).await.unwrap();
+        assert_eq!(
+            known_manager(&store, host).await,
+            Some(KnownManager::ThisFarhelm),
+            "the same remote paths"
+        );
+        converge(Some("/opt/farhelm/bin/farhelm"), Some("/var/lib/farhelm"))
+            .await
+            .unwrap();
+        assert_eq!(known_manager(&store, host).await, None, "other paths");
+
+        let bare = store
+            .add_ssh_host("bare.example", None, None)
+            .await
+            .unwrap();
+        know_manager(&store, bare, KnownManager::ThisFarhelm).await;
+        let resolve = |farhelm, state_dir| {
+            store.register_probed_ssh_host_with_mode(
+                "bare.example",
+                Some(farhelm),
+                state_dir,
+                None,
+                None,
+                false,
+                None,
+                true,
+            )
+        };
+        for state_dir in [None, Some("/home/me/.farhelm")] {
+            resolve("/home/me/farhelm", state_dir).await.unwrap();
+            assert_eq!(
+                known_manager(&store, bare).await,
+                Some(KnownManager::ThisFarhelm),
+                "filled in from the entry's own probe"
+            );
+        }
+        resolve("/opt/other/farhelm", Some("/home/me/.farhelm"))
+            .await
+            .unwrap();
+        assert_eq!(
+            known_manager(&store, bare).await,
+            None,
+            "a stored path was replaced"
+        );
+
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        let rows = store.list_hosts().await.unwrap();
+        let row = rows.iter().find(|row| row.id == host).unwrap();
+        assert!(store.set_ssh_tailscale(row, true).await.unwrap());
+        assert_eq!(known_manager(&store, host).await, None, "another route");
+
+        // No edit above touched the recorded identity, so there is one to adopt away from.
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "identity-old",
+                "identity-new",
+            )
+            .await
+            .unwrap();
+        assert_eq!(known_manager(&store, host).await, None, "another install");
+    }
+
+    /// Why: rerunning a sandbox's setup rewrites its install paths. The same paths are the same
+    /// install, whose automatic updates must go on; other paths are one this helm has yet to
+    /// reach (R-F3K7T). Specified: admitting an install with the stored paths keeps the record,
+    /// and one with another program or state directory clears it.
+    #[farhelm_testtrace::test]
+    async fn a_sandboxs_new_install_paths_clear_who_manages_it() {
+        let (_dir, store) = fresh_store().await;
+        let host = store
+            .register_session_sandbox(sandbox_registration("reinstalled"))
+            .await
+            .unwrap();
+        let admit = |farhelm, state_dir| store.admit_tensorlake_install(host, farhelm, state_dir);
+        assert!(admit("/one/farhelm", "/one/state").await.unwrap());
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        assert!(admit("/one/farhelm", "/one/state").await.unwrap());
+        assert_eq!(
+            known_manager(&store, host).await,
+            Some(KnownManager::ThisFarhelm)
+        );
+        assert!(admit("/one/farhelm", "/two/state").await.unwrap());
+        assert_eq!(known_manager(&store, host).await, None);
+        know_manager(&store, host, KnownManager::ThisFarhelm).await;
+        assert!(admit("/two/farhelm", "/two/state").await.unwrap());
+        assert_eq!(known_manager(&store, host).await, None);
+    }
+
+    /// Why: without a record a host on another protocol version is never updated by itself, so
+    /// the upgrade that adds the record must give one to every host already in use, or most
+    /// remote hosts would wait for a manual Update at once. It must not vouch for a host that
+    /// only came with imported settings (R-F3K7T, R-39HEM).
+    ///
+    /// Specified: from schema 115 the step marks an SSH host with an identity and a credential
+    /// delivery record, and a local row and a sandbox with an identity alone; it leaves out an
+    /// SSH host with only an identity, as an import leaves it, and one with only a delivery
+    /// record. From schema 107, which recorded no delivery for SSH hosts, the identity alone is
+    /// enough. The result has a fresh database's schema, and a later open marks nothing again.
+    #[farhelm_testtrace::test]
+    async fn schema_116_marks_the_hosts_this_helm_has_connected_to() {
+        /// The later columns a schema-107 database lacks, on top of the one a schema-115 one does.
+        const TO_107: &str = "
+            ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+            ALTER TABLE preferences DROP COLUMN voice_preamble;
+            ALTER TABLE preferences DROP COLUMN voice_shortcut;
+            ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+            ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+            ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+            ALTER TABLE hosts DROP COLUMN tunnels_json;
+            ALTER TABLE hosts DROP COLUMN credentials_json;";
+        for (from, rewind) in [(115, ""), (107, TO_107)] {
+            let (dir, store) = fresh_store().await;
+            let fresh_schema = schema_objects(&store.conn.lock());
+            let local = store.list_hosts().await.unwrap()[0].id;
+            store
+                .record_first_contact(local, &dialed_as(&store, local).await, "identity-local")
+                .await
+                .unwrap();
+            let used = host_with_identity(&store, "used.example", "identity-used").await;
+            let imported = host_with_identity(&store, "imported.example", "identity-import").await;
+            let unreached = store
+                .add_ssh_host("unreached.example", None, None)
+                .await
+                .unwrap();
+            let sandbox = store
+                .register_session_sandbox(sandbox_registration("in-use"))
+                .await
+                .unwrap();
+            store
+                .record_first_contact(sandbox, &dialed_as(&store, sandbox).await, "identity-box")
+                .await
+                .unwrap();
+            store
+                .conn
+                .lock()
+                .execute_batch(&format!(
+                    "UPDATE hosts SET tensorlake_credential_delivery = '{{}}' WHERE id IN ({used}, {unreached});
+                     ALTER TABLE hosts DROP COLUMN managed_by;
+                     {rewind}
+                     PRAGMA user_version = {from};"
+                ))
+                .unwrap();
+            drop(store);
+
+            let path = dir.path().join("helm.db");
+            let store = HelmStore::open(&path).await.unwrap();
+            let marked = Some(KnownManager::ThisFarhelm);
+            let mut expected = [
+                (local, marked.clone()),
+                (used, marked.clone()),
+                (imported, None),
+                (unreached, None),
+                (sandbox, marked.clone()),
+            ];
+            if from == 107 {
+                expected[2].1 = marked;
+            }
+            for (host, manager) in expected {
+                assert_eq!(
+                    known_manager(&store, host).await,
+                    manager,
+                    "host {host} from schema {from}"
+                );
+            }
+            if from == 115 {
+                assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+            }
+
+            store
+                .update_ssh_destination(used, "elsewhere.example")
+                .await
+                .unwrap();
+            drop(store);
+            let store = HelmStore::open(&path).await.unwrap();
+            assert_eq!(known_manager(&store, used).await, None);
+        }
     }
 
     /// Historical fixtures rewind the environment and SSH policy columns before removing older
@@ -21835,7 +22270,10 @@ mod tests {
             .pragma_update(None, "user_version", 81)
             .unwrap();
         let reopened = HelmStore::open(&path).await.unwrap();
-        assert_eq!(reopened.list_hosts().await.unwrap(), changed);
+        assert_eq!(
+            reopened.list_hosts().await.unwrap(),
+            marked_by_schema_116(changed)
+        );
     }
 
     /// Adding the owner must not rebuild hosts: dependent cache and viewer rows
@@ -21933,7 +22371,10 @@ mod tests {
             );
         }
         let migrated = HelmStore::open(&path).await.unwrap();
-        assert_eq!(migrated.list_hosts().await.unwrap(), rows);
+        assert_eq!(
+            migrated.list_hosts().await.unwrap(),
+            marked_by_schema_116(rows)
+        );
         assert_eq!(migrated.cached_sessions(host).await.unwrap(), cached);
         assert_eq!(history_counts(&migrated, host, "kept"), history);
         assert_eq!(
@@ -25422,6 +25863,7 @@ mod tests {
                 None,
                 false,
                 Some((host, &entry)),
+                true,
             )
         };
         let error = register()

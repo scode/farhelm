@@ -359,6 +359,10 @@ struct DiscoveredDial {
     farhelm: PathBuf,
     state_dir: Option<PathBuf>,
     identity: Option<String>,
+    /// The probe used the registered entry's own settings, as Update's does.
+    /// Paths it resolved then name the supervisor that the entry already
+    /// reached. An Add's probe uses the settings that came with the Add.
+    through_entry: bool,
 }
 
 /// The discovery that an explicit Add host confirmation can accept. Keep
@@ -515,14 +519,18 @@ fn attach_refusal(state: &HostState, twin: Option<&str>) -> Option<BackendFailur
             our_protocol,
             our_build,
             remediation,
+            ..
         } => {
             let skew = farhelm_proto::io::VersionSkew {
                 peer_protocol: *peer_protocol,
                 peer_build: peer_text(peer_build),
                 our_protocol: *our_protocol,
                 our_build: our_build.clone(),
-                // Built only for its rendering, which never names the schema.
+                // Built only for its rendering, which names nothing else.
                 peer_database_schema: None,
+                peer_helm: None,
+                peer_owner_refusal: None,
+                peer_host_identity: None,
             };
             format!("{REFUSED}: {skew}; {remediation}")
         }
@@ -1360,6 +1368,7 @@ impl ProvisioningService {
                             farhelm: dial_farhelm,
                             state_dir: dial_state_dir,
                             identity: host_identity.clone(),
+                            through_entry: false,
                         },
                         build_version.clone(),
                         None,
@@ -1414,6 +1423,7 @@ impl ProvisioningService {
                             farhelm: dial_farhelm,
                             state_dir: dial_state_dir,
                             identity: host_identity,
+                            through_entry: false,
                         },
                         build_version,
                         owner_revision: owner.owner_revision.clone(),
@@ -1422,12 +1432,13 @@ impl ProvisioningService {
                 Ok(ProbeResponse::OwnedElsewhere { probe_id, owner })
             }
             // A supervisor that answered but speaks another protocol is
-            // still DISCOVERED: register it like any answering supervisor
-            // (identity unknown — the skew refusal happens before identity
-            // could be exchanged) so the host shows up with the manager's
+            // still DISCOVERED: register it like any answering supervisor so
+            // the host shows up with the manager's
             // version-skew state and its row carries the update action that
             // fixes it. Installing over it, or erroring out, would both be
-            // wrong: something live owns that state directory.
+            // wrong: something live owns that state directory. Its identity
+            // stays unknown: a skewed peer may be too old to report one, and
+            // one it does report proves nothing (R-DMXPN, R-0AYHN).
             ProbeObservation::SkewedSupervisor {
                 peer_build,
                 dial_farhelm,
@@ -1441,6 +1452,7 @@ impl ProvisioningService {
                             farhelm: dial_farhelm,
                             state_dir: dial_state_dir,
                             identity: None,
+                            through_entry: false,
                         },
                         peer_build.clone(),
                         None,
@@ -1695,6 +1707,7 @@ impl ProvisioningService {
                         existing_host
                             .as_ref()
                             .map(|(id, entry)| (*id, entry.as_str())),
+                        discovered.as_ref().is_some_and(|dial| dial.through_entry),
                     )
                     .await?
             }
@@ -2134,11 +2147,12 @@ impl ProvisioningService {
                 }
             }
             // The skewed supervisor is UPDATE's home case: a host left
-            // behind by a protocol bump. Its identity cannot be verified —
-            // the refusal happens before identity exchange — so the
-            // recorded identity is carried forward unverified rather than
-            // treated as a mismatch: refusing here would make the one host
-            // update exists for permanently un-updatable, and the plan
+            // behind by a protocol bump. Its identity cannot be verified: it
+            // may be too old to report one, and one it does report proves
+            // nothing (R-DMXPN). So the recorded identity is carried forward
+            // unverified rather than treated as a mismatch: refusing here
+            // would make the one host update exists for permanently
+            // un-updatable, and the plan
             // still targets the same registered ssh destination the user
             // clicked. The dial coordinates resolve like the completed
             // hello's.
@@ -3585,6 +3599,7 @@ impl ProvisioningService {
                                 farhelm: dial_farhelm,
                                 state_dir: dial_state_dir,
                                 identity: host_identity,
+                                through_entry: false,
                             }),
                             None,
                         )
@@ -3616,6 +3631,7 @@ impl ProvisioningService {
                                 farhelm: dial_farhelm,
                                 state_dir: dial_state_dir,
                                 identity: None,
+                                through_entry: false,
                             }),
                             None,
                         )
@@ -3738,16 +3754,16 @@ impl ProvisioningService {
                                 farhelm: dial_farhelm,
                                 state_dir: dial_state_dir,
                                 identity: host_identity,
+                                through_entry: true,
                             }),
                         )
                     }
                     // Still skewed at confirmation — the expected state for
                     // the update that has not run yet. Identity stays
                     // unverifiable for the same reason it was at planning
-                    // (the refusal precedes identity exchange), so the
-                    // recorded identity is neither confirmed nor cleared
-                    // (`register` only writes an identity when one is
-                    // reported), and the update proceeds: it is the only
+                    // (R-DMXPN), so the recorded identity is neither
+                    // confirmed nor cleared (`register` only writes an
+                    // identity when one is reported), and the update proceeds: it is the only
                     // path that ever makes this host verifiable again.
                     ProbeObservation::SkewedSupervisor {
                         peer_build,
@@ -3782,6 +3798,7 @@ impl ProvisioningService {
                                 farhelm: dial_farhelm,
                                 state_dir: dial_state_dir,
                                 identity: None,
+                                through_entry: true,
                             }),
                         )
                     }

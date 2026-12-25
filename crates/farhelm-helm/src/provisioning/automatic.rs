@@ -17,7 +17,7 @@ use super::{
     ProvisioningService,
 };
 use crate::manager::{HostSnapshot, HostState};
-use crate::store::{HostId, HostKind};
+use crate::store::{HostId, HostKind, KnownManager};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -169,6 +169,11 @@ fn eligible(kind: HostKind, state: &HostState, busy: bool, helm_build: &str) -> 
 
 /// A skewed connection can become ineligible without changing incarnation.
 /// Apply the same connection rule when scouting and when admitting a prepared update.
+///
+/// A host on this protocol version has let this helm in, so it is this
+/// helm's to update. One on another version hasn't, and updating a host that
+/// another Farhelm manages can lock that one out. So it needs a record that
+/// this helm connected to it and that nobody took it over since (R-39HEM).
 pub(super) fn connection_needs_update(state: &HostState, helm_build: &str) -> bool {
     match state {
         HostState::Connected { build_version, .. } => {
@@ -179,9 +184,13 @@ pub(super) fn connection_needs_update(state: &HostState, helm_build: &str) -> bo
             peer_protocol,
             our_protocol,
             peer_build,
+            known_manager,
+            identity_unexpected,
             ..
         } => {
-            peer_protocol < our_protocol
+            *known_manager == Some(KnownManager::ThisFarhelm)
+                && !identity_unexpected
+                && peer_protocol < our_protocol
                 && !farhelm_proto::is_development_build(peer_build)
                 && !crate::hosts::build_is_newer(peer_build, helm_build)
         }
@@ -489,6 +498,11 @@ mod tests {
     /// ordering, protocol urgency, busy exclusion and the reserved local row.
     /// An older protocol still exempts a host running a development build,
     /// since Automatic Update would otherwise undo the devbuild under test.
+    ///
+    /// Updating a host that another Farhelm manages can lock that one out,
+    /// and nobody would have asked for it. So an older protocol also takes a
+    /// record that this helm manages the host (R-39HEM): no record, another
+    /// Farhelm's tag, or an identity nobody expected each skips it.
     #[farhelm_testtrace::test]
     fn eligibility_uses_age_and_protocol_without_downgrading() {
         let connected = |build: &str| HostState::Connected {
@@ -513,13 +527,30 @@ mod tests {
             false,
             "0.0.0-unreleased"
         ));
-        let skew = |protocol, build: &str| HostState::VersionSkew {
-            peer_protocol: protocol,
-            our_protocol: 2,
-            peer_build: build.into(),
-            our_build: "2.0.0".into(),
-            remediation: "update".into(),
+        let skew_managed =
+            |protocol, build: &str, known_manager, identity_unexpected| HostState::VersionSkew {
+                peer_protocol: protocol,
+                our_protocol: 2,
+                peer_build: build.into(),
+                our_build: "2.0.0".into(),
+                remediation: "update".into(),
+                known_manager,
+                identity_unexpected,
+            };
+        let skew = |protocol, build: &str| {
+            skew_managed(protocol, build, Some(KnownManager::ThisFarhelm), false)
         };
+        for (known_manager, identity_unexpected) in [
+            (None, false),
+            (Some(KnownManager::Other("ab12".into())), false),
+            (Some(KnownManager::ThisFarhelm), true),
+        ] {
+            let state = skew_managed(1, "1.0.0", known_manager, identity_unexpected);
+            assert!(
+                !eligible(HostKind::Ssh, &state, false, "2.0.0"),
+                "{state:?}"
+            );
+        }
         assert!(eligible(HostKind::Ssh, &skew(1, "1.0.0"), false, "2.0.0"));
         assert!(!eligible(
             HostKind::Ssh,

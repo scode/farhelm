@@ -199,6 +199,7 @@ fn host_list_body() -> serde_json::Value {
                 our_protocol: 29,
                 our_build: "0.16.0".to_string(),
                 remediation: "Update the host.".to_string(),
+                other_manager: None,
             },
         ),
         host(

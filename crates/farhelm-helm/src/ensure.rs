@@ -265,6 +265,7 @@ mod tests {
                 host_identity: None,
                 cache_truncated: false,
                 sign_in_needed: false,
+                known_manager: None,
                 yolo_without_asking: false,
                 commands_without_asking: false,
                 own_sessions_without_asking: false,

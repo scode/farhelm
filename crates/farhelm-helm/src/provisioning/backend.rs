@@ -144,12 +144,11 @@ pub(crate) enum ProbeObservation {
     },
     /// A supervisor answered the hello but speaks a DIFFERENT protocol
     /// version, so the exchange stopped at the version refusal. Presence is
-    /// PROVEN — only a live supervisor sends a hello at all — and the skew
-    /// payload carries its build, but nothing else a completed hello would
-    /// have: in particular no host identity, because the refusal happens
-    /// before any further exchange. Consumers that need identity must
-    /// decide explicitly what an unverifiable-but-present peer means for
-    /// them.
+    /// PROVEN, since only a live supervisor sends a hello at all, and the
+    /// skew payload carries its build. There is no host identity here: an old
+    /// supervisor may report none, and one that a refused hello does report
+    /// proves nothing (R-DMXPN). Consumers that need identity must decide
+    /// explicitly what an unverifiable-but-present peer means for them.
     ///
     /// This variant is what makes UPDATE work on the hosts it exists for:
     /// a host left behind by a protocol bump is exactly the one the panel's
@@ -3148,6 +3147,9 @@ impl ProvisioningBackend for SystemBackend {
             Ok(Err(error)) if VersionSkew::cause_of(&error).is_some() => {
                 let skew =
                     VersionSkew::cause_of(&error).expect("guard established the skew payload");
+                // The owner and the identity in the refused hello are left
+                // out: a plan must not rest on them (R-DMXPN), and the
+                // connection manager is what acts on the owner (R-39HEM).
                 let (peer_build, database_schema) =
                     (skew.peer_build.clone(), skew.peer_database_schema);
                 let stderr = stop_probe(&mut child, stderr_task).await;

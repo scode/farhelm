@@ -324,6 +324,9 @@ pub(crate) fn urgency(state: &HostStateView) -> Option<Urgency> {
 /// (with both protocols for a skew), whether updating is optional or required, and that clicking installs the helm's
 /// version, in the old `host_update_title`'s words. Host builds are host text. A connected host's helm build is this
 /// build's, as for the Too new hover (`identity::phase::hover`).
+///
+/// It also names another Farhelm that manages the host, before the click: the user can go ahead, but the update can lock
+/// that Farhelm out (R-B6TC1).
 pub(crate) fn hover(state: &HostStateView) -> Option<HostSentence> {
     const CLICK: &str = " — click to update.";
     let sentence = HostSentence::new("host-update-help").text("Host runs Farhelm ");
@@ -342,18 +345,28 @@ pub(crate) fn hover(state: &HostStateView) -> Option<HostSentence> {
                 peer_build,
                 our_protocol,
                 our_build,
+                other_manager,
                 ..
             },
             Urgency::Required,
-        ) => Some(
-            sentence
+        ) => {
+            let versions = sentence
                 .host(&HostText::from_host(peer_build.as_str()))
                 .text(format!(" (protocol {peer_protocol}), helm runs "))
                 .host(&HostText::from_host(our_build.as_str()))
-                .text(format!(
-                    " (protocol {our_protocol}). Update required{CLICK}"
-                )),
-        ),
+                .text(format!(" (protocol {our_protocol}). "));
+            let managed = match other_manager {
+                Some(tag) => versions
+                    .text("Another Farhelm (")
+                    .host(&HostText::from_host(tag.as_str()))
+                    .text(format!(
+                        ") manages this host. After the update, that Farhelm can only connect if it also runs \
+                         protocol {our_protocol}. "
+                    )),
+                None => versions,
+            };
+            Some(managed.text(format!("Update required{CLICK}")))
+        }
         _ => None,
     }
 }

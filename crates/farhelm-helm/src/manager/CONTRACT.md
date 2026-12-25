@@ -107,7 +107,8 @@ module promises on top of that product rule.
 
 - R-SKZ9H: A row's connection is always in exactly one state, and the refusal states stay distinct from unreachable
   (list in detail).
-- R-SRMYE: The version-skew state carries both protocol versions, the peer's build and remediation text.
+- R-SRMYE: The version-skew state carries both protocol versions, the peer's build and remediation text, and, when
+  another helm is known to manage the host, that helm's tag, which the remediation text names.
 - R-ZE16Y: When SSH asks a question the host shows that it waits for sign-in, unless it already shows an ownership
   refusal, which stays.
 - R-K156Q: First contact checks for another entry holding the reported identity before comparing with its own; an adopt
@@ -409,7 +410,9 @@ Why: errors must be actionable, not merely diagnostic.
 
 enforced_by:
 test:crates/farhelm-helm/src/manager.rs::version_skew_names_both_versions_and_recovers_when_the_host_upgrades,
-test:crates/farhelm-helm/src/hosts.rs::a_version_skewed_host_reports_both_versions_and_its_remediation
+test:crates/farhelm-helm/src/hosts.rs::a_version_skewed_host_reports_both_versions_and_its_remediation,
+test:crates/farhelm-helm/src/manager.rs::a_skew_remedy_names_the_side_that_is_behind,
+test:crates/farhelm-helm/src/hosts.rs::a_version_refusal_names_only_another_farhelm
 
 ### R-ZE16Y: Waiting for sign-in
 

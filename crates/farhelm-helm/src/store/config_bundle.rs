@@ -403,6 +403,9 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     // An independent opt-in in [`scrub`]. An SSH host can use a tunnel
     // without having any saved credentials on this helm.
     ("tunnels_json", Special),
+    // What this helm learned by connecting. The importing one has connected
+    // to none of these hosts.
+    ("managed_by", Reset("NULL")),
 ];
 
 /// The shared preference row's columns. The `Reset` ones are per-install or
@@ -3279,6 +3282,11 @@ fn replaced_ssh_hosts(conn: &Connection) -> anyhow::Result<Vec<HostId>> {
 /// This machine's own row takes the bundle's name and appearance.
 const LOCAL_HOST_UPDATE: &str = "UPDATE hosts SET alias = ?2, icon = ?3, color = ?4 WHERE id = ?1";
 /// One imported ordinary SSH host, with a fresh entry UUID.
+///
+/// Leaves `managed_by` out, so it starts NULL whatever the bundle's own copy
+/// says: an older bundle passes through the schema step that fills that
+/// column on its temporary database, and this helm hasn't reached the host
+/// yet (R-F3K7T).
 const SSH_HOST_INSERT: &str = concat!(
     "INSERT INTO hosts (kind, destination, remote_farhelm, remote_state_dir, host_identity, alias, \
      icon, color, yolo_without_asking, commands_without_asking, links_without_asking, \
@@ -3784,11 +3792,12 @@ mod tests {
                 "UPDATE hosts SET host_identity = 'local-identity-SENTINEL', alias = 'My laptop', \
                      yolo_without_asking = 1, icon = 'laptop', color = 'teal' WHERE id = {local};
                  INSERT INTO hosts (kind, destination, entry_uuid, host_identity, alias, commands_without_asking, \
-                     icon, color, credentials_json, tensorlake_credential_delivery, cache_truncated, sign_in_needed)
+                     icon, color, credentials_json, tensorlake_credential_delivery, cache_truncated, sign_in_needed, \
+                     managed_by)
                  VALUES ('ssh', 'dev@build.example', '{}', 'remote-identity-1', 'Builder', 1, 'rocket', 'copper',
                      '{{\"claude\":{{\"base_url\":\"https://proxy.example/v1\",\"token_credential\":\"endpoint-token\"}},\
                        \"github_token_credential\":\"gh-token\"}}',
-                     '{{\"delivered\":\"delivery-SENTINEL\"}}', 1, 1);
+                     '{{\"delivered\":\"delivery-SENTINEL\"}}', 1, 1, 'this-farhelm');
                  INSERT INTO hosts (kind, destination, entry_uuid, host_identity, tensorlake_sandbox, tensorlake_sandbox_id)
                  VALUES ('ssh', 'box-SENTINEL@box-SENTINEL.sandbox.tensorlake.ai', '{}', 'env-identity-SENTINEL',
                      'box-SENTINEL', 'sandbox-id-SENTINEL');",
@@ -5871,6 +5880,10 @@ mod tests {
     /// Specifies: a bundle rewound to schema 107 (before SSH hosts had their
     /// own credential choices) loads, imports its hosts and preferences, and
     /// the imported host has no credential choices or outbound tunnels.
+    /// The ladder marks the bundle's own copy of the host as this Farhelm's,
+    /// since its schema is from before imports existed; the imported host
+    /// still has no record of who manages it, because this helm has never
+    /// connected to it (R-F3K7T).
     /// A bundle predating idle auto-suspend leaves its timeout unset.
     /// The missing voice settings restore defaults and leave the local mic pinned.
     #[farhelm_testtrace::test]
@@ -5888,6 +5901,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
@@ -5933,6 +5947,20 @@ mod tests {
             )
             .expect("host");
         assert_eq!(host, ("dev@build.example".to_string(), None, None));
+        let (identity, managed_by): (Option<String>, Option<String>) = store
+            .conn()
+            .lock()
+            .query_row(
+                "SELECT host_identity, managed_by FROM hosts WHERE id = ?1",
+                [imported],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("host");
+        assert!(
+            identity.is_some(),
+            "premise: the ladder marks a host with an identity"
+        );
+        assert_eq!(managed_by, None);
         let sort: Option<String> = one(store, "SELECT list_sort FROM preferences");
         assert_eq!(sort.as_deref(), Some("title"));
     }

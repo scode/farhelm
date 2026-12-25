@@ -32,6 +32,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-09-01 (R-36WYV, R-DMXPN, R-Z1TY7): the wrong-protocol hello outcome was originally misclassified as a transport
   failure, which is how update-on-skew shipped broken until the first real cross-protocol update attempt on that date;
   source: I0788.4.
+- 2026-12-24 (R-DMXPN): the maintainer kept the user's Update on a host that speaks another protocol version, also when
+  another Farhelm manages it, and left Add as it was. Only automatic updates now look at the owner and the identity such
+  a host reports. The old reason, that a skewed peer can never transmit an identity, was wrong: its hello carries one,
+  which proves nothing (R-0AYHN). Source: the triage outcome of `older-protocol-host-hides-other-owner.md`, plan
+  `hosts-reconnect-with-reasons` and its planning question on updating a host that another Farhelm manages.
 
 ## The Linux supervisor unit
 

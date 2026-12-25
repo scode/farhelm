@@ -737,6 +737,8 @@ impl HelmStore {
 
     /// Admit only the same container and install coordinates the provisioning
     /// phase inspected. A changed row must be probed again before publishing.
+    /// Other install paths select another supervisor, so they clear who
+    /// manages the host (R-F3K7T).
     pub(crate) async fn admit_podman_install(
         &self,
         expected: PodmanInstallGuard,
@@ -757,7 +759,9 @@ impl HelmStore {
         let state_dir = state_dir.to_string();
         self.conn.call("admit container install task panicked", move |conn| {
             Ok(conn.execute(
-                "UPDATE hosts SET remote_farhelm = ?1, remote_state_dir = ?2, tensorlake_prepared_install_json = NULL
+                "UPDATE hosts SET remote_farhelm = ?1, remote_state_dir = ?2, tensorlake_prepared_install_json = NULL,
+                   managed_by = CASE WHEN remote_farhelm IS NOT ?1 OR remote_state_dir IS NOT ?2
+                       THEN NULL ELSE managed_by END
                  WHERE id = ?3 AND entry_uuid = ?4 AND environment_provider = 'podman'
                    AND session_owned = 1 AND tensorlake_sandbox = ?5
                    AND place_host = ?6 AND podman_container_id IS ?7
@@ -1684,6 +1688,7 @@ mod tests {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE migration_sentinel (host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE, payload TEXT);
+                 ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  -- Both CHECKs name environment_provider.
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -1731,6 +1736,56 @@ mod tests {
             .unwrap(),
             "retained"
         );
+    }
+
+    /// The container half of the store's
+    /// `a_sandboxs_new_install_paths_clear_who_manages_it`, for the same reason: this write is
+    /// separate SQL. Specified: setup finding the stored install paths keeps the record of who
+    /// manages the container, and other paths clear it (R-F3K7T).
+    #[farhelm_testtrace::test]
+    async fn a_containers_new_install_paths_clear_who_manages_it() {
+        async fn row(store: &HelmStore, host: HostId) -> HostRow {
+            let rows = store.list_hosts().await.unwrap();
+            rows.into_iter().find(|row| row.id == host).unwrap()
+        }
+        /// Admit an install at `farhelm`, inspected against the row as it is now.
+        async fn admit(store: &HelmStore, host: HostId, farhelm: &str) {
+            let guard = PodmanInstallGuard::of(&row(store, host).await).unwrap();
+            assert!(
+                store
+                    .admit_podman_install(guard, farhelm, "/home/developer/state")
+                    .await
+                    .unwrap()
+            );
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        let place = store.list_hosts().await.unwrap()[0].id;
+        let host = store
+            .register_session_container(registration(place, "reinstalled"))
+            .await
+            .unwrap();
+        store
+            .set_podman_container_id(host, &"a".repeat(64))
+            .await
+            .unwrap();
+        admit(&store, host, "/one/farhelm").await;
+        let dialed = DialedAs::of(&row(&store, host).await);
+        assert!(
+            store
+                .record_host_manager(host, &dialed, KnownManager::ThisFarhelm)
+                .await
+                .unwrap()
+        );
+        admit(&store, host, "/one/farhelm").await;
+        assert_eq!(
+            row(&store, host).await.known_manager,
+            Some(KnownManager::ThisFarhelm)
+        );
+        admit(&store, host, "/two/farhelm").await;
+        assert_eq!(row(&store, host).await.known_manager, None);
     }
 
     /// A delayed provisioning completion cannot overwrite coordinates admitted

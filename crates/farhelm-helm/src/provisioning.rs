@@ -98,7 +98,9 @@ mod tests {
     use crate::AppState;
     use crate::manager::{ConnectionManager, HostState};
     use crate::rest_harness::{FleetBuilder, Harness, HostScript};
-    use crate::store::{DialedAs, HelmStore, HostId, HostKind, HostRow, HostStoreError};
+    use crate::store::{
+        DialedAs, HelmStore, HostId, HostKind, HostRow, HostStoreError, KnownManager,
+    };
     use anyhow::{Context as _, bail};
     use async_trait::async_trait;
     use axum::body::{Body, to_bytes};
@@ -1249,6 +1251,7 @@ mod tests {
                 host_identity: None,
                 cache_truncated: false,
                 sign_in_needed: false,
+                known_manager: None,
                 yolo_without_asking: false,
                 commands_without_asking: false,
                 own_sessions_without_asking: false,
@@ -1308,6 +1311,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -1542,6 +1546,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -1682,6 +1687,8 @@ mod tests {
                 },
             )
             .await;
+        // Without this the skewed host would be left alone for another reason.
+        record_manager(builder.store(), skewed, KnownManager::ThisFarhelm).await;
         let harness = builder.start().await;
         harness.state._automatic_updates.stop();
         harness.await_refreshed_as(older, "test-identity", 0).await;
@@ -4154,6 +4161,9 @@ mod tests {
             .await
             .unwrap();
         harness.manager.sync_registry().await.unwrap();
+        // The first connection records who manages the host (R-F3K7T). It must be over before the
+        // rows are read, or its write would count as the plan's.
+        harness.await_state(host, HostState::is_connected).await;
         let before = harness.store.list_hosts().await.unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
@@ -4276,6 +4286,8 @@ mod tests {
             .await
             .unwrap();
         harness.manager.sync_registry().await.unwrap();
+        // As in the test above: the first connection's own write must be over.
+        harness.await_state(host, HostState::is_connected).await;
         let before = harness.store.list_hosts().await.unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let mut service = service(&harness, backend.clone(), root.path());
@@ -4856,9 +4868,10 @@ mod tests {
 
     /// UPDATE against a skewed supervisor — the host left behind by a
     /// protocol bump — must plan and execute, with the recorded identity
-    /// carried forward unverified rather than treated as a mismatch: the
-    /// skew refusal happens before identity exchange, so demanding a match
-    /// would make the one host UPDATE exists for permanently un-updatable.
+    /// carried forward unverified rather than treated as a mismatch: a
+    /// supervisor that old may report no identity, so demanding a match
+    /// would make the one host UPDATE exists for permanently un-updatable
+    /// (R-DMXPN).
     /// The plan targets the dial coordinates the skewed probe resolved, and
     /// the run completes end to end (plan → confirm-time revalidation, which
     /// sees the host STILL skewed → execution). Regression test for the
@@ -4935,27 +4948,37 @@ mod tests {
         );
     }
 
-    /// Run UPDATE against `host` through to the end with a skewed fake
-    /// probe, the way an outdated host's update is planned and confirmed,
-    /// and return the finished run. What the helm sees when the attach
+    /// Run UPDATE against `host` through to the end, the way an outdated
+    /// host's update is planned and confirmed, and return the finished run.
+    /// Both probes find a skewed supervisor if the host `answers`, and
+    /// nothing if it doesn't. What the helm sees when the attach
     /// step reconnects is whatever the fleet script says by then;
     /// `on_operation` can change it at a chosen step.
     async fn run_update_to_the_end(
         harness: &Harness,
         host: HostId,
         root: &std::path::Path,
+        answers: bool,
         on_operation: Option<OperationHook>,
     ) -> ProvisioningView {
-        let backend = FakeBackend::skewed(root.to_path_buf());
+        let observation = || {
+            Some(Ok(if answers {
+                ProbeObservation::SkewedSupervisor {
+                    database_schema: None,
+                    peer_build: "0.1.1-old".to_string(),
+                    dial_farhelm: root.join("farhelm"),
+                    dial_state_dir: Some(root.join("state")),
+                }
+            } else {
+                ProbeObservation::Absent
+            }))
+        };
+        let backend = FakeBackend::absent(root.to_path_buf());
+        *backend.probe.lock().unwrap() = observation();
         *backend.on_operation.lock().unwrap() = on_operation;
         let service = service(harness, backend.clone(), root);
         let preview = service.plan_update(host).await.unwrap();
-        *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
-            database_schema: None,
-            peer_build: "0.1.1-old".to_string(),
-            dial_farhelm: root.join("farhelm"),
-            dial_state_dir: Some(root.join("state")),
-        }));
+        *backend.probe.lock().unwrap() = observation();
         service
             .start_update(
                 host,
@@ -5041,6 +5064,7 @@ mod tests {
             &harness,
             host,
             root.path(),
+            true,
             Some((
                 "restart-supervisor",
                 Box::new(move || {
@@ -5088,6 +5112,156 @@ mod tests {
             ),
             "the completed update must have connected the newly identified install: {connected:?}"
         );
+    }
+
+    /// Store who manages `host`, as an earlier dial of the current row would have.
+    async fn record_manager(store: &HelmStore, host: HostId, manager: KnownManager) {
+        let rows = store.list_hosts().await.unwrap();
+        let row = rows.iter().find(|row| row.id == host).unwrap();
+        let dialed = DialedAs::of(row);
+        assert!(
+            store
+                .record_host_manager(host, &dialed, manager)
+                .await
+                .unwrap()
+        );
+    }
+
+    /// Why: a host on another protocol version is out of reach until it is updated, and the
+    /// record that another Farhelm manages it only keeps *automatic* updates away. A user who
+    /// has read whose host it is must still be able to update it (R-67TBP), or it could never be
+    /// used from here again.
+    ///
+    /// Specified: with another Farhelm recorded, the scan leaves the host alone, and the user's
+    /// Update goes through to the end, both while the host answers with its old protocol and
+    /// when nothing answers there, at planning or at confirmation. The scripted host has no
+    /// owner of its own after the update, so it lets this Farhelm in, and that connection makes
+    /// it this Farhelm's. One that still has another owner would refuse instead (R-QPEP8).
+    #[farhelm_testtrace::test]
+    async fn a_user_can_update_a_skewed_host_that_another_farhelm_manages() {
+        for reachable in [true, false] {
+            let (builder, host) = FleetBuilder::new()
+                .await
+                .ssh(
+                    "shared.example",
+                    HostScript {
+                        reachable,
+                        protocol: farhelm_proto::PROTOCOL_VERSION - 1,
+                        ..HostScript::default()
+                    },
+                )
+                .await;
+            record_manager(builder.store(), host, KnownManager::Other("ab12".into())).await;
+            let harness = builder.start().await;
+            harness.state._automatic_updates.stop();
+            harness
+                .await_state(host, |state| match state {
+                    HostState::VersionSkew { known_manager, .. } => {
+                        reachable && *known_manager == Some(KnownManager::Other("ab12".into()))
+                    }
+                    HostState::Unreachable { .. } => !reachable,
+                    _ => false,
+                })
+                .await;
+            let root = tempfile::tempdir().unwrap();
+            let idle = service(
+                &harness,
+                FakeBackend::skewed(root.path().to_path_buf()),
+                root.path(),
+            );
+            let mut attempted = HashMap::new();
+            idle.scan_automatic_updates(&mut attempted).await.unwrap();
+            assert!(attempted.is_empty(), "answering: {reachable}");
+
+            let fleet = Arc::clone(&harness.fleet);
+            let finished = run_update_to_the_end(
+                &harness,
+                host,
+                root.path(),
+                reachable,
+                Some((
+                    "restart-supervisor",
+                    Box::new(move || {
+                        fleet.edit(host, |script| {
+                            script.reachable = true;
+                            script.protocol = farhelm_proto::PROTOCOL_VERSION;
+                        });
+                    }),
+                )),
+            )
+            .await;
+            assert_eq!(
+                finished.status,
+                RunStatus::Completed,
+                "answering: {reachable}: {:?}",
+                finished.message
+            );
+            let rows = harness.store.list_hosts().await.unwrap();
+            assert_eq!(
+                rows.iter()
+                    .find(|row| row.id == host)
+                    .unwrap()
+                    .known_manager,
+                Some(KnownManager::ThisFarhelm)
+            );
+        }
+    }
+
+    /// Why: an entry can leave out where Farhelm is on the host, and Update stores the paths it
+    /// found before it installs anything. That names the same supervisor, so it must not count
+    /// as pointing the entry elsewhere: the record of an earlier connection would be gone, and
+    /// after a failed automatic update no later one would ever run (R-F3K7T, R-39HEM).
+    ///
+    /// Specified: an Update of a skewed host that this Farhelm manages, with no paths stored,
+    /// stores them and then fails. The host is still known to be this Farhelm's.
+    #[farhelm_testtrace::test]
+    async fn a_failed_first_update_keeps_who_manages_the_host() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "no-paths.example",
+                HostScript {
+                    build: "1.0.0".into(),
+                    protocol: farhelm_proto::PROTOCOL_VERSION - 1,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        record_manager(builder.store(), host, KnownManager::ThisFarhelm).await;
+        let harness = builder.start().await;
+        harness.state._automatic_updates.stop();
+        let skewed = |state: &HostState| matches!(state, HostState::VersionSkew { .. });
+        harness.await_state(host, skewed).await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::skewed(root.path().to_path_buf());
+        *backend.fail.lock().unwrap() = Some("restart-supervisor".into());
+        let service = service(&harness, backend.clone(), root.path());
+        let preview = service.plan_update(host).await.unwrap();
+        *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
+            database_schema: None,
+            peer_build: "1.0.0".to_string(),
+            dial_farhelm: root.path().join("farhelm"),
+            dial_state_dir: Some(root.path().join("state")),
+        }));
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: preview.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let finished = wait_finished(&service, host).await;
+        assert_eq!(finished.status, RunStatus::Failed, "{:?}", finished.message);
+
+        let rows = harness.store.list_hosts().await.unwrap();
+        let row = rows.iter().find(|row| row.id == host).unwrap();
+        assert!(
+            row.remote_farhelm.is_some() && row.remote_state_dir.is_some(),
+            "premise: the update stored both paths"
+        );
+        assert_eq!(row.known_manager, Some(KnownManager::ThisFarhelm));
     }
 
     /// When the helm refuses the supervisor an UPDATE just installed, the
@@ -5169,7 +5343,7 @@ mod tests {
             });
 
             let root = tempfile::tempdir().unwrap();
-            let finished = run_update_to_the_end(&harness, host, root.path(), None).await;
+            let finished = run_update_to_the_end(&harness, host, root.path(), true, None).await;
             let message = finished.message.clone().unwrap_or_default();
             assert_eq!(
                 finished.status,
@@ -5553,7 +5727,7 @@ mod tests {
     /// erroring or installing over it: something live owns that state
     /// directory, and once registered the host carries the manager's
     /// version-skew state and the update action that fixes it. Identity is
-    /// recorded as unknown — the refusal precedes identity exchange.
+    /// recorded as unknown, since a refused hello confirms none (R-DMXPN).
     #[farhelm_testtrace::test]
     async fn probe_registers_a_skewed_supervisor_for_update() {
         let harness = harness().await;
@@ -6430,6 +6604,9 @@ mod tests {
             .await
             .unwrap();
         harness.manager.sync_registry().await.unwrap();
+        // The first connection records who manages the host (R-F3K7T). It must be over before the row
+        // is read, or its write would count as the refused requests'.
+        harness.await_state(host, HostState::is_connected).await;
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
@@ -7351,6 +7528,11 @@ mod tests {
         };
         let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         backend.entered.notified().await;
+        // The host's first connection records who manages it (R-F3K7T). It must be over before the
+        // rows are read, or its write would count as the refused Add's.
+        harness
+            .await_state(accepted.host_id, HostState::is_connected)
+            .await;
         let ProbeResponse::Provisionable { probe_id, plan, .. } = service
             .probe(probe(Some("/elsewhere/state".to_string())))
             .await

@@ -79,7 +79,8 @@ use crate::environment::{
 };
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
 use crate::store::{
-    DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError, SessionKey,
+    DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError,
+    KnownManager, SessionKey,
 };
 use anyhow::Context as _;
 use farhelm_proto::io::VersionSkew;
@@ -510,6 +511,18 @@ pub enum HostState {
         /// derived at render time so every surface — REST body, log line,
         /// UI chip — says the same thing.
         remediation: String,
+        /// Who this helm knows to manage the host: the owner this refusal
+        /// reported, or else what the host's row remembers (R-F3K7T).
+        ///
+        /// Part of the state, like the flag below, so that a retarget or an
+        /// adoption, which replaces the state, takes it away too, and so
+        /// that an automatic update judges one published answer rather than
+        /// this one beside a row read later (R-39HEM).
+        known_manager: Option<KnownManager>,
+        /// The host reported an identity other than the recorded one, or one
+        /// where none is recorded. Nothing confirms it across protocol
+        /// versions, so it only keeps automatic updates away (R-NEN0F).
+        identity_unexpected: bool,
     },
     /// FROZEN: the destination answered with an identity that is not the
     /// one on record for this entry.
@@ -4834,6 +4847,28 @@ impl HostActor {
         FreezeWait::Lifted
     }
 
+    /// Take in who manages the host, as the dial of `row` just learned it:
+    /// into the row at once, and into the store for the next helm.
+    ///
+    /// A failed write is only logged. The answer still holds for what this
+    /// pass publishes, and the next one that reaches the host tries again.
+    /// Until then automatic updates go by the older record, which is the
+    /// price of not failing a working connection over it.
+    async fn learn_manager(&self, row: &mut HostRow, manager: KnownManager) {
+        match self
+            .store
+            .record_host_manager(self.id, &DialedAs::of(row), manager.clone())
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => debug!(
+                "the host's connection settings changed after the dial; not recording who manages it"
+            ),
+            Err(error) => warn!(error = %error, "could not record who manages the host"),
+        }
+        row.known_manager = Some(manager);
+    }
+
     /// Lift a persisted freeze this actor is not in: a row that still says
     /// "Sign-in needed" on any pass but the first, or the first after a
     /// withdrawal interrupted a freeze ([`FreezeWait::Held`]), describes a
@@ -5167,7 +5202,13 @@ impl HostActor {
                             active |= request.fresh_window;
                             None
                         }
-                        resources = self.connected_resources(&row, Arc::clone(&client)) => resources,
+                        resources = async {
+                            // Before anything is published: from then on the
+                            // host may restart on another protocol version,
+                            // and this is what lets it be updated by itself.
+                            self.learn_manager(&mut row, KnownManager::ThisFarhelm).await;
+                            self.connected_resources(&row, Arc::clone(&client)).await
+                        } => resources,
                     };
                     let Some(_connected_resources) = resources else {
                         self.status.send_if_modified(|status| {
@@ -5197,6 +5238,13 @@ impl HostActor {
                     active = true;
                 }
                 AttemptOutcome::Skew(skew) => {
+                    // An owner reported here overrules an earlier connection.
+                    // No report proves nothing, since most hosts are too old
+                    // to make one, so what the row remembers stays.
+                    if let Some(owner) = skew.peer_owner_refusal {
+                        self.learn_manager(&mut row, KnownManager::Other(owner.tag))
+                            .await;
+                    }
                     // The peer's build string enters the STATE verbatim,
                     // deliberately. It is already bounded at the wire
                     // boundary (`MAX_BUILD_VERSION_BYTES`), and the surface
@@ -5216,6 +5264,9 @@ impl HostActor {
                                 skew.peer_protocol,
                                 skew.our_protocol,
                             ),
+                            known_manager: row.known_manager.clone(),
+                            identity_unexpected: skew.peer_host_identity.is_some()
+                                && skew.peer_host_identity != row.host_identity,
                         },
                         None,
                         LiveSessions::Clear,
@@ -5258,6 +5309,8 @@ impl HostActor {
                     host_identity,
                     owner,
                 } => {
+                    self.learn_manager(&mut row, KnownManager::Other(owner.tag.clone()))
+                        .await;
                     if self
                         .set_refusal(
                             HostState::OwnedElsewhere {
@@ -8014,13 +8067,15 @@ fn incarnation_start_from(bits: u64) -> u64 {
 /// if it has one (R-SD8RV): the sentence also stands on the card over a session
 /// and in what an agent is told. The local row is worded as this machine, since
 /// that is where its supervisor is updated, whatever its alias.
+///
+/// Another Farhelm known to manage the host is named too: updating changes
+/// what that Farhelm can connect to, so the user should know before acting.
 fn skew_remediation(row: &HostRow, peer_protocol: u32, our_protocol: u32) -> String {
     let host_is_newer = peer_protocol > our_protocol;
     let host = row.kind.is_remote().then(|| row.display_name());
-    match (host, host_is_newer) {
+    let remedy = match (host, host_is_newer) {
         (Some(host), false) => format!(
-            "update the farhelm binary on {host} (or this helm) so the two speak the same protocol \
-             version"
+            "update the farhelm binary on {host} so it speaks the same protocol version as this helm"
         ),
         (Some(host), true) => format!(
             "{host} runs a newer farhelm than this helm; update this helm so the two speak the \
@@ -8034,6 +8089,10 @@ fn skew_remediation(row: &HostRow, peer_protocol: u32, our_protocol: u32) -> Str
                          so the two speak the same protocol version"
                 .to_string()
         }
+    };
+    match row.known_manager.as_ref().and_then(KnownManager::other) {
+        Some(tag) => format!("{remedy}; another Farhelm ({tag}) manages this host"),
+        None => remedy,
     }
 }
 
@@ -8064,6 +8123,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -9386,11 +9446,15 @@ mod tests {
     /// Why it matters: the remedy used to say "update the farhelm binary on
     /// <host>" even when the host was the newer side, sending the user to
     /// the panel's Update, which now refuses to install the helm's older
-    /// build over it. Specified: an older host is told to update the host,
-    /// a newer host (higher protocol) to update this helm, for a remote row
-    /// and for the local one. A remote host goes by its alias alone (R-SD8RV),
-    /// also a container, whose stored destination is an internal name. Without
-    /// an alias it goes by its destination. The local host's own alias changes
+    /// build over it. For an older host it also offered updating this helm,
+    /// which can't bring the two together. Specified: an older host is told
+    /// to update the host and only that, a newer host (higher protocol) to
+    /// update this helm, for a remote row and for the local one. Each of the
+    /// four also names another Farhelm known to manage the host, since
+    /// updating the host can lock that one out; a host this helm manages
+    /// names nobody. A remote host goes by its alias alone (R-SD8RV), also a
+    /// container, whose stored destination is an internal name. Without an
+    /// alias it goes by its destination. The local host's own alias changes
     /// nothing: its supervisor is updated on this machine.
     #[farhelm_testtrace::test]
     fn a_skew_remedy_names_the_side_that_is_behind() {
@@ -9406,6 +9470,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -9419,8 +9484,9 @@ mod tests {
             tensorlake: None,
         };
         let unnamed = row(7, HostKind::Ssh, Some("box.example"));
-        assert!(
-            skew_remediation(&unnamed, 9, 10).contains("update the farhelm binary on box.example")
+        assert_eq!(
+            skew_remediation(&unnamed, 9, 10),
+            "update the farhelm binary on box.example so it speaks the same protocol version as this helm"
         );
         let aliased = |kind, destination| HostRow {
             alias: Some("Build box".into()),
@@ -9448,6 +9514,23 @@ mod tests {
         assert!(
             skew_remediation(&local, 9, 10).contains("update the farhelm binary on this machine")
         );
+        for row in [unnamed, local] {
+            for peer in [9, 11] {
+                let plain = skew_remediation(&row, peer, 10);
+                let managed_by = |manager| HostRow {
+                    known_manager: Some(manager),
+                    ..row.clone()
+                };
+                assert_eq!(
+                    skew_remediation(&managed_by(KnownManager::ThisFarhelm), peer, 10),
+                    plain
+                );
+                assert_eq!(
+                    skew_remediation(&managed_by(KnownManager::Other("ab12".into())), peer, 10),
+                    format!("{plain}; another Farhelm (ab12) manages this host")
+                );
+            }
+        }
     }
 
     /// Build a receiver whose changed bit represents a retarget already
@@ -12104,7 +12187,8 @@ mod tests {
 
     /// The scripted peer's `owner_refusal` knob is what the ownership-race test below rests on.
     /// Specified: a peer whose hello says another helm owns it settles the host as owned
-    /// elsewhere, with nothing else in the way.
+    /// elsewhere, with nothing else in the way, and the row remembers that owner for when the
+    /// host can no longer say so (R-F3K7T).
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_peer_reporting_another_owner_settles_as_owned_elsewhere() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -12140,7 +12224,138 @@ mod tests {
             matches!(settled, HostState::OwnedElsewhere { .. }),
             "the owner refusal settled as {settled:?}"
         );
+        assert_eq!(
+            known_manager(&fixture.store, host).await,
+            Some(KnownManager::Other("ab12".into()))
+        );
         fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// Who `host`'s row says manages it.
+    async fn known_manager(store: &HelmStore, host: HostId) -> Option<KnownManager> {
+        let rows = store.list_hosts().await.expect("list hosts");
+        rows.into_iter()
+            .find(|row| row.id == host)
+            .expect("host row")
+            .known_manager
+    }
+
+    /// Why: automatic updates leave a host alone that another Farhelm manages, but a host on
+    /// another protocol version can only say so while it answers, and only if it is new enough.
+    /// Forgetting the answer would let an update at the next start lock the other Farhelm out.
+    ///
+    /// Specified: a version refusal that reports another owner publishes that owner, in its
+    /// remedy too, and stores it. A new helm process over the same database still knows it when
+    /// the host no longer reports anything. A connection makes the host this Farhelm's, and a
+    /// later version refusal without a report leaves it so. An identity other than the recorded
+    /// one is marked as unexpected; the recorded one and none at all are not.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_skewed_host_keeps_who_manages_it() {
+        /// The next version refusal that `matching` accepts, as its known manager, its
+        /// unexpected-identity mark and its remedy.
+        async fn skew(
+            manager: &ConnectionManager,
+            host: HostId,
+            matching: impl Fn(Option<&KnownManager>, bool) -> bool,
+        ) -> (Option<KnownManager>, bool, String) {
+            let state = tokio::time::timeout(
+                Duration::from_secs(600),
+                manager.wait_for_state(host, |state| {
+                    matches!(state, HostState::VersionSkew { known_manager, identity_unexpected, .. }
+                        if matching(known_manager.as_ref(), *identity_unexpected))
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("last seen {:?}", manager.state(host)))
+            .expect("the actor is running");
+            let HostState::VersionSkew {
+                known_manager,
+                identity_unexpected,
+                remediation,
+                ..
+            } = state
+            else {
+                unreachable!("filtered on VersionSkew");
+            };
+            (known_manager, identity_unexpected, remediation)
+        }
+        let other = KnownManager::Other("ab12".into());
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("kept.example", None, None)
+                .await
+                .unwrap();
+            record_contact(&store, host, "identity-a").await;
+            transport.set_script(
+                host,
+                Script {
+                    protocol: PROTOCOL_VERSION - 1,
+                    owner_refusal: Some(farhelm_proto::HelmOwnerRefusal {
+                        tag: "ab12".into(),
+                        owner_revision: "owner-1".into(),
+                        connected: true,
+                        last_connected_at: 42,
+                    }),
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let (manager, unexpected, remedy) = skew(&fixture.manager, host, |_, _| true).await;
+        assert_eq!(manager, Some(other.clone()));
+        assert!(!unexpected, "it reported the recorded identity");
+        assert!(remedy.contains("another Farhelm (ab12)"), "{remedy}");
+        assert_eq!(
+            known_manager(&fixture.store, host).await,
+            Some(other.clone())
+        );
+
+        fixture.manager.shutdown_and_wait().await;
+        fixture
+            .transport
+            .edit(host, |script| script.owner_refusal = None);
+        let restarted = ConnectionManager::unstarted(
+            fixture.store.clone(),
+            Arc::clone(&fixture.transport) as Arc<dyn HostTransport>,
+            Cadence::default(),
+        );
+        restarted.sync_registry().await.unwrap();
+        let (manager, _, remedy) = skew(&restarted, host, |_, _| true).await;
+        assert_eq!(manager, Some(other), "remembered across the restart");
+        assert!(remedy.contains("another Farhelm (ab12)"), "{remedy}");
+
+        fixture
+            .transport
+            .edit(host, |script| script.protocol = PROTOCOL_VERSION);
+        restarted
+            .wait_for_state(host, |state| matches!(state, HostState::Connected { .. }))
+            .await
+            .expect("the actor is running");
+        assert_eq!(
+            known_manager(&fixture.store, host).await,
+            Some(KnownManager::ThisFarhelm)
+        );
+
+        fixture
+            .transport
+            .edit(host, |script| script.protocol = PROTOCOL_VERSION - 1);
+        fixture.transport.kill_connections();
+        let (manager, unexpected, remedy) = skew(&restarted, host, |_, _| true).await;
+        assert_eq!(manager, Some(KnownManager::ThisFarhelm));
+        assert!(!unexpected);
+        assert!(!remedy.contains("another Farhelm"), "{remedy}");
+
+        fixture.transport.edit(host, |script| {
+            script.identity = Some("identity-b".to_string());
+        });
+        skew(&restarted, host, |_, unexpected| unexpected).await;
+        fixture
+            .transport
+            .edit(host, |script| script.identity = None);
+        let (manager, _, _) = skew(&restarted, host, |_, unexpected| !unexpected).await;
+        assert_eq!(manager, Some(KnownManager::ThisFarhelm));
+        restarted.shutdown_and_wait().await;
     }
 
     /// The worse half of the same race (R-H7FQC, R-QPEP8): an ownership refusal from the old
@@ -15962,7 +16177,7 @@ mod tests {
 
     /// A supervisor that reports no identity at all — a construction with
     /// no standing to mint one, not an old build, which the protocol
-    /// version gate refuses before identity is ever discussed — is still
+    /// version gate refuses whatever it reports — is still
     /// usable: it connects and its list still walks, but it writes no
     /// cache, because there is nothing to bind a cache write to.
     ///
@@ -17660,6 +17875,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -17726,6 +17942,7 @@ mod tests {
             host_identity: None,
             cache_truncated: false,
             sign_in_needed: false,
+            known_manager: None,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,

@@ -164,8 +164,8 @@ test:crates/farhelm-helm/src/store.rs::adopt_identity_refuses_an_identity_a_riva
 ### R-S5F87: Identity writes are bound to the dialed configuration
 
 Both identity writes (first contact and adoption) carry the connection-defining configuration (destination, remote
-farhelm, remote state directory). Tearing down in-flight attempts on an edit narrows the window; checking the dialed
-configuration inside the write's own transaction closes it.
+farhelm, remote state directory, Tailscale mode). Tearing down in-flight attempts on an edit narrows the window;
+checking the dialed configuration inside the write's own transaction closes it.
 
 Why: a hello that crossed the wire while the user was retargeting describes the old endpoint; committing its identity
 under the new configuration would durably attribute one machine's identity to another.

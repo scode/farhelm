@@ -1449,6 +1449,11 @@ pub enum HostStateView {
         our_protocol: u32,
         our_build: String,
         remediation: String,
+        /// The tag of another Farhelm that manages this host, as far as the
+        /// helm knows. `remediation` names it too; this is for the places
+        /// that word their own sentence (R-B6TC1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other_manager: Option<String>,
     },
     /// Frozen awaiting a user decision: adopt the reported identity
     /// (`POST /api/hosts/{id}/adopt`) or fix the destination. Nothing is

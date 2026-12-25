@@ -183,7 +183,18 @@ pub(crate) fn skew(peer: u32, ours: u32) -> HostStateView {
         our_protocol: ours,
         our_build: "0.16.0".into(),
         remediation: "update the host".into(),
+        other_manager: None,
     }
+}
+
+/// [`skew`] on a host that another Farhelm, `ab12`, manages.
+pub(crate) fn skew_managed_elsewhere(peer: u32, ours: u32) -> HostStateView {
+    let mut state = skew(peer, ours);
+    let HostStateView::VersionSkew { other_manager, .. } = &mut state else {
+        unreachable!("skew builds a version skew");
+    };
+    *other_manager = Some("ab12".into());
+    state
 }
 
 /// Host `host_id`'s retained run of `operation`, in `status`.

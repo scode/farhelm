@@ -92,6 +92,11 @@ impl Fixture {
         } else {
             (builder, None)
         };
+        if skewed {
+            // It never lets this helm in, and without a record of an earlier connection the scan
+            // would skip it before anything these tests are about (R-39HEM).
+            record_manager(builder.store(), host, KnownManager::ThisFarhelm).await;
+        }
         let mut harness = builder.start().await;
         harness.state._automatic_updates.stop();
         harness.manager.shutdown();
@@ -640,7 +645,18 @@ async fn automatic_admission_declines_when_skew_gives_way_to_sign_in_needed() {
     fixture.enabled(true).await;
 
     let before = fixture.harness.manager.status(fixture.host).unwrap();
-    assert!(matches!(before.state, HostState::VersionSkew { .. }));
+    assert!(
+        matches!(
+            before.state,
+            HostState::VersionSkew {
+                known_manager: Some(KnownManager::ThisFarhelm),
+                identity_unexpected: false,
+                ..
+            }
+        ),
+        "premise: only the later change of state makes the host ineligible: {:?}",
+        before.state
+    );
     let plan = fixture.service.plan_update(fixture.host).await.unwrap();
     fixture.sessions.ready.store(false, Ordering::Relaxed);
     assert!(
