@@ -61666,3 +61666,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   Covered by a test. If this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: Fixed as decided. Change `mwoxwzwn`, bookmark `plan/held-keys-stay-put/01-held-key-origin`,
   [#6126](https://github.com/scode/farhelm/pull/6126/changes).
+
+## held-enter-on-vanishing-control-types-into-agent.md
+
+- Outcome: `fix spec+code`
+- Assessment: The button disappears, focus returns to the terminal, and the held key's repeats go to the agent.
+  Confirmed for the missing guard. In November you said Enter reaching the agent after answering an approval card was
+  fine, held Enter included, so this would change that. Checked on main (`c755f4a1f`) by source inspection, not
+  reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." This supersedes the maintainer's 2026-11-18 decision for a held
+  key's automatic repeats only: a new press still counts at once. Rules to change: R-S0XCJ.
+- Completion criteria: The same held-key guard. It ignores only the held key's repeats; a new press still counts.
+  Covered by a test. The rule states the behavior. If this turns out to need a lot of complexity for a tiny consequence,
+  block and bring it back. Related fix: see `held-enter-on-session-row-types-into-agent.md` (here or in the archive).
+- Execution: Fixed as decided. Change `owulzlzr`, bookmark `plan/held-keys-stay-put/02-vanishing-control`,
+  [#6127](https://github.com/scode/farhelm/pull/6127/changes).

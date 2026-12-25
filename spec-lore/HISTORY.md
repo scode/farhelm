@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-S0XCJ): the maintainer decided that the accepted gap in R-S0XCJ covers new presses only: the repeats of
+  a key held since before focus went home on its own reach neither a terminal nor a prompt editor. It narrows the gap
+  confirmed on 2026-11-10, and for a held key's automatic repeats alone it replaces the maintainer's 2026-11-18 decision
+  to leave Enter reaching the agent after an answered approval card. A new press still counts at once. Source: triage
+  outcome `held-enter-on-vanishing-control-types-into-agent.md` ("Ignore stray input everywhere"), plan
+  `held-keys-stay-put`.
 - 2026-12-24 (R-Y35VV): the maintainer decided that a held key counts only where it was first pressed, so a focused
   terminal or prompt editor gets none of the repeats of a key that was down before focus came to it. A fresh press still
   counts at once. It adds one more exception to the keys R-Y35VV gives a focused terminal, and leaves what the earlier
