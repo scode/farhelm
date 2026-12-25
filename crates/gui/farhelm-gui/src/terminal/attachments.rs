@@ -8,7 +8,8 @@
 //!   a file and the text of its path (a Finder copy does) attaches the file and types nothing else; text that merely
 //!   looks like a path is text. There is no path heuristic anywhere to get wrong. Paste via file upload follows the
 //!   same rule and differs only for text, which it uploads as `pasted-<n>.txt` ([`Offered::Text`]) instead of typing.
-//! - A directory is refused visibly ([`DIRECTORY_TEXT`]); nothing of it is uploaded.
+//! - A directory is refused visibly ([`DIRECTORY_TEXT`]); nothing of it is uploaded. So is a path that isn't valid
+//!   UTF-8 ([`NOT_UTF8_TEXT`]), which would otherwise reach the host under a name the user never saw (R-039HR).
 //! - Uploads run one at a time, in the order pasted (the old `send`). The bytes move on the helm client's runtime and
 //!   this side only awaits the answer, so typing goes on meanwhile.
 //! - The path is typed when its upload completes, into whatever attachment is live then, as a paste (so the supervisor
@@ -19,9 +20,9 @@
 //!   recording bar says what became of it, and it is never lost with the terminal (R-MC1DX).
 //! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
 //!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
-//!   ([`TransferError::upload_outcome`]). A failure stays until the next paste or drop this module acts on, never on a
-//!   timer, and outlives its terminal ([`Carried`]). On a direct agent's surface, only an admitted offer clears it, and
-//!   the strip there is a row of its own below the transcript ([`InFlowStrip`]), so it never covers the newest rows: a
+//!   ([`TransferError::upload_outcome`]). A failure stays until a later paste or drop uploads something
+//!   ([`Attachments::supersede`]), never on a timer, and outlives its terminal ([`Carried`]). On a direct agent's
+//!   surface the strip is a row of its own below the transcript ([`InFlowStrip`]), so it never covers the newest rows: a
 //!   capped one that Tab reaches and the scroll keys scroll, with its newest line in view.
 //! - Files or an image offered to a terminal that is not live, or text pasted via file upload there, are refused
 //!   ([`DETACHED_TEXT`]), and the refusal goes once the terminal is live again.
@@ -264,6 +265,10 @@ pub(crate) fn shell_safe_path(path: &str) -> String {
 /// After a directory's name: the old `DIRECTORY_TEXT`.
 const DIRECTORY_TEXT: &str = " is a folder — only files can be attached, so nothing was uploaded";
 
+/// After the path of a file whose name, or whose folder's, isn't valid UTF-8 (R-039HR).
+const NOT_UTF8_TEXT: &str =
+    " can't be attached because its path isn't valid UTF-8, so it wasn't uploaded";
+
 /// The end of a failure line when nothing was attached: the old `FAILED_TEXT`'s ending, with R-632BV's required
 /// statement that the upload is definitely not published.
 const NOT_ATTACHED_TEXT: &str = " — not uploaded, and no path was inserted";
@@ -276,8 +281,9 @@ const UNKNOWN_TEXT: &str = " — couldn't confirm whether it uploaded, and no pa
 /// The reason for a refusal the helm sent no words with: the old `HTTP_STATUS_TEXT`.
 const HTTP_STATUS_TEXT: &str = "HTTP {status} with no error details";
 
-/// The reason for a success whose answer carried no path: the old `NO_PATH_TEXT`.
-const NO_PATH_TEXT: &str = "Upload succeeded, but the server didn't return a file path";
+/// The reason for a reply that named no path. The host may have kept the file, but a reply this module can't read is no
+/// evidence of it, so this says nothing about success and leaves that to [`UNKNOWN_TEXT`], which always follows it.
+const NO_PATH_TEXT: &str = "the helm's reply didn't include a usable file path";
 
 /// Why every upload fails for a terminal whose UI session has no transfers: only a connection with no helm client has
 /// none, which the app never makes; tests that serve no transfers do.
@@ -711,8 +717,11 @@ pub(crate) struct Attachments {
     queue: VecDeque<Queued>,
     /// The upload in flight.
     running: Option<Running>,
-    /// The lines on screen, oldest first: every failure since the last paste or drop acted on, and a refusal.
+    /// The lines on screen, oldest first: a refusal, and what became of each file since the last offer that uploaded
+    /// something was made ([`Self::supersede`]).
     lines: Vec<Line>,
+    /// How many lines were ever added, which numbers them ([`Line::number`]).
+    added: u64,
     /// Set once the terminal went away; from then on nothing is started or taken.
     retired: bool,
     /// The scroll state of the strip drawn as a row of its own ([`InFlowStrip`]), kept here rather than in element
@@ -734,6 +743,8 @@ struct Queued {
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
     source: Source,
+    /// [`Attachments::added`] when it was offered: the lines this offer replaces once it uploads something.
+    supersedes: u64,
 }
 
 /// The upload in flight.
@@ -750,12 +761,19 @@ enum Work {
     /// Dropping it abandons the request.
     File { _task: Task<()> },
     /// The holder's, which outlives this queue. It reports back to [`Attachments::recording_ended`].
-    Recording(VoicePrompt),
+    Recording {
+        prompt: VoicePrompt,
+        /// [`Queued::supersedes`].
+        supersedes: u64,
+    },
 }
 
 /// One line of the strip.
 struct Line {
     sentence: HostSentence,
+    /// Its place among all lines ever added here, which tells the lines that stood when an offer was made from those
+    /// that came later ([`Attachments::supersede`]).
+    number: u64,
     /// The not-connected refusal, which goes once the terminal is live and never moves to another terminal.
     refusal: bool,
 }
@@ -779,6 +797,7 @@ impl Source {
 /// How a queued upload ended.
 enum Outcome {
     Uploaded(String),
+    /// Nothing was sent.
     Directory,
     Failed(TransferError),
 }
@@ -810,6 +829,7 @@ impl Attachments {
             queue: VecDeque::new(),
             running: None,
             lines: Vec::new(),
+            added: 0,
             retired: false,
             scroll: ScrollHandle::new(),
             _carry: carry,
@@ -827,14 +847,17 @@ impl Attachments {
         self.queue.len() + usize::from(self.running.is_some())
     }
 
-    /// Queue a recording, paste or drop behind earlier uploads. The new offer supersedes the previous
-    /// failure lines (the old `accept`).
+    /// Queue a recording, paste or drop behind earlier uploads. The new offer replaces the lines standing now, but only
+    /// once one of its items is uploaded ([`Self::supersede`]): an offer of which nothing is uploaded leaves them,
+    /// since one can be the only record of where an earlier file landed (R-EDBS2). A path that isn't valid UTF-8
+    /// is refused here, by name, and the other items go on (R-039HR). A directory is found later ([`Self::next`]).
+    ///
     /// Take generated names now so they follow the order offered.
     pub(crate) fn attach(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
         if self.retired {
             return;
         }
-        self.lines.clear();
+        let supersedes = self.added;
         let title = session::current_store(cx).and_then(|store| {
             store
                 .read(cx)
@@ -845,12 +868,24 @@ impl Attachments {
         for offered in offered {
             let queued = match offered {
                 Offered::File(path) => {
+                    // The whole path, not just its name: a folder can carry the bad bytes too.
+                    let Some(text) = path.to_str() else {
+                        let shown = HostText::from_host(path.to_string_lossy().into_owned());
+                        self.push(
+                            HostSentence::new(line_id())
+                                .host(&shown)
+                                .text(NOT_UTF8_TEXT),
+                            supersedes,
+                        );
+                        continue;
+                    };
                     let filename = path
                         .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
                     let shown = if filename.is_empty() {
-                        path.to_string_lossy().into_owned()
+                        text.to_owned()
                     } else {
                         filename.clone()
                     };
@@ -859,6 +894,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::File(path),
+                        supersedes,
                     }
                 }
                 Offered::Image(image) => {
@@ -873,6 +909,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(image.bytes),
+                        supersedes,
                     }
                 }
                 Offered::Text(text) => {
@@ -885,6 +922,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(text.into_bytes()),
+                        supersedes,
                     }
                 }
                 Offered::Recording(id, submit_guard) => {
@@ -909,6 +947,7 @@ impl Attachments {
                             submit_guard,
                             left: Undelivered::Switched,
                         }),
+                        supersedes,
                     }
                 }
             };
@@ -918,22 +957,21 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// Files, an image or text to upload were offered to a terminal that could not take their path: say so instead,
-    /// replacing the lines before it, as the old app's refusal did. Nothing is uploaded.
-    pub(crate) fn refuse(&mut self, inert: bool, cx: &mut Context<Self>) {
-        self.lines.clear();
-        self.refuse_preserving_failures(inert, cx);
+    /// Drop the lines that stood when an offer was made, `added` being the count then. Lines added since stay, those
+    /// about the offer's own items included. Called as each item of the offer is uploaded. After the first, nothing is
+    /// left to drop.
+    fn supersede(&mut self, added: u64) {
+        self.lines.retain(|line| line.number >= added);
     }
 
-    /// Report that a direct agent's surface is disconnected or inert. An earlier upload's failure stays visible
-    /// until a drop or paste is admitted again. Only the previous refusal gives way here.
-    pub(crate) fn refuse_preserving_failures(&mut self, inert: bool, cx: &mut Context<Self>) {
+    /// Files, an image or text to upload were offered to a terminal or a direct agent's surface that is disconnected or
+    /// inert: say so instead. Nothing is uploaded, so an earlier line stays until something is. It can be the only
+    /// record of where a file landed, and the state that refuses this offer is one that also leaves landed paths
+    /// untyped. Only the previous refusal gives way, so repeated ones don't pile up.
+    pub(crate) fn refuse(&mut self, inert: bool, cx: &mut Context<Self>) {
         let reason = if inert { INERT_TEXT } else { DETACHED_TEXT };
         self.lines.retain(|line| !line.refusal);
-        self.add(Line {
-            sentence: HostSentence::new(line_id()).text(reason),
-            refusal: true,
-        });
+        self.add(HostSentence::new(line_id()).text(reason), true);
         cx.notify();
     }
 
@@ -961,6 +999,7 @@ impl Attachments {
             title,
             filename,
             source,
+            supersedes,
         } = queued;
         let source = match source {
             Source::Recording(prompt) => {
@@ -969,7 +1008,7 @@ impl Attachments {
                     name,
                     title,
                     sent: false,
-                    work: Work::Recording(prompt),
+                    work: Work::Recording { prompt, supersedes },
                 });
                 if !recordings::upload(id, filename, transfers, cx.weak_entity(), cx) {
                     self.running = None;
@@ -1010,7 +1049,7 @@ impl Attachments {
                 }
             };
             let _ = attachments.update(cx, |attachments, cx| {
-                attachments.finished(name, outcome, cx)
+                attachments.finished(name, supersedes, outcome, cx)
             });
         });
         self.running = Some(Running {
@@ -1028,13 +1067,14 @@ impl Attachments {
         // Retired meanwhile: nobody is left to type it.
         let Some(Running {
             name,
-            work: Work::Recording(prompt),
+            work: Work::Recording { prompt, supersedes },
             ..
         }) = self.running.take()
         else {
             return;
         };
         if let Some(path) = landed {
+            self.supersede(supersedes);
             cx.emit(Uploaded {
                 name,
                 path,
@@ -1051,7 +1091,7 @@ impl Attachments {
     /// The latest reason wins: an agent's exit can first look like a lost connection.
     pub(crate) fn leave(&mut self, why: Undelivered) {
         if let Some(Running {
-            work: Work::Recording(prompt),
+            work: Work::Recording { prompt, .. },
             ..
         }) = &mut self.running
         {
@@ -1075,21 +1115,32 @@ impl Attachments {
     /// place (R-1S9PD). Keep this in the foreground task's own entity update. GPUI queues the `Uploaded` event
     /// and runs its subscriber when that outermost update finishes, before another input or clipboard task can
     /// observe the smaller outstanding count. Deferring the event to another task would open a slot in between.
-    fn finished(&mut self, name: HostText, outcome: Outcome, cx: &mut Context<Self>) {
+    fn finished(
+        &mut self,
+        name: HostText,
+        supersedes: u64,
+        outcome: Outcome,
+        cx: &mut Context<Self>,
+    ) {
         self.running = None;
         match outcome {
-            Outcome::Uploaded(path) => cx.emit(Uploaded {
-                name,
-                path,
-                voice: None,
-            }),
-            Outcome::Directory => {
-                let line = HostSentence::new(line_id())
-                    .host(&name)
-                    .text(DIRECTORY_TEXT);
-                self.push(line);
+            Outcome::Uploaded(path) => {
+                self.supersede(supersedes);
+                cx.emit(Uploaded {
+                    name,
+                    path,
+                    voice: None,
+                });
             }
-            Outcome::Failed(error) => self.push(failure_line(&name, &error)),
+            Outcome::Directory => {
+                self.push(
+                    HostSentence::new(line_id())
+                        .host(&name)
+                        .text(DIRECTORY_TEXT),
+                    supersedes,
+                );
+            }
+            Outcome::Failed(error) => self.push(failure_line(&name, &error), supersedes),
         }
         cx.notify();
         self.next(cx);
@@ -1103,25 +1154,34 @@ impl Attachments {
             .text(LANDED_AT)
             .mono(&path)
             .text(LANDED_NOT_TYPED);
-        self.push(line);
+        self.add(line, false);
         cx.notify();
     }
 
-    fn push(&mut self, sentence: HostSentence) {
-        self.add(Line {
-            sentence,
-            refusal: false,
-        });
+    /// Add a line about one file of the offer made when `offered` lines had been added ([`Queued::supersedes`]).
+    /// Offering the same thing again and failing the same way replaces the line the earlier offer left, so repeats
+    /// don't pile up. Within one offer every file keeps its line: two files of one name from different folders read
+    /// alike, and one line for both would hide a failure (R-EDBS2).
+    fn push(&mut self, sentence: HostSentence, offered: u64) {
+        let read = sentence.accessible_name();
+        self.lines
+            .retain(|line| line.number >= offered || line.sentence.accessible_name() != read);
+        self.add(sentence, false);
     }
 
-    /// Show `line` below the others, and scroll the in-flow strip to its end at its next layout, so the newest line is
-    /// in view however few the strip's slot shows (R-EDBS2). Always, even when the reader had scrolled the strip
+    /// Show `sentence` below the others, and scroll the in-flow strip to its end at its next layout, so the newest line
+    /// is in view however few the strip's slot shows (R-EDBS2). Always, even when the reader had scrolled the strip
     /// themselves: the new line is a failure or refusal they have not seen yet, and the older ones stay one scroll key
     /// away and in the strip's accessible name. Deliberately, this also scrolls the busy line (`Attaching …`, drawn
     /// first) out of view once the failures overflow the slot: the newest failure wins, the busy line stays in the
     /// accessible name and one scroll key away, and the strip's thumb shows there is more ([`InFlowStrip`]).
-    fn add(&mut self, line: Line) {
-        self.lines.push(line);
+    fn add(&mut self, sentence: HostSentence, refusal: bool) {
+        self.lines.push(Line {
+            sentence,
+            number: self.added,
+            refusal,
+        });
+        self.added += 1;
         self.scroll.scroll_to_bottom();
     }
 
@@ -1161,7 +1221,7 @@ impl Attachments {
             }
         }
         if let Some(Running {
-            work: Work::Recording(prompt),
+            work: Work::Recording { prompt, .. },
             ..
         }) = &self.running
         {
@@ -1220,10 +1280,10 @@ impl Attachments {
             carried.0.remove(&self.session);
         }
         for sentence in lines {
-            self.push(sentence);
+            self.add(sentence, false);
         }
         for upload in interrupted {
-            self.push(interrupted_line(&upload.name, upload.sent));
+            self.add(interrupted_line(&upload.name, upload.sent), false);
         }
         cx.notify();
     }

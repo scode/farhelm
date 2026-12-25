@@ -68822,3 +68822,67 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   behavior.
 - Execution: Fixed as decided. Change `uzrolrsz`, bookmark `plan/containers-leave-nothing-behind/10-forget-gone-host`,
   [#6243](https://github.com/scode/farhelm/pull/6243/changes).
+
+## trailing-attachment-bad-reply-contradicts-itself.md
+
+- Outcome: `fix code`
+- Assessment: An upload ends with a reply Farhelm cannot understand. The message says the upload succeeded and, in the
+  same sentence, that it could not confirm whether the file uploaded. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/gui/farhelm-gui/src/terminal/attachments.rs ~249: NO_PATH_TEXT is "Upload
+  succeeded, but the server didn't return a file path". failure_line joins it for a bad reply with UNKNOWN_TEXT,
+  "couldn't confirm whether it uploaded, and no path was inserted", because the outcome of a bad reply is unknown. Not
+  verified: The exact test that pins the wording; I did not find it at the cited lines. Bucket: `other`. Other fits:
+  wording of a very rare message.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Change the reason to say only that the server's reply had no usable file path, and update the
+  test. About 5 lines, tests included.
+- Execution: Fixed as decided. Change `psrprkrqwonq`, bookmark
+  `plan/files-arrive-whole/01-attachment-messages`,
+  [#6281](https://github.com/scode/farhelm/pull/6281/changes).
+
+## non-utf-file-name-altered-on-upload.md
+
+- Outcome: `fix code`
+- Assessment: You attach a file whose name contains bytes that are not valid text, which happens with files from old
+  systems. Farhelm uploads it under a different name with replacement characters and does not say so. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. attach() in
+  crates/gui/farhelm-gui/src/terminal/attachments.rs:855-859 converts the name with to_string_lossy, and the upload
+  (crates/farhelm-helm-client/src/transfers.rs:225) sends the result with no check. R-039HR says "every surface that
+  meets one refuses it with a clear message", though its detail lists only working directory, checkout root, program and
+  state directory. Bucket: `other`. Other fits: only the copy's name is wrong.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Refuse the file with a line in the upload messages, as a folder is refused, plus a test. About 25
+  lines, tests included.
+- Execution: Fixed as decided. Change `psrprkrqwonq`, bookmark
+  `plan/files-arrive-whole/01-attachment-messages`,
+  [#6281](https://github.com/scode/farhelm/pull/6281/changes).
+
+## refused-drop-erases-uploaded-path.md
+
+- Outcome: `fix code`
+- Assessment: An earlier file or dictation uploaded but could not be typed in, so a message shows where it was saved.
+  You then drop another file while the terminal is disconnected; the refusal replaces that message, and it is gone for
+  good once the terminal reconnects. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  refuse() in crates/gui/farhelm-gui/src/terminal/attachments.rs ~922 clears every line, and live() then removes the
+  refusal. Callers are offer (attached.rs ~1697) and voice_attach (~1837). refuse_preserving_failures sits beside it and
+  is what the chat view uses. The docs call the clearing deliberate, "as the old app's refusal did". Bucket: `other`.
+  Other fits because it is rare.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Use the refusal that keeps earlier failures, as the chat view does, plus a test. About 30 lines,
+  tests included.
+- Execution: Fixed as decided. Change `psrprkrqwonq`, bookmark
+  `plan/files-arrive-whole/01-attachment-messages`,
+  [#6281](https://github.com/scode/farhelm/pull/6281/changes).

@@ -5875,7 +5875,7 @@ impl DirectAgentView {
         if !self.is_live() || self.inert {
             // The strip clears this refusal when the surface can send again (R-ZQQ17).
             self.attachments.update(cx, |attachments, cx| {
-                attachments.refuse_preserving_failures(self.inert, cx);
+                attachments.refuse(self.inert, cx);
             });
             return;
         }

@@ -1780,10 +1780,6 @@ consequences.
   — `session_pane/hook_band.rs:163-209` says Farhelm "couldn't" track when opt-in was not enabled and omits that "Don't
   show again" also suppresses the launcher's setup prompt (`R-DWXAQ`).
 
-- [`trailing-attachment-bad-reply-contradicts-itself.md`](trailing-attachment-bad-reply-contradicts-itself.md) —
-  `terminal/attachments.rs:249` (`NO_PATH_TEXT`) combines "Upload succeeded" with `UNKNOWN_TEXT` ("couldn't confirm
-  whether it uploaded") on `TransferError::BadReply` (`R-632BV`).
-
 - [`trailing-tunnel-list-offline-note-contradicts-r-psnsb.md`](trailing-tunnel-list-offline-note-contradicts-r-psnsb.md)
   — `terminal/tunnels.rs:1357` tells users open tunnels "stay active even if the host goes offline", contradicting
   `R-PSNSB` (relays end while offline; only local listeners stay open).
@@ -3160,10 +3156,6 @@ consequences.
   (`terminal/disclosure.rs:289`) does not occlude, so the click that dismisses a failed download or refused link also
   opens a printed address, or toggles a transcript heading, hidden under it (`R-G9KB0`).
 
-- [`non-utf-file-name-altered-on-upload.md`](non-utf-file-name-altered-on-upload.md) — `Attachments::attach`
-  (`terminal/attachments.rs:858`) takes the name with `to_string_lossy()`, so a file with a non-UTF-8 name uploads under
-  an altered one instead of being refused (`R-039HR` may cover it).
-
 - [`tunnel-open-holds-command-lane.md`](tunnel-open-holds-command-lane.md) — `open_from`
   (`farhelm-helm/src/tunnels.rs:469`) awaits the synchronous browser launch with no time limit on the ordered lane, so
   later commands wait and a launch over 30 s resets the window (`R-FECK4`, `R-JC44E`).
@@ -3171,10 +3163,6 @@ consequences.
 - [`reset-upload-report-rules-conflict.md`](reset-upload-report-rules-conflict.md) — `hand_over()`
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.
-
-- [`refused-drop-erases-uploaded-path.md`](refused-drop-erases-uploaded-path.md) — `Attachments::refuse()`
-  (`terminal/attachments.rs:922`) clears every earlier line, so a file refused during a reconnect erases the shown path
-  of one that uploaded (`R-EDBS2`); the direct agent's surface keeps it.
 
 - [`upload-path-typed-into-open-question.md`](upload-path-typed-into-open-question.md) — `upload_input()`
   (`terminal/attached.rs:1864`) types a file's path even when the agent is waiting on a question, which the voice path
