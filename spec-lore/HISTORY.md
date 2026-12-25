@@ -1694,6 +1694,12 @@ retired: R-ZP6WB
   control, rather than always refocusing the button that asked (which on macOS had never held focus). Both the global
   and the per-host confirmations changed together; source: the maintainer's planning answers of 2026-12-17 for the
   `trash-delete-all-cancel-focus` plan.
+- 2026-12-24 (R-RAE6N, R-MYDGV, R-CH45P): the maintainer accepted as a known gap that old ready checkouts which Farhelm
+  can't delete may add up on disk without a limit, for the few repositories where that happens, as an exception to
+  R-CH45P's judgment that leftovers which add up are a leak. Until then, the first such copy that a cleanup failed on
+  also stopped further preparation, which kept their number small; source: the maintainer's planning answers of
+  2026-12-24 for the `checkout-spares-never-block` plan (question `undeletable-copies-add-up`, triage outcome
+  `undeletable-spare-blocks-preparation.md`).
 
 ## Sessions list and session view
 

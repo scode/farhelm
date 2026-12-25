@@ -201,7 +201,8 @@ checkouts-trash part.
 - R-348NA: Startup removes leftover building and claimed spare directories except claims in a live clone stage; spares
   are evicted with their caches after more than 30 days unused.
 - R-RAE6N: Spare discard renames owned content to private trash names and uses identity-checked confined removal that
-  never follows symlinks or crosses mounts.
+  never follows symlinks or crosses mounts; a copy it can't remove is retried later and stops neither the other cleanups
+  nor the next spare (known gap: such copies can add up).
 
 **Checkout settings**
 
@@ -913,7 +914,16 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_
 
 ### R-RAE6N: Discarding a spare
 
-enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::confined_spare_removal_keeps_mount_contents
+A copy that can't be removed doesn't stop the cleanup of the others or the preparation of the next spare. Each later
+cleanup tries it again.
+
+Known gap: a copy that Farhelm can't remove, for example because its folders are nested too deeply or write-protected,
+stays and uses disk space, also after a supervisor restart. For such a repository each discarded, unfinished or declined
+spare can add another, without a limit.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::undeletable_leftovers_stop_neither_the_cleanup_nor_the_next_build,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::confined_spare_removal_keeps_mount_contents
 
 ### R-QRFJF: The Checkouts section
 
