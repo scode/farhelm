@@ -477,10 +477,10 @@ pub(super) type AutomaticAdmissionHold = (
 /// the wording the hosts panel already uses, so the run fails with the
 /// reason the panel shows instead of a bare "timed out".
 /// `twin` is the listed name of the entry a [`HostState::Duplicate`] points
-/// at, `None` when that entry is gone. The whole sentence is the failure's context with an empty
-/// second half, because [`BackendFailure::rendered`] labels that half as
-/// host stderr, which this is not. Builds and identities came from the
-/// peer, so they go through [`peer_text`] (escaped and bounded).
+/// at, `None` when that entry is gone. The whole sentence is the failure's
+/// context with an empty second half, because it is a complete reason of
+/// Farhelm's own. Builds and identities came from the peer, so they go
+/// through [`peer_text`] (escaped and bounded).
 ///
 /// `Unreachable` and `Retired` deliberately get no early stop: the attach
 /// step's fresh window outlasts an unreachable verdict, and anything else is
@@ -2405,7 +2405,7 @@ impl ProvisioningService {
                 .prepare_uninstall_access(self.helm_state_dir(), destination)
                 .await
                 .map_err(|error| {
-                    BackendFailure::new(
+                    BackendFailure::own(
                         "preparing Tailscale uninstall access",
                         format!("{error:#}"),
                     )
@@ -3365,7 +3365,7 @@ impl ProvisioningService {
                         )
                         .await
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 "registering the supervisor found at confirmation",
                                 format!("{error:#}"),
                             )
@@ -3396,7 +3396,7 @@ impl ProvisioningService {
                         )
                         .await
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 "registering the supervisor found at confirmation",
                                 format!("{error:#}"),
                             )
@@ -3471,8 +3471,9 @@ impl ProvisioningService {
                                 )
                             })
                         {
-                            // This is the helm's own refusal; the second half
-                            // of BackendFailure is reserved for host stderr.
+                            // This is the helm's own refusal and a complete
+                            // sentence, so it needs no second half (see
+                            // `BackendFailure::own` for a reason that does).
                             return Err(BackendFailure::new(
                                 format!(
                                     "the host changed since UPDATE planning and this helm must not update it: {refusal}"
@@ -3576,7 +3577,7 @@ impl ProvisioningService {
                 self.register(registration, plan, discovered, None)
                     .await
                     .map_err(|error| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             "recording the confirmed UPDATE target",
                             format!("{error:#}"),
                         )
@@ -3621,18 +3622,18 @@ impl ProvisioningService {
         expected: &ProbeRegistration,
     ) -> Result<HostRow, BackendFailure> {
         let row = self.host_row(host).await.map_err(|error| {
-            BackendFailure::new("re-reading the confirmed host row", format!("{error:#}"))
+            BackendFailure::own("re-reading the confirmed host row", format!("{error:#}"))
         })?;
         let current = registration_for_row(&row).map_err(|error| {
-            BackendFailure::new(
+            BackendFailure::own(
                 "reading the confirmed host configuration",
                 format!("{error:#}"),
             )
         })?;
         if &current != expected {
             return Err(BackendFailure::new(
-                "the host configuration changed after the plan was made",
-                "discard this plan and plan again",
+                "This host's settings changed after this run was planned. Start it again.",
+                "",
             ));
         }
         Ok(row)
@@ -4187,7 +4188,7 @@ impl ProvisioningService {
         // (no such host) stops nothing early; the loop below then
         // reports the host as gone, as before.
         let attach_error = |error: anyhow::Error| {
-            BackendFailure::new("requesting supervisor attach", error.to_string())
+            BackendFailure::own("requesting supervisor attach", error.to_string())
         };
         let (ticket, sign_in_ticket) = if interactive {
             (
@@ -4206,14 +4207,15 @@ impl ProvisioningService {
                 None,
             )
         };
-        let attach_failed =
-            |reason| BackendFailure::new("waiting for the provisioned supervisor", reason);
         let mut deadline = Some(tokio::time::Instant::now() + ATTACH_TIMEOUT);
         loop {
-            let status = self
-                .manager
-                .status(host)
-                .ok_or_else(|| attach_failed("the registered host actor disappeared"))?;
+            let status = self.manager.status(host).ok_or_else(|| {
+                BackendFailure::new(
+                    "stopped waiting for the supervisor because this host is no longer in \
+                         your list of hosts",
+                    "",
+                )
+            })?;
             if status.state.is_connected()
                 && status.client.is_some()
                 && Some(status.incarnation) != previous_incarnation
@@ -4252,7 +4254,10 @@ impl ProvisioningService {
             } else if tokio::time::Instant::now()
                 >= *deadline.get_or_insert_with(|| tokio::time::Instant::now() + ATTACH_TIMEOUT)
             {
-                return Err(attach_failed("timed out"));
+                return Err(BackendFailure::new(
+                    "timed out waiting for the supervisor to connect",
+                    "",
+                ));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

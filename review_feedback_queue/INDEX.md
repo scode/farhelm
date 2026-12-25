@@ -3638,10 +3638,6 @@ consequences.
   (`provisioning/service.rs:4063`) forgets the host without closing its sessions' tunnels, as Remove does, so a dead
   port keeps listening on the user's Mac with no control left to close it (`R-790N1`).
 
-- [`helm-errors-quoted-as-host-stderr.md`](helm-errors-quoted-as-host-stderr.md) — Attach timeouts, identity refusals
-  and local file errors are passed as host stderr (`provisioning/service.rs:4129`, `backend.rs:1797`), so Farhelm's own
-  text reads as host output and the real connection error is dropped.
-
 - [`linux-setup-skips-host-recheck.md`](linux-setup-skips-host-recheck.md) — At confirmation only Macs are inspected
   again (`provisioning/service.rs:3378`, `:3524`), so a Linux host whose home or processor changed gets the old plan and
   fails at the last step without naming the cause (`R-1NQV8`, `R-FPR86`).

@@ -14,11 +14,7 @@ does not work as shown.
 `BackendFailure::rendered` (`crates/farhelm-helm/src/provisioning/backend.rs:436-451`) passes the host's text through
 `peer_text` (`crates/farhelm-helm/src/manager.rs`, about 837), which uses debug formatting. The app then draws it as
 host text, which makes control characters visible by itself, so it does not depend on the first escaping for safety.
-`require_shell_within` (about 1246 to 1271) also puts Farhelm's own 'exit status N' inside the quoted part. Farhelm's
-stop script (about 3762 to 3835) writes several lines on purpose.
-
-If a cleanup after a failure fails too, its text is escaped a second time; the plan `host-updates-land-safely.md`, PR 4,
-removes that part.
+Farhelm's stop script (about 3762 to 3835) writes several lines on purpose.
 
 Verify: render a failure with two lines. Fix: keep the escaping in logs, and send the app bounded text with its line
 breaks, drawn as host output on its own lines.
