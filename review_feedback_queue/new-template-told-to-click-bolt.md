@@ -26,9 +26,8 @@ click ⚡ in the list to mark it."
 
 Bucket: `other`. Confusing advice with no loss.
 
-Coverage: `incomplete-marked-template-help-promises-launch.md` and the plan `templates-apply-what-they-show.md` change
-the same line for a template that is already marked. Neither mentions an unsaved one, but the edits should be made
-together.
+Coverage: none found. The line for a template that is already marked but can't launch on its own is fixed; the line for
+an unsaved template is not.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.

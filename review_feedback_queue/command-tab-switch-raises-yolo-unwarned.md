@@ -31,6 +31,6 @@ A fix would compare against the kept Agent-tab permission whenever it was chosen
 
 Confidence: confirmed from source. Bucket: `other`, since YOLO is shown in the form, the plain line explains it, and the
 route is unusual. It would move up if a launch could run in YOLO with no display of it. R-5RZZ4 says a move to a later
-danger group triggers the banner and names no exception for the Command tab. The queued
-`stacked-templates-raise-permission-unwarned.md` is the same missing warning by another route and sits in `high`. This
-finding came from the whole-product user-experience review and was read from source, not run.
+danger group triggers the banner and names no exception for the Command tab. The same missing warning after templates
+applied together that return to their first agent is fixed (R-4XYRN). This finding came from the whole-product
+user-experience review and was read from source, not run.

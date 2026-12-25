@@ -3216,9 +3216,9 @@ consequences.
   settings can't refuse a keyed retry (true only for managed checkouts; see `R-WS66A`) and that a replacement's identity
   names its source, which no code does.
 
-- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) — Setting an empty all-hosts
-  post-clone command from the CLI prints 'disables the hook for this host' (`checkout_config.rs:1797`), though it turns
-  the command off for every host without its own.
+- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) — `farhelm helm
+  checkout-config` names its settings differently from the app and does not say that checkouts are refused while no
+  folder is set.
 
 - [`late-mute-expiry-marks-later-output-seen.md`](late-mute-expiry-marks-later-output-seen.md) — A timed mute's late
   expiry (`session_mute.rs:75`) stamps the newest activity uncapped, so output from after the deadline reads as seen

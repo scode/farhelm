@@ -70390,3 +70390,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zuzszumtoorw`, bookmark
   `plan/templates-apply-what-they-show/07-quick-launch-row`,
   [#6298](https://github.com/scode/farhelm/pull/6298/changes).
+
+## global-post-clone-clear-says-this-host.md
+
+- Outcome: `fix code`
+- Assessment: From the command line you turn off, for all machines, the command that runs after each new checkout. The
+  confirmation says it was turned off for this one machine, so you may think the others still run it. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. The SetPostClone arm chooses its text only from
+  command.is_empty() and always says '(disables the hook for this host)', also when no host is given
+  (crates/farhelm-helm/src/checkout_config.rs:1794-1804). after_write prefixes 'global: ', so the line reads 'global:
+  set post-clone override to empty (disables the hook for this host)'. The stored value is right, and the show command
+  words the two scopes properly (post_clone_line at 1871, global_line_disabled_aware at 1901). Bucket: `other`. other is
+  right: wrong text, correct setting.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Choose the words from the scope, for example 'disables the hook for hosts without their own
+  command' for all machines, with a test. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `mmookutknpsu`, bookmark
+  `plan/templates-apply-what-they-show/08-post-clone-words`,
+  [#6299](https://github.com/scode/farhelm/pull/6299/changes). The finding stays queued, narrowed
+  to a second part that was added after this decision.
