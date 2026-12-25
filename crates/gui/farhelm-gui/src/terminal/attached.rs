@@ -1747,13 +1747,21 @@ impl AttachedTerminal {
     /// Only a live agent terminal is a destination. Even the main tab can be a shell, and a retained
     /// exit screen can still have a live stream. The raw status matters only at delivery (R-3N5WK).
     fn voice_destination_status<'a>(&self, cx: &'a App) -> Option<&'a SessionStatus> {
-        if self.target.tab.is_some()
-            || !self.is_live()
+        if !self.is_live()
             || self.inert
             || self.attachment.is_none()
             || crate::local_state::selected(cx).as_ref() != Some(&self.target.session)
             || self.committed.as_ref()?.read(cx).state?.exit.is_some()
         {
+            return None;
+        }
+        self.agent_status(cx)
+    }
+
+    /// The status the session row carries for the agent in this terminal, the blocked mark left aside (R-3N5WK). `None`
+    /// for a shell, a tab's or a whole session's, and for a session no longer listed.
+    fn agent_status<'a>(&self, cx: &'a App) -> Option<&'a SessionStatus> {
+        if self.target.tab.is_some() {
             return None;
         }
         let row = session::current_store(cx)?
@@ -1888,7 +1896,7 @@ impl AttachedTerminal {
         cx: &mut Context<Self>,
     ) {
         let mut guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
-        // Typing and dialogs since Send leave a changed count or layer for `upload_input` to find. A composition the
+        // Typing and dialogs since Send leave a changed count or layer for `recording_input` to find. A composition the
         // user abandons before the upload finishes sends no input and leaves nothing, so look for one here too.
         guard.can_submit &= self.marked.is_none();
         self.offer(
@@ -1900,17 +1908,17 @@ impl AttachedTerminal {
         );
     }
 
-    /// One input group keeps Enter behind the complete paste on the same attachment. The error says why a recording
-    /// must not be typed: the user or the program has left the terminal it was sent to, or the agent is waiting and
-    /// might treat even the paste as an answer.
-    fn upload_input(
+    /// What to type for a finished recording. One input group keeps Enter behind the complete paste on the same
+    /// attachment. The error says why it must not be typed: the user or the program has left the terminal it was sent
+    /// to, or the agent is waiting and might treat even the paste as an answer (R-D30DP).
+    fn recording_input(
         &self,
         uploaded: &Uploaded,
         cx: &mut App,
     ) -> Result<Vec<GridInput>, Undelivered> {
         let (Some(preamble), Some(guard)) = (uploaded.voice_preamble(), uploaded.terminal_guard())
         else {
-            return Ok(pasted_text(&uploaded.typed()));
+            return Err(Undelivered::Switched);
         };
         if guard.destination != self.voice_destination {
             return Err(uploaded.left().unwrap_or(Undelivered::Switched));
@@ -1941,34 +1949,46 @@ impl AttachedTerminal {
         Ok(group)
     }
 
-    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, its program ended included, show a file's
-    /// landed path instead. A recording that can't be typed safely stays at its session, where a new Send uses the same
-    /// path.
+    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, its program ended included, or its agent
+    /// is waiting, show a file's landed path instead. A recording that can't be typed safely stays at its session, where
+    /// a new Send uses the same path.
+    ///
+    /// A waiting agent might treat even a paste as an answer, so it gets neither. Any other status, unknown included,
+    /// still gets a file's path. No Enter follows it, and withholding it would lose the ordinary behavior on every host
+    /// that can't tell what its agent is doing.
     fn attachment_uploaded(
         &mut self,
         attachments: Entity<Attachments>,
         uploaded: &Uploaded,
         cx: &mut Context<Self>,
     ) {
-        let input = self.upload_input(uploaded, cx);
         let unready = self.unready(cx);
         let attachment = self.attachment.filter(|_| unready.is_none());
-        match (attachment, input, uploaded.recording()) {
-            (Some(attachment), Ok(group), recording) => {
-                self.send_user(attachment, group, cx);
-                if let Some(id) = recording {
+        if let Some(id) = uploaded.recording() {
+            match (self.recording_input(uploaded, cx), attachment) {
+                (Ok(group), Some(attachment)) => {
+                    self.send_user(attachment, group, cx);
                     recordings::delivered(id, cx);
                 }
+                (Err(why), _) => recordings::not_sent(id, why, cx),
+                (Ok(_), None) => recordings::not_sent(id, Undelivered::Disconnected, cx),
             }
-            (_, Err(why), Some(id)) => recordings::not_sent(id, why, cx),
-            (None, _, Some(id)) => recordings::not_sent(id, Undelivered::Disconnected, cx),
-            (_, _, None) => {
-                let why = unready.map_or(attachments::LANDED_NOT_TYPED, Unready::landed);
-                attachments.update(cx, |attachments, cx| {
-                    attachments.not_typed(uploaded, why, cx)
-                });
-            }
+            return;
         }
+        let why = match (unready, attachment) {
+            (Some(why), _) => why.landed(),
+            (None, None) => attachments::LANDED_NOT_TYPED,
+            (None, Some(_)) if self.agent_status(cx) == Some(&SessionStatus::Waiting) => {
+                attachments::LANDED_IN_QUESTION
+            }
+            (None, Some(attachment)) => {
+                self.send_user(attachment, pasted_text(&uploaded.typed()), cx);
+                return;
+            }
+        };
+        attachments.update(cx, |attachments, cx| {
+            attachments.not_typed(uploaded, why, cx);
+        });
     }
 
     /// The cursor as it should be drawn now, and the blink's ticks held or dropped to match. Called from `render`:

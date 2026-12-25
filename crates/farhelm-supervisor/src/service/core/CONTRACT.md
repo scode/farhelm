@@ -127,7 +127,7 @@ admission decides is in this module's `INTERNALS.md`.
 - R-E4NJS: (Dormant) Prompts have no receipt store or idempotency key, and those typed into a terminal no queue; a lost
   or failed reply may follow partial or complete input, so a retry is a new send.
 - R-76E2N: The supervisor checks status for agent-requested prompts and never gates attached-client typing on status.
-  The desktop app separately checks status before typing a voice prompt (R-D30DP).
+  The desktop app separately checks status before typing a voice prompt (R-D30DP) or an uploaded file's path (R-FSQB0).
 
 **Claiming the state directory**
 
@@ -478,7 +478,9 @@ enforced_by: review
 
 ### R-76E2N: Typing is never gated
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,
+review
 
 ### R-SKQ6W: A holder that drops connections is on its way out
 
