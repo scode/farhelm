@@ -79516,3 +79516,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. The finding's later notes, which this decision doesn't cover, stay in its narrowed file.
   Change `yztknvkrtrvz`, bookmark `plan/session-pane-cards-offer-help/06-hidden-row-question`,
   [#6605](https://github.com/scode/farhelm/pull/6605/changes).
+
+## fractional-scaling-refuses-links-at-edge.md
+
+- Outcome: `fix code`
+- Assessment: On a Linux desktop with display scaling such as 125%, you hover a link near the right edge of the
+  terminal. Farhelm tells you to enlarge the window and hover again, although the link's full address is showing.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/layers.rs
+  popover_origin keeps the link's popover inside the window, but placement then rounds its offset (~3034, ~3042), and
+  the toolkit snaps to device pixels (vendor/gpui/src/window.rs:~6475). terminal/disclosure.rs:~195 (fits) compares
+  strictly. Worked example at 1.25: the popover's right edge lands at 1179.2 against a limit of 1179, so it is refused.
+  It concerns windows that draw their own frame, whose content is inset by a shadow and border
+  (desktop/linux_title_bar.rs:126), such as GNOME on Wayland, while not maximized. R-7RPY1 requires the whole
+  destination to be visible, which it is but for a fraction of a pixel. Not verified: Confirmed by arithmetic, not
+  observed in a running app. Bucket: `high`. High is reasonable, borderline other: the link can still be opened after
+  moving or maximizing the window.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Round the popover inward and clamp it on the device-pixel grid. Alternative: allow the fit check
+  one device pixel of tolerance. About 55 lines, tests included.
+- Execution: Fixed as decided. Change `uvnotvsrwwrv`, bookmark `plan/menus-and-help-stay-clear/01-popups-end-inside`,
+  [#6582](https://github.com/scode/farhelm/pull/6582/changes).

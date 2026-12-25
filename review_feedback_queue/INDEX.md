@@ -403,10 +403,6 @@ consequences.
   (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
   its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).
 
-- [`fractional-scaling-refuses-links-at-edge.md`](fractional-scaling-refuses-links-at-edge.md) — On Linux at 125% or
-  150% scaling, a link preview pushed against the right edge rounds a pixel past it, so the click is refused every time
-  as 'preview isn't visible' (`layers.rs:2990`; not observed running).
-
 - [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).

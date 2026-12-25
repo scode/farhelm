@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render,
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Pixels, Render,
     StatefulInteractiveElement as _, Styled, TestAppContext, VisualTestContext, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -1384,6 +1384,196 @@ fn a_menu_at_a_press_opens_there_and_stays_inside_the_content_area() {
         at(1500., 1000.),
         point(px(1375.), px(755.)),
         "shifted back inside the content area"
+    );
+}
+
+/// Where a popover `size` long at `offset` past `base` starts and ends once GPUI has put it on the device-pixel grid
+/// (`Window::layout_bounds`), added up the way the link click check adds it (`terminal::disclosure`'s `fits`).
+fn drawn_span(offset: Pixels, base: Pixels, size: Pixels, scale: f32) -> (Pixels, Pixels) {
+    let device = f32::from(offset) * scale;
+    let start = base + px((device.abs() - 0.5).ceil().copysign(device) / scale);
+    (start, start + size)
+}
+
+/// Where the root view starts inside Kit's Linux frame at `scale`: past a 20-pixel shadow and a 1-pixel border, which
+/// GPUI rounds to device pixels one by one (a half toward zero).
+fn frame_corner(scale: f32) -> Pixels {
+    px(((20. * scale).round() + (scale - 0.5).ceil()) / scale)
+}
+
+/// Why this matters: R-7RPY1 refuses a click on a link whose display runs past the page, and rounding alone pushed a
+/// display in plain view past it by a fraction of a pixel on a scaled Linux desktop. The user was told to enlarge the
+/// window (`fractional-scaling-refuses-links-at-edge`).
+///
+/// Specification, the finding's own case: at 125% scaling, in a page that ends at 1179, a display 401.6 wide laid out at
+/// 20.8 is wanted ending at 1179. Its offset rounded to a whole logical pixel ends it at 1179.2; the offset it now gets
+/// ends it at or before 1179, less than one device pixel short.
+#[test]
+fn a_popover_at_a_fractional_scale_ends_inside_the_content_area() {
+    let (base, width, right, scale) = (px(20.8), px(401.6), px(1179.), 1.25);
+    let wanted = right - width - base;
+    let (_, rounded_end) = drawn_span(wanted.round(), base, width, scale);
+    assert!(
+        rounded_end > right,
+        "the premise: rounded alone it ends past the edge, at {rounded_end:?}"
+    );
+    let offset = layers::offset_inside(wanted, base, width, px(21.)..right, scale);
+    let (_, end) = drawn_span(offset, base, width, scale);
+    assert!(
+        end <= right && end > right - px(1. / scale),
+        "it ends at the last device pixel inside the edge, at {end:?}"
+    );
+}
+
+/// Why this matters: the case above is one width. Every link display has its own size, and each has to end inside the
+/// page, or its link cannot be opened near the window's edge (R-7RPY1, R-E8249).
+///
+/// Specification: popovers of 200 consecutive device-pixel lengths, wanted ending at the page's end or starting at its
+/// start, all lie inside it and less than two device pixels from that edge, across and down, at 100%, 120%, 125%, 150%,
+/// 175% and 200%. The page is once inside Kit's Linux frame and title bar, where its edges can fall between device
+/// pixels, and once flush with the window, as when it is maximized.
+#[test]
+fn a_popover_of_any_size_pushed_back_from_an_edge_ends_inside_at_every_scale() {
+    let framed = linux_content_area();
+    let window = linux_window();
+    for scale in [1., 1.2, 1.25, 1.5, 1.75, 2.] {
+        let pixel = px(1. / scale);
+        // Where GPUI lays a popover out: the corner of the root view, which is inside the frame but above the title
+        // bar.
+        let corner = frame_corner(scale);
+        let areas = [
+            (
+                "across a framed page",
+                corner,
+                framed.left()..framed.right(),
+            ),
+            ("down a framed page", corner, framed.top()..framed.bottom()),
+            ("across a flush page", px(0.), px(0.)..window.width),
+            ("down a flush page", px(0.), px(0.)..window.height),
+        ];
+        for (name, base, area) in areas {
+            for pixels in 300..500 {
+                let size = px(pixels as f32 / scale);
+                let span = |wanted: Pixels| {
+                    let offset = layers::offset_inside(wanted, base, size, area.clone(), scale);
+                    drawn_span(offset, base, size, scale)
+                };
+                for (edge, (start, end)) in [
+                    ("end", span(area.end - size - base)),
+                    ("start", span(area.start - base)),
+                ] {
+                    let near = match edge {
+                        "end" => end > area.end - pixel * 2.,
+                        _ => start < area.start + pixel * 2.,
+                    };
+                    assert!(
+                        start >= area.start && end <= area.end && near,
+                        "{name} at {scale}, at its {edge}: {pixels} device pixels run from {start:?} to {end:?} in \
+                         {area:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Why this matters: the click check adds up a popover's place in logical pixels, and where the page's edge is a device
+/// pixel exactly, that sum can come out a hair outside the page although the popover is drawn inside. A click on its
+/// link would still be refused (R-7RPY1).
+///
+/// Specification, in Kit's Linux frame: at 125% in a page that ends at 1208, a popover 162.4 long, and at 120% in one
+/// that starts at 55, any popover. Drawn on the edge's own device pixel, the sum is past the edge. The place it gets is
+/// one device pixel further in, and inside by that same sum.
+#[test]
+fn a_popover_whose_edge_adds_up_a_hair_outside_moves_one_device_pixel_in() {
+    let (scale, base, size, end) = (1.25, frame_corner(1.25), px(162.4), px(1208.));
+    let wanted = end - size - base;
+    let flush = px((f32::from(wanted) * scale).round() / scale);
+    let (_, sum) = drawn_span(flush, base, size, scale);
+    assert!(sum > end, "the premise: flush, it adds up to {sum:?}");
+    let offset = layers::offset_inside(wanted, base, size, px(21.)..end, scale);
+    let (_, sum) = drawn_span(offset, base, size, scale);
+    assert!(
+        sum <= end && sum > end - px(1.5 / scale),
+        "it ends one device pixel in, at {sum:?}"
+    );
+
+    let (scale, base, start) = (1.2, frame_corner(1.2), px(55.));
+    let wanted = start - base;
+    let flush = px((f32::from(wanted) * scale).round() / scale);
+    let (sum, _) = drawn_span(flush, base, size, scale);
+    assert!(sum < start, "the premise: flush, it adds up to {sum:?}");
+    let offset = layers::offset_inside(wanted, base, size, start..px(1055.), scale);
+    let (sum, _) = drawn_span(offset, base, size, scale);
+    assert!(
+        sum >= start && sum < start + px(1.5 / scale),
+        "it starts one device pixel in, at {sum:?}"
+    );
+}
+
+/// A popover's content that is half a logical pixel wider than 100, as a link display's height can be on a Retina
+/// screen.
+struct HalfPixelList;
+
+impl Render for HalfPixelList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        layers::surface(cx)
+            .debug_selector(|| "list".into())
+            .w(px(100.5))
+            .h(px(40.))
+    }
+}
+
+/// Why this matters: the tests above ask [`layers::offset_inside`] alone. This one has the layer manager place a real
+/// popover, so that going back to rounding there, or passing the wrong place or axis, is noticed. 200% scaling is the
+/// case a test window can show, since none reports the Linux frame.
+///
+/// Specification: at 200%, a popover 100.5 wide below an anchor at the window's right edge ends exactly at that edge.
+#[gpui::test]
+fn a_popover_with_half_a_pixel_of_width_ends_at_the_windows_edge(cx: &mut TestAppContext) {
+    let (cx, out) = open_placed_anchor(cx, |place| place.flex().justify_end().items_start());
+    cx.simulate_scale_factor_change(2.);
+    redraw(cx);
+    let anchor = out.borrow().clone().unwrap();
+    cx.update(|window, cx| {
+        let view = cx.new(|_| HalfPixelList);
+        let mark = Mark::take(cx);
+        let list = Popover::floating(view, cx.focus_handle(), anchor);
+        layers::open_popover(list, &mark, window, cx)
+    })
+    .expect("the premise: the popover opened");
+    cx.run_until_parked();
+    check(cx);
+    let (list, opener) = (bounds(cx, "list"), bounds(cx, "opener"));
+    let right = cx.update(|window, _| window.viewport_size().width);
+    assert_eq!(list.size.width, px(100.5), "the premise: half a pixel");
+    assert!(
+        opener.left() + list.size.width > right,
+        "the premise: at its anchor's left it would run past the edge"
+    );
+    assert_eq!(list.right(), right, "{list:?}");
+}
+
+/// Why this matters: only a popover at an edge needs moving. One in the open keeps the place it always had, so menus do
+/// not shift against their buttons.
+///
+/// Specification: with room on both sides, the offset is the wanted one rounded to a whole logical pixel, at 100%, and
+/// that moved to the nearest device pixel (a half toward zero) at 125%: 100.4 becomes 100 at both, and 102.3 becomes
+/// 102 and 101.6. One longer than the page starts at the page's start.
+#[test]
+fn a_popover_away_from_the_edges_keeps_its_place() {
+    let place = |wanted: f32, scale: f32| {
+        layers::offset_inside(px(wanted), px(0.), px(200.), px(0.)..px(1000.), scale)
+    };
+    assert_eq!((place(100.4, 1.), place(102.3, 1.)), (px(100.), px(102.)));
+    assert_eq!(
+        (place(100.4, 1.25), place(102.3, 1.25)),
+        (px(100.), px(101.6))
+    );
+    assert_eq!(
+        layers::offset_inside(px(-300.), px(0.), px(1300.), px(0.)..px(1000.), 1.25),
+        px(0.),
+        "a popover longer than the page starts at its start"
     );
 }
 

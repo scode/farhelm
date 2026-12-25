@@ -379,7 +379,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_put_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hold_begun_by_a_card_over_a_dismissed_display_does_not_blame_the_window,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_display_that_opened_late_over_the_pointer_does_not_blame_the_window,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_sequence_pill_over_a_remote_loopback_display_refuses_the_click,
-review
+review,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_of_any_size_pushed_back_from_an_edge_ends_inside_at_every_scale
 
 ### R-5V0FF: An oversized hover is held back
 
