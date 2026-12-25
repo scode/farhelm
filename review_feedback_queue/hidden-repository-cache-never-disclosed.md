@@ -30,9 +30,9 @@ Confidence: confirmed from source. The sizes were not measured.
 Suggested bucket: `other`. It costs disk space and misleads, but nothing is lost.
 
 Possible cover: `R-V7A8S` specifies the cache and its removal at startup after 30 days, without accepting that it is
-undisclosed. The wrong claim that the next checkout on a host discards every cached clone is a separate item,
-`spare-help-overstates-discard.md`, planned in `plans/queue/checkout-spares-never-block.md`. That plan does not cover
-what is recorded here.
+undisclosed. The wrong claim that the next checkout on a host discards every cached clone was a separate item,
+`spare-help-overstates-discard.md`, which the plan `checkout-spares-never-block` settled by correcting the help. That
+plan does not cover what is recorded here.
 
 This came from the whole-product user-experience review, by reading source. Nothing was run. The defect is still there
 on main at f3cacd97a.

@@ -936,8 +936,9 @@ review
 ### R-A4C2C: The ready-checkout switch's help
 
 The help explains one extra checkout's disk space per repository and host, promptless login-shell preparation, earlier
-file times and Git hooks and filters, and discard on the next create or after 30 days unused. It links the full
-earlier-clone caveats (R-DJZYG, R-N2WX2).
+file times and Git hooks and filters, and that after turning it off each repository's cached clone is discarded after
+that repository's next checkout on the host or after 30 days unused. It links the full earlier-clone caveats (R-DJZYG,
+R-N2WX2).
 
 enforced_by: review
 
