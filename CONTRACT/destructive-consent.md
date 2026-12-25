@@ -25,10 +25,10 @@ bulk bar and marks in the session-list part.
   the Restart exception, in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
-- R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (a Replace's new
-  session already exists, and Restart's settle may end stray earlier launches before its final check), opens no prompt
-  by itself, and the next attempt asks afresh from the current state (or skips again while Skip session confirmations is
-  on).
+- R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (Replace's new
+  session may already exist, and Restart's settle may end stray earlier launches before its final check), opens no
+  prompt by itself, and the next attempt asks afresh from the current state (or skips again while Skip session
+  confirmations is on).
 - R-7KJS4: A terminal tab opened between a prompt that named open tabs and the click is closed with the others; the
   prompt need not name the exact tabs (accepted).
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
@@ -91,13 +91,15 @@ tab's Close, permanent deletion in the archived-checkout trash, whose answer app
 was asked about, and configuration import (which authorizes only the exact inspected bundle digest, R-D49ES). A tab
 Close applies only to the tab its question named, or with the question skipped, to the tab on screen at the click
 (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
-the answer applies to the wording on screen at the click, never to a state the user was not shown (except for the
-accepted 1-frame same-text failed-run re-arming gaps in open bulk modals, R-G7ACS, and in an open Replace with launcher
-before submission, R-2PHC8). When Skip session confirmations skips a prompt, the click authorizes only the state the
-screen showed, under the same guards (R-9BG71). The exceptions are leftover background jobs after the main program
-exited (R-A4QZ1), processes that ignored hangup after the session read as ended (`CONTRACT/process-cleanup.md`,
-R-M5PQW), and verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime was lost,
-not held by the displayed session) stopped by Delete or Replace (R-9BG71).
+the answer applies to the wording on screen at the click, never to a state the user was not shown. An accepted gap is
+where a directly integrated agent fails again with the same words on screen: one frame after the change, the answer
+covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop, Delete,
+and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When Skip
+session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
+(R-9BG71). The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored
+hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent
+runs (earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by
+Delete or Replace (R-9BG71).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -181,13 +183,16 @@ review
 
 ### R-SBZ3E: What a refusal does
 
-A Replace has already created its new session by the time of a refusal and reports both sessions. Restart settles stray
-earlier launches before its final consent check (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`,
-R-BB0YW), so a late refusal leaves only what that settle did to earlier launches and leaves the current agent and tabs
-untouched. The next attempt asks again from the current state, skipping its question again if the setting remains on.
+A Replace that is refused before it creates anything leaves only the old session (R-2PHC8). One that is refused when it
+removes the old session has already created the new one, and reports both sessions. Restart settles stray earlier
+launches before its final consent check (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-BB0YW),
+so a late refusal leaves only what that settle did to earlier launches and leaves the current agent and tabs untouched.
+The next attempt asks again from the current state, skipping its question again if the setting remains on.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed_run_before_creating,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
 review
 
 ### R-7KJS4: Tabs opened after a tab-naming prompt
