@@ -5090,26 +5090,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## record-before-delete-tests-miss-order.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm writes down which Tensorlake items it still has to clean up before it deletes anything. If that
-  order were reversed, a crash could leave billed items nobody tracks, and some tests meant to catch this would still
-  pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/tensorlake/build_tests.rs:961-988 checks only the order of API calls. hosts_tests.rs:700 and
-  build_tests.rs:2037 fail the snapshot listing, which comes after both the save and the terminate. The refusal branch
-  in hosts.rs (about 660-672) is untested. Corrected in scope: the prepared path is covered by
-  verify_prepared_retirement (build_tests.rs:46-48), and the lifecycle path has a trigger test (hosts_tests.rs:2261).
-  R-2665F, R-9FJHP, R-9JRSS and R-0JKHE name these tests. Bucket: `other`. Other fits; the current code is in the right
-  order.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Check the stored record inside the fake's delete call, and add a case where the record cannot be
-  written and nothing may be terminated. About 50 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
 ## recipe-delete-create-wait-test-cannot-fail.md
 
 - Outcome: `fix code`

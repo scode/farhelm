@@ -330,7 +330,11 @@ async fn preparation_uses_source_disk_and_replacement_retains_current_snapshots(
     size.cpus = 4;
     size.memory_gb = 8;
     let old = ensure(&f, &frozen).await.unwrap().unwrap();
-    *f.api.verify_prepared_retirement.lock().unwrap() = Some((old.id.clone(), f.store.clone()));
+    *f.api.verify_retirement.lock().unwrap() = Some(Retirement {
+        store: f.store.clone(),
+        retired: old.id.clone(),
+        replacement: |state| state.prepared.as_ref().map(|prepared| prepared.id.as_str()),
+    });
     f.set_state(|state| state.prepared.as_mut().unwrap().prepared_at = 0)
         .await;
     let new = ensure(&f, &frozen).await.unwrap().unwrap();

@@ -54,11 +54,20 @@ struct MemoryApi {
     create_reply: StdMutex<Option<TensorlakeError>>,
     hold_create: watch::Sender<bool>,
     create_committed: watch::Sender<bool>,
-    /// Inspect durable replacement at the actual deletion boundary, not just
-    /// after both publication and retirement have already completed.
-    verify_prepared_retirement: StdMutex<Option<(String, HelmStore)>>,
     /// While set, no lookup of a sandbox or snapshot ever answers.
     hang: std::sync::atomic::AtomicBool,
+    /// Inspect durable replacement at the actual deletion boundary, not just
+    /// after both publication and retirement have already completed.
+    verify_retirement: StdMutex<Option<Retirement>>,
+}
+
+/// What deleting one particular snapshot must find in the store.
+#[derive(Clone)]
+struct Retirement {
+    store: HelmStore,
+    retired: String,
+    /// Reads the ID of the snapshot that took its place, built or prepared.
+    replacement: fn(&RecipeState) -> Option<&str>,
 }
 
 impl Default for MemoryApi {
@@ -75,8 +84,8 @@ impl Default for MemoryApi {
             create_reply: StdMutex::default(),
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
-            verify_prepared_retirement: StdMutex::new(None),
             hang: Default::default(),
+            verify_retirement: StdMutex::new(None),
         }
     }
 }
@@ -282,20 +291,21 @@ impl TensorlakeApi for MemoryApi {
         Ok(self.model().list_snapshots())
     }
     async fn delete_snapshot(&self, _: &ApiKey, id: &str) -> Result<(), TensorlakeError> {
-        let verify = self.verify_prepared_retirement.lock().unwrap().clone();
-        if let Some((retired, store)) = verify.filter(|(retired, _)| retired.as_str() == id) {
-            let state = store
+        let verify = self.verify_retirement.lock().unwrap().clone();
+        if let Some(expected) = verify.filter(|expected| expected.retired == id) {
+            let state = expected
+                .store
                 .tensorlake_recipe_row(RECIPE)
                 .await
                 .unwrap()
                 .unwrap()
                 .1;
             assert_ne!(
-                state.prepared.as_ref().unwrap().id,
-                retired,
+                (expected.replacement)(&state).expect("a replacement is recorded"),
+                expected.retired,
                 "replacement must be durable before old checkpoint deletion"
             );
-            assert!(state.retired_snapshots.contains(&retired));
+            assert!(state.retired_snapshots.contains(&expected.retired));
         }
         self.call("delete_snapshot", id)?;
         self.model().delete_snapshot(id)
@@ -1128,12 +1138,18 @@ async fn base_requirement_failures_stop_before_installing_and_keep_the_old_snaps
 ///
 /// Why: "Rebuild snapshot" swaps snapshots; deleting the old one first would
 /// leave the recipe with none if the build then failed, and keeping it would
-/// bill forever.
+/// bill forever. The fake reads the stored recipe inside the delete call,
+/// since the finished build looks the same in either order.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn a_rebuild_deletes_the_old_snapshot_only_after_recording_the_new_one() {
     let f = fixture().await;
     f.build().await;
     let old = f.state().await.snapshot.unwrap().id;
+    *f.api.verify_retirement.lock().unwrap() = Some(Retirement {
+        store: f.store.clone(),
+        retired: old.clone(),
+        replacement: |state| state.snapshot.as_ref().map(|built| built.id.as_str()),
+    });
     f.build().await;
     let state = f.state().await;
     let new = state.snapshot.unwrap().id;
@@ -2353,9 +2369,12 @@ async fn a_failed_builder_record_leaves_the_builder_for_reconciliation() {
 }
 
 /// Spec: a pending create's builder found by its name is recorded before it is
-/// terminated; when the snapshot listing then fails, the record stays (the
-/// terminated builder no longer answers to its name), and a fresh engine
-/// over the same store, as after a helm restart, deletes its snapshot.
+/// terminated. When that record cannot be written, the build fails with the
+/// builder still running and its create still pending, so a later build can
+/// find it again. When the write works and the snapshot listing then fails,
+/// the record stays (the terminated builder no longer answers to its name),
+/// and a fresh engine over the same store, as after a helm restart, deletes
+/// its snapshot.
 ///
 /// Why: terminating first and recording never would leave the builder's
 /// snapshots unattributable once its name stops resolving, billing for
@@ -2370,7 +2389,27 @@ async fn a_builder_found_by_name_is_recorded_before_it_is_terminated() {
     };
     f.set_state(|state| state.pending_create_at = Some(now_secs()))
         .await;
-    assert!(f.state().await.pending_create_at.is_some());
+    let pending = f.state().await.pending_create_at;
+    assert!(pending.is_some());
+    f.builds
+        .snapshots
+        .fail_builder_record
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    f.build().await;
+    let state = f.state().await;
+    assert_eq!(
+        state.last_failure.as_ref().unwrap().step,
+        BuildStep::Cleaning
+    );
+    assert_eq!(
+        (state.builder_sandbox_id, state.pending_create_at),
+        (None, pending)
+    );
+    assert_eq!(
+        f.api.ops(),
+        [format!("get_sandbox {}", f.builder)],
+        "nothing may be terminated without its record"
+    );
     f.api.fail_once(
         "list_snapshots ",
         TensorlakeError::Status {

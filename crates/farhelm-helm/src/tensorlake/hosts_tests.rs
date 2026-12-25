@@ -1099,9 +1099,11 @@ async fn removal_without_a_recorded_id_finds_the_sandbox_by_name() {
 /// not sweep keep billing (goal criterion 5).
 ///
 /// Spec: a removal with an outstanding create saves the id it found by
-/// name before terminating; when its snapshot listing then fails, the row
-/// keeps that id, and a retry after the name stops resolving terminates and
-/// sweeps by the saved id before issuing its proof.
+/// name before terminating. When it cannot save the id, it fails with the
+/// sandbox untouched and the create still pending. When it can and its
+/// snapshot listing then fails, the row keeps that id, and a retry after the
+/// name stops resolving terminates and sweeps by the saved id before issuing
+/// its proof.
 #[farhelm_testtrace::test]
 async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
     let api = FakeApi::default()
@@ -1120,28 +1122,43 @@ async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
         );
     let (_dir, store, tensorlake) = service(&api).await;
     let host = plant(&store, "dev", "farhelm-host-k7q2-dev-m3x9", "rust", None).await;
+    let pending = crate::environment::recipes::now_secs();
+    let key = crate::tensorlake::reach::fingerprint_of(KEY);
     store
-        .set_tensorlake_pending_create(
-            host,
-            Some((
-                crate::environment::recipes::now_secs(),
-                crate::tensorlake::reach::fingerprint_of(KEY),
-            )),
-        )
+        .set_tensorlake_pending_create(host, Some((pending, key)))
         .await
         .unwrap();
-    assert!(
-        row(&store, host)
-            .await
-            .tensorlake
-            .unwrap()
-            .pending_create_at
-            .is_some()
-    );
+    store
+        .connection_for_test()
+        .lock()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_recovered_id BEFORE UPDATE OF tensorlake_sandbox_id ON hosts
+             BEGIN SELECT RAISE(ABORT, 'injected sandbox ID write failure'); END;",
+        )
+        .unwrap();
     tensorlake
         .delete_sandbox(&row(&store, host).await)
         .await
-        .expect_err("the failed listing fails the first removal");
+        .expect_err("a removal that cannot save the id must stop");
+    assert_eq!(
+        api.calls(),
+        ["get farhelm-host-k7q2-dev-m3x9"],
+        "nothing may be terminated without its record"
+    );
+    let binding = row(&store, host).await.tensorlake.unwrap();
+    assert_eq!(
+        (binding.sandbox_id, binding.pending_create_at),
+        (None, Some(pending))
+    );
+    store
+        .connection_for_test()
+        .lock()
+        .execute_batch("DROP TRIGGER refuse_recovered_id")
+        .unwrap();
+    tensorlake
+        .delete_sandbox(&row(&store, host).await)
+        .await
+        .expect_err("the failed listing fails the removal");
     assert!(api.calls().contains(&"terminate sbx-9".to_string()));
     assert_eq!(
         row(&store, host)
@@ -1156,13 +1173,13 @@ async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
 
     // Tensorlake forgets the terminated sandbox: its name no longer resolves.
     api.0.lock().unwrap().sandboxes.clear();
-    let first_attempt = api.calls().len();
+    let earlier = api.calls().len();
     let proof = tensorlake
         .delete_sandbox(&row(&store, host).await)
         .await
         .expect("the retry finishes the job");
     assert_eq!(
-        api.calls()[first_attempt..],
+        api.calls()[earlier..],
         [
             "terminate sbx-9",
             "get sbx-9",
