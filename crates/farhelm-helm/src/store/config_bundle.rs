@@ -183,7 +183,10 @@ enum Table {
 /// `every_carried_column_is_written_by_an_import` test, which looks for each
 /// carried column in the import's own SQL statements; the import's column
 /// lists are written by hand, so that test is what keeps a newly carried
-/// column from being exported and then silently dropped.
+/// column from being exported and then silently dropped. For SSH hosts, the
+/// checkout settings, the preferences and a recipe's times,
+/// `every_setting_arrives_in_its_own_column` also checks that the value
+/// written is the column's own and not its neighbor's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
     /// Portable as stored; the import validates it and writes the bundle's
@@ -4266,6 +4269,162 @@ mod tests {
                         written.contains(*column),
                         "{table}.{column} is carried in the bundle but no import statement writes it"
                     );
+                }
+            }
+        }
+    }
+
+    /// Why: an import binds its values by position, against column lists
+    /// written by hand. Two of them swapped would hand one setting's value to
+    /// another, a permission grant's included, and
+    /// `every_carried_column_is_written_by_an_import` cannot see that, because
+    /// both columns are still named. R-YQD2C promises a replaced
+    /// configuration, not a shuffled one.
+    /// Specifies: every setting of an SSH host, the checkout settings, the
+    /// preferences and a recipe's two times arrives in the column of its own
+    /// name after an export and an import. A host's credential choices and
+    /// tunnels are left to the tests of their own.
+    ///
+    /// A field that holds a value gets one no other field of its row has. A
+    /// switch holds only 0 or 1, so one import tells no more than two switches
+    /// apart. Each switch therefore gets a number within its row, counted from
+    /// 1, and import N plants digit N of every number: two different numbers
+    /// differ in some digit. The switches come from [`TABLES`], so a newly
+    /// carried one is numbered here by itself, and a new column that cannot
+    /// hold 0 and 1 fails the test until it gets a value.
+    #[farhelm_testtrace::test]
+    async fn every_setting_arrives_in_its_own_column() {
+        /// One row the import writes: how to find it on either side, its
+        /// fields with their values as SQL literals, and its switches.
+        struct Row {
+            table: &'static str,
+            find: &'static str,
+            values: &'static [(&'static str, &'static str)],
+            switches: Vec<&'static str>,
+        }
+        /// What an import writes to `table`, apart from the columns that find
+        /// the row and those that have a value listed.
+        fn switches(table: &str, values: &[(&str, &str)]) -> Vec<&'static str> {
+            let Some(Table::Portable(columns)) = classify(table) else {
+                panic!("{table} is portable");
+            };
+            columns
+                .iter()
+                .filter(|(column, treatment)| {
+                    // Grants are `Special`, since they travel only on SSH hosts.
+                    (*treatment == Carried || column.ends_with("_without_asking"))
+                        && !["singleton", "kind", "destination", "name"].contains(column)
+                        && !values.iter().any(|(valued, _)| valued == column)
+                })
+                .map(|(column, _)| *column)
+                .collect()
+        }
+        // Values as the import writes them: it normalizes the JSON fields and
+        // the list of file extensions.
+        const HOST: &[(&str, &str)] = &[
+            ("remote_farhelm", "'/opt/dev/bin/farhelm'"),
+            ("remote_state_dir", "'/srv/dev/farhelm'"),
+            ("host_identity", "'remote-identity-1'"),
+            ("alias", "'Builder'"),
+            ("icon", "'rocket'"),
+            ("color", "'copper'"),
+        ];
+        const RECIPE: &[(&str, &str)] = &[("created_at", "5"), ("updated_at", "6")];
+        const CHECKOUT: &[(&str, &str)] = &[("root", "'~/src'"), ("post_clone", "'make setup'")];
+        const PREFERENCES: &[(&str, &str)] = &[
+            ("list_sort", "'title'"),
+            ("remembered_permissions", "'approve'"),
+            (
+                "remembered_wrapper_prefixes",
+                r#"'{"codex":["nice","-n"]}'"#,
+            ),
+            ("open_extensions", "'json, md'"),
+            ("quick_launch_template", "'local-run'"),
+            ("template_shortcuts", r#"'{"1":"remote-run"}'"#),
+            ("feedback_contact", "'me@example.com'"),
+            ("terminal_link_click", "'both'"),
+            ("appearance", "'dark'"),
+            ("sidebar_width", "401"),
+            ("terminal_text_size", "17"),
+            ("idle_auto_suspend_minutes", "43"),
+            ("voice_shortcut", "'f8'"),
+            ("voice_preamble", "'Listen carefully:'"),
+        ];
+        let rows = [
+            Row {
+                table: "hosts",
+                find: "destination = 'dev@build.example'",
+                values: HOST,
+                switches: switches("hosts", HOST),
+            },
+            Row {
+                table: "checkout_config",
+                find: "singleton = 1",
+                values: CHECKOUT,
+                switches: switches("checkout_config", CHECKOUT),
+            },
+            Row {
+                table: "preferences",
+                find: "singleton = 1",
+                values: PREFERENCES,
+                switches: switches("preferences", PREFERENCES),
+            },
+            Row {
+                table: "tensorlake_recipes",
+                find: "name = 'web'",
+                values: RECIPE,
+                switches: switches("tensorlake_recipes", RECIPE),
+            },
+        ];
+        // The digits of the largest number, and so the imports it takes.
+        let largest = rows.iter().map(|row| row.switches.len()).max().unwrap_or(0);
+        let digits = usize::BITS - largest.leading_zeros();
+
+        let (_source_dir, source) = store().await;
+        populate_source(&source);
+        // An identity of its own, because an import takes the grants off a
+        // host that is this machine.
+        let destination = destination(Some("dest-identity")).await;
+        for digit in 0..digits {
+            let planted = |row: &Row| -> Vec<(&'static str, String)> {
+                let values = row
+                    .values
+                    .iter()
+                    .map(|(name, sql)| (*name, sql.to_string()));
+                let switches = (1usize..).zip(&row.switches);
+                values
+                    .chain(
+                        switches.map(|(number, name)| (*name, ((number >> digit) & 1).to_string())),
+                    )
+                    .collect()
+            };
+            for row in &rows {
+                let assignments: Vec<String> = planted(row)
+                    .iter()
+                    .map(|(name, sql)| format!("{name} = {sql}"))
+                    .collect();
+                exec(
+                    &source,
+                    &format!(
+                        "UPDATE {} SET {} WHERE {}",
+                        row.table,
+                        assignments.join(", "),
+                        row.find
+                    ),
+                );
+            }
+            let bundle = source
+                .export_config_bundle(ExportConfigRequest::default())
+                .await
+                .expect("export");
+            import(&destination.store, &bundle.bytes).await;
+            for row in &rows {
+                for (name, sql) in planted(row) {
+                    let arrived: String = one(
+                        &destination.store,
+                        &format!("SELECT quote({name}) FROM {} WHERE {}", row.table, row.find),
+                    );
+                    assert_eq!(arrived, sql, "{}.{name}, import {digit}", row.table);
                 }
             }
         }

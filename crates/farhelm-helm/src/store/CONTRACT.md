@@ -353,5 +353,6 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::import_prunes_groups_emptie
 test:crates/farhelm-helm/src/store/config_bundle.rs::environment_hosts_and_recipe_artifacts_block_an_import_but_probe_claims_do_not,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_when_the_remote_hosts_changed_since_they_were_locked,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_version_mismatch_needs_explicit_acceptance,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_setting_arrives_in_its_own_column,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_reports_another_identity,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host

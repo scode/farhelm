@@ -77466,3 +77466,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 10 lines, tests included.
 - Execution: Fixed as decided. Change `owqmytvsqzup`, bookmark `plan/tests-helm-store/02-import-checks`,
   [#6537](https://github.com/scode/farhelm/pull/6537/changes).
+
+## import-column-order-untested.md
+
+- Outcome: `fix code`
+- Assessment: Importing settings copies many values per host, including permissions. If a future change swapped two of
+  them, a permission could be turned on that you never gave, and no test would notice. The current order is correct for
+  hosts. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/store/config_bundle.rs: every_carried_column_is_written_by_an_import (about 4167-4210) checks
+  column names only. Another test reads only commands_without_asking (about 4808), another compares the sum of five
+  grants (about 5069), the fixture sets only claude_trust (3811), and the preferences test (about 4889) checks a few
+  values. I compared SSH_HOST_INSERT (3248-3254) and CHECKOUT_UPDATE (3256) with their parameters (3361-3383, about
+  3405-3420): both are in order. Not verified: I did not compare all 35 preference bindings by hand. Bucket: `other`.
+  Other fits, since today's order is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add one export and import round trip with a distinct value in every field, permissions included.
+  About 80 lines, tests included.
+- Execution: Fixed as decided. Change `ynzymyousvsn`, bookmark `plan/tests-helm-store/03-import-columns`,
+  [#6538](https://github.com/scode/farhelm/pull/6538/changes).

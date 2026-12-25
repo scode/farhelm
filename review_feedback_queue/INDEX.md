@@ -2139,10 +2139,6 @@ consequences.
   `replay_complete` (`farhelm-helm-client/src/fake/terminal.rs:307`) emits a second or late end-of-replay event that the
   real stream drops, and `parity.rs` never sends one.
 
-- [`import-column-order-untested.md`](import-column-order-untested.md) — Test gap: the import binds grants, switches and
-  35 preferences by position (`store/config_bundle.rs` near 3248), and the grant test only sums the five permissions, so
-  a swap would pass.
-
 - [`podman-claim-images-helpers-untested.md`](podman-claim-images-helpers-untested.md) — Test gap: the test cited by
   `R-H69T6` pins a container host's claim with a session container only (`store/podman.rs:888`), so the images and
   helpers half of the guard is untested.
