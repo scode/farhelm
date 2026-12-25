@@ -324,13 +324,15 @@ struct Refused {
 struct OpenCard {
     /// The request the card is for.
     id: String,
-    /// The body's scroll state: a different card starts at its top.
+    /// The body's scroll state: a different card starts at its top, or at its refusal if its last answer was refused.
     body_scroll: gpui::ScrollHandle,
     /// Copy ID's focus handle, where focus goes when the user opens the card from its focused header. One per card: a
     /// handle shared by all of them would pass focus silently from a card that went away to the next one.
     copy_id: FocusHandle,
     /// Focus has just moved to Copy ID, which no frame had drawn yet, so it still has to be brought into view.
     reveal_copy_id: bool,
+    /// The refusal the card shows was scrolled to already ([`Region::card`]).
+    refusal_revealed: bool,
 }
 
 impl OpenCard {
@@ -340,6 +342,7 @@ impl OpenCard {
             body_scroll: gpui::ScrollHandle::new(),
             copy_id: cx.focus_handle().tab_stop(true),
             reveal_copy_id: false,
+            refusal_revealed: false,
         }
     }
 }
@@ -520,11 +523,18 @@ impl Region {
             });
         let opened = self.opened(&approval.id, cx);
         let (body_scroll, copy_id) = (opened.body_scroll.clone(), opened.copy_id.clone());
+        // A refusal can appear below the visible part of a long card, where the user would see the buttons come back and
+        // no reason. So the first frame that draws it scrolls to it, and only that one: the user may scroll away then. A
+        // frame without a refusal ends that, and so does the next press ([`Self::answer`]).
+        let refusal_was_revealed =
+            std::mem::replace(&mut opened.refusal_revealed, refusal.is_some());
+        let reveal_refusal = refusal.is_some() && !refusal_was_revealed;
         let state = CardState {
             width: place.width,
             waiting,
             busy: answering || !self.arming.read(cx).armed(),
             refusal,
+            reveal_refusal,
             measure: Some(self.pinned.card.clone()),
             bar_watch: Some(BarWatch {
                 arming: self.arming.clone(),
@@ -576,6 +586,10 @@ impl Region {
         cx: &mut Context<Self>,
     ) {
         self.refused = None;
+        // A press can be refused at once and in the same words, with no frame between that draws the card without them.
+        if let Some(open) = self.open.as_mut() {
+            open.refusal_revealed = false;
+        }
         let mark = Mark::take(cx);
         let id = approval.id.clone();
         match (&approval.action, answer) {

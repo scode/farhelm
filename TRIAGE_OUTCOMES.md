@@ -6096,30 +6096,6 @@
   comments and tests. About 25 lines, tests included.
 - Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
 
-## approval-refusal-reason-below-fold.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press Always allow on a long approval card and it fails, for example because the host was reinstalled.
-  The buttons go dim and come back with no visible explanation, because the reason was added further down, in the part
-  you have to scroll to. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. approvals/card.rs
-  `card` puts the refusal in the scrolling body, after the facts, all text boxes and the lead note; only the header,
-  From line and answers are pinned (R-ZGZWJ). Region keeps the body's scroll position while the card stays expanded, and
-  nothing scrolls to a refusal that appears. The card is capped at 75% of the pane, and text boxes have a minimum
-  height, so a launch card with several boxes overflows in an ordinary laptop-size window. The queued plan
-  `approvals-show-hidden-text.md` adds a "N more lines" row above the buttons, which hints that something is below but
-  not that an answer failed. Not verified: The window heights at which it overflows are estimates, in the finding and
-  here. Bucket: `other`. `other` is right: such failures are rare and the message can be reached.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
-  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-ZGZWJ.
-- Completion criteria: Pin the refusal next to the answer buttons, or scroll the card's body to it when it first
-  appears. Pinning moves the buttons, which the queued plan `card-presses-hit-their-target.md` then pauses for a moment.
-  About 50 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
-
 ## agent-restart-card-omits-fresh-start.md
 
 - Outcome: `fix spec+code`

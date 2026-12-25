@@ -2327,10 +2327,6 @@ consequences.
   (`farhelm-input-mapping/src/pointer.rs:214`) takes one line as one notch, but GPUI on Linux sends three lines per
   notch, so the wheel moves history 150 pixels instead of 50 and Alt+wheel 750.
 
-- [`approval-refusal-reason-below-fold.md`](approval-refusal-reason-below-fold.md) — On a tall approval card a refused
-  answer's reason is drawn at the end of the scrolling body, out of sight, and nothing scrolls to it
-  (`approvals/card.rs:158`; `R-J5RH7`; heights estimated).
-
 - [`agent-restart-card-omits-fresh-start.md`](agent-restart-card-omits-fresh-start.md) — An agent's Restart card for
   Claude shows only the resume command, but Allow runs the start command and a new conversation when the transcript is
   missing and no finished turn is recorded (`approvals/model.rs:821`; `R-6CE4M`).

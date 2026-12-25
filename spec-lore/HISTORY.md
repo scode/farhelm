@@ -179,6 +179,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing is hidden, over one that comes and goes and would move the answers. It counts as a pinned part (R-AVDHZ,
   R-83KZX). Source: the triage outcome `approval-card-hides-initial-prompt.md` and the planning page of the
   `approvals-show-hidden-text` plan.
+- 2026-12-24 (R-ZGZWJ): the maintainer decided that "whatever was dropped or refused is reported where you acted", and
+  approved this text. The reason for a refused answer stood in the card's scrolling text, before the notes, so on a long
+  card the buttons went busy and came back with nothing to see. It now ends that text, and the card scrolls to it;
+  pinning it beside the answers was the alternative, but a reason has no longest length, so it would need a scroll box
+  of its own and would move the buttons. Source: the triage outcome `approval-refusal-reason-below-fold.md` and the
+  `approval-cards-tell-everything` plan.
 - 2026-12-24 (R-C8FF5, R-SJSYW): the maintainer decided that an uninstall Farhelm continues on a host it isn't connected
   to says that sessions there couldn't be checked and any still running will end. The rules had treated a stopped
   supervisor as proof that no session runs, but sessions outlive it, and the uninstall ended them without a word. The

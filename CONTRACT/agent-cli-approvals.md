@@ -94,7 +94,8 @@ inside a sandbox or container in agent-cli-environments.
   card's header and answer bar stay visible (short-viewport exception in R-AVDHZ).
 - R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls, and a card with more below its visible
   part says about how many lines directly above the answers (not when the region scrolls as a whole, R-AVDHZ); other
-  requests scroll in their own list of about three headers below the card; a late-answer notice stays above it.
+  requests scroll in their own list of about three headers below the card; a late-answer notice stays above it. When an
+  answer is refused, as much of the reason as fits comes into view on the card.
 - R-ZT5HP: Deny sits apart at the right of the answer bar, and the buttons wrap in narrow panes without scrolling out of
   reach.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
@@ -499,12 +500,20 @@ The line that says how much more there is is pinned with the answers. Every card
 hidden, so it never moves the answers or the region. When the region scrolls as a whole (R-AVDHZ) it is blank too: the
 answers then come after all of the card's text.
 
+The reason stands at the end of the card's text, directly above what is pinned with the answers. The card scrolls to it
+once, when it appears; after that the user can scroll away. When the pinned parts leave the text almost no room, little
+or none of the reason fits, and the line above the answers says that there is more. When the region scrolls as a whole
+(R-AVDHZ), nothing is scrolled; the reason appears directly above the answers.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_with_more_below_says_so_directly_above_its_answers,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_line_above_the_answers_never_moves_the_region_back_and_forth,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_late_notice_shows_in_the_region_until_dismissed
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_late_notice_shows_in_the_region_until_dismissed,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_refusal_comes_into_view_once,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_later_refusal_on_the_same_card_comes_into_view_too,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_refusal_shows_beside_the_answers_where_the_region_scrolls_as_a_whole
 
 ### R-ZT5HP: The answer bar
 
