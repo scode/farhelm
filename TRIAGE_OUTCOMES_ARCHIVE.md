@@ -67001,3 +67001,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `uqvqlpqwzsnp`, bookmark
   `plan/host-updates-land-safely/02-show-download`,
   [#6197](https://github.com/scode/farhelm/pull/6197/changes).
+
+## identity-refusal-shown-as-host-error.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm sees that a host isn't the machine it knew, or is listed twice, and stops. The panel still offers
+  Update. If you click it, the refusal looks like an error reported by the host, although it was Farhelm's own decision.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. require_update_trusted
+  (crates/farhelm-helm/src/provisioning/service.rs:3705-3737) returns a BackendFailure with Farhelm's explanation in the
+  part shown as host output, and HTTP reports it as a gateway error. The panel offers Update in both states
+  (offers.rs:565-622). The test (provisioning.rs, about 5146) only checks for "identity is frozen". This is one case of
+  helm-errors-quoted-as-host-stderr.md. Bucket: `other`. `other` is right: the refusal itself is correct and safe.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Return it as an ordinary refusal with one full sentence, both when planning and when confirming.
+  About 35 lines, tests included.
+- Execution: Fixed as decided. Change `kutpsqtwzuos`, bookmark
+  `plan/host-updates-land-safely/03-identity-refusals`,
+  [#6198](https://github.com/scode/farhelm/pull/6198/changes).

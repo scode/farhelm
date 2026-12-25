@@ -3646,10 +3646,6 @@ consequences.
   again (`provisioning/service.rs:3378`, `:3524`), so a Linux host whose home or processor changed gets the old plan and
   fails at the last step without naming the cause (`R-1NQV8`, `R-FPR86`).
 
-- [`identity-refusal-shown-as-host-error.md`](identity-refusal-shown-as-host-error.md) — `require_update_trusted`
-  (`provisioning/service.rs:3727`) passes Farhelm's own identity advice as host stderr, so Update shows it as an escaped
-  quote from the host and answers 502 instead of 409.
-
 - [`add-host-takeover-test-omits-request.md`](add-host-takeover-test-omits-request.md) — Test gap:
   `takeover_discovery_waits_for_one_user_confirmation` (`provisioning.rs:5870`), cited by `R-T95MM`, never checks that
   the connection asks to take over, so it passes if the host is only registered.
@@ -6307,12 +6303,11 @@ consequences.
   the update again; running it again is always refused until they adopt.
 
 - [`host-refusals-use-internal-words.md`](host-refusals-use-internal-words.md) — When something changes between a click
-  and the work, messages say 'Plan again', 'probe again', 'ADD used it as-is' or 'changed after UPDATE planning', naming
-  steps the app has no control for; after an identity change the advice cannot work.
+  and the work, messages say 'probe again', 'ADD used it as-is' or 'changed since UPDATE planning', naming steps the app
+  has no control for.
 
-- [`host-refusals-number-hosts.md`](host-refusals-number-hosts.md) — Several setup and update refusals say 'host 3' or
-  show raw values such as Some("..."), but the app lists hosts by name, so the user cannot tell which host to remove or
-  change.
+- [`host-refusals-number-hosts.md`](host-refusals-number-hosts.md) — Several host refusals say 'host 3' or show raw
+  values such as Some("..."), but the app lists hosts by name, so the user cannot tell which host is meant.
 
 - [`hosts-update-all-includes-current-hosts.md`](hosts-update-all-includes-current-hosts.md) — Update all in Hosts
   promises to update hosts 'with an available update' but also reinstalls hosts that are already current and tries

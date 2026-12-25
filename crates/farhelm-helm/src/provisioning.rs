@@ -4736,13 +4736,16 @@ mod tests {
                 }
                 Some(identity) => {
                     assert!(
-                        text.contains("identity changed after UPDATE planning"),
+                        text.contains(&format!(
+                            "it now reports host ID {} instead of the expected {}",
+                            crate::manager::peer_text(identity),
+                            crate::manager::peer_text("recorded-identity"),
+                        )),
                         "{text}"
                     );
-                    assert!(
-                        text.contains(identity) && text.contains("Plan again"),
-                        "{text}"
-                    );
+                    // Planning again would be refused too, so the way out has to be named.
+                    assert!(text.contains("Choose Adopt or fix"), "{text}");
+                    assert!(!text.contains("host stderr"), "{text}");
                 }
             }
             assert!(
@@ -5030,7 +5033,10 @@ mod tests {
             Case {
                 name: "duplicate",
                 refuse: |script| script.identity = Some("twin-identity".to_string()),
-                expect: &["\"twin-identity\" belongs to host", "remove that entry"],
+                expect: &[
+                    "\"twin.example\" in your list of hosts has the same host ID (\"twin-identity\")",
+                    "Remove that host",
+                ],
             },
         ];
         for case in cases {
@@ -5281,8 +5287,25 @@ mod tests {
         assert!(service.memory.lock().await.plans.is_empty());
     }
 
+    /// The sentence of an Update refused while planning. The type is what
+    /// makes the reply a 409 rather than a host failure's 502, and the text
+    /// must not pass for the host's words.
+    fn refused_update(error: anyhow::Error) -> String {
+        let Some(ProvisioningRequestError::Refused(message)) = error.downcast_ref() else {
+            panic!("an open identity decision is an ordinary refusal: {error:#}");
+        };
+        assert!(!message.contains("host stderr"), "{message}");
+        message.clone()
+    }
+
     /// UPDATE is not an identity-resolution mechanism: both frozen mismatch
-    /// and duplicate rows are refused before host inspection begins.
+    /// and duplicate rows are refused before host inspection begins, each in
+    /// one sentence of Farhelm's own that says what to do about it.
+    ///
+    /// Why the wording matters: these refusals used to read as output of the
+    /// host, and a host listed twice was told apart only by an internal
+    /// number nothing on screen shows. Once the other entry is removed, the
+    /// advice is Retry alone.
     #[farhelm_testtrace::test]
     async fn update_refuses_identity_freeze_states() {
         let (builder, mismatch_host) = FleetBuilder::new()
@@ -5318,7 +5341,11 @@ mod tests {
             .plan_update(mismatch_host)
             .await
             .expect_err("identity mismatch must refuse UPDATE");
-        assert!(error.to_string().contains("identity is frozen"));
+        assert_eq!(
+            refused_update(error),
+            "Farhelm can't update this host because it now reports host ID \"identity-new\" instead \
+             of the expected \"identity-old\". Choose Adopt or fix this host's destination first."
+        );
         assert!(backend.operations.lock().unwrap().is_empty());
 
         let shared = || HostScript {
@@ -5353,11 +5380,93 @@ mod tests {
             .plan_update(duplicate)
             .await
             .expect_err("duplicate identity must refuse UPDATE");
-        assert!(
-            error
-                .to_string()
-                .contains("duplicates another registry row")
+        let other = if duplicate == first {
+            "second.example"
+        } else {
+            "first.example"
+        };
+        assert_eq!(
+            refused_update(error),
+            format!(
+                "Farhelm can't update this host because {other:?} in your list of hosts has the \
+                 same host ID (\"shared-identity\"). Remove that host or change this host's \
+                 destination, then choose Retry."
+            )
         );
+
+        // The user follows that advice but hasn't pressed Retry yet.
+        let removed = if duplicate == first { second } else { first };
+        harness.store.remove_host_row(removed, None).await.unwrap();
+        assert!(
+            matches!(
+                harness.manager.state(duplicate),
+                Some(HostState::Duplicate { .. })
+            ),
+            "premise: the host stays marked as listed twice until Retry"
+        );
+        assert_eq!(
+            refused_update(service.plan_update(duplicate).await.unwrap_err()),
+            "Farhelm can't update this host because another host had the same host ID \
+             (\"shared-identity\"), but it has since been removed. Choose Retry to connect this \
+             host."
+        );
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// The same refusal ends a run whose host's identity froze after the plan
+    /// was made: the user reads the identities and the remedy, not a quote of
+    /// "host stderr", and nothing on the host has changed.
+    #[farhelm_testtrace::test]
+    async fn an_identity_frozen_after_planning_refuses_the_confirmed_update() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "changing.example",
+                HostScript {
+                    identity: Some("identity-old".to_string()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness.await_refreshed_as(host, "identity-old", 0).await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        *backend.probe.lock().unwrap() = None;
+        *backend.repeat_probe.lock().unwrap() = Some(RepeatProbe {
+            identity: Some("identity-old".into()),
+            dial_farhelm: root.path().join("farhelm"),
+            dial_state_dir: Some(root.path().join("state")),
+        });
+        let service = service(&harness, backend.clone(), root.path());
+        let planned = service.plan_update(host).await.unwrap();
+
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("identity-new".to_string());
+        });
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(host, |state| {
+                matches!(state, HostState::IdentityMismatch { .. })
+            })
+            .await;
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: planned.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let message = view.message.unwrap_or_default();
+        assert!(
+            message.contains("\"identity-new\" instead of the expected \"identity-old\""),
+            "{message}"
+        );
+        assert!(!message.contains("host stderr"), "{message}");
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
@@ -6226,14 +6335,7 @@ mod tests {
                 .to_string()
                 .contains("ab12")
         );
-        assert!(
-            service
-                .plan_update(host)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("ab12")
-        );
+        assert!(refused_update(service.plan_update(host).await.unwrap_err()).contains("ab12"));
         assert!(
             service
                 .plan_uninstall(host)
@@ -6299,7 +6401,14 @@ mod tests {
             .unwrap();
         let failed = wait_finished(&service, accepted.host_id).await;
         assert_eq!(failed.status, RunStatus::Failed);
-        assert!(failed.message.unwrap().contains("identity changed"));
+        assert_eq!(
+            failed.message.as_deref(),
+            Some(
+                "Farhelm can't update this host because it now reports host ID \"other-identity\" \
+                 instead of the expected \"expected-identity\". Choose Adopt or fix this host's \
+                 destination first."
+            )
+        );
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
@@ -9507,7 +9616,7 @@ if gate.exists():
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
-        for (alias, shown) in [(None, "local (this machine)"), (Some("desk"), "desk")] {
+        for (alias, shown) in [(None, "Local (this machine)"), (Some("desk"), "desk")] {
             harness.store.update_alias(local, alias).await.unwrap();
             let error = service.plan_uninstall(remote).await.unwrap_err();
             assert!(matches!(
@@ -13693,13 +13802,12 @@ if gate.exists():
     }
 
     /// UPDATE planning refuses a host whose supervisor now reports a different
-    /// identity, naming the stored identity as what the host *is* and the
-    /// reported one as what was *expected*.
+    /// identity, also when its own check is the first to notice.
     ///
-    /// Why: this refusal and the local-probe one above are the two places
-    /// provisioning builds the identity-mismatch error, and both used to put
-    /// the identities in each other's slots, telling an operator deciding
-    /// whether to adopt the new identity which one was on record backwards.
+    /// Why: this refusal and the local-probe one above both used to put the
+    /// identities in each other's slots, telling an operator deciding whether
+    /// to adopt the new identity which one was on record backwards.
+    /// Specified: the same sentence as when the connection noticed first.
     #[farhelm_testtrace::test]
     async fn update_planning_names_the_recorded_identity_as_the_hosts() {
         let harness = harness().await;
@@ -13740,14 +13848,11 @@ if gate.exists():
             .plan_update(host)
             .await
             .expect_err("a changed identity must refuse the plan");
-        let text = format!("{error:#}");
-        assert!(
-            text.contains("identity is Some(\"recorded-identity\")"),
-            "the recorded identity must be the one the host is on record as: {text}"
-        );
-        assert!(
-            text.contains("not the expected \"reported-identity\""),
-            "the reported identity must be the expected one: {text}"
+        assert_eq!(
+            refused_update(error),
+            "Farhelm can't update this host because it now reports host ID \"reported-identity\" \
+             instead of the expected \"recorded-identity\". Choose Adopt or fix this host's \
+             destination first."
         );
     }
 
