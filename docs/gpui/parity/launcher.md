@@ -484,8 +484,10 @@ operation store, not the view, settles a reply (R-1ASHS;
 preferences as the helm last pushed them, with no read to go stale (R-A39SS); the quick-launch naming cases (567, 658)
 are the templates area's.
 
-- 59 and 901, another session opening, its Stop going out beside the create, and a row menu opened meanwhile staying
-  open through the create's success: `launcher::pending_tests::the_window_keeps_working_while_a_create_is_out`.
+- 59 and 901, another session opening, its Stop going out beside the create, and a Rename editor opened meanwhile
+  staying open through the create's success: `launcher::pending_tests::the_window_keeps_working_while_a_create_is_out`.
+  901's row menu closes instead, since the success changes its items (R-2805S):
+  `launcher::pending_tests::a_session_menu_closes_when_the_launch_it_waits_for_ends`.
 - 345, New's, and 59's typing half (the open session's terminal holding the keyboard while the create is out; what it
   does with the keys is the terminal's):
   `launcher::pending_tests::a_launchs_success_leaves_the_keyboard_in_the_session_switched_to`.

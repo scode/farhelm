@@ -18,6 +18,7 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::menu::MenuEntry;
 use super::{
     SessionList, menu, pin_drag, pins, queued_preference::QueuedPreference, selection::Listed,
     status,
@@ -384,6 +385,9 @@ pub(super) enum MoveTargets {
 /// Offer destinations based on the whole roster, skipping a destination
 /// only if every targeted session is already there. The submenu handles
 /// focus and dismissal exactly as it does for Mute.
+///
+/// The entry's face is the trigger's alone, so destinations that come or go
+/// while the submenu is open do not close the menu it belongs to.
 pub(super) fn move_menu(
     id: &'static str,
     focus: &FocusHandle,
@@ -392,7 +396,7 @@ pub(super) fn move_menu(
     apply: impl Fn(Destination, &mut Window, &mut App) + Clone + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> MenuEntry {
     let (keys, single) = match targets {
         MoveTargets::Row(key) => (vec![key], true),
         MoveTargets::Marked(keys) => (keys, false),
@@ -408,7 +412,8 @@ pub(super) fn move_menu(
     .description("Keep related sessions together")
     .disabled(busy)
     .focus(focus);
-    submenu(
+    let face = item.face();
+    let element = submenu(
         id.into(),
         item,
         focus,
@@ -479,7 +484,8 @@ pub(super) fn move_menu(
         },
         window,
         cx,
-    )
+    );
+    MenuEntry { face, element }
 }
 
 /// Recheck membership at acceptance so a stale menu never sends a

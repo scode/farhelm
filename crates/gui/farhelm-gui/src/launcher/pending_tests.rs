@@ -2,7 +2,8 @@
 //! the rest of the window keeps working, and what the reply then does respects what the user did meanwhile. Ported
 //! from the old app's `nonblocking-launch` spec at reference commit `24bc0580`, whose point was that a pending New is
 //! not a modal: R-S5F31 and R-CQBAQ have the launcher close while its create is out so the page is not isolated, and
-//! R-PZA4M has its reply leave "focus, panels, menus and dialogs ... as the user left them" once they have moved on.
+//! R-PZA4M has its reply leave "focus, panels, menus and dialogs ... as the user left them" once they have moved on,
+//! except a session menu whose items the reply changes (R-2805S).
 //!
 //! Also here: a YOLO question for a launch the user moved on from, which waits behind its notice and, once answered,
 //! sends the same draft wherever the user went meanwhile.
@@ -47,12 +48,13 @@ fn fleet(rows: &[Fixture], visited: &[&str]) -> Vec<CollectionState> {
 // ---- Tests ---------------------------------------------------------------------------------------------------------
 
 /// A pending New holds nothing but its own draft: with its create out, another session opens, that session's Stop goes
-/// out beside the create, and a row menu opened meanwhile stays open when the create succeeds (nonblocking-launch.spec's
-/// "a pending New keeps one immutable draft while sidebar, switcher and terminal work" and "a row menu opened during New
-/// survives its accepted completion"; the terminal holding the keyboard is in the next test). Why:
+/// out beside the create, and a Rename editor opened meanwhile stays open when the create succeeds
+/// (nonblocking-launch.spec's "a pending New keeps one immutable draft while sidebar, switcher and terminal work"; its
+/// "a row menu opened during New survives its accepted completion" no longer holds, as the next test says; the terminal
+/// holding the keyboard is in the one after). Why:
 /// the old app's New was modal while its create was out, so a slow host froze the whole window. Specified: with a open
-/// and the create out, a click on b's row opens b; b's menu Stop sends one `POST /api/sessions/b/stop`; c's menu opened;
-/// then the create succeeds as d: c's menu is still open with the keyboard where it was, and b is still open.
+/// and the create out, a click on b's row opens b; b's menu Stop sends one `POST /api/sessions/b/stop`; c's Rename
+/// opened; then the create succeeds as d: c's Rename is still open with the keyboard where it was, and b is still open.
 #[gpui::test]
 fn the_window_keeps_working_while_a_create_is_out(cx: &mut TestAppContext) {
     use crate::session_list::environment::{StopDisposition, stop_disposition};
@@ -79,14 +81,10 @@ fn the_window_keeps_working_while_a_create_is_out(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(stops.len(), 1, "b's Stop went out beside the create");
     test_support::click(cx, "session-menu-c");
-    assert!(drawn(cx, "session-menu"), "the premise: c's menu is open");
-    let in_menu = focused_id(cx);
-    assert!(
-        in_menu
-            .as_deref()
-            .is_some_and(|id| id.starts_with("session-menu-")),
-        "the premise: the menu holds the keyboard: {in_menu:?}"
-    );
+    test_support::click(cx, "session-menu-rename");
+    assert!(drawn(cx, "rename"), "the premise: c's Rename is open");
+    let in_editor = focused_id(cx);
+    assert!(in_editor.is_some(), "the premise: it holds the keyboard");
     created_as(
         &mut helm,
         cx,
@@ -95,15 +93,37 @@ fn the_window_keeps_working_while_a_create_is_out(cx: &mut TestAppContext) {
         session("d"),
     );
     assert!(
-        drawn(cx, "session-menu"),
-        "the menu stayed open through the success"
+        drawn(cx, "rename"),
+        "the editor stayed open through the success"
     );
-    assert_eq!(focused_id(cx), in_menu, "and kept the keyboard");
+    assert_eq!(focused_id(cx), in_editor, "and kept the keyboard");
     assert_eq!(
         selected(cx).as_deref(),
         Some("b"),
         "the selection stayed where the user left it"
     );
+}
+
+/// While a launch is pending, a session menu's Clone and Replace with… say that they wait for it. Its end takes those
+/// reasons away, which can move Stop and Delete below them, so the menu closes rather than put another item under the
+/// pointer: the one exception to a launch leaving menus alone (R-PZA4M, R-2805S). Specified: with a open and the create
+/// out, b's row clicked and c's menu opened, the create succeeds as d; the menu is closed and b is still open.
+#[gpui::test]
+fn a_session_menu_closes_when_the_launch_it_waits_for_ends(cx: &mut TestAppContext) {
+    let state = fleet(&[session("a"), session("b"), ended("c")], &["a"]);
+    let (mut helm, cx, create) = launched_over(cx, state, command_draft());
+    test_support::click(cx, "session-row-b");
+    test_support::click(cx, "session-menu-c");
+    assert!(drawn(cx, "session-menu"), "the premise: c's menu is open");
+    created_as(
+        &mut helm,
+        cx,
+        create.id,
+        &["a", "b", "c", "d"],
+        session("d"),
+    );
+    assert!(!drawn(cx, "session-menu"));
+    assert_eq!(selected(cx).as_deref(), Some("b"));
 }
 
 /// A YOLO question for a launch the user moved on from waits behind the refusal's notice like any refusal, and its

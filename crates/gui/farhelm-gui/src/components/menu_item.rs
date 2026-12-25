@@ -98,6 +98,19 @@ pub struct MenuItem {
     on_click: Option<Handler>,
 }
 
+/// What a user picks a command by: which command it is, its name and the line under it. A menu that redraws while it is
+/// open compares these to tell whether its commands are still the ones the user was aiming at.
+///
+/// The description counts because an unavailable command gives its reason there, and a reason that wraps to another
+/// number of lines moves every command below it. Availability itself is left out: dimming a command moves nothing, and
+/// a press on it does nothing. So is the hover help, which is drawn outside the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MenuFace {
+    id: SharedString,
+    label: SharedString,
+    description: Option<Line>,
+}
+
 /// Pointer entry shows the child menu. Keyboard activation also enters it.
 #[derive(Clone)]
 struct SubmenuTrigger {
@@ -247,6 +260,15 @@ impl MenuItem {
     pub fn focus(mut self, handle: &FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
+    }
+
+    /// The part of the item the user picks it by ([`MenuFace`]).
+    pub(crate) fn face(&self) -> MenuFace {
+        MenuFace {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            description: self.description.clone(),
+        }
     }
 
     /// Use independent entry points for hover and keys. The click handler still follows the usual press rules.

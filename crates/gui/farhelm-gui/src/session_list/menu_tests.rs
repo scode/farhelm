@@ -1,7 +1,8 @@
 //! Tests of a session row's actions menu, its Rename and its Delete: the menu's placement, names, descriptions, keys,
 //! focus and one highlight, another row's button and New pressed while it is open, how an open menu follows its button
-//! through what the helm pushes, Rename opening the editor for its row, the question and the precondition each request
-//! carries, what a pending or refused Delete shows, the selection while a Delete runs, and the Delete shortcut.
+//! through what the helm pushes and which of those changes close it, Rename opening the editor for its row, the question
+//! and the precondition each request carries, what a pending or refused Delete shows, the selection while a Delete runs,
+//! and the Delete shortcut.
 //!
 //! Everything runs in the real main view over the helm client's fake, as the list's own tests do, and reads what the
 //! window sent from the fake and what it drew from GPUI's driver record of the frame. Controls are found by their ids:
@@ -661,6 +662,232 @@ fn new_with_a_row_menu_open_closes_it_and_typing_reaches_the_search_box(cx: &mut
 }
 
 // ---- The menu through changes underneath ---------------------------------------------------------------------------
+
+/// The user opens a menu to press Stop, and the agent ends by itself first. The seen toggle goes, everything under it
+/// moves up, and Delete comes to rest under the pointer, where it would remove an ended session with no terminal tabs
+/// without asking (R-5939G). So the menu closes instead (R-2805S). A press on the frame that draws the change meets an
+/// empty panel, so it goes to the page behind, as a click beside the menu does.
+///
+/// The menu reopened at the end shows that the hazard is real and not a guess about sizes: Delete then covers the lower
+/// part of where Stop was, the part this test presses (Stop is taller than the item that went). The window is tall
+/// because a menu that does not fit below its button is shifted up to end at the window's bottom, and there the last
+/// items stay put while the ones above them move. Specified: with b's menu open, b's exit closes the menu; a press low
+/// on where Stop was, both on the frame that first draws the change and after the close, sends no Delete and opens no
+/// question. Nor does a press on that first frame where Mark unread was pin the session.
+/// Where the items stand depends on how their lines wrap, so this runs on the real text system (R-VE9DD).
+#[test]
+fn an_agent_ending_closes_its_menu_before_delete_takes_stops_place() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut fake, cx) = open_main(
+            cx,
+            plain_snapshot(&[(session("a"), 0), (session("b"), 0)], false),
+        );
+        cx.simulate_resize(size(px(1280.), px(1600.)));
+        deletes(&mut fake);
+        test_support::click(cx, "session-menu-b");
+        assert!(
+            drawn(cx, "session-menu-seen"),
+            "the premise: b's menu offers Mark unread, above Stop"
+        );
+        test_support::show_next_frame(cx);
+        let seen = test_support::center(cx, "session-menu-seen");
+        let stop = test_support::bounds(cx, "session-menu-stop");
+        let stop = gpui::point(stop.center().x, stop.bottom() - stop.size.height / 4.);
+
+        let exit = change(listing_meta(&["a", "b"], 2, false), &[ended("b")], &[]);
+        let exit = farhelm_helm_client::collections::decode_changes(exit).unwrap();
+        cx.update(|window, cx| {
+            let store = session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&exit, cx));
+            // The new frame's listeners are in place from here, and the close waits for the end of this update.
+            window.draw(cx).clear(cx);
+            // Delete refuses a press before its frame is shown, so the press where Pin moves is the one that tells an
+            // empty menu from a drawn one.
+            test_support::click_before_redraw(seen, window, cx);
+            test_support::click_before_redraw(stop, window, cx);
+        });
+        test_support::settle(cx);
+        assert!(!any_layer(cx), "the menu closed, and nothing asks");
+        assert_eq!(sent(&mut fake), [], "no item was there to choose");
+        test_support::show_next_frame(cx);
+        cx.simulate_click(stop, Modifiers::none());
+        test_support::settle(cx);
+        assert!(!any_layer(cx));
+        assert_eq!(deletes(&mut fake), []);
+
+        test_support::click(cx, "session-menu-b");
+        assert!(
+            test_support::bounds(cx, "session-menu-delete").contains(&stop),
+            "the premise: Delete is drawn where the lower part of Stop was"
+        );
+        assert!(
+            test_support::bounds(cx, "session-menu-pin").contains(&seen),
+            "the premise: Pin to top is drawn where Mark unread was"
+        );
+    });
+}
+
+/// A menu closes for a change of what it offers and for nothing else (R-2805S): a listing is pushed for many reasons,
+/// and a menu that closed on each of them could hardly be used while an agent works. What counts is an item that comes
+/// or goes, one with another name, one with another line under its name, and a header that takes more or fewer lines,
+/// since it moves them all. Each case opens b's menu with the pointer on it, pushes b as changed, and reads whether the
+/// menu is still there. A menu that stays keeps its focus, which the test moves off the first item so that a menu
+/// reopened by accident would show.
+/// Whether a header takes more lines depends on where it wraps, so this runs on the real text system (R-VE9DD).
+#[test]
+fn a_menu_closes_only_when_what_it_offers_changes() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let idle = || session("b").status(json!({"state": "idle"}));
+        let long = "a title long enough to wrap ".repeat(3);
+        let cases: [(&str, Fixture, Fixture, bool); 9] = [
+            ("another status, same items", session("b"), idle(), true),
+            (
+                "a muted session's agent ends, and it had no seen toggle to lose",
+                session("b").muted(None),
+                ended("b").muted(None),
+                true,
+            ),
+            ("another title", session("b"), session("b").title("c"), true),
+            (
+                "new output makes Mark unread into Mark read",
+                session("b"),
+                session("b").activity(250),
+                false,
+            ),
+            (
+                "a pin makes Pin to top into Unpin",
+                session("b"),
+                session("b").pinned(0),
+                false,
+            ),
+            (
+                "a mute makes Mute into Unmute",
+                session("b"),
+                session("b").muted(None),
+                false,
+            ),
+            (
+                "the agent ends and the seen toggle goes",
+                session("b"),
+                ended("b"),
+                false,
+            ),
+            (
+                "an unreachable host gives Stop a reason in place of its description",
+                session("b"),
+                session("b").stale(),
+                false,
+            ),
+            (
+                "a title that takes more lines moves the items",
+                session("b"),
+                session("b").title(&long),
+                false,
+            ),
+        ];
+        for (case, before, after, stays) in cases {
+            let (mut fake, cx) =
+                open_main(cx, plain_snapshot(&[(session("a"), 0), (before, 0)], false));
+            test_support::click(cx, "session-menu-b");
+            test_support::keys(cx, "end");
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("session-menu-delete"),
+                "{case}: the premise: the menu is open"
+            );
+
+            push(&mut fake, &["a", "b"], &[(after, 0)], cx);
+            assert_eq!(drawn(cx, "session-menu"), stays, "{case}");
+            assert_eq!(any_layer(cx), stays, "{case}");
+            assert_eq!(
+                focused_id(cx).as_deref() == Some("session-menu-delete"),
+                stays,
+                "{case}"
+            );
+        }
+    });
+}
+
+/// Another client can take away the only other pin while a pinned session's menu is open, and Move down goes with it,
+/// which moves every item under it up by one. The session itself has not changed at all here, so a menu that watched
+/// only its own row would miss it. The user closed nothing, so focus has to be put back on the button for them
+/// (R-DK175). The click rule is Linux's, under which the click that opened the menu focused the button. Specified:
+/// with a and b pinned and a's menu offering Move down, b's unpin closes the menu and focuses a's button.
+#[gpui::test]
+fn losing_the_only_other_pin_closes_a_pinned_sessions_menu(cx: &mut TestAppContext) {
+    let rows = [(session("a").pinned(0), 0), (session("b").pinned(1), 0)];
+    let (mut fake, cx) = open_main(cx, plain_snapshot(&rows, false));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, "session-menu-a");
+    assert!(
+        drawn(cx, "session-menu-move-down"),
+        "the premise: a can move below b"
+    );
+    push(&mut fake, &["a", "b"], &[(session("b"), 0)], cx);
+    assert!(!any_layer(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+}
+
+/// While a request runs on a session its commands say so in place of their descriptions, and that sentence takes two
+/// lines where most descriptions take one. When it ends, the lines above Stop get shorter and Stop moves up under a
+/// still pointer. Specified: a menu opened during b's Rename closes when the reply arrives.
+/// Whether a reason takes two lines depends on where it wraps, so this runs on the real text system (R-VE9DD).
+#[test]
+fn a_finished_request_closes_the_menu_whose_reasons_it_takes_away() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut fake, cx) = open_main(
+            cx,
+            plain_snapshot(&[(session("a"), 0), (session("b"), 0)], false),
+        );
+        deletes(&mut fake);
+        cx.update(|_, cx| {
+            let operations = session::current_operations(cx).unwrap();
+            let rename = super::rename::command("b", "renamed").unwrap();
+            operations.update(cx, |operations, cx| {
+                operations
+                    .start(&OpKey::session("b"), rename, cx, |_, _| {})
+                    .unwrap()
+            });
+        });
+        test_support::settle(cx);
+        test_support::click(cx, "session-menu-b");
+        let waiting = test_support::bounds(cx, "session-menu-stop").top();
+
+        let rename = fake.commands().pop().expect("the Rename was sent");
+        assert_eq!(rename.path, "/api/sessions/b/rename");
+        fake.reply(rename.id, 200, None);
+        test_support::settle(cx);
+        assert!(!any_layer(cx));
+
+        test_support::click(cx, "session-menu-b");
+        assert!(
+            test_support::bounds(cx, "session-menu-stop").top() < waiting,
+            "the premise: the shorter lines move Stop up"
+        );
+    });
+}
+
+/// The Mute durations hang from an item of the menu, so they must not outlive it: left open, they would mute a session
+/// from a menu that is no longer there. Specified: with the durations entered by keyboard, the agent's exit closes both
+/// menus and returns focus to the button, not to the trigger that went.
+#[gpui::test]
+fn a_closing_menu_takes_its_open_submenu_with_it(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(
+        cx,
+        plain_snapshot(&[(session("a"), 0), (session("b"), 0)], false),
+    );
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, "session-menu-b");
+    test_support::click(cx, "session-menu-mute");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-menu-mute-hour"),
+        "the premise: the durations are open and hold focus"
+    );
+    push(&mut fake, &["a", "b"], &[(ended("b"), 0)], cx);
+    assert!(!any_layer(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+}
 
 /// What one step of [`an_open_menu_follows_its_button_through_what_the_helm_pushes`] pushes while b's menu is open.
 enum Push {

@@ -7,6 +7,12 @@
 //! button moves with its session when the list reorders (one opened by a right press stays where it opened, below), and
 //! any of them closes when the row is no longer drawn (R-ZQ9X6 and R-2805S).
 //!
+//! **It closes when its items change.** The menu redraws from the store while it is open, and an agent ending under it,
+//! say, takes the seen item away and moves Delete over part of where Stop was. So the first draw records the items by
+//! what the user picks them by ([`MenuFace`]), and a draw that would show others closes the menu instead
+//! ([`RowMenu::unchanged`]; R-2805S). An update that leaves the items as they are, and where they are, leaves the menu
+//! open.
+//!
 //! **Where it opens.** The anchor asks for the layer manager's beside placement ([`Anchor::beside`]): the menu's left
 //! edge 10 pixels past the button's right edge and its top 4 pixels above the button's, the old flyout's
 //! `session_menu_placement_style`. The button ends just inside the sidebar's edge, so the menu stands out over the
@@ -153,8 +159,9 @@ use farhelm_proto::ui_channel::SessionRow;
 use farhelm_proto::{LaunchHarness, LaunchSelection, SessionMuteRequest};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::availability::{OfferSnapshot, SessionAction, SessionAvailability};
@@ -164,7 +171,7 @@ use super::{SessionList, delete, outcome, replace, seen, selection, status, stop
 use crate::actions::{DELETE_SESSION_SHORTCUT_NAME, RENAME_SESSION_SHORTCUT_NAME};
 use crate::assets::Icon;
 use crate::components::{
-    HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, Role, Tier, home_end_keys,
+    HoverHelp, IconButton, MenuFace, MenuHeader, MenuItem, MenuStart, Role, Tier, home_end_keys,
     menu_separator, submenu, toggle_arrow_keys,
 };
 use crate::focus::{self, Mark};
@@ -509,6 +516,8 @@ impl SessionList {
         let list = cx.weak_entity();
         let view = cx.new(|_| RowMenu {
             action_frame: Default::default(),
+            drawn: None,
+            header_height: None,
             key: key.to_owned(),
             list,
             rename_focus,
@@ -948,16 +957,38 @@ fn actions_label(title: &str) -> String {
     )
 }
 
+/// One item of a row's menu: what the user picks it by, beside the element that draws it. The menu compares the faces
+/// of the very entries it draws ([`RowMenu::unchanged`]), so an item cannot be drawn without being compared.
+pub(super) struct MenuEntry {
+    /// A submenu's is its trigger's. The choices inside the submenu are not part of it.
+    pub(super) face: MenuFace,
+    pub(super) element: AnyElement,
+}
+
+impl From<MenuItem> for MenuEntry {
+    fn from(item: MenuItem) -> Self {
+        MenuEntry {
+            face: item.face(),
+            element: item.into_any_element(),
+        }
+    }
+}
+
 /// The open menu of one row: drawn from the store while it is open, so its header and its commands' availability
-/// follow the session.
+/// follow the session. It closes once its items would change ([`RowMenu::unchanged`]) or move
+/// ([`RowMenu::header_drawn`]).
 pub(super) struct RowMenu {
     /// One shown row supplies the launcher's source, the environment verb and the destructive commands' guards.
     action_frame: crate::prompt::ActionFrame<Actionable, OfferSnapshot>,
+    /// The items as first drawn, in their separated groups, or `None` before that: what the user opened the menu on.
+    drawn: Option<Vec<Vec<MenuFace>>>,
+    /// How tall the header above the items first drew, or `None` before that ([`RowMenu::header_drawn`]).
+    header_height: Option<Pixels>,
     key: String,
     list: WeakEntity<SessionList>,
     /// The Rename command's focus handle: the menu's first command, where a click or Down opens it and Home goes.
     rename_focus: FocusHandle,
-    /// The mute item keeps its keyboard position as the helm changes its state.
+    /// Muting is a submenu while it is offered, and needs its own stable focus handle.
     mute_focus: FocusHandle,
     /// Move to group is a submenu and needs its own stable focus handle.
     group_focus: FocusHandle,
@@ -985,9 +1016,75 @@ impl Render for RowMenu {
 }
 
 impl RowMenu {
+    /// Whether `groups`, the items about to be drawn, are the ones this menu already shows. When they are not, this
+    /// closes the menu, and the caller draws nothing, so that a press aimed at an item the user saw never lands on the
+    /// one that took its place (R-2805S).
+    ///
+    /// The close waits until the frame is done ([`RowMenu::close_after_drawing`]), as the marked menu's does
+    /// ([`SessionList::marks_projected`]). The empty frame covers the time until then: it has no items, so none of
+    /// their handlers needs a check of its own. The close is the one a chosen command makes, and it takes an open
+    /// submenu with it and returns focus as usual (R-DK175).
+    fn unchanged(
+        &mut self,
+        groups: &[Vec<MenuEntry>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let faces: Vec<Vec<MenuFace>> = groups
+            .iter()
+            .map(|group| group.iter().map(|entry| entry.face.clone()).collect())
+            .collect();
+        if *self.drawn.get_or_insert_with(|| faces.clone()) == faces {
+            return true;
+        }
+        self.action_frame.clear();
+        self.close_after_drawing(window, cx);
+        false
+    }
+
+    /// Close this menu once the frame being drawn is done: a layer cannot be closed while the window draws.
+    fn close_after_drawing(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (list, key) = (self.list.clone(), self.key.clone());
+        window.defer(cx, move |window, cx| {
+            // The list may be gone with its window, and the menu with it.
+            let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
+        });
+    }
+
+    /// `header`, watched for its height ([`RowMenu::header_drawn`]).
+    fn header(header: MenuHeader, cx: &mut Context<Self>) -> Div {
+        let menu = cx.entity().downgrade();
+        div()
+            .on_children_prepainted(move |bounds, window, cx| {
+                let Some(header) = bounds.first() else {
+                    return;
+                };
+                let height = header.size.height;
+                let _ = menu.update(cx, |menu, cx| menu.header_drawn(height, window, cx));
+            })
+            .child(header)
+    }
+
+    /// The header was laid out `height` tall. Its title and status wrap and follow the store, so an agent that fails
+    /// with a long reason, or a new title, can move every item although none of them changed. That closes the menu too
+    /// (R-2805S). What the header says does not matter while it takes the same room: closing on that would close the
+    /// menu at every new status.
+    ///
+    /// Unlike [`RowMenu::unchanged`] this learns of the change with the items already laid out in their new places.
+    /// The close runs once that frame is drawn, but a click that arrives before the next draw still reaches the moved
+    /// items. When the session's own title or status moved them, Delete, Stop and the other guarded items refuse it,
+    /// because their frame was never shown. The other items accept that gap, as every item does when only the name of
+    /// the session's custom agent or container host changed (R-5NHH8).
+    fn header_drawn(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        if *self.header_height.get_or_insert(height) != height {
+            self.close_after_drawing(window, cx);
+        }
+    }
+
     /// The menu's header, its commands and the session's refusal or notice line, drawn into `panel` from the store as
-    /// it reads now; `panel` stays empty while the session is gone from the store, until the frame that drops its row
-    /// closes the menu.
+    /// it reads now. `panel` stays empty while the session is gone from the store, until the frame that drops its row
+    /// closes the menu, and on the frame whose items differ from the ones the menu opened with
+    /// ([`RowMenu::unchanged`]).
     fn contents(
         &mut self,
         panel: Stateful<Div>,
@@ -1063,7 +1160,8 @@ impl RowMenu {
                 list.rename_from_menu(&key, &mark, window, cx)
             });
         });
-        // Mark read or Mark unread, as the row's seen state reads now, for a live row only.
+        // Mark read or Mark unread, as the row's seen state reads now, for a live row only. The open session's own
+        // new output reads unread until its automatic mark comes back (R-G6GBH), so its menu can close on it.
         let seen_item = seen::offered(row).map(|toggle| {
             let (list, key) = (self.list.clone(), self.key.clone());
             MenuItem::new(
@@ -1243,34 +1341,42 @@ impl RowMenu {
                 cx,
             )
         });
-        let items = div()
+        // The items in the groups the separators set apart. Every item goes in here and nowhere else, since these are
+        // both what is drawn and what the menu compares to tell that its items changed.
+        let mut groups: Vec<Vec<MenuEntry>> = Vec::new();
+        if !retired {
+            let metadata = std::iter::once(rename).chain(seen_item).chain(pinned);
+            groups.push(
+                metadata
+                    .map(MenuEntry::from)
+                    .chain(group)
+                    .chain(mute)
+                    .collect(),
+            );
+            let launches = environment_items.into_iter().chain([clone, replace_with]);
+            groups.push(launches.map(MenuEntry::from).collect());
+            groups.push(vec![replace.into()]);
+            if !matches!(stop_offer, StopDisposition::StopAndSuspend(_)) {
+                groups.push(vec![stop.into()]);
+            }
+        }
+        groups.push(vec![delete.into()]);
+        if !self.unchanged(&groups, window, cx) {
+            return panel;
+        }
+        let mut items = div()
             .id("session-menu-items")
             .role(Role::Menu)
             .aria_label(actions)
             .flex()
-            .flex_col()
-            .when(!retired, |items| {
-                items
-                    .child(rename)
-                    .children(seen_item)
-                    .children(pinned)
-                    .children(group)
-                    .children(mute)
-                    .child(menu_separator(cx))
-                    .children(environment_items)
-                    .child(clone)
-                    .child(replace_with)
-                    .child(menu_separator(cx))
-                    .child(replace)
-                    .child(menu_separator(cx))
-                    .when(
-                        !matches!(stop_offer, StopDisposition::StopAndSuspend(_)),
-                        |items| items.child(stop).child(menu_separator(cx)),
-                    )
-            })
-            .child(delete);
+            .flex_col();
+        for (index, group) in groups.into_iter().enumerate() {
+            items = items
+                .when(index > 0, |items| items.child(menu_separator(cx)))
+                .children(group.into_iter().map(|entry| entry.element));
+        }
         panel
-            .child(header)
+            .child(Self::header(header, cx))
             .child(items)
             .children(outcome::menu_line(&self.key, cx))
     }
@@ -1351,7 +1457,9 @@ impl RowMenu {
 
     /// An active mute has a single way to end from the row menu. An
     /// unmuted row opens the shared durations menu without closing this one.
-    fn mute_item(&self, muted: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    /// Muting and unmuting swap the item's name, so either one happening
+    /// under an open menu closes it ([`RowMenu::unchanged`]).
+    fn mute_item(&self, muted: bool, busy: bool, window: &mut Window, cx: &mut App) -> MenuEntry {
         let (list, key) = (self.list.clone(), self.key.clone());
         let apply = move |request, window: &mut Window, cx: &mut App| {
             let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
@@ -1385,16 +1493,18 @@ impl RowMenu {
         if muted {
             return item
                 .on_click(move |_, window, cx| apply(SessionMuteRequest::Unmute, window, cx))
-                .into_any_element();
+                .into();
         }
-        submenu(
+        let face = item.face();
+        let element = submenu(
             id.into(),
             item,
             &self.mute_focus,
             move |cx| super::mute::durations(id, apply.clone(), cx),
             window,
             cx,
-        )
+        );
+        MenuEntry { face, element }
     }
 
     /// A provider that replaces plain Stop always has one Stop and suspend slot. Where plain Stop is available

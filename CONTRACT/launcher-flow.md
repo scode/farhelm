@@ -122,7 +122,7 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
   focus.
 - R-PZA4M: A launch that does not navigate only adds the session to the sidebar; selection, focus, panels, menus and
-  dialogs stay as they were.
+  dialogs stay as they were, except an open session menu whose items its end changes (R-2805S).
 - R-KYPFG: When nothing navigates, a display-only "Started “name”" pill shows for about four seconds and keeps nothing
   busy.
 - R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
@@ -541,7 +541,13 @@ review
 The session appears in the sidebar; the selected session and its remembered selection stay as they were, and focus,
 panels, menus and dialogs stay as the user left them. Any quick-launch naming dialog is skipped.
 
+The exception is a session's sidebar menu opened while the launch was pending whose Clone or Replace with… gives that
+launch as the reason it is unavailable. The text goes when the launch ends, so the menu closes (R-2805S) and returns
+focus as when the user closes it.
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::a_session_menu_closes_when_the_launch_it_waits_for_ends,
 review
 
 ### R-KYPFG: The Started pill

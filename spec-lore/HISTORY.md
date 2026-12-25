@@ -1012,6 +1012,15 @@ retired: R-976QA
   as a host sentence, which has an accessible name. That came with the fix for right-to-left text (R-V21EK). The rest of
   the gap stays on the list; source: triage outcome `approval-hides-right-to-left-prompt.md`, planned in
   `approvals-show-hidden-text`.
+- 2026-12-24 (R-2805S): the maintainer decided that a session's open sidebar menu closes when its items change. Until
+  then the rule kept it open through any update, so an agent that ended by itself could put Delete under a click meant
+  for Stop. This narrows the 2026-11-10 confirmation of the rulebook for this menu alone. Source: triage outcome
+  `row-menu-shift-puts-delete-under-stop-click.md`, executed by plan `menus-act-on-what-you-chose`.
+- 2026-12-24 (R-KR9GC, R-PZA4M, R-V4P1S): a finished launch no longer leaves an open session menu as it was, because the
+  menu's waiting reasons go when the launch ends, and any late result that changes such a menu's items closes it and
+  returns focus. For the same reason, focus on an item that goes leaves with the menu instead of moving to the item that
+  takes its place. The maintainer was not asked about these: they follow from R-2805S and R-DK175. Source: the same
+  plan.
 
 ## Input that arrives before the screen catches up
 

@@ -12,8 +12,9 @@
 //!   A muted row gives that space to its own Unmute control and the helm records the seen stamp when the mute ends.
 //! - **The label follows the row.** "Mark read" while the row has output nobody has looked at ([`status::unseen`]; a
 //!   running or waiting row can have some too), which records the row's latest activity as seen, and "Mark unread"
-//!   otherwise, which clears the stamp ([`Toggle`]). The menu and the dot read it on every draw, so an open menu
-//!   relabels itself when output arrives; a click sends what the label it was drawn with said.
+//!   otherwise, which clears the stamp ([`Toggle`]). The menu and the dot read it on every draw. The dot relabels
+//!   itself when output arrives, while an open menu closes, since its item now means something else (R-2805S). A click
+//!   sends what the label it was drawn with said.
 //! - **One request, through the operation store,** under the session's key ([`Work::Seen`], which says what that
 //!   costs the session's other actions). Nothing is shown in advance: the dot changes when the helm pushes the row with
 //!   its new stamp, which it does before it replies.

@@ -30,7 +30,8 @@ the test in R-8E0C9.
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question (R-45WFZ) and close no further tab (R-Z8SP5).
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
-  that a Replace whose source is still selected selects its replacement (still moving no focus).
+  that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
+  session menu closes and returns focus when the result changes its items (R-2805S).
 - R-JEQ5E: A launch that fails after the user moved on shows a notice; clicking it brings back the launcher with its
   draft and error.
 - R-DJG9G: If the user has not moved on, a result may take focus and lands somewhere safe: a new session's terminal, or
@@ -101,10 +102,11 @@ the test in R-8E0C9.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
   when the button that opened it never held focus (exceptions in detail: R-M8STH, R-W310D).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
-  remaining control there (or one named by the action or pushed update that removed it, R-RW94D), never out.
+  remaining control there (or one named by the action or pushed update that removed it, R-RW94D), never out, except that
+  a session's sidebar menu closes instead (R-2805S).
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
-  is gone, an anchored question's anchor goes, or the connection to the helm resets (Settings Save and configuration
-  import exceptions in detail).
+  is gone, a session's sidebar menu would show different items or shift them within it, an anchored question's anchor
+  goes, or the connection to the helm resets (Settings Save and configuration import exceptions in detail).
 
 **Things changing underneath**
 
@@ -239,8 +241,9 @@ The result shows up where it belongs (the session's row, a question card on its 
 click. A launch the user moved on from leaves their typing where it was: its new session appears in the list with a
 brief **Started** report.
 
-The one exception: a Replace whose source is still the selected session selects its replacement when it finishes, even
-after the user moved on. It still moves no keyboard focus.
+Two exceptions. A Replace whose source is still the selected session selects its replacement when it finishes, even
+after the user moved on; it still moves no keyboard focus. And a session's sidebar menu whose items the result changes
+closes (R-2805S), which returns focus as when the user closes it (R-DK175).
 
 Why: for the Replace exception, the session the user was looking at is gone.
 
@@ -551,7 +554,8 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_
 
 ### R-KR9GC: Focus stays inside a dialog or menu
 
-Never out to the page or a terminal behind it.
+Never out to the page or a terminal behind it. The exception is a session's sidebar menu: when one of its items goes,
+the menu closes (R-2805S), and focus returns as when the user closes it (R-DK175).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_vanishing_inside_a_dialog_moves_focus_to_the_closest_remaining_one
@@ -561,6 +565,13 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_vanishing_inside_a_dia
 Each dialog, menu, popup list or confirmation goes away when the user closes it, when whatever opened it closes it, or
 when the thing it is about is gone (a deleted session's open menu, say). A bulk Stop that finishes, for example, leaves
 a Delete confirmation open on another row alone.
+
+The sidebar's menu for a session closes when one of its own items appears, goes, is renamed, changes places or changes
+the text under its name, and a press on the changed menu chooses none of its items. It also closes when the title and
+status above the items take more or fewer lines, which moves the items. An item that only becomes available or
+unavailable does not close it, unless that changes its text: a longer or shorter reason moves the items below. Known
+gap: the destinations in its Move to group submenu can still shift while it is open. Why: the user's click could
+otherwise land on Delete where Stop was.
 
 Two more things close a question the user has not answered. An anchored question closes when its anchor (the control it
 hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes
@@ -576,7 +587,12 @@ Why: for the Settings exceptions, the newer answer wins.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
-test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question, review
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_agent_ending_closes_its_menu_before_delete_takes_stops_place,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_menu_closes_only_when_what_it_offers_changes,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::losing_the_only_other_pin_closes_a_pinned_sessions_menu,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_finished_request_closes_the_menu_whose_reasons_it_takes_away,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_closing_menu_takes_its_open_submenu_with_it, review
 
 ### R-ZQ9X6: Focus follows the thing
 
