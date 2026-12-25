@@ -444,6 +444,136 @@ fn printed_urls_keep_their_parentheses_and_drop_the_texts() {
     }
 }
 
+/// `text` printed as one soft-wrapped line over rows of `cols` columns.
+fn wrapped(text: &str, cols: usize) -> GridModel {
+    let rows: Vec<&str> = text
+        .as_bytes()
+        .chunks(cols)
+        .map(|row| std::str::from_utf8(row).unwrap())
+        .collect();
+    let last = rows.len() - 1;
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| ascii(row, index < last, None))
+        .collect();
+    model(cols as u16, rows, Vec::new())
+}
+
+/// An address of `length` characters that contains the scheme of another one near its end, so that a reader that starts
+/// in its middle would find that one instead.
+fn long_address(length: usize) -> String {
+    const HEAD: &str = "https://a.test/";
+    const TAIL: &str = "?next=https://b.test/z";
+    let text = format!(
+        "{HEAD}{}{TAIL}",
+        "a".repeat(length - HEAD.len() - TAIL.len())
+    );
+    assert_eq!(text.len(), length);
+    text
+}
+
+/// A sign-in address of a few thousand characters wraps over many rows, and a click opened it cut short: recognition
+/// read only so far around the clicked row and took what it saw for the whole (R-1A6GH, R-MAM83). Specified: every row
+/// of an address within the limits (8192 units, and 128 rows past its first) offers all of it, and an address over
+/// either limit is offered from none of its rows.
+///
+/// The limits also hold for the text on either side of the asked row, up to a row with a blank. So a row between long
+/// stretches without one offers nothing, not even a short address that it shows whole. That is accepted, also where a
+/// quote shows that the address ends: only a blank counts. With a blank between the address and such a stretch it is
+/// offered, so an address beside minified JSON on the same line still opens.
+#[test]
+fn a_long_wrapped_url_links_whole_or_not_at_all() {
+    // The printed addresses a row offers.
+    let offered = |grid: &GridModel, line: usize| -> Vec<String> {
+        grid.row_links(line as u64)
+            .into_iter()
+            .map(|link| link.uri)
+            .collect()
+    };
+    // At each limit and one past it, alone, and before a next row that is nearly all other text.
+    for (length, cols, whole) in [
+        (3_000, 80, true),
+        (8_192, 100, true),
+        (8_193, 100, false),
+        (1_290, 10, true),
+        (1_291, 10, false),
+    ] {
+        let address = long_address(length);
+        for after in ["", " and more"] {
+            let grid = wrapped(&format!("{address}{after}"), cols);
+            for line in [0, length / cols / 2, (length - 1) / cols] {
+                let expected: &[&str] = if whole { &[&address] } else { &[] };
+                assert_eq!(offered(&grid, line), expected, "{length} {after:?} {line}");
+            }
+        }
+    }
+
+    // Two addresses on one line that is over the limit, though neither of them is.
+    let (one, two) = (long_address(5_000), long_address(4_999));
+    let grid = wrapped(&format!("{one} {two}"), 99);
+    for line in 0..=101 {
+        let mut expected = Vec::new();
+        if line <= 50 {
+            expected.push(one.as_str());
+        }
+        if line >= 50 {
+            expected.push(two.as_str());
+        }
+        assert_eq!(offered(&grid, line), expected, "row {line}");
+    }
+
+    // An address over the limit takes no link from a short one that shares its first row.
+    let grid = wrapped(&format!("https://s.test/a {}", long_address(8_193)), 100);
+    assert_eq!(offered(&grid, 0), ["https://s.test/a"]);
+    assert!(offered(&grid, 40).is_empty());
+
+    // Addresses so long that a row passes a limit on one side alone. Reading on with a clipped line would find the
+    // second address inside the first from below, and from above end the other at a `(` whose `)` was never read.
+    for address in [
+        long_address(20_000),
+        format!("https://a.test/x({})", "a".repeat(20_000)),
+    ] {
+        let grid = wrapped(&address, 100);
+        for line in [0, 100, 199] {
+            assert!(offered(&grid, line).is_empty(), "{} {line}", &address[..17]);
+        }
+    }
+
+    // A short address offers nothing between long stretches without a blank, but its row's own blanks end the reading.
+    let run = "a".repeat(10_000);
+    let grid = wrapped(&format!("{run},https://s.test/a,{run}"), 100);
+    assert!(offered(&grid, 100).is_empty());
+    let row = format!("{:<100}", " https://s.test/a");
+    let grid = wrapped(&format!("{run}{row}{run}"), 100);
+    assert_eq!(offered(&grid, 100), ["https://s.test/a"]);
+
+    // On one row with a stretch over the limit, but with a blank between them, a short address is offered. One directly
+    // against the stretch on the same row is not.
+    let run = "a".repeat(20_000);
+    let grid = wrapped(&format!("https://s.test/a {{{run}"), 100);
+    assert_eq!(offered(&grid, 0), ["https://s.test/a"]);
+    let grid = wrapped(&format!("https://s.test/a https://t.test/x({run}"), 100);
+    assert_eq!(offered(&grid, 0), ["https://s.test/a"]);
+    let grid = wrapped(&format!("{run}a https://s.test/a"), 100);
+    assert_eq!(offered(&grid, 200), ["https://s.test/a"]);
+    let grid = wrapped(&format!("{run},https://t.test/b https://s.test/a"), 100);
+    assert_eq!(offered(&grid, 200), ["https://s.test/a"]);
+
+    // A short address in the middle of a wrapped paragraph over both limits.
+    let words = "word ".repeat(2_000);
+    let grid = wrapped(
+        &format!("{words}https://s.test/{} {words}", "a".repeat(100)),
+        80,
+    );
+    for line in [125, 126] {
+        assert_eq!(
+            offered(&grid, line),
+            [format!("https://s.test/{}", "a".repeat(100))]
+        );
+    }
+}
+
 /// A URL can continue over soft wraps; underlining follows cell ranges, while
 /// evidence includes the neighboring boundary whose edit could extend it.
 #[test]

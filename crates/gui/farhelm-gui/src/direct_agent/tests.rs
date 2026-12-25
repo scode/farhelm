@@ -15539,11 +15539,9 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
 /// without moving the pointer, since the display is still too large (R-7RPY1).
 #[test]
 fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
-    // Use a link that would fit the terminal's 2048-unit search too, so the same text qualifies in both.
     let printed = format!("http://localhost:5173/{}", "€".repeat(1358));
     let encoded = format!("http://localhost:5173/{}", "%E2%82%AC".repeat(1358));
     assert_eq!(printed.len(), 4096);
-    assert!(printed.encode_utf16().count() < 2048);
     assert!(encoded.len() > 4096);
 
     for (clipped, modifiers) in [(false, cmd()), (true, Modifiers::none()), (true, cmd())] {

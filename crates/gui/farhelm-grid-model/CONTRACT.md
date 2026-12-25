@@ -6,7 +6,7 @@ implements = ["terminal-core","terminal-links","file-links","direct-agents","ope
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) takes the summary to 2.64 KB, over the 2.5 KB cap; left for summary maintenance"
+reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) and how the length bounds apply to addresses (R-1A6GH) take the summary to 2.74 KB, over the 2.5 KB cap; left for summary maintenance"
 +++
 
 # Grid model: contract
@@ -27,7 +27,8 @@ in the crate's `README.md` and has no rules here yet.
   containing one is never offered whole.
 - R-H06PD: A cell a program's hyperlink owns never becomes part of a printed path, a path cut, or a cut's padding
   (details in detail).
-- R-1A6GH: A logical line over 8192 UTF-16 units, or reaching more than 128 rows past its first, is not linkified.
+- R-1A6GH: A logical line over 8192 UTF-16 units, or reaching more than 128 rows past its first, is not linkified; for
+  printed web addresses on the grid the bounds apply to the rows read around them (detail).
 
 **Hyperlinks and hidden text**
 
@@ -95,10 +96,15 @@ test:tests/paths.rs::a_concealed_program_link_keeps_ownership_over_a_printed_pat
 
 ### R-1A6GH: Long logical lines are not linkified
 
-The unit bound is `MAX_TEXT_UNITS` in `src/paths.rs`.
+The unit bound is `MAX_TEXT_UNITS` in `src/paths.rs`. For printed web addresses on the grid, both bounds apply to the
+wrapped rows read above the asked row and to those below it, each ending at a row containing a blank or at the end of
+the wrapped line, and to the address itself. Where the rows read pass a bound before such an end, an address with no
+blank between it and that bound is not offered. An address that itself passes one is not offered. The bounds never cut
+an address short.
 
 enforced_by: test:tests/paths.rs::the_detector_reaches_129_rows_and_8192_units_of_a_wrapped_line,
-test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either
+test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either,
+test:tests/links.rs::a_long_wrapped_url_links_whole_or_not_at_all
 
 ### R-PZBP1: Only a printed path names a file
 

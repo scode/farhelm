@@ -5,6 +5,7 @@
 
 use crate::{
     GridModel, GridRow, GridRun, Link, Position, Selection, SelectionMode, colors, constant_regex,
+    paths::{MAX_TEXT_UNITS, MAX_WRAP_ROWS},
 };
 use regex::Regex;
 use std::{
@@ -102,6 +103,15 @@ fn web_addresses(text: &str) -> Vec<std::ops::Range<usize>> {
         from = end;
     }
     found
+}
+
+/// The rows [`GridModel::url_window`] read around a row, both ends included, and whether the wrapped line goes on past
+/// either end without the blank or line end the reading looks for.
+struct UrlWindow {
+    first: u64,
+    last: u64,
+    clipped_above: bool,
+    clipped_below: bool,
 }
 
 /// OSC 8 owns its cells even when its URI scheme is inert; prose detection
@@ -481,8 +491,9 @@ impl GridModel {
     /// Each OSC 8 occurrence appears once, ordered by its first visible stretch on this row, before
     /// printed URLs. A single result can cover disjoint stretches and extend beyond the queried row.
     /// When over budget, each visible stretch gets its own fallback result (R-53NPC).
-    /// Text detection walks only the pinned 2048-character neighboring window and preserves UTF-16 ownership across
-    /// soft wraps.
+    /// Text detection reads the neighboring rows an address can reach and preserves UTF-16 ownership across soft wraps.
+    /// It offers an address whole or not at all: one past a length limit, or one that may go on in rows past it, is no
+    /// link (R-1A6GH).
     /// Unseen cells break a printed URL: concealed text, and text drawn too close to its background to read
     /// ([`crate::colors::unseen`]). A plain click opens the address without showing it first, so it may only open what
     /// the user can actually see. The URL simply ends before such a cell, as it would before a real space; its
@@ -509,24 +520,47 @@ impl GridModel {
                 .find(|range| range.start.line == line)
                 .map(|range| range.start.col)
         });
-        let Some((first, last)) = self.url_window(line) else {
+        let Some(UrlWindow {
+            first,
+            last,
+            clipped_above,
+            clipped_below,
+        }) = self.url_window(line)
+        else {
             return found;
         };
         let cells = self.word_cells(first, last, true);
         let text =
             String::from_utf16_lossy(&cells.iter().map(|cell| cell.unit).collect::<Vec<_>>());
+        // Where the last address ended, in bytes and in cells. Counting on from there, rather than from the start for
+        // each address, keeps a window full of addresses cheap to read.
+        let (mut byte, mut cell) = (0, 0);
         for matched in web_addresses(&text) {
-            let start = text[..matched.start].encode_utf16().count();
-            let uri = &text[matched];
+            let start = cell + text[byte..matched.start].encode_utf16().count();
+            let uri = &text[matched.clone()];
             let end = start + uri.encode_utf16().count();
+            (byte, cell) = (matched.end, end);
             let matched_cells = &cells[start..end];
             if !matched_cells.iter().any(|cell| cell.position.line == line) {
+                continue;
+            }
+            // A blank on the clipped side shows that the address does not go on there. Other characters that no
+            // address can contain, such as `"`, would show it too, but only a blank counts (R-1A6GH).
+            if clipped_above && !text[..matched.start].contains(' ')
+                || clipped_below && !text[matched.end..].contains(' ')
+            {
                 continue;
             }
             // An address has at least its scheme, so it always has a first and last cell.
             let (Some(a), Some(b)) = (matched_cells.first(), matched_cells.last()) else {
                 continue;
             };
+            // From a row in its middle, an address over a limit can lie within it on either side.
+            if matched_cells.len() > MAX_TEXT_UNITS
+                || b.position.line - a.position.line > MAX_WRAP_ROWS
+            {
+                continue;
+            }
             let mut ranges = Vec::new();
             for number in a.position.line..=b.position.line {
                 let Some((cols, row)) = self.selection_line(number) else {
@@ -593,16 +627,24 @@ impl GridModel {
             })
     }
 
-    /// Bound the neighboring search in UTF-16 units. A real blank anywhere in a neighboring row ends that side.
-    /// Even a row with no text consumes one unit, so a run of padding-only rows cannot scan the whole history.
+    /// The soft-wrapped rows around `line` that an address on it can reach, ending on each side at a row with a real
+    /// blank or at the end of the wrap.
+    ///
+    /// A side that goes on past [`MAX_WRAP_ROWS`] rows or [`MAX_TEXT_UNITS`] UTF-16 units is read no further and
+    /// reported as clipped: an address that reaches the clipped end may be cut short, and would open the wrong page
+    /// (R-1A6GH). Each side has its own count, so one row of an address can be clipped and another not;
+    /// [`GridModel::row_links`] therefore measures the address as well. A row with no text counts as one unit, so
+    /// padding-only rows cannot scan the whole history.
     ///
     /// `None` when `line` has no row; `row_links` checks that before asking.
-    fn url_window(&self, line: u64) -> Option<(u64, u64)> {
+    fn url_window(&self, line: u64) -> Option<UrlWindow> {
+        let past = |rows: u64, units: usize| rows > MAX_WRAP_ROWS || units > MAX_TEXT_UNITS;
         let (cols, row) = self.selection_line(line)?;
+        let own = row.text(0, row.text_columns(cols));
         let mut first = line;
-        let mut last = line;
-        if !row.text(0, row.text_columns(cols)).starts_with(' ') {
-            let mut count = 0;
+        let mut clipped_above = false;
+        if !own.starts_with(' ') {
+            let mut units = 0;
             while let Some(above) = first.checked_sub(1) {
                 let Some((cols, row)) = self
                     .selection_line(above)
@@ -610,39 +652,48 @@ impl GridModel {
                 else {
                     break;
                 };
-                if count >= 2048 {
+                if past(line - first, units) {
+                    clipped_above = true;
                     break;
                 }
                 let text = row.text(0, row.text_columns(cols));
                 first = above;
-                count += text.encode_utf16().count().max(1);
+                units += text.encode_utf16().count().max(1);
                 if text.contains(' ') {
                     break;
                 }
             }
         }
-        let mut count = 0;
-        loop {
-            if count >= 2048
-                || !self
-                    .selection_line(last)
-                    .is_some_and(|(_, row)| self.wraps_after(last, row))
-            {
-                break;
-            }
+        let mut last = line;
+        let mut clipped_below = false;
+        let mut units = 0;
+        while !own.ends_with(' ')
+            && self
+                .selection_line(last)
+                .is_some_and(|(_, row)| self.wraps_after(last, row))
+        {
             let Some(next) = last.checked_add(1) else {
                 break;
             };
             let Some((cols, row)) = self.selection_line(next) else {
                 break;
             };
+            if past(last - line, units) {
+                clipped_below = true;
+                break;
+            }
             let text = row.text(0, row.text_columns(cols));
             last = next;
-            count += text.encode_utf16().count().max(1);
+            units += text.encode_utf16().count().max(1);
             if text.contains(' ') {
                 break;
             }
         }
-        Some((first, last))
+        Some(UrlWindow {
+            first,
+            last,
+            clipped_above,
+            clipped_below,
+        })
     }
 }

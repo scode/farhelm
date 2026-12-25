@@ -35,14 +35,17 @@ use crate::{
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// The longest text, in UTF-16 units, that recognition reads: a logical line, or one row of a cut. Past it a line
+/// The longest text, in UTF-16 units, that path recognition reads: a logical line, or one row of a cut. Past it a line
 /// has no path links at all, rather than a truncated token whose apparent start would change what counts as a path.
-const MAX_TEXT_UNITS: usize = 8192;
+///
+/// Printed web addresses on the grid share this limit and [`MAX_WRAP_ROWS`], but apply both to the text on each side of
+/// the asked row and to the address itself, so up to twice as much is read for them (R-1A6GH).
+pub(super) const MAX_TEXT_UNITS: usize = 8192;
 
 /// How many rows past its first a soft-wrapped logical line may reach and still have path links: 129 rows in all,
 /// as in the old client (its `> 128` checks). The walk back from the asked row to the line's start gives up at the
 /// same distance, so a huge wrapped line is never read whole.
-const MAX_WRAP_ROWS: u64 = 128;
+pub(super) const MAX_WRAP_ROWS: u64 = 128;
 
 /// The columns a TUI may leave free at the right of a row it breaks itself. A continuation that would have fit in the
 /// head row with more than this to spare was not moved by a line break, so it is not joined.
@@ -196,7 +199,8 @@ pub fn within_link_limit(line: &str) -> bool {
 /// The recognizers are the terminal's own, so a line reads the same here as printed in a terminal: web addresses come
 /// first and own their bytes (a path overlapping one is dropped, as [`GridModel::path_link_at`] lets a printed address
 /// own its cells), and paths follow the same conservative rules. A line over [`MAX_TEXT_UNITS`] UTF-16 units has no
-/// links at all, web or path, as a terminal's over-long logical line has none (R-1A6GH).
+/// links at all, web or path. A terminal's over-long line has no paths either, but it can still offer web addresses,
+/// because the limits apply differently to those (R-1A6GH).
 ///
 /// The bound is also what keeps this cheap on a transcript: an agent can print one huge unwrapped line (minified
 /// output, a long tool result), and every streamed delta to it rebuilds the row. Counting stops one unit past the
