@@ -2785,28 +2785,6 @@
   clearing code can remove the old message. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-installer-and-app.md`
 
-## asking-host-marker-test-gap.md
-
-- Outcome: `fix code`
-- Assessment: When an agent lists the user's machines, one row is marked as the machine it runs on. That is right today.
-  If a later change always marked the first machine, an agent on another machine would be told it is on the wrong one,
-  and no test found would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  the_production_handler_marks_the_asking_hosts_row (crates/farhelm-helm/src/agent_requests.rs:7152-7183) asks from the
-  local host. Hosts are listed ORDER BY id (store.rs:8068) with the local host created first, so 'first row' and 'local
-  row' are the same row. The end-to-end test (crates/farhelm/tests/e2e/agent_listing_real_stack.rs:1712) has one host.
-  confined_agents_reach_only_their_own_environment (16492-16556) asks from a non-local host but lists only one row, so
-  it catches 'always local' and not 'always first'. The production code compares ids: agent_host(view, origin.host)
-  at 548. Correction to the suggested fix: two_host_fleet takes the remote host down (6775), so it can't ask from there;
-  host_fleet (16035) keeps both connected. Not verified: That no other test catches it rests on a text search. No
-  mutation was run. Bucket: `other`. other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: With the test fleet that keeps both machines connected, also ask from the remote one and require
-  that only its row is marked. Correct the end-to-end test's description. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## drift-refusal-after-turn-could-not-run.md
 
 - Outcome: `fix code`
@@ -6064,47 +6042,6 @@
   cancel the hint), and say so in the rule. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## confined-agent-template-edit-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. An agent inside a sandbox or container must not change your shared
-  launch templates, which later start sessions on your other machines. The test that claims to check every such request
-  never tries an edit, so losing that protection would go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. handle() refuses these requests through a hand-written matches! list that includes
-  TemplateEdit (crates/farhelm-helm/src/agent_requests.rs:524-539), and write_template_for_agent has no such check of
-  its own. confined_agents_reach_only_their_own_environment (from 16492) refuses Templates, TemplateCreate and
-  TemplateDelete but never sends TemplateEdit. The edit at 16957 comes from an ordinary host. R-DFYFM names that test as
-  its enforcement. Not verified: Not confirmed by a mutation run. Bucket: `other`. other is right: the shipped code
-  refuses the edit.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add an edit of the stored 'elsewhere' template to the refused list and assert the templates are
-  unchanged. Optionally make the list an exhaustive match so that a new request type has to choose. About 20 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
-## current-host-marker-test-asks-from-local-only.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. When an agent lists your machines, the one it runs on is marked. The
-  test only asks from your own computer, so a mistake that always marked your own computer, even for an agent on a
-  server, could go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  the_production_handler_marks_the_asking_hosts_row asks only as the local host
-  (crates/farhelm-helm/src/agent_requests.rs:7152-7183), although its doc says it catches a handler that marked 'the
-  local row, or the first row'. A search for AgentVerb::Hosts finds no listing asked from an ordinary SSH host. The
-  confined case (16549-16556) sees a single row, and the end-to-end relay test uses a scripted handler. Shipped code
-  compares view.id with the asking host (5221-5236). Not verified: Not confirmed by a mutation run. Bucket: `other`.
-  other is right: the shipped listing is correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Ask from a connected SSH host as well, and assert that its row is the only one marked. About 30
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## agent-stop-reconnected-target-untested.md
 
 - Outcome: `fix code`
@@ -6148,44 +6085,6 @@
   80 lines, tests included.
 - Execution: planned in `plans/queue/tests-agent-requests.md`
 
-## agent-template-listing-shortcuts-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. Agents can list your templates and see which has the quick-launch mark
-  and which number key opens it. The test checks only a template with neither, so if that information disappeared, no
-  test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  agent_template_shortcut_only_edit_and_listing creates a template with quick launch and key 3, clears both, and only
-  then lists it, asserting false and None (crates/farhelm-helm/src/agent_requests.rs:15629-15678). Those are the values
-  a listed template starts with, so template_listing's projection (4135-4165) could go. R-W5QJT promises the mark and
-  the key; its two tests check withheld command text and the command line's rendering of a hand-built reply. Not
-  verified: Not confirmed by a mutation run. Bucket: `other`. other is right: the shipped listing is correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: List once between the create and the clear, expecting the mark and key 3 on that template and
-  neither on a second one. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
-## environment-clone-repository-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. When an agent copies a session living in a sandbox or container, the
-  copy should get its own checkout of the same GitHub repository. No test copies such a session, so a mistake that
-  starts the copy without the repository would go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. clone_environment_for_agent maps the source's repository into the plan
-  (crates/farhelm-helm/src/agent_requests.rs:4757-4760). The two tests that follow such a clone to its card (18012
-  and 18137) use sources without a repository and do not assert the card's repository, and the third (17356) covers
-  refusals. The container end-to-end test does not clone a session with a repository. R-PQX7A cites two of these tests.
-  Not verified: Not confirmed by a mutation run. Bucket: `other`. other is right: no wrong behavior found.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Give the source in the existing clone test a repository and assert it on the approval card, and
-  if easy in the launch request. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## agent-environment-launch-success-untested.md
 
 - Outcome: `fix code`
@@ -6205,27 +6104,6 @@
 - Completion criteria: Either a stand-in provider that succeeds with a scripted supervisor, asserting the new session's
   id, or one agent launch added to the existing container end-to-end test. A Tensorlake launch with automatic creation
   off would be a second case. About 180 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
-## template-aimed-at-environment-host-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. A sandbox or container made for one session must not become the
-  destination of a saved template. The test described as covering this tries only a direct request, so the template half
-  could break unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  template_host_identities and template_host_row skip session-owned hosts
-  (crates/farhelm-helm/src/agent_launch.rs:71-88). ordinary_agents_cannot_delete_or_target_other_environments says 'no
-  create or template' but sends only a direct create plus edits of a recipe template
-  (crates/farhelm-helm/src/agent_requests.rs:16898-17000). The identity 'owned-install' appears only in the fixture
-  (16450). Agents cannot normally save such a template, because resolve_host excludes those rows, so this is a second
-  line of defense. Not verified: Not confirmed by a mutation run. Bucket: `other`. other is right: the shipped filter is
-  present.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Store a template whose host is the sandbox's own identity in that test, and assert that creating
-  from it is refused with no card and nothing sent. About 25 lines, tests included.
 - Execution: planned in `plans/queue/tests-agent-requests.md`
 
 ## open-url-lost-answer-says-retry-free.md

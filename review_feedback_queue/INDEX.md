@@ -1699,10 +1699,6 @@ consequences.
   (`updater.rs:3991`) say an automatic run clears the user's previous answer when it starts, but something else in each
   scenario clears it, so removing the code would pass (`R-KQ5YV`).
 
-- [`asking-host-marker-test-gap.md`](asking-host-marker-test-gap.md) — Test gap: two tests of `farhelm agent hosts`
-  (`agent_listing_real_stack.rs:1712`, `agent_requests.rs:7129`) ask from the local, first-listed host, so always
-  marking the first row would pass.
-
 - [`drift-refusal-after-turn-could-not-run.md`](drift-refusal-after-turn-could-not-run.md) — Maintainer tooling: the
   Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
   refusal after a successful turn is not reported as FAILED.
@@ -2375,14 +2371,6 @@ consequences.
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
 
-- [`confined-agent-template-edit-untested.md`](confined-agent-template-edit-untested.md) — Test gap:
-  `confined_agents_reach_only_their_own_environment` (`agent_requests.rs:16460`) says every template verb is refused but
-  never sends `TemplateEdit`, whose only gate is one arm at line 529.
-
-- [`current-host-marker-test-asks-from-local-only.md`](current-host-marker-test-asks-from-local-only.md) — Test gap:
-  `the_production_handler_marks_the_asking_hosts_row` (`agent_requests.rs:7138`) asks only from the local host, so
-  marking the local or first row would pass.
-
 - [`agent-stop-reconnected-target-untested.md`](agent-stop-reconnected-target-untested.md) — Test gap:
   `a_waiting_stop_never_reaches_a_removed_entries_replacement` (`agent_requests.rs:11166`) fails in routing with
   `NotFound`, so it never reaches the connection comparison `R-YART0` promises.
@@ -2390,21 +2378,9 @@ consequences.
 - [`approved-request-origin-recheck-untested.md`](approved-request-origin-recheck-untested.md) — Test gap: neither test
   `R-XC261` cites reaches the origin recheck in `approved()` (`agent_requests.rs:3199`), so removing it would pass.
 
-- [`agent-template-listing-shortcuts-untested.md`](agent-template-listing-shortcuts-untested.md) — Test gap:
-  `agent_template_shortcut_only_edit_and_listing` (`agent_requests.rs:15597`) lists only after clearing the mark and
-  key, so dropping them from the listing (`R-W5QJT`) would pass.
-
-- [`environment-clone-repository-untested.md`](environment-clone-repository-untested.md) — Test gap: no
-  environment-clone test (`agent_requests.rs:17330`, `:17910`, `:18035`) gives its source a repository, so losing it on
-  clone (`R-PQX7A`) would pass.
-
 - [`agent-environment-launch-success-untested.md`](agent-environment-launch-success-untested.md) — Test gap: every test
   that allows an agent's environment launch ends in failure (such as `agent_requests.rs:17173`, the only one `R-4K56R`
   cites), so the reply with the new session ID is never checked.
-
-- [`template-aimed-at-environment-host-untested.md`](template-aimed-at-environment-host-untested.md) — Test gap:
-  `ordinary_agents_cannot_delete_or_target_other_environments` (`agent_requests.rs:16872`) never uses a template aimed
-  at a session-owned host, so removing that filter (`agent_launch.rs:71`) would pass.
 
 - [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry

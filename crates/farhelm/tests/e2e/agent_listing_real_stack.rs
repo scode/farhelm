@@ -1726,11 +1726,11 @@ pub(crate) async fn allow_agents_without_asking(client: &reqwest::Client, base: 
 /// other test in the stack (see this module's own docs), and each of them
 /// would fail this test loudly.
 ///
-/// The marker assertions are the sharp end. `current` is computed from
-/// WHERE the upcall arrived and nowhere else, so a helm that marked the
-/// first row, the local row unconditionally, or none at all would satisfy
-/// every serialized-shape assertion in the suite while telling an agent it
-/// is sitting on a machine it is not.
+/// The marker assertions show that the marker the helm computes reaches the command's output, on exactly one host row
+/// and exactly one session row. With one host and one session here, they cannot show which rule picked the row: a helm
+/// that always marked the first or the local row would pass. The helm's
+/// `the_production_handler_marks_the_asking_hosts_row` checks which host is marked, by asking from two of them, and
+/// `only_the_asking_session_on_the_asking_host_is_current` checks which session.
 #[farhelm_testtrace::test]
 async fn the_shipped_agent_commands_are_answered_by_the_real_helm() {
     // A supervisor with its own terminal hosts, plus a session's agent: one
