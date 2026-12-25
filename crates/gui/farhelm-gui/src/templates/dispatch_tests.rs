@@ -2867,7 +2867,7 @@ fn a_held_named_quick_launch_shows_its_pill(
     test_support::advance(cx, Duration::from_millis(200));
     let words = Some("Launching “named-go” on host1…".to_owned());
     assert_eq!(pill(cx), words, "the pill names the session and its host");
-    assert!(is_status(cx, "launch-progress"), "announced as a status");
+    assert!(is_status(cx, "launch-progress"));
     assert!(
         painted(&frame(cx)).iter().any(|line| line == "2 s"),
         "it counts from the press"

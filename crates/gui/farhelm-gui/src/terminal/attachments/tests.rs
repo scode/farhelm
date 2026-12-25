@@ -28,6 +28,7 @@ use farhelm_proto::grid::{GridInput, MouseEventKind};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, KeyedEntry, PREFERENCES_KEY,
 };
+use gpui::accesskit::Live;
 use gpui::{
     AppContext as _, ClipboardString, Context, Entity, ExternalPaths, FileDropEvent, FocusHandle,
     ImageFormat, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled,
@@ -1635,6 +1636,7 @@ fn pasted_files_upload_one_at_a_time_and_a_failure_stops_none(cx: &mut TestAppCo
 /// and a malformed reply both fail visibly", "error text carrying replacement tokens renders literally", "an item whose
 /// bytes cannot be read is rejected before anything is uploaded" (here the helm client's read fails, before the body is
 /// complete) and "an upload failure stays on screen" (the part within one terminal).
+/// Each failure's line, and not the `Attaching …` line, is announced politely to a screen reader.
 #[gpui::test]
 fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1692,6 +1694,17 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
         (lines[0].as_str(), lines.len()),
         ("Attaching Cargo.toml…", 8),
         "they stay while the next paste uploads: {lines:?}"
+    );
+    let nodes = test_support::frame(h.cx);
+    let ids = nodes.iter().filter_map(|node| node.element_id.as_deref());
+    let announced: Vec<_> = ids
+        .filter_map(|id| test_support::announced(h.cx, id))
+        .collect();
+    let failures = lines[1..].iter().map(|line| (line.clone(), Live::Polite));
+    assert_eq!(
+        announced,
+        failures.collect::<Vec<_>>(),
+        "the busy line is silent"
     );
     h.answer(answer, Ok("/state/attachments/s1/Cargo.toml".into()));
     assert_eq!(h.sent().len(), 1, "the premise: its path was typed");

@@ -835,7 +835,8 @@ fn painted(cx: &mut VisualTestContext, text: &str) -> bool {
 /// and ends on a real refusal"). Without it a slow launch hides the launcher with no sign that anything is happening.
 /// Specified: a launch of "slow" on host1 shows nothing for 1.9 seconds; at 2.1 seconds the pill is a status named
 /// "Launching “slow” on host1…" painting "2 s", and a second later "3 s" under the same name; a refusal then takes it
-/// down and brings the launcher back with the refusal.
+/// down and brings the launcher back with the refusal. The words are announced politely, and not again when the seconds
+/// change: they stay the same words of the same element.
 #[gpui::test]
 fn a_slow_launch_shows_its_progress_pill_after_two_seconds(cx: &mut gpui::TestAppContext) {
     let mut draft = command_draft();
@@ -850,10 +851,16 @@ fn a_slow_launch_shows_its_progress_pill_after_two_seconds(cx: &mut gpui::TestAp
     test_support::advance(cx, std::time::Duration::from_millis(200));
     let name = name_of(cx, "launch-progress");
     assert_eq!(name.as_deref(), Some("Launching “slow” on host1…"));
-    assert!(is_status(cx, "launch-progress"), "announced as a status");
+    assert!(is_status(cx, "launch-progress"));
+    const WORDS: &str = "launch-progress-label";
+    let said = Some((name.clone().unwrap(), gpui::accesskit::Live::Polite));
+    assert_eq!(test_support::announced(cx, WORDS), said);
+    let node = test_support::accessible_node(cx, WORDS);
     assert!(painted(cx, "2 s"), "it counts from the press");
     test_support::advance(cx, std::time::Duration::from_secs(1));
     assert!(painted(cx, "3 s"), "and counts up");
+    assert_eq!(test_support::announced(cx, WORDS), said);
+    assert_eq!(test_support::accessible_node(cx, WORDS), node);
     assert_eq!(name_of(cx, "launch-progress"), name, "under the same name");
     helm.reply(create.id, 409, Some(json!("host1 is not connected")));
     settle(cx);
@@ -928,8 +935,8 @@ fn a_launch_that_opens_its_session_reports_nothing(cx: &mut gpui::TestAppContext
     assert_eq!(name_of(cx, "launch-started-report"), None);
 }
 
-/// The node drawn under `id` is a status, which assistive technology announces when it appears (the old pill's
-/// `role="status"`).
+/// The node drawn under `id` has the status role (the old pill's `role="status"`). The role by itself announces nothing
+/// ([`test_support::announced`]).
 pub(crate) fn is_status(cx: &mut VisualTestContext, id: &str) -> bool {
     test_support::frame(cx)
         .iter()

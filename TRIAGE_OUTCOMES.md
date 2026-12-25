@@ -420,35 +420,6 @@
   change the exclusion rule. About 60 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## danger-banner-and-alerts-not-announced.md
-
-- Outcome: `fix code`
-- Assessment: You use a screen reader. When switching agents makes permissions riskier, when a launch is refused or
-  takes long, or when an attachment fails, Farhelm shows a message but nothing is spoken. The warning about riskier
-  permissions is gone after about eight seconds, so you can miss it entirely. Confirmed. Checked on main (`230cbcdb1`)
-  by reading the code, not reproduced. The only two places that ask for an announcement are
-  launcher/view/checkout.rs:1037 and session_pane/trust_band.rs:447. The four surfaces have only a role:
-  launcher/view/escalation.rs:211-219, refusal_alert (launcher/view.rs:3415-3425), launcher/pill.rs:232-236 and
-  terminal/attachments.rs:421. In the pinned libraries, accesskit_consumer 0.38.0 node.rs:889 defaults live to Off,
-  accesskit_macos 0.26.3 event.rs:236 and 298 announce only a node with a value and live on, and accesskit_atspi_common
-  0.19.1 adapter.rs:72 only one that is not off. The tests check the role alone. A 2026-11-21 entry
-  (attachment-failure-announcement-unresolved.md) counted the role as enough, before this was understood. Not verified:
-  The silence was not heard with a real screen reader. Bucket: `high`. `high` is right for screen-reader users, since
-  the permission warning disappears by itself. The estimate sits at the 100-line gate for clearly-settled items. What
-  settles it: R-2456G: the danger banner "is announced to screen readers". R-Q8HQG: the alert "is announced to assistive
-  technology". R-E733N: "Assistive technology gets one polite announcement when the status appears". R-2ZY9Q: "it is a
-  live status, so a screen reader announces a failure as it arrives". The maintainer's ledger settled the same defect in
-  the trust band this way on 2026-11-24 (antigravity-trust-hint-omits-live-announcement.md, clearly settled), and its
-  fix is the pattern to copy.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Put each message's words on a live label, as the trust band already does: assertive for the
-  danger banner, polite for the others, with the ticking seconds kept outside. Have the tests check the live setting
-  instead of the role. About 100 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
-  and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
-  the item back to the maintainer.
-- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`

@@ -32,12 +32,13 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, HoverListenerMode, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Window, accesskit::Live, div, px,
 };
 
 use super::{Launcher, on_launcher, search::SetupSource};
 use crate::components::{Button, HoverHelp, Role, Tier, outline_fade, slide_down};
 use crate::focus::{self, Mark};
+use crate::host_text::HostSentence;
 use crate::launcher::draft::{Edit, Escalation, LaunchDraft};
 use crate::theme::{self, metrics};
 use crate::ticker;
@@ -209,8 +210,11 @@ impl Launcher {
     }
 
     /// The banner's band, for the dialog frame's top band, while it shows: the warning glyph, the message, then Undo
-    /// and Dismiss with the old tooltips, announced as an alert. `holding` is the YOLO question's host write being out,
-    /// while which Undo, like every edit, waits.
+    /// and Dismiss with the old tooltips. `holding` is the YOLO question's host write being out, while which Undo, like
+    /// every edit, waits.
+    ///
+    /// The message interrupts a screen reader (R-2456G), since Undo is offered for a few seconds only. The band's alert
+    /// role announces nothing by itself.
     pub(super) fn escalation_band(
         &mut self,
         holding: bool,
@@ -220,18 +224,20 @@ impl Launcher {
     ) -> Option<AnyElement> {
         self.follow_escalation_hold(window, cx);
         let banner = self.escalation.as_ref()?;
-        let message = SharedString::from(banner.escalation.message());
+        let message = HostSentence::new("launcher-escalation-words")
+            .text(banner.escalation.message())
+            .announced(Live::Assertive);
         let generation = banner.generation;
         let hover = cx.weak_entity();
         let band = div()
-            // A new banner is a new element, so assistive technology announces it afresh even where it replaces one in
-            // place (under reduced motion nothing else marks the change).
+            // A new banner is a new element, the words inside it included, so assistive technology announces it afresh
+            // even where it replaces one in place (under reduced motion nothing else marks the change).
             .id(SharedString::from(format!(
                 "launcher-escalation-{generation}"
             )))
             .debug_selector(|| "launcher-escalation".into())
             .role(Role::Alert)
-            .aria_label(message.clone())
+            .aria_label(message.accessible_name())
             .flex()
             .flex_wrap()
             .items_center()

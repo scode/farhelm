@@ -123,7 +123,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 - R-E733N: After about two seconds pending, a non-interactive pill shows Launching/Restarting/Replacing, host, elapsed
   seconds and session name. For a new environment with live provisioning progress, show its step, elapsed seconds and
-  any waiting explanation instead, including places without a host.
+  any waiting explanation instead, including places without a host. Announce the status, each new step and each new
+  explanation once, never the seconds or a step's message.
 - R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user pressed
   nothing since their last answer.
 - R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
@@ -611,8 +612,9 @@ returns or closes; replies handled within the threshold show no pill. Assistive 
 when the status appears, not one for each elapsed second.
 
 For a new environment, use the accepted run's progress (R-XVXMX, R-778KG). Expose the escaped step and explanation to
-assistive technology without announcing every tick. Each step is announced once. A step's message (R-XVXMX) is named for
-assistive technology but not announced, because an image build can change it many times a minute.
+assistive technology without announcing every tick. Each step is announced once, and so is an explanation when it
+appears. A step's message (R-XVXMX) is named for assistive technology but not announced, because an image build can
+change it many times a minute.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_slow_launch_shows_its_progress_pill_after_two_seconds,

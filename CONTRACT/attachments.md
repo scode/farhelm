@@ -58,7 +58,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
   cursor position current when the transfer completes (or becomes a chip on the next prompt). If the terminal can't take
   it then (its agent reads waiting, its program has ended, or it is unavailable or not connected), the path is shown and
   not typed.
-- R-EDBS2: Upload failures must be visible; an attachment must never disappear silently.
+- R-EDBS2: Upload failures must be visible, and those shown in an upload strip are announced to assistive technology; an
+  attachment must never disappear silently.
 - R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
   titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
 - R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
@@ -245,6 +246,12 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_i
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shell_tab_of_a_waiting_agent_still_gets_the_path
 
 ### R-EDBS2: Failures are visible
+
+Each failure or refusal line in a terminal's or a directly integrated agent's upload strip is announced politely when it
+appears. The `Attaching …` line is not announced. A line drawn anew, because the user came back to its tab or its
+session, it moved to another terminal of its session or the window reconnected to the helm, may be announced again. A
+refusal shown beside a directly integrated agent's prompt instead of in the strip (R-PRYFD, R-1S9PD) is readable but not
+announced.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says_whether_the_file_was_attached,

@@ -59,7 +59,7 @@ use gpui::{
     App, Axis, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global, Image,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
-    Window, div, px, relative,
+    Window, accesskit::Live, div, px, relative,
 };
 
 use crate::components::{Ring, Role, SCROLLBAR_WIDTH, overflow_cue, scroll_stop_on_axis};
@@ -373,8 +373,8 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 /// within reach of that small window:
 ///
 /// - It is the component layer's scroll stop (R-A06TZ, R-KNSJK): Tab reaches it, the scroll keys scroll it, and its
-///   accessible name reads every line. Its role is the status role, not the region role other scroll stops take, so a
-///   screen reader announces a new failure (R-2ZY9Q's exception, R-R6TZG). It is a stop whenever it is drawn on a
+///   accessible name reads every line. Its role is the status role, not the region role other scroll stops take, as
+///   it is one. Each new failure is announced (R-2ZY9Q's exception, R-EDBS2). It is a stop whenever it is drawn on a
 ///   surface that is not inert, short content included, as the permission details beside a chat's and a `ScrollBox` are;
 ///   under the inert veil it is the same status with no stop, since an inert surface draws no Tab stop (R-40VYY,
 ///   R-CZFGC).
@@ -529,6 +529,9 @@ fn strip_label(busy: Option<&HostSentence>, lines: &[HostSentence]) -> SharedStr
 
 /// Both placements show progress first, then failures and refusals oldest first. Each supplies
 /// colors for its own background.
+///
+/// Each failure or refusal is announced when its line appears (R-EDBS2), and the line keeps its id ([`line_id`]), so
+/// a redraw does not repeat it. The `Attaching …` line is not announced: it comes with every attachment.
 fn strip_lines(
     busy: Option<HostSentence>,
     lines: &[HostSentence],
@@ -539,7 +542,11 @@ fn strip_lines(
     let lines: Vec<Div> = lines
         .iter()
         .cloned()
-        .map(|line| div().text_color(theme::color(danger)).child(line))
+        .map(|line| {
+            div()
+                .text_color(theme::color(danger))
+                .child(line.announced(Live::Polite))
+        })
         .collect();
     busy.into_iter().chain(lines)
 }

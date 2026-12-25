@@ -696,5 +696,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   right after it. The count of new lines used to take the row's arrival for output, against the rule's own words, and
   now leaves out both its coming and its going. Source: triage outcome `overtaken-prompt-shows-turn-complete.md`, plan
   `direct-transcript-reads-right`.
+- 2026-12-24 (R-7Q1B1): the announcement of a new failure in the upload strip was credited to the strip's status role,
+  which announces nothing. Each failure line now announces itself. Source: the triage outcome
+  `danger-banner-and-alerts-not-announced.md` and the `screen-readers-hear-changes` plan.
 
 retired: R-89Q4W

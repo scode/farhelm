@@ -926,6 +926,15 @@ retired: R-KCWCF
   maintainer was not asked about that: an error that ends a recording with audio shows there instead of in the pill.
   Source: the triage outcome `trailing-voice-overlay-readiness-missing-aria-live.md` and the
   `screen-readers-hear-changes` plan.
+- 2026-12-24 (R-E733N): the maintainer approved the wording that a slow launch's status, each new step and each new
+  explanation is announced once, never the seconds or a step's message. The rule already promised the announcement, but
+  the code relied on the status role, which announces nothing. An explanation is announced apart from its step, so that
+  a new one does not repeat the step. Source: the triage outcome `danger-banner-and-alerts-not-announced.md` and the
+  `screen-readers-hear-changes` plan.
+- 2026-12-24 (R-EDBS2): the rule now says that each failure line in an upload strip is announced. The maintainer was not
+  asked: the triage outcome was recorded because R-2ZY9Q already promised the announcement, which the status role never
+  made. A refusal beside a direct agent's prompt was not part of the outcome and stays readable only. Source: the same
+  outcome and plan.
 
 ## Durability and upgrades
 

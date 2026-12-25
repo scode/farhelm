@@ -98,3 +98,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the body held a tab stop again, as in the old app, and focus moved to the closest control. In Trash that could now be
   a Delete that asks nothing, since the end of a read no longer pauses those (R-3N7MJ); source: PR 5 of the
   `trash-counts-and-warnings` plan.
+- 2026-12-24 (R-2ZY9Q): the rule gave an upload strip the status role so that a screen reader would announce a failure.
+  The role never did that. Each failure line now has a live setting of its own, and the strip keeps the role because it
+  holds a status. Source: the triage outcome `danger-banner-and-alerts-not-announced.md` and the
+  `screen-readers-hear-changes` plan.

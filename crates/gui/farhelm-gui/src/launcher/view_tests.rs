@@ -13,6 +13,7 @@ use farhelm_proto::ui_channel::{
 use farhelm_proto::{
     LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer, SessionLaunch,
 };
+use gpui::accesskit::Live;
 use gpui::{Background, Bounds, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::draft::{LaunchDraft, Tab};
@@ -1056,7 +1057,8 @@ fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
 
 /// Specified: pressing Launch on New with no agent draws the refusal beside Launch with the Alert role. Why: the
 /// refusal must be exposed as an alert, not just ordinary text ("launcher refusals use warning colors in ${appearance}
-/// appearance", `e2e/tests/composer-word-search.spec.ts` at `24bc0580`, its `role="alert"` assertion).
+/// appearance", `e2e/tests/composer-word-search.spec.ts` at `24bc0580`, its `role="alert"` assertion). A browser reads
+/// out an alert by its role. GPUI does not, so the words are announced politely as well.
 #[gpui::test]
 fn the_refusal_beside_launch_is_an_alert(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -1066,6 +1068,11 @@ fn the_refusal_beside_launch_is_an_alert(cx: &mut TestAppContext) {
         .find(|node| node.element_id.as_deref() == Some("launcher-refusal"))
         .expect("the premise: the refusal is drawn");
     assert_eq!(refusal.role, Some(Role::Alert));
+    let words = refusal.label.unwrap().to_string();
+    assert_eq!(
+        test_support::announced(cx, "launcher-refusal-words"),
+        Some((words, Live::Polite))
+    );
 }
 
 /// The hover help Launch shows once the pointer has rested on it for the hover delay, which for a draft Launch would

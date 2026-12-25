@@ -390,10 +390,6 @@ consequences.
   unavailable session silently does nothing while any session launches or that host has other work (`sign_in.rs:549`),
   though the button stays enabled (borderline `high`/`other`).
 
-- [`danger-banner-and-alerts-not-announced.md`](danger-banner-and-alerts-not-announced.md) — The launcher's danger
-  banner (`launcher/view/escalation.rs:218`), refused-launch alert, progress pill and upload failures set a role but no
-  live priority, so no screen reader announces them (borderline `high`/`other`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
