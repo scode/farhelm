@@ -157,7 +157,7 @@ use serde_json::{Value, json};
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
-    FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8,
+    FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
@@ -424,7 +424,7 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 8: frozen within a format, so a field is never changed or removed,
+/// 9: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
@@ -433,7 +433,7 @@ const STEP_BOUND: StepBound = StepBound {
 /// request's observation time. Format 6 added a waiting prompt's
 /// recordings. Format 7 added `tool_state_lost` and a waiting prompt's
 /// ID. Format 8 added `forms_offered`, `next_question` and `questions`, see
-/// [`state_fits_format`]). Fields of
+/// [`state_fits_format`]. Format 9 added nothing). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -643,16 +643,17 @@ struct CallRef {
     /// (`lose_tool_state`, after which the call may still run unseen).
     running: bool,
     /// What the call does, as the agent last reported it, whole: what a
-    /// permission request about it that leaves a field out takes that
-    /// field from. Its title is the call's own, as the agent's `tool_call`
-    /// and `tool_call_update` messages last gave it; a request's title
-    /// never replaces it ([`CallAction::title`]). `None` when the driver
-    /// does not know it whole: the call
-    /// ended (a request then names a new call), the agent reported
-    /// something of it the stream cannot carry ([`CallRef::unshowable`]),
-    /// it was adopted from format 1 or 2, which kept no actions, keeping
-    /// it would pass [`MAX_RETAINED_ACTION_BYTES`], or a message that may
-    /// have changed it was ignored ([`AcpDriver::lose_kept_actions`]).
+    /// permission request about it that leaves a field out takes that field
+    /// from. Its title is the call's own, as the agent's `tool_call` and
+    /// `tool_call_update` messages last gave it; a request's title never
+    /// replaces it ([`CallAction::title`]). `None` when the driver does not
+    /// know it whole: the call ended (a request then names a new call), the
+    /// agent reported something of it the stream cannot carry
+    /// ([`CallRef::unshowable`]), it was adopted from a format before 9,
+    /// which kept no actions or ones this build does not trust
+    /// ([`DirectAgentDriver::on_restored`]), keeping it would pass
+    /// [`MAX_RETAINED_ACTION_BYTES`], or a message that may have changed it
+    /// was ignored ([`AcpDriver::lose_kept_actions`]).
     ///
     /// Written only when set, and read as unknown when absent, so a format
     /// 3 state from before calls kept their actions reads as knowing none.
@@ -908,16 +909,15 @@ struct PermissionWait {
     /// The rest of the action asked about, whole (R-2G0T3): fixed when the
     /// request arrived and listed with it in every snapshot, so an answer
     /// approves exactly what a viewer was shown under this request's ID.
-    /// `None` for a request adopted from format 1 or 2, which kept only
-    /// the title (possibly cut) and left the details to a transcript that
-    /// may have lost them, and for a format 3 request written before
-    /// requests carried their action: such a request is answered only as a
-    /// refusal (R-2G0T3, [`approves`], [`permission_request`]), and the
-    /// restore from format 1 or 2 says why ([`AcpDriver::explain_unkept`]).
-    /// No released build wrote the format 3 kind, so it gets no warning.
-    /// Dropped, with a warning, for a request from a format 3 to 6
-    /// checkpoint whose run lost output, or may have
-    /// ([`DirectAgentDriver::on_restored`]).
+    /// `None` for a request adopted from format 1 or 2, which kept only the
+    /// title (possibly cut) and left the details to a transcript that may
+    /// have lost them, and for a format 3 request written before requests
+    /// carried their action: such a request is answered only as a refusal
+    /// (R-2G0T3, [`approves`], [`permission_request`]), and the restore
+    /// from format 1 or 2 says why. No released build wrote the format 3
+    /// kind, so it gets no warning. Dropped, with a warning, for a request
+    /// from a format 3 to 8 checkpoint, whose writer may have misread,
+    /// shortened or lost part of it ([`DirectAgentDriver::on_restored`]).
     ///
     /// Read as unknown when absent; an older format's request never holds
     /// it ([`state_fits_format`]).
@@ -1435,12 +1435,6 @@ pub(crate) struct AcpDriver {
     /// opening starts its own count. A restored driver knows only what
     /// the checkpoint held, so it never infers a discard from the queue.
     opening_discards: DiscardCounts,
-    /// Restored from a format 1 or 2 state, whose pending requests kept
-    /// their title alone: [`DirectAgentDriver::on_restored`] says once why
-    /// none of them can be approved. Not saved: the state it leaves is
-    /// written without `open_tools`, so a later restore says nothing again,
-    /// as `on_restored` requires.
-    explain_unkept: bool,
 }
 
 /// Only the counts may follow a clear into a fresh conversation. The
@@ -1487,7 +1481,6 @@ impl AcpDriver {
             queued_ids: VecDeque::new(),
             ids,
             opening_discards: DiscardCounts::default(),
-            explain_unkept: false,
         }
     }
 
@@ -1524,9 +1517,6 @@ impl AcpDriver {
         saved: Value,
         ids: QueuedPromptIds,
     ) -> Result<Self, String> {
-        // Formats 1 and 2 always wrote `open_tools`, and later formats never do
-        // (`state_fits_format`).
-        let older_format = saved.get("open_tools").is_some();
         let mut state: AcpState =
             serde_json::from_value(saved).map_err(|error| error.to_string())?;
         let bounds = [
@@ -1808,7 +1798,6 @@ impl AcpDriver {
             queued_ids,
             ids,
             opening_discards: DiscardCounts::default(),
-            explain_unkept: older_format,
         })
     }
 
@@ -4185,8 +4174,8 @@ impl AcpDriver {
         };
         // A running call whose action the driver did not keep (past the
         // bounds on kept actions, holding a field Farhelm cannot read or
-        // content the stream cannot show, adopted from a format 1 or 2
-        // checkpoint, or running when a message about it may have been
+        // content the stream cannot show, adopted from a checkpoint older
+        // than format 9, or running when a message about it may have been
         // ignored) is never asked about, even by a request that gives every
         // field: the driver does not know the call's own title then, so it
         // cannot tell whether the request's title hides a command the user
@@ -5471,8 +5460,8 @@ impl DirectAgentDriver for AcpDriver {
                 else {
                     return Err("that permission request offers no such choice".to_string());
                 };
-                // A request adopted from a checkpoint that kept only its title
-                // has no action a viewer can be shown whole, so nothing may
+                // A request adopted without its action, from a format before 9,
+                // can't show a viewer the whole of what it asks, so nothing may
                 // approve it (R-2G0T3); a refusal still answers it. Viewers
                 // are offered only the refusals ([`permission_request`]); this
                 // refuses an approval from a viewer still holding the list an
@@ -5809,59 +5798,58 @@ impl DirectAgentDriver for AcpDriver {
     /// or a clear restored mid-way settles its own conversation at its next
     /// step ([`Self::next_startup_step`], [`Self::new_conversation_opened`]).
     ///
-    /// A pending request restored from a format 1 or 2 state has its title
-    /// alone, so viewers are offered only its refusing choices, or any
-    /// choice cancels it ([`permission_request`], R-2G0T3). Each gets a
-    /// warning saying why, since the ask bar alone would show a question
-    /// with its Allow missing and no reason. Only on the restore from the
-    /// older format ([`AcpDriver::explain_unkept`]): the state written
-    /// after it has no `open_tools`, which distinguishes those old states.
+    /// A waiting request saved before format 9 can only be refused (R-2G0T3,
+    /// R-AE47K). Formats 1 and 2 kept its title alone. Later ones kept its
+    /// action, but the build that wrote it could misread, shorten or lose
+    /// part of that, and an Allow could approve what nobody was shown. A
+    /// restore can only tell viewers, not answer the agent, so the request
+    /// stays, without its action: viewers are offered only its refusing
+    /// choices, or any choice cancels it ([`permission_request`]). Each gets
+    /// a warning saying why, since the ask bar alone would show a question
+    /// with its Allow missing and no reason. The state saved next is in this
+    /// build's format, so a later restore says nothing again. A request that
+    /// a format 3 to 8 state holds without its action was explained when it
+    /// lost it.
+    ///
+    /// For the same reason such a state's running calls forget their action,
+    /// so a request about one is cancelled until the agent gives the whole
+    /// action again. Not through [`AcpDriver::lose_kept_actions`]: no message
+    /// is missing here, so requests about calls the driver has not seen are
+    /// fine.
     ///
     /// A run that lost output before format 7 recorded what else that cost,
     /// or that may have (`unrecorded_loss`, an open turn marked uncertain),
     /// is treated as losing it now (R-AE47K). The older state cannot say
-    /// which of its calls started after the loss, so all are dropped, and a
-    /// request waiting there may show an action from before it. A restore
-    /// can only tell viewers, not answer the agent, so such a request
-    /// stays, without its action and open to refusal only, with a warning
-    /// saying why. The turn is not marked uncertain here and setting
-    /// changes stay: the older build did both at the loss itself, where
-    /// there was one. The next checkpoint has the loss recorded, which
-    /// keeps a later restore from saying so again. The uncertain mark needs
-    /// no format check: a format 7 state whose open turn is uncertain
-    /// always has the loss recorded, since the answer that clears the one
-    /// ends the other.
-    fn on_restored(&mut self, unrecorded_loss: bool, out: &mut Effects) {
+    /// which of its calls started after the loss, so all are dropped. The
+    /// turn is not marked uncertain here and setting changes stay: the
+    /// older build did both at the loss itself, where there was one. The
+    /// next checkpoint has the loss recorded, which keeps a later restore
+    /// from saying so again. The uncertain mark needs no format check: a
+    /// format 7 state whose open turn is uncertain always has the loss
+    /// recorded, since the answer that clears the one ends the other.
+    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&self.unsendable_conversation(), out);
         }
-        if std::mem::take(&mut self.explain_unkept) {
-            for wait in self
-                .state
-                .permissions
-                .iter()
-                .filter(|wait| wait.details.is_none())
-            {
-                out.notice(
-                    NoticeKind::Warning,
-                    refusal_only_notice(DETAILS_NOT_SAVED, wait),
-                );
+        if format < FORMAT_V9 {
+            for wait in &mut self.state.permissions {
+                let why = if wait.details.take().is_some() {
+                    DETAILS_OUTDATED
+                } else if format < FORMAT_V3 {
+                    DETAILS_NOT_SAVED
+                } else {
+                    continue;
+                };
+                out.notice(NoticeKind::Warning, refusal_only_notice(why, wait));
+            }
+            for call in &mut self.state.calls {
+                call.action = None;
             }
         }
         if self.state.tool_state_lost.is_none()
             && (unrecorded_loss || self.state.turn.as_ref().is_some_and(|turn| turn.uncertain))
         {
             self.lose_tool_state(out);
-            for wait in &mut self.state.permissions {
-                // One without details to drop, from a format that kept none,
-                // was explained above.
-                if wait.details.take().is_some() {
-                    out.notice(
-                        NoticeKind::Warning,
-                        refusal_only_notice(DETAILS_OUTDATED, wait),
-                    );
-                }
-            }
         }
     }
 
@@ -6201,17 +6189,16 @@ fn refuse_form(id: &Value, action: &str, kind: OutboundKind, out: &mut Effects) 
 
 /// Why a request from a format 1 or 2 checkpoint has no action
 /// ([`refusal_only_notice`]).
-const DETAILS_NOT_SAVED: &str = "an earlier version of Farhelm saved a waiting permission request \
+const DETAILS_NOT_SAVED: &str = "An earlier version of Farhelm saved a waiting permission request \
                                  without the details of what it asks to do, so Farhelm cannot show \
                                  them";
 
-/// Why a request from a format 3 to 6 checkpoint whose run lost output has
-/// its action dropped ([`refusal_only_notice`]): the action may be one the
-/// lost output replaced. "May", since a long conversation that dropped its
-/// oldest events cannot say whether anything was lost.
-const DETAILS_OUTDATED: &str = "some of the agent's output may have been lost before Farhelm was \
-                                updated, so Farhelm cannot show reliable details for a \
-                                waiting permission request";
+/// Why a request from a format 3 to 8 checkpoint has its action dropped
+/// ([`refusal_only_notice`]): the older build may have misread or shortened
+/// it, or missed a later report about it. "May", since the checkpoint
+/// cannot say whether any of that happened.
+const DETAILS_OUTDATED: &str = "An earlier version of Farhelm saved a waiting permission request \
+                                whose details may be incomplete or outdated, so Farhelm hid them";
 
 /// What a restore tells viewers about `wait`, a pending request it leaves
 /// without its action ([`PermissionWait::details`],
@@ -6220,9 +6207,12 @@ const DETAILS_OUTDATED: &str = "some of the agent's output may have been lost be
 /// answer cancels it.
 fn refusal_only_notice(why: &str, wait: &PermissionWait) -> String {
     if wait.options.iter().any(|option| !approves(&option.kind)) {
-        format!("{why}, and the request can only be refused")
+        format!("{why}. You can only refuse this request.")
     } else {
-        format!("{why}; the request offers no choice that refuses, so any answer cancels it")
+        format!(
+            "{why}. This request has no option to refuse, so choosing any option cancels it \
+             instead of approving it."
+        )
     }
 }
 
@@ -6831,7 +6821,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 8, R-AE47K), so no session a running host holds is
+/// (formats 1 to 9, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

@@ -7797,7 +7797,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
         .expect("an old session stays readable");
     let sent_before = agent.sent.len();
     let mut out = Effects::default();
-    agent.driver.on_restored(false, &mut out);
+    agent.driver.on_restored(FORMAT_V9, false, &mut out);
     assert!(out.outbound.is_empty());
     agent.take(out);
     let dropped: Vec<String> = warnings(&agent)
@@ -7825,7 +7825,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
     )
     .expect("restores");
     let mut again = Effects::default();
-    agent.driver.on_restored(false, &mut again);
+    agent.driver.on_restored(FORMAT_V9, false, &mut again);
     assert!(
         again.is_empty(),
         "a second restore has nothing left to settle"
@@ -7905,7 +7905,7 @@ fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permissio
     agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
         .expect("an old session stays readable");
     let mut out = Effects::default();
-    agent.driver.on_restored(false, &mut out);
+    agent.driver.on_restored(FORMAT_V9, false, &mut out);
     agent.take(out);
     assert!(
         agent.driver.view().turn.is_some(),
@@ -12014,7 +12014,7 @@ fn the_lost_output_guard_survives_a_restore() {
     )
     .expect("restores");
     let mut out = Effects::default();
-    agent.driver.on_restored(false, &mut out);
+    agent.driver.on_restored(FORMAT_V9, false, &mut out);
     assert!(out.is_empty(), "nothing left to settle");
     assert!(agent.driver.view().turn.is_some_and(|turn| turn.uncertain));
     assert!(!unseen_call_can_be_asked_about(&mut agent, "unseen"));

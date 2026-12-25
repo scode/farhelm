@@ -1,0 +1,59 @@
+{
+  "snapshot": {
+    "meta": {
+      "mid_turn_prompts": true
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "prompt-1",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "started_at_ms": 4,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "message": "Which format?",
+        "outcome": {
+          "fields": [
+            {
+              "field": {
+                "id": "f1",
+                "kind": {
+                  "options": [
+                    {
+                      "id": "o1",
+                      "label": "CSV"
+                    }
+                  ],
+                  "t": "choice"
+                },
+                "required": true,
+                "title": "Format"
+              },
+              "value": {
+                "option": "o1",
+                "t": "choice"
+              }
+            }
+          ],
+          "t": "answered"
+        },
+        "request_id": "q0123456789abcdef-0",
+        "resolved_at_ms": 6,
+        "t": "question_resolved"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 4,
+      "turn": 1,
+      "uncertain": false
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 4, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 3, conversation: None, yolo_latched: false, ended_before_opening: false }"
+}

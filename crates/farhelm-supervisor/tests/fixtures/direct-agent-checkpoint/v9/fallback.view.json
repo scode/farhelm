@@ -1,0 +1,52 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "pro",
+              "name": "Pro"
+            },
+            {
+              "id": "flash",
+              "name": "Flash"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [
+            {
+              "id": "low",
+              "name": "Low"
+            },
+            {
+              "id": "high",
+              "name": "High"
+            }
+          ],
+          "current": "low",
+          "id": "thinking",
+          "name": "Thinking"
+        }
+      ],
+      "mid_turn_prompts": true
+    },
+    "phase": "starting",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "kind": "warning",
+        "t": "notice",
+        "text": "the agent does not offer model retired; it keeps its own"
+      }
+    ]
+  },
+  "status": "CoreStatus { run_id: None, phase: Starting, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 3, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+}

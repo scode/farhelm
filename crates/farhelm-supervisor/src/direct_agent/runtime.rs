@@ -834,7 +834,8 @@ impl Core {
         // notices a second time (`Core::show_capped_startup_output`).
         core.told_phase = core.direct_agent_phase();
         let mut out = Effects::default();
-        core.driver.on_restored(restored.unrecorded_loss, &mut out);
+        core.driver
+            .on_restored(restored.format, restored.unrecorded_loss, &mut out);
         if !out.is_empty() {
             debug_assert!(out.outbound.is_empty(), "a restore sends nothing");
             core.apply(out, 0);

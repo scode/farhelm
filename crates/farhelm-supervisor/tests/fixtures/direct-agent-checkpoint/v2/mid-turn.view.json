@@ -130,7 +130,7 @@
       {
         "kind": "warning",
         "t": "notice",
-        "text": "an earlier version of Farhelm saved a waiting permission request without the details of what it asks to do, so Farhelm cannot show them, and the request can only be refused"
+        "text": "An earlier version of Farhelm saved a waiting permission request without the details of what it asks to do, so Farhelm cannot show them. You can only refuse this request."
       }
     ],
     "turn": {

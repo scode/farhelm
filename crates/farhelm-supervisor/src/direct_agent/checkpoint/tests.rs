@@ -737,7 +737,7 @@ const PROMPT_IDS: &str = "prompt-ids";
 /// Every state this build writes a golden for. `mid-turn` keeps an
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
-fn v8_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = base_fixtures();
     fixtures.extend(clear_fixtures());
     fixtures.push(("switched", switched_fixture()));
@@ -918,7 +918,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 8's test does):
+/// what this build writes with the goldens (only format 9's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -1036,7 +1036,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 8.
+/// prompts after an upgrade (R-AE47K), though this build writes format 9.
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -1046,7 +1046,7 @@ fn format_six_blobs_match_the_golden_fixtures() {
 
 /// A format 7 host still knows after an upgrade that its agent's output was
 /// lost, and which prompts are waiting (R-AE47K), though this build writes
-/// format 8. [`PROMPT_IDS`] was written after the other goldens, once
+/// format 9. [`PROMPT_IDS`] was written after the other goldens, once
 /// waiting prompts kept the ID they were sent with.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
@@ -1055,43 +1055,37 @@ fn format_seven_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V7, &names);
 }
 
-/// Give `golden`, format 8's `after-gap` fixture, the permission number
-/// that a build stepping it at lost output writes (R-2G0T3). The fixture is
-/// from a build that didn't: its request is number 0, and the next one
-/// would be 1. The format is the same, since the count was always free to
-/// be any number, and a fixture is never rewritten (R-AE47K). So the
-/// comparison expects the step here, and only here: any other difference
-/// still fails it.
-fn step_permission_number_at_the_gap(golden: &mut serde_json::Value) {
-    const STEP: u64 = 1 << 32;
-    let driver = &mut golden["driver"];
-    assert_eq!(driver["permissions"][0]["request_id"], "p0");
-    assert_eq!(driver["next_permission"], 1);
-    driver["permissions"][0]["request_id"] = json!(format!("p{STEP}"));
-    driver["next_permission"] = json!(STEP + 1);
+/// A format 8 host still holds the questions its agent is waiting on, and an
+/// answer not yet sent, after an upgrade (R-AE47K).
+#[test]
+fn format_eight_blobs_match_the_golden_fixtures() {
+    let mut names = V2_NAMES.to_vec();
+    names.extend([
+        "switched",
+        "pending",
+        "fallback",
+        "after-gap",
+        "questions",
+        "question-answer",
+    ]);
+    check_adopted(FORMAT_V8, &names);
 }
 
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
-///
-/// One value differs from the golden on purpose, a number in `after-gap`
-/// ([`step_permission_number_at_the_gap`]).
 #[test]
-fn format_eight_blobs_match_the_golden_fixtures() {
-    let written = v8_fixtures();
+fn format_nine_blobs_match_the_golden_fixtures() {
+    let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V8, &names);
+    let goldens = check_adopted(FORMAT_V9, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
-        if name == "after-gap" {
-            step_permission_number_at_the_gap(&mut golden_body);
-        }
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V8),
-            "this build writes format 8"
+            header(FORMAT_V9),
+            "this build writes format 9"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1100,7 +1094,7 @@ fn format_eight_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 8's golden fixtures that do not exist yet. Run by hand
+/// Writes format 9's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1110,9 +1104,9 @@ fn format_eight_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V8);
+    let dir = golden_dir(FORMAT_V9);
     std::fs::create_dir_all(&dir).expect("fixture directory");
-    for (name, blob) in v8_fixtures() {
+    for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
         // dprint checks the views as JSON files, and it wants a final newline; the comparison parses them, so the
         // newline changes nothing there.
@@ -1271,7 +1265,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V8)[..], "written in format 8");
+    assert_eq!(blob[..6], header(FORMAT_V9)[..], "written in format 9");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -1431,7 +1425,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V8, body)
+    blob_in(FORMAT_V9, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -1519,7 +1513,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 8 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 9 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -1527,12 +1521,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 9;
+    newer[5] = 10;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 9 is unknown");
+        panic!("format 10 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(9));
-    assert!(refusal.is_newer_format(), "format 9 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(10));
+    assert!(refusal.is_newer_format(), "format 10 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -2312,7 +2306,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V8 {
+    for format in FORMAT_V1..=FORMAT_V9 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -2384,7 +2378,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V8 {
+    for format in FORMAT_V1..=FORMAT_V9 {
         let mut body = body.clone();
         if format < FORMAT_V8 {
             remove_forms_offer(&mut body["driver"]);
@@ -2418,16 +2412,23 @@ fn a_failed_load_restores_only_known_finish_times() {
     }
 }
 
-/// A format 4 writer could hold exactly 256 KiB of requests. Charging
-/// the snapshot array's punctuation too would strand such a host at
-/// adoption or after the next supervisor checkpoint.
+/// A checkpoint can hold exactly 256 KiB of requests. Charging the
+/// snapshot array's punctuation too would strand such a host at adoption or
+/// after the next supervisor checkpoint. The requests are this build's own:
+/// an older format's lose their details, and so their size, on adoption.
+/// They have no start times, which don't count toward the bound and would
+/// leave a few bytes spare.
 #[test]
-fn an_exact_fit_pair_survives_format_four_adoption() {
-    let golden = std::fs::read(golden_dir(FORMAT_V4).join("mid-turn.blob")).expect("golden");
-    let mut body = body_of(&golden);
+fn an_exact_fit_pair_survives_adoption() {
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     // Two questions about the same call with distinct answer targets.
     // As with a trimmed transcript, only the driver's copy survives.
     body["runtime"]["transcript"] = json!([]);
+    body["driver"]["permissions"][0]
+        .as_object_mut()
+        .expect("a request")
+        .remove("requested_at_ms")
+        .expect("premise: this build dates requests");
     let mut second = body["driver"]["permissions"][0].clone();
     second["request_id"] = json!("p1");
     second["rpc_id"] = json!("perm-2");
@@ -2436,7 +2437,7 @@ fn an_exact_fit_pair_survives_format_four_adoption() {
         .expect("requests")
         .push(second);
     body["driver"]["next_permission"] = json!(2);
-    let mut expected = snapshot_of(&adopted(&blob_in(FORMAT_V4, &body))).pending_permissions;
+    let mut expected = snapshot_of(&adopted(&blob_of(&body))).pending_permissions;
     assert_eq!(expected.len(), 2);
     for (index, request) in expected.iter_mut().enumerate() {
         let padding = 128 * 1024 - serde_json::to_vec(request).expect("request").len();
@@ -2454,10 +2455,10 @@ fn an_exact_fit_pair_survives_format_four_adoption() {
         serde_json::to_vec(&expected).expect("array").len(),
         256 * 1024 + 3
     );
-    let mut core = adopted(&blob_in(FORMAT_V4, &body));
+    let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V8)[..]);
+    assert_eq!(next[..6], header(FORMAT_V9)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -2709,7 +2710,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 8 and remembers `call-1` under its own ID, ended.
+/// next is in format 9 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -2754,7 +2755,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V8)[..]);
+    assert_eq!(written[..6], header(FORMAT_V9)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -3310,7 +3311,11 @@ fn a_request_adopted_without_its_action_says_why_once() {
     let mut core = adopted(&golden);
     let said = why(&core);
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].ends_with("can only be refused"), "{}", said[0]);
+    assert!(
+        said[0].ends_with("You can only refuse this request."),
+        "{}",
+        said[0]
+    );
     let again = adopted(&encode(core.checkpoint_body()));
     assert_eq!(why(&again), said, "said once, and kept");
 
@@ -3319,7 +3324,11 @@ fn a_request_adopted_without_its_action_says_why_once() {
     let core = adopted(&blob_in(FORMAT_V2, &body));
     let said = why(&core);
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].ends_with("any answer cancels it"), "{}", said[0]);
+    assert!(
+        said[0].ends_with("choosing any option cancels it instead of approving it."),
+        "{}",
+        said[0]
+    );
 }
 
 // ---- Lost output before format 7 -------------------------------------------------
@@ -3395,14 +3404,15 @@ fn finishes(core: &Core) -> Vec<(Option<u64>, farhelm_proto::direct_agent::ToolO
 
 /// The golden mid-turn checkpoint's waiting request, after checking that
 /// `core` offers no approval of it: it has its title alone and lists only
-/// its refusal, and one warning says that output may have been lost before
-/// the update. `case` names the case in a failure.
+/// its refusal, and one warning says that the details an earlier version
+/// saved can't be trusted. `case` names the case in a failure.
 fn withheld_request(core: &Core, case: &str) -> farhelm_proto::direct_agent::PermissionRequest {
     let said = lost_details_warnings(core);
     assert_eq!(said.len(), 1, "{case}: {said:?}");
     assert!(
-        said[0].starts_with("some of the agent's output may have been lost before")
-            && said[0].ends_with("can only be refused"),
+        said[0].starts_with("An earlier version of Farhelm saved a waiting permission request")
+            && said[0].contains("may be incomplete or outdated")
+            && said[0].ends_with("You can only refuse this request."),
         "{case}: {}",
         said[0]
     );
@@ -3420,46 +3430,61 @@ fn withheld_request(core: &Core, case: &str) -> farhelm_proto::direct_agent::Per
     request
 }
 
-/// Check that `core`, restored from the golden mid-turn checkpoint, lost
-/// nothing by it: its edit still runs, its waiting request offers both
-/// options and shows the edit, no warning speaks of that request, and a new
-/// request about an unseen call is held.
-fn nothing_is_withheld(core: &mut Core, case: &str) {
-    let state = snapshot_of(core);
+/// Check that `core`, restored from an older golden mid-turn checkpoint, is
+/// not treated as having lost output: its edit still runs, and a new request
+/// about an unseen call is held. Its waiting request can only be refused all
+/// the same ([`withheld_request`]), as every older one.
+fn no_loss_is_assumed(core: &mut Core, case: &str) {
     assert!(finishes(core).is_empty(), "{case}");
-    let [request] = state.pending_permissions.try_into().expect("waiting");
-    assert_eq!(request.options.len(), 2, "{case}");
-    assert!(!request.body.is_empty(), "{case}");
-    assert_eq!(lost_details_warnings(core), [""; 0], "{case}");
+    withheld_request(core, case);
     assert!(unseen_call_is_held(core), "{case}");
+}
+
+/// Have the agent ask, under the JSON-RPC ID `id`, about `tool_call`, with an
+/// allowing and a refusing option. Returns whether the request was held and
+/// the events it caused. The agent's output must stand at a line start
+/// ([`finish_half_line`]).
+fn ask(core: &mut Core, id: &str, tool_call: Value) -> (bool, Vec<DirectAgentOutput>) {
+    let waiting = snapshot_of(core).pending_permissions.len();
+    core.take_fresh();
+    stdout(
+        core,
+        &line(json!({ "jsonrpc": "2.0", "id": id,
+            "method": "session/request_permission",
+            "params": { "sessionId": "conv-1",
+                "toolCall": tool_call,
+                "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                             { "optionId": "no", "name": "No", "kind": "reject_once" } ] } })),
+        2_001,
+    );
+    let held = snapshot_of(core).pending_permissions.len() > waiting;
+    (held, core.take_fresh())
 }
 
 /// Have the agent ask about a call it never reported, giving a summary
 /// title alone, and return whether the request was held. One that was not
 /// must say that lost output is why.
 fn unseen_call_is_held(core: &mut Core) -> bool {
-    let waiting = snapshot_of(core).pending_permissions.len();
     finish_half_line(core, 2_000);
-    stdout(
+    let (held, fresh) = ask(
         core,
-        &line(json!({ "jsonrpc": "2.0", "id": "ask-new",
-            "method": "session/request_permission",
-            "params": { "sessionId": "conv-1",
-                "toolCall": { "toolCallId": "unseen", "title": "Run command" },
-                "options": [ { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
-                             { "optionId": "no", "name": "No", "kind": "reject_once" } ] } })),
-        2_001,
+        "ask-new",
+        json!({ "toolCallId": "unseen", "title": "Run command" }),
     );
-    let held = snapshot_of(core).pending_permissions.len() > waiting;
-    let fresh = core.take_fresh();
     assert_eq!(
         !held,
-        fresh.iter().any(|event| matches!(event,
-            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
-                if text.contains("after some of its output may have been lost"))),
+        warned(&fresh, "after some of its output may have been lost"),
         "{fresh:?}"
     );
     held
+}
+
+/// Whether one of `events` is a warning that holds `words`.
+fn warned(events: &[DirectAgentOutput], words: &str) -> bool {
+    events.iter().any(|event| {
+        matches!(event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains(words))
+    })
 }
 
 /// Why: a build before format 7 kept a call's action across lost output,
@@ -3473,11 +3498,11 @@ fn unseen_call_is_held(core: &mut Core) -> bool {
 /// Specified, for the golden mid-turn checkpoint of formats 3 to 6 with its
 /// turn uncertain: the running edit is reported cancelled with no finish
 /// time, and the waiting request about it shows its title alone and lists
-/// only its refusal, with one warning saying output may have been lost
-/// before the update. A new request about an unseen call is cancelled. After the next
-/// adoption all of that still holds, with no second warning, and refusing
-/// the waiting request resolves it. When that request offers nothing that
-/// refuses, the warning says any answer cancels it.
+/// only its refusal, with one warning saying that its saved details may be
+/// incomplete or outdated. A new request about an unseen call is cancelled.
+/// After the next adoption all of that still holds, with no second warning,
+/// and refusing the waiting request resolves it. When that request offers
+/// nothing that refuses, the warning says any answer cancels it.
 #[test]
 fn an_older_uncertain_turn_counts_as_lost_output() {
     for format in FORMAT_V3..=FORMAT_V6 {
@@ -3510,7 +3535,11 @@ fn an_older_uncertain_turn_counts_as_lost_output() {
         body["driver"]["permissions"][0]["options"][1]["kind"] = json!("allow_always");
         let said = lost_details_warnings(&adopted(&blob_in(format, &body)));
         assert_eq!(said.len(), 1, "format {format}: {said:?}");
-        assert!(said[0].ends_with("any answer cancels it"), "{}", said[0]);
+        assert!(
+            said[0].ends_with("choosing any option cancels it instead of approving it."),
+            "{}",
+            said[0]
+        );
     }
 }
 
@@ -3544,35 +3573,105 @@ fn an_older_uncertain_turn_explains_a_request_without_details_once() {
     }
 }
 
-/// Why: treating every older turn as having lost output would refuse
-/// approvals across each upgrade for nothing. A session saved whole whose
-/// run shows no loss, neither on its turn nor in its transcript, lost
-/// nothing.
+/// Why: builds before format 9 could misread, shorten or lose part of what a
+/// request or a tool call message said, and their checkpoint can't say
+/// whether they did. An Allow on such details could approve what nobody was
+/// shown, so honest requests lose theirs too, once (R-AE47K, R-2G0T3). The
+/// same goes for the action kept for a running call, which a later request
+/// that gives only the call's ID would show. No output is missing, though,
+/// so the call must not be reported ended, and requests about other calls
+/// must not be refused for nothing.
 ///
-/// Specified: format 6's golden mid-turn checkpoint, its turn certain,
-/// restores with nothing withheld ([`nothing_is_withheld`]).
+/// Specified, for the golden mid-turn checkpoint of formats 3 to 8 with its
+/// turn certain, and again after the next adoption, with no second warning:
+/// the edit still runs, and the waiting request about it can only be refused
+/// ([`withheld_request`]). A new request that names the edit by its ID alone
+/// is cancelled with a warning, and one about an unseen call is held. Once
+/// the agent reports the edit's title, paths and content again, a request
+/// that names it by its ID alone is held and shows that content. Format 9's
+/// golden keeps the waiting request's details and both options, with no
+/// warning, and a request that names the edit by its ID alone shows its diff.
 #[test]
-fn an_older_certain_turn_keeps_its_tool_calls() {
-    let mut core = adopted(&blob_in(FORMAT_V6, &golden_mid_turn(FORMAT_V6, false)));
-    nothing_is_withheld(&mut core, "a certain turn");
+fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
+    for format in FORMAT_V3..=FORMAT_V8 {
+        let body = golden_mid_turn(format, false);
+        assert!(
+            body["driver"]["calls"][0].get("action").is_some(),
+            "premise: format {format}'s running call kept its action"
+        );
+        let mut first = adopted(&blob_in(format, &body));
+        let mut second = adopted(&encode(first.checkpoint_body()));
+        for (core, when) in [(&mut first, "adopted"), (&mut second, "adopted again")] {
+            let case = format!("format {format}, {when}");
+            no_loss_is_assumed(core, &case);
+
+            let (held, fresh) = ask(core, "ask-early", json!({ "toolCallId": "call-1" }));
+            assert!(!held, "{case}");
+            assert!(
+                warned(
+                    &fresh,
+                    "about a tool call whose earlier details Farhelm did not keep"
+                ),
+                "{case}: {fresh:?}"
+            );
+
+            stdout(
+                core,
+                &line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                    "params": { "sessionId": "conv-1", "update": {
+                        "sessionUpdate": "tool_call_update", "toolCallId": "call-1",
+                        "title": "Edit main.rs", "locations": [ { "path": "/w/main.rs" } ],
+                        "content": [ { "type": "diff", "path": "/w/main.rs",
+                            "oldText": "a", "newText": "b" } ] } } })),
+                2_002,
+            );
+            let (held, fresh) = ask(core, "ask-late", json!({ "toolCallId": "call-1" }));
+            assert!(held, "{case}: {fresh:?}");
+            let asked = snapshot_of(core).pending_permissions;
+            let asked = asked.last().expect("the new request");
+            assert_eq!(asked.title, "Edit main.rs", "{case}");
+            assert!(
+                matches!(&asked.body[..],
+                    [ToolBody::Diff { new_text, .. }] if new_text == "b"),
+                "{case}: {asked:?}"
+            );
+            assert_eq!(asked.options.len(), 2, "{case}");
+        }
+    }
+
+    let mut core = adopted(&blob_in(FORMAT_V9, &golden_mid_turn(FORMAT_V9, false)));
+    assert!(finishes(&core).is_empty());
+    assert_eq!(lost_details_warnings(&core), [""; 0]);
+    let [request] = snapshot_of(&core)
+        .pending_permissions
+        .try_into()
+        .expect("still waiting");
+    assert_eq!(request.options.len(), 2);
+    assert!(matches!(&request.body[..], [ToolBody::Diff { .. }]));
+    finish_half_line(&mut core, 2_000);
+    let (held, fresh) = ask(&mut core, "ask-again", json!({ "toolCallId": "call-1" }));
+    assert!(held, "{fresh:?}");
+    let asked = snapshot_of(&core).pending_permissions;
+    assert_eq!(asked[1].body, request.body, "the call's kept action");
 }
 
 /// Why: the uncertain mark goes with the turn that had it, and a session
-/// that lost output between turns never had one. Its tool calls run on with
-/// the actions kept before the loss, so an update offered Allow on details
-/// that may be outdated. The loss itself is in the saved transcript, and
-/// when a long conversation has dropped its oldest part, a loss can no
-/// longer be ruled out (R-AE47K, R-2G0T3).
+/// that lost output between turns never had one. What was lost may have
+/// ended or changed its tool calls, or started one that a request names
+/// next. The loss itself is in the saved transcript, and when a long
+/// conversation has dropped its oldest part, a loss can no longer be ruled
+/// out (R-AE47K, R-2G0T3).
 ///
 /// Specified, for the golden mid-turn checkpoint of formats 3 to 6, whose
 /// turn is certain, with one of these: a gap in its output, with or without
 /// a Restart separator before it, the warning about lost output, that
 /// warning as builds before format 5 saved it (a plain one), or its earlier
-/// events dropped with no Restart separator left. The running edit is reported cancelled with no finish time, the
-/// waiting request can only be refused ([`withheld_request`]), and a new
-/// request about an unseen call is cancelled. The turn stays certain. After
-/// the next adoption all of that still holds, with no second warning. The
-/// warning's words are written out here because released builds saved them.
+/// events dropped with no Restart separator left. The running edit is
+/// reported cancelled with no finish time, the waiting request can only be
+/// refused ([`withheld_request`]), and a new request about an unseen call
+/// is cancelled. The turn stays certain. After the next adoption all of
+/// that still holds, with no second warning. The warning's words are
+/// written out here because released builds saved them.
 #[test]
 fn an_older_run_that_may_have_lost_output_withholds_approval() {
     let lost = "some of the agent's output was lost; if the turn seems stuck, cancel it";
@@ -3629,19 +3728,19 @@ fn an_older_run_that_may_have_lost_output_withholds_approval() {
 
 /// Why: a Restart starts a new agent process, so what an earlier run lost
 /// says nothing about this one's tool calls, and neither do dropped events
-/// once the separator shows that the run is saved whole. From format 7 on
-/// the state records a loss itself and clears it once the agent has
-/// answered, while the gap stays in the transcript. Withholding Allow in
-/// any of these would refuse approvals for nothing at every update or every
-/// supervisor restart.
+/// once the separator shows that the run is saved whole. Format 7 and later
+/// record a loss themselves and clear it once the agent has answered, while
+/// the gap stays in the transcript. Reading a loss into any of these would
+/// report running calls ended and refuse requests about new ones for
+/// nothing, at every update or every supervisor restart.
 ///
-/// Specified: nothing is withheld ([`nothing_is_withheld`]) from format 6's
+/// Specified: no loss is assumed ([`no_loss_is_assumed`]) for format 6's
 /// golden mid-turn checkpoint with a gap and a lost-output warning before a
-/// Restart separator and its earlier events dropped, nor from the same run
+/// Restart separator and its earlier events dropped, nor for the same run
 /// saved in format 7 with a gap in it, its earlier events dropped, no
 /// separator and no loss on record.
 #[test]
-fn a_loss_that_is_not_this_older_runs_withholds_nothing() {
+fn a_loss_that_is_not_this_older_runs_ends_no_tool_call() {
     let gap = DirectAgentOutput::OutputGap { omitted: None };
     let mut body = golden_mid_turn(FORMAT_V6, false);
     insert_after_carried(
@@ -3656,10 +3755,10 @@ fn a_loss_that_is_not_this_older_runs_withholds_nothing() {
         ],
     );
     body["runtime"]["earlier_omitted"] = json!(true);
-    nothing_is_withheld(&mut adopted(&blob_in(FORMAT_V6, &body)), "an earlier run's");
+    no_loss_is_assumed(&mut adopted(&blob_in(FORMAT_V6, &body)), "an earlier run's");
 
     let mut body = golden_mid_turn(FORMAT_V7, false);
     insert_after_carried(&mut body, &[gap]);
     body["runtime"]["earlier_omitted"] = json!(true);
-    nothing_is_withheld(&mut adopted(&blob_in(FORMAT_V7, &body)), "format 7's");
+    no_loss_is_assumed(&mut adopted(&blob_in(FORMAT_V7, &body)), "format 7's");
 }

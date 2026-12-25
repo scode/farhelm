@@ -162,7 +162,7 @@ reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 3 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript; R-ZE9PQ's turn uncertainty on the active turn)"
+reason = "checkpoint format 3 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why; R-PS4ZX's meta and plan updates left out of the transcript; R-ZE9PQ's turn uncertainty on the active turn)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-carried.blob"
@@ -222,7 +222,7 @@ reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 4 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-ZE9PQ's turn uncertainty on the active turn)"
+reason = "checkpoint format 4 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why; R-ZE9PQ's turn uncertainty on the active turn)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/restart-carried.blob"
@@ -312,7 +312,7 @@ reason = "checkpoint format 5 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v5/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 5 golden's expected view (never regenerated)"
+reason = "checkpoint format 5 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v5/restart-carried.blob"
@@ -402,7 +402,7 @@ reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 6 golden's expected view (never regenerated)"
+reason = "checkpoint format 6 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/restart-carried.blob"
@@ -492,7 +492,7 @@ reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 7 golden's expected view (never regenerated)"
+reason = "checkpoint format 7 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/prompt-ids.blob"
@@ -502,7 +502,7 @@ reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/prompt-ids.view.json"
 tag = "permanent"
-reason = "checkpoint format 7 golden's expected view (never regenerated)"
+reason = "checkpoint format 7 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-carried.blob"
@@ -562,12 +562,17 @@ reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/after-gap.view.json"
 tag = "permanent"
-reason = "checkpoint format 7 golden's expected view (never regenerated)"
+reason = "checkpoint format 7 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v8/"
 tag = "permanent"
-reason = "checkpoint format 8 goldens and their expected views (permanent surface, never regenerated)"
+reason = "checkpoint format 8 goldens and their expected views (permanent surface, never regenerated); a view is edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v9/"
+tag = "permanent"
+reason = "checkpoint format 9 goldens and their expected views (permanent surface, never regenerated)"
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -813,7 +818,8 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 8 is what this build writes. It adds what the driver keeps about the questions an agent asks the user
+Format 9 is what this build writes. It has format 8's fields; the number tells its requests apart from those of earlier
+builds. Format 8 is still read and adopted. It adds what the driver keeps about the questions an agent asks the user
 (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-MG4R6): in `AcpState`, whether this connection offered the agent
 forms (`forms_offered`), the count its question IDs are minted from (`next_question`, never restarted within a run) and
 the questions still waiting (`questions`), each with the agent's own request ID, property names and option values beside
@@ -822,8 +828,8 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under format 8 the waiting questions are held to the stream's bounds and to the rest of the
-state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
+an adoption never tells it. Under formats 8–9 the waiting questions are held to the stream's bounds and to the rest of
+the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
 
@@ -838,9 +844,14 @@ waiting there, as an output gap does (R-2G0T3). The adoption itself marks no tur
 change. Accepted gap: a message these formats ignored, or a running call they stopped tracking, without such a row is
 not detected.
 
+Builds that wrote formats 3–8 could misread, shorten or lose what a request or tool call message said, and the state
+cannot tell. Adopting one drops the details of every waiting permission request, which can then only be refused, with a
+warning (R-2G0T3). It also drops the kept action of every running call. Unless a loss retired it, the call keeps running
+under its ID, and a request about it is cancelled until the agent gives the call's whole action again (R-2G0T3).
+
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and restore waiting prompts without an ID. On a waiting prompt under formats 7–8, an ID that isn't a
+prompt (R-HADPJ), and restore waiting prompts without an ID. On a waiting prompt under formats 7–9, an ID that isn't a
 valid stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of
 the event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -849,13 +860,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–8, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–9, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–8 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
+reconnect. Formats 5–9 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
 orderly stop takes no final checkpoint (R-4TAK1), so observations since the last checkpoint can disappear on adoption.
 Never date them again from the replay.
 
@@ -865,7 +876,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–8. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–9. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -915,6 +926,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_seve
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_eight_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_eight_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_nine_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_nine_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::questions_require_format_eight,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_waiting_question_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_questions_survive_a_checkpoint,
@@ -923,9 +936,9 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_waiting_p
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_queued_prompts_id_survives_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_calls_without_their_saved_actions,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_run_that_may_have_lost_output_withholds_approval,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_withholds_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_ends_no_tool_call,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::transcript_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::permission_times_require_format_five,
@@ -1205,12 +1218,12 @@ show), or an unestablished call while the lost-tool-state guard is active (namin
 Farhelm had to ignore, or an evicted running call caused the loss). A title, paths or content given in a form Farhelm
 cannot read never counts as left out, though a null does: in a request it cancels the request, and in a `tool_call` or
 `tool_call_update` it leaves the call with no kept action. A request restored without its action (one adopted from a
-format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 6 one whose open turn is marked uncertain or
-whose current run lost output, or may have, whose details are dropped, R-AE47K) is listed with that title and its
-refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and choosing any
-of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The
-adoption that restores such a request from the older checkpoint adds a warning saying why it can only be refused, or why
-any answer cancels it, once: a later adoption of the state it leaves says nothing again.
+format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 8 one, whose details are dropped because an
+older build may have misread, shortened or lost them, R-AE47K) is listed with that title and its refusing options alone,
+and an answer that approves is refused; with no refusing option, all are listed and choosing any of them answers the
+request cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The adoption that
+restores such a request from the older checkpoint adds a warning saying why it can only be refused, or why any answer
+cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
@@ -1221,7 +1234,7 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_supervisor_reads_is_recovered,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::pending_permission_requests_have_a_byte_budget,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_exact_fit_pair_survives_format_four_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_exact_fit_pair_survives_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_reply_during_startup_fails_the_start,
@@ -1291,11 +1304,12 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not_json_keeps_requests_working,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_about_an_overlong_tool_call_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_nine_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_explains_a_request_without_details_once,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_calls_without_their_saved_actions,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_run_that_may_have_lost_output_withholds_approval,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_withholds_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_ends_no_tool_call,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,

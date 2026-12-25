@@ -34,25 +34,7 @@
     },
     "pending_permissions": [
       {
-        "body": [
-          {
-            "new_text": "fn a() {}\nfn b() {}",
-            "old_text": "fn a() {}",
-            "path": "/home/user/project/lib.rs",
-            "t": "diff"
-          }
-        ],
-        "locations": [
-          {
-            "path": "/home/user/project/lib.rs"
-          }
-        ],
         "options": [
-          {
-            "id": "o0",
-            "kind": "allow_once",
-            "label": "Allow"
-          },
           {
             "id": "o1",
             "kind": "reject_once",
@@ -192,6 +174,11 @@
         "t": "permission_requested",
         "title": "Edit lib.rs",
         "tool_call": "c0123456789abcdef-0"
+      },
+      {
+        "kind": "warning",
+        "t": "notice",
+        "text": "An earlier version of Farhelm saved a waiting permission request whose details may be incomplete or outdated, so Farhelm hid them. You can only refuse this request."
       }
     ],
     "turn": {

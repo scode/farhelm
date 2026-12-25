@@ -553,3 +553,12 @@ cited rule; nothing here is a current rule.
   would leave a start waiting on a damaged first answer. No shipped agent has been seen to write such a request or
   answer. Source: triage outcome `trailing-broken-line-permission-request-unanswered.md`, plan
   `direct-approvals-show-the-action`.
+- 2026-12-25 (R-2G0T3, R-AE47K): a permission request adopted from formats 3 to 8 now loses its details whether or not a
+  loss shows, so it can only be refused, and a running call loses its kept action. The builds that wrote those formats
+  could misread, shorten or lose part of what the agent said, and the saved state cannot tell. For formats 3 to 6 this
+  replaces the choice of 2026-12-22, and the one in plan `chat-answers-match-the-screen`, that a session showing no loss
+  keeps Allow. For formats 7 and 8 the maintainer answered "Take Allow away once" on 2026-12-24, and for running calls
+  "Distrust them too". The maintainer accepted that honest requests lose Allow once, and approved the wording. Format 9
+  has format 8's fields and exists so that this build's own requests keep Allow. What a loss does beyond that, ending
+  the running calls and cancelling requests about unseen ones, still needs a sign of one. Source: triage outcome
+  `trailing-upgraded-checkpoint-keeps-misread-approval-details.md`, plan `direct-approvals-show-the-action`.

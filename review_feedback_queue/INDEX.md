@@ -2039,10 +2039,6 @@ consequences.
   fresh Enter on a refused answer retries at once, without the wait for the refusal to be shown that #5941 added
   (`R-VMEW7`).
 
-- [`trailing-upgraded-checkpoint-keeps-misread-approval-details.md`](trailing-upgraded-checkpoint-keeps-misread-approval-details.md)
-  — `restore` (`direct_agent/acp.rs:1514`) trusts tool details saved before #5959 and #5963 fixed how they are read, so
-  a question carried across the update can still show a wrong edit or an older command.
-
 - [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,

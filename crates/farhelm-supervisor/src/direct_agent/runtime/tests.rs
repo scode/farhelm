@@ -8841,11 +8841,12 @@ done"#,
 
 /// Adopt a golden `mid-turn` blob under an agent that reads and never
 /// answers: the runtime takes over the turn with its pending permission
-/// request (Waiting) and the turn's transcript. From format 3 on the
-/// request and the call it names must share the minted stream ID. Format
-/// 6 also has a sent recording and another still waiting on the request.
-/// `name` is `mid-turn`, or format 7's `prompt-ids`: the same turn, written
-/// once prompts carried IDs, as format 8's `mid-turn` was. The blobs written
+/// request (Waiting) and the turn's transcript. Only from format 9 on can
+/// that request be allowed (R-AE47K). From format 3 on the request and the
+/// call it names must share the minted stream ID. Format 6 also has a sent
+/// recording and another still waiting on the request. `name` is
+/// `mid-turn`, or format 7's `prompt-ids`: the same turn, written once
+/// prompts carried IDs, as format 8's `mid-turn` was. The blobs written
 /// before then show none.
 async fn adopts_golden_mid_turn(format: u16, name: &str) {
     let blob = golden_blob(format, name);
@@ -8864,6 +8865,11 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
         state.pending_permissions[0].requested_at_ms,
         (format >= 5).then_some(1_006)
     );
+    assert_eq!(
+        state.pending_permissions[0].options.len(),
+        if format >= 9 { 2 } else { 1 }
+    );
+    assert_eq!(state.pending_permissions[0].body.is_empty(), format < 9);
     let ids = format >= 8 || name == "prompt-ids";
     assert_eq!(
         state.queued_prompts[0].prompt_id.as_deref(),
@@ -9156,8 +9162,9 @@ async fn format_six_golden_checkpoints_are_adopted() {
 /// `after-gap` checkpoint is adopted Waiting on the request it holds, about
 /// a call started after the loss. Its agent then asks about a call never
 /// reported: that is answered cancelled, as the agent's reply shows, with a
-/// warning naming the loss, and the golden's own request still waits with
-/// its command and both options.
+/// warning naming the loss. The golden's own request still waits, but can
+/// only be refused, as every request saved before format 9
+/// ([`adopts_golden_after_gap`]).
 #[tokio::test(flavor = "multi_thread")]
 async fn format_seven_golden_checkpoints_are_adopted() {
     adopts_golden_launches_and_clears(7).await;
@@ -9168,7 +9175,9 @@ async fn format_seven_golden_checkpoints_are_adopted() {
 
 /// Adopt a golden `after-gap` blob under an agent that asks about a call it
 /// never reported, as [`format_seven_golden_checkpoints_are_adopted`]
-/// specifies.
+/// specifies. Before format 9 the golden's own request shows its title and
+/// its refusing option alone, with one warning saying why; from format 9 on
+/// it has both options and no such warning.
 async fn adopts_golden_after_gap(format: u16) {
     let after_gap = host(
         r#"echo '{"jsonrpc":"2.0","id":"ask-new","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"unseen","title":"Run command"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}'
@@ -9191,12 +9200,25 @@ done"#,
     assert!(transcript_of(&snapshot).iter().any(|event| matches!(event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
             if text.contains("after some of its output may have been lost"))));
+    let dropped = transcript_of(&snapshot)
+        .iter()
+        .filter(|event| {
+            matches!(event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                    if text.contains("whose details may be incomplete or outdated"))
+        })
+        .count();
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot")
     };
     let [request] = state.pending_permissions.try_into().expect("still waiting");
     assert_eq!(request.title, "cargo test");
-    assert_eq!(request.options.len(), 2);
+    let offered: Vec<_> = request.options.iter().map(|o| o.label.as_str()).collect();
+    if format < 9 {
+        assert_eq!((dropped, &offered[..]), (1, &["Reject"][..]));
+    } else {
+        assert_eq!((dropped, &offered[..]), (0, &["Allow", "Reject"][..]));
+    }
     handle.close();
     drop(after_gap.dir);
 }
@@ -9218,7 +9240,27 @@ async fn format_eight_golden_checkpoints_are_adopted() {
     adopts_golden_settings(8).await;
     adopts_golden_after_gap(8).await;
 
-    let asking = host("exec cat >/dev/null", golden_blob(8, "questions")).await;
+    adopts_golden_questions(8).await;
+}
+
+/// Why: this build writes format 9, whose number is what lets a waiting
+/// request keep its Allow across a supervisor restart (R-AE47K, R-2G0T3).
+///
+/// Specified: every state is adopted as for format 8, except that waiting
+/// requests keep their details and both options, the one about a call
+/// started after a loss included ([`adopts_golden_after_gap`]).
+#[tokio::test(flavor = "multi_thread")]
+async fn format_nine_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(9).await;
+    adopts_golden_settings(9).await;
+    adopts_golden_after_gap(9).await;
+    adopts_golden_questions(9).await;
+}
+
+/// Adopt golden `questions` and `question-answer` blobs, as
+/// [`format_eight_golden_checkpoints_are_adopted`] specifies.
+async fn adopts_golden_questions(format: u16) {
+    let asking = host("exec cat >/dev/null", golden_blob(format, "questions")).await;
     let handle = DirectAgentHandle::start(asking.config.clone());
     until(&handle, "the golden questions' adoption", |status| {
         status.link == Link::Connected && session(status) == SessionStatus::Waiting
@@ -9268,7 +9310,7 @@ async fn format_eight_golden_checkpoints_are_adopted() {
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"got the answer"}}}}' ;;
   esac
 done"#,
-        golden_blob(8, "question-answer"),
+        golden_blob(format, "question-answer"),
     )
     .await;
     let handle = DirectAgentHandle::start(answered.config.clone());
@@ -9403,14 +9445,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x09from the future".to_vec(),
+        b"FHDA\x00\x0afrom the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 9")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 10")
         )
     })
     .await;
@@ -9596,7 +9638,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x09from the future".to_vec(),
+            b"FHDA\x00\x0afrom the future".to_vec(),
             &mut |_| {},
         )
         .await
@@ -9630,7 +9672,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     .await;
     assert!(ended.is_ok(), "the viewer was not ended");
     let refusal = handle.attach().expect_err("a new attach is refused");
-    assert!(refusal.0.contains("format 9"), "{}", refusal.0);
+    assert!(refusal.0.contains("format 10"), "{}", refusal.0);
     let status = handle.status();
     assert_eq!(session(&status), SessionStatus::Unknown);
     assert!(
