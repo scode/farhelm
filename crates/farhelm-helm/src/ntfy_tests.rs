@@ -371,12 +371,17 @@ struct Received {
 }
 #[derive(Clone, Copy)]
 /// Response branches distinguish accepted bytes, untrusted refusal bodies,
-/// a forbidden redirect and a request whose completion requires timeout.
+/// a forbidden redirect, a request whose completion requires timeout, and a
+/// first request that stays unanswered until the test releases it.
 enum Answer {
     Success,
     Refuse,
     Redirect,
     Hang,
+    /// Every request succeeds, the first only once [`StandIn::release`] is notified: a slow send that ends when the
+    /// test says so, instead of by waiting out [`SEND_TIMEOUT`]. That timeout still runs, in real time, so a test
+    /// checks before the release that the sender has not given up and gone on.
+    HoldFirst,
 }
 
 /// An owned endpoint with an arrival oracle; Drop aborts the server on failures
@@ -385,6 +390,8 @@ struct StandIn {
     server_url: String,
     received: Arc<Mutex<Vec<Received>>>,
     arrivals: watch::Receiver<usize>,
+    /// Lets [`Answer::HoldFirst`]'s first request be answered.
+    release: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for StandIn {
@@ -416,8 +423,11 @@ async fn stand_in(answer: Answer) -> StandIn {
     let received: Arc<Mutex<Vec<Received>>> = Arc::default();
     let record = received.clone();
     let (arrivals, watch_arrivals) = watch::channel(0usize);
+    let release = Arc::new(tokio::sync::Notify::new());
+    let released = Arc::clone(&release);
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
         let record = record.clone();
+        let released = Arc::clone(&released);
         let arrivals = arrivals.clone();
         async move {
             let method = request.method().to_string();
@@ -455,6 +465,12 @@ async fn stand_in(answer: Answer) -> StandIn {
                     (StatusCode::TEMPORARY_REDIRECT, [("location", "/elsewhere")]).into_response()
                 }
                 Answer::Hang => std::future::pending::<Response>().await,
+                Answer::HoldFirst => {
+                    if count == 1 {
+                        released.notified().await;
+                    }
+                    StatusCode::OK.into_response()
+                }
             }
         }
     });
@@ -467,6 +483,7 @@ async fn stand_in(answer: Answer) -> StandIn {
         server_url: format!("http://{addr}/prefix"),
         received,
         arrivals: watch_arrivals,
+        release,
         task,
     }
 }
@@ -1773,6 +1790,12 @@ fn bodies(alerts: Vec<Alert>) -> Vec<String> {
         .collect()
 }
 
+/// The texts of every alert due at `now`, taken one by one the way the sender takes them, so in the order they would be
+/// sent if nothing were withdrawn in between.
+fn due_bodies(attention: &mut Attention, now: Instant) -> Vec<String> {
+    bodies(std::iter::from_fn(|| attention.take_due(now)).collect())
+}
+
 /// The grace period exists so an alert the user would not need is never sent, which only works if it is really held
 /// until its time and then really sent. Specified: an alert taken at `t` under a 10-second grace period is held, due
 /// at `t + 10 s`; nothing is due a millisecond before that; at the due time it comes back once, and nothing is held
@@ -1785,13 +1808,9 @@ fn an_alert_is_held_until_its_grace_period_ends() {
     assert!(attention.admit(waiting("a", start), taken, GRACE).is_none());
     let due = taken + GRACE;
     assert_eq!(attention.next_due(), Some(due));
-    assert!(
-        attention
-            .take_due(due - Duration::from_millis(1))
-            .is_empty()
-    );
+    assert!(attention.take_due(due - Duration::from_millis(1)).is_none());
     assert_eq!(
-        bodies(attention.take_due(due)),
+        due_bodies(&mut attention, due),
         ["title a on h is waiting for you"]
     );
     assert_eq!(attention.next_due(), None);
@@ -1838,7 +1857,7 @@ fn attention_since_an_alert_began_withdraws_it() {
     );
     attention.note_aware(&SessionKey::new(1, "a"), start + SETTLE + second);
     assert_eq!(
-        bodies(attention.take_due(start + SETTLE * 10 + GRACE)),
+        due_bodies(&mut attention, start + SETTLE * 10 + GRACE),
         ["title b on h is waiting for you"],
         "a's held alerts were withdrawn, b's was not"
     );
@@ -1889,7 +1908,7 @@ fn attention_dated_in_the_past_withdraws_only_what_began_by_then() {
     );
     attention.note_aware(&SessionKey::new(1, "a"), acted);
     assert_eq!(
-        bodies(attention.take_due(arrived + GRACE)),
+        due_bodies(&mut attention, arrived + GRACE),
         ["title a on h is blocked: stuck"],
         "the alert begun between the interaction and its signal stays"
     );
@@ -1917,7 +1936,7 @@ fn attention_before_an_alert_began_does_not_withdraw_it() {
             .is_none()
     );
     assert_eq!(
-        bodies(attention.take_due(start + SETTLE + GRACE)),
+        due_bodies(&mut attention, start + SETTLE + GRACE),
         ["title a on h is waiting for you"]
     );
 }
@@ -1944,7 +1963,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
     );
     attention.cancel(&key, Kind::Waiting, later);
     assert_eq!(
-        bodies(attention.take_due(far)),
+        due_bodies(&mut attention, far),
         ["title a on h is blocked: stuck"],
         "leaving Waiting withdraws only the waiting alert"
     );
@@ -1958,7 +1977,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
     );
     attention.cancel(&key, Kind::Blocked, later);
     assert_eq!(
-        bodies(attention.take_due(far)),
+        due_bodies(&mut attention, far),
         ["title a on h is waiting for you"],
         "a cleared mark withdraws only the blocked alert"
     );
@@ -1972,7 +1991,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
     );
     attention.cancel_host(1, &[Kind::Waiting, Kind::Blocked], later);
     assert_eq!(
-        bodies(attention.take_due(far)),
+        due_bodies(&mut attention, far),
         ["title z on h is waiting for you"],
         "a host's withdrawal leaves another host's alerts"
     );
@@ -1990,7 +2009,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
             .admit(blocked("b", "queued", start), later, GRACE)
             .is_none()
     );
-    let mut sent = bodies(attention.take_due(far));
+    let mut sent = due_bodies(&mut attention, far);
     sent.sort();
     assert_eq!(
         sent,
@@ -2031,7 +2050,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
             .is_none()
     );
     assert_eq!(
-        bodies(attention.take_due(far)).len(),
+        due_bodies(&mut attention, far).len(),
         2,
         "what began after the withdrawals is held as usual"
     );
@@ -2058,7 +2077,7 @@ fn a_repeated_alert_keeps_its_due_time_and_sends_once() {
     );
     assert_eq!(attention.next_due(), Some(start + GRACE));
     assert_eq!(
-        bodies(attention.take_due(start + GRACE)),
+        due_bodies(&mut attention, start + GRACE),
         ["title a on h is blocked: second"]
     );
 
@@ -2077,6 +2096,37 @@ fn a_repeated_alert_keeps_its_due_time_and_sends_once() {
         None,
         "sent at once after the grace period was turned off, it replaces the held one"
     );
+}
+
+/// Sending an alert can take seconds, and only an alert that is still held can be withdrawn, so the sender must not
+/// take more than the one it is about to send. Specified: with three alerts due, taking one gives the earliest; one
+/// withdrawn after that is never given out; the next take gives the one left, and then nothing is held.
+#[farhelm_testtrace::test]
+fn alerts_due_together_are_taken_one_at_a_time() {
+    let start = Instant::now();
+    let second = Duration::from_secs(1);
+    let far = start + GRACE * 2;
+    let mut attention = Attention::default();
+    // Held in another order than they fall due, so the order is the due times' and not the insertion's.
+    for (id, taken) in [
+        ("c", start + second * 2),
+        ("a", start),
+        ("b", start + second),
+    ] {
+        assert!(attention.admit(waiting(id, start), taken, GRACE).is_none());
+    }
+    assert_eq!(
+        bodies(attention.take_due(far).into_iter().collect()),
+        ["title a on h is waiting for you"]
+    );
+    attention.cancel(&SessionKey::new(1, "b"), Kind::Waiting, start + second * 3);
+    assert_eq!(
+        bodies(attention.take_due(far).into_iter().collect()),
+        ["title c on h is waiting for you"],
+        "b was withdrawn before its turn"
+    );
+    assert!(attention.take_due(far).is_none());
+    assert_eq!(attention.next_due(), None);
 }
 
 /// Every session the user ever attends to would otherwise leave a record for the helm's whole life. Specified: past
@@ -2819,4 +2869,105 @@ async fn quiet_hours_are_decided_when_a_held_alert_is_sent() {
     tokio::time::resume();
     server.arrived(1).await;
     assert_eq!(priority_header(&server, 0), "min");
+}
+
+/// Hold a waiting alert for each of `ids` on `host` until the sender has decided them all, then let every grace period
+/// end together. The alerts fall due in the order of `ids`, since each is taken before the next is queued.
+///
+/// The clock is Tokio's, paused only to jump past [`GRACE`]; the sends that follow run in real time.
+async fn hold_until_due_together(harness: &Harness, host: HostId, ids: &[&str]) {
+    for (n, id) in (1..).zip(ids) {
+        harness.state.ntfy.enqueue(
+            host,
+            Settled {
+                id: (*id).into(),
+                title: format!("title {id}"),
+                since: Instant::now(),
+            },
+        );
+        taken(harness, n).await;
+        assert!(
+            holds(harness, host, id, Kind::Waiting),
+            "the premise: {id} is held"
+        );
+    }
+    tokio::time::pause();
+    tokio::time::advance(GRACE + Duration::from_secs(1)).await;
+    tokio::time::resume();
+}
+
+/// Alerts that fell due while a slow one was being sent used to go out whatever happened meanwhile: the user came back
+/// and answered the second session, and the phone still buzzed about it. Specified: three alerts fall due together and
+/// the server does not answer the first; the second session's wait ends meanwhile; once the first send finishes, the
+/// third alert is sent and the second never is.
+#[farhelm_testtrace::test]
+async fn a_wait_that_ends_during_a_slow_send_is_not_sent() {
+    let mut server = stand_in(Answer::HoldFirst).await;
+    let harness = helm().await;
+    save_grace(&harness, &server, GRACE).await;
+    let host = harness.store.list_hosts().await.unwrap()[0].id;
+    hold_until_due_together(&harness, host, &["a", "b", "c"]).await;
+    server.arrived(1).await;
+    harness
+        .state
+        .ntfy
+        .cancel_waiting(&SessionKey::new(host, "b"));
+    assert!(
+        holds(&harness, host, "c", Kind::Waiting),
+        "the premise: the first send has not timed out, so the others still wait their turn"
+    );
+    server.release.notify_one();
+    server.arrived(2).await;
+    let sent: Vec<String> = server
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    // The third going out proves the second's turn has passed, so nothing more can arrive for it.
+    assert_eq!(
+        sent,
+        [
+            "title a on this machine is waiting for you",
+            "title c on this machine is waiting for you"
+        ]
+    );
+}
+
+/// Switching alerts off is how a user stops a burst, so it must reach alerts that are due but not yet sent; the
+/// settings used to be read once for all of them. Specified: two alerts fall due together and the server does not
+/// answer the first; alerts are switched off meanwhile; once the first send finishes, the second is dropped and the
+/// server has received one request.
+#[farhelm_testtrace::test]
+async fn switching_alerts_off_during_a_slow_send_stops_the_rest() {
+    let mut server = stand_in(Answer::HoldFirst).await;
+    let harness = helm().await;
+    save_grace(&harness, &server, GRACE).await;
+    let host = harness.store.list_hosts().await.unwrap()[0].id;
+    hold_until_due_together(&harness, host, &["a", "b"]).await;
+    server.arrived(1).await;
+    harness
+        .store
+        .save_ntfy_config(save(&server.server_url, Some(TOKEN), false))
+        .await
+        .ok()
+        .unwrap();
+    assert!(
+        holds(&harness, host, "b", Kind::Waiting),
+        "the premise: the first send has not timed out, so b still waits its turn"
+    );
+    server.release.notify_one();
+    // Absence needs a point after which nothing can arrive. The sender takes the second alert out of the held map at
+    // its turn, and counts an alert queued after that only when that turn is over.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while holds(&harness, host, "b", Kind::Waiting) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the sender did not reach the second alert");
+    harness.state.ntfy.enqueue(host, settled_now());
+    taken(&harness, 3).await;
+    assert_eq!(server.received.lock().unwrap().len(), 1);
 }

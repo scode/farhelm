@@ -7,7 +7,8 @@
 //! three seconds before its spell counts at all, which filters passing readings.
 //! The grace period is the sender's ([`Attention`]): every alert, waiting or
 //! blocked, is then held for the user's chosen time and withdrawn if the user
-//! attends to that session, or what it reports ends, before it is due.
+//! attends to that session, or what it reports ends, before the sender takes it:
+//! when it is due, or later if another alert is still being sent then.
 //!
 //! Quiet hours come last, at the moment an alert is sent ([`deliver`]): the local
 //! hour then decides its priority, or drops it when quiet hours send none. They
@@ -659,20 +660,19 @@ impl Attention {
         self.held.values().map(|held| held.due).min()
     }
 
-    /// Take every held alert due at `now`, earliest first.
-    fn take_due(&mut self, now: Instant) -> Vec<Alert> {
-        let due: Vec<(SessionKey, Kind)> = self
+    /// Take the earliest held alert, if it is due at `now`.
+    ///
+    /// Only one, even when more are due: an alert no longer in this map cannot be withdrawn, and sending one can take
+    /// as long as [`SEND_TIMEOUT`]. The others stay here, still withdrawable, until the sender is ready for them
+    /// (R-Q0EM9).
+    fn take_due(&mut self, now: Instant) -> Option<Alert> {
+        let (slot, _) = self
             .held
             .iter()
             .filter(|(_, held)| held.due <= now)
-            .map(|(slot, _)| slot.clone())
-            .collect();
-        let mut ready: Vec<Held> = due
-            .into_iter()
-            .filter_map(|slot| self.held.remove(&slot))
-            .collect();
-        ready.sort_by_key(|held| held.due);
-        ready.into_iter().map(|held| held.alert).collect()
+            .min_by_key(|(_, held)| held.due)?;
+        let slot = slot.clone();
+        self.held.remove(&slot).map(|held| held.alert)
     }
 }
 
@@ -699,6 +699,10 @@ impl Alerts {
     /// earliest held one to fall due, whichever comes first. Held alerts are only ever added by this task, so the time
     /// it sleeps until can only move later behind its back (an alert withdrawn meanwhile), never earlier; a wake for an
     /// alert no longer held finds nothing due and sleeps again.
+    ///
+    /// Each turn sends at most one alert. While more are due, the next turn's sleep ends at once and takes the next
+    /// one, with the settings read again, so an alert withdrawn or a kind switched off during a slow send is respected
+    /// (R-Q0EM9).
     pub(crate) fn with_client(store: HelmStore, client: Option<reqwest::Client>) -> Self {
         let (queue, mut receiver) = mpsc::channel::<Alert>(QUEUE_CAPACITY);
         let clock = LocalClock::new();
@@ -729,33 +733,32 @@ impl Alerts {
                             .lock()
                             .expect("ntfy attention poisoned")
                             .take_due(Instant::now());
-                        if ready.is_empty() {
+                        let Some(ready) = ready else {
                             continue;
-                        }
-                        // Read again at the due time: the switches may have changed while the alert was held.
+                        };
+                        // Read again for every alert: the switches may have changed while it was held, or while the
+                        // one before it was being sent.
                         let Some(config) = read_config(&task_store).await else {
                             continue;
                         };
                         (Some((ready, config)), false)
                     }
                 };
-                if let Some((ready, config)) = ready {
-                    for alert in ready {
-                        if alert.kind.sends(&config.settings) {
-                            deliver(
-                                alert,
-                                &config,
-                                &task_store,
-                                task_client.as_ref(),
-                                &mut window,
-                                task_clock.hour(),
-                            )
-                            .await;
-                        } else {
-                            tracing::debug!(
-                                "this kind of ntfy alert was turned off while it was held; dropping it"
-                            );
-                        }
+                if let Some((alert, config)) = ready {
+                    if alert.kind.sends(&config.settings) {
+                        deliver(
+                            alert,
+                            &config,
+                            &task_store,
+                            task_client.as_ref(),
+                            &mut window,
+                            task_clock.hour(),
+                        )
+                        .await;
+                    } else {
+                        tracing::debug!(
+                            "this kind of ntfy alert was turned off while it was held; dropping it"
+                        );
                     }
                 }
                 #[cfg(test)]
@@ -910,7 +913,7 @@ async fn admit(
     alert: Alert,
     store: &HelmStore,
     attention: &Mutex<Attention>,
-) -> Option<(Vec<Alert>, Config)> {
+) -> Option<(Alert, Config)> {
     let config = read_config(store).await?;
     // The policy stops tracking spells once alerts are off, but an alert queued just before a save turned them off
     // still lands here, and a blocked alert is queued whatever the switches say.
@@ -924,10 +927,11 @@ async fn admit(
             .lock()
             .expect("ntfy attention poisoned")
             .admit(alert, Instant::now(), grace);
-    admitted.map(|alert| (vec![alert], config))
+    admitted.map(|alert| (alert, config))
 }
 
-/// Sleep until `due`, or forever when nothing is held, for the sender task's `select!`.
+/// Sleep until `due`, or forever when nothing is held, for the sender task's `select!`. A `due` already past ends the
+/// sleep at once, which is how the sender goes on to the next of several due alerts.
 async fn sleep_until_due(due: Option<Instant>) {
     match due {
         Some(due) => tokio::time::sleep_until(due).await,

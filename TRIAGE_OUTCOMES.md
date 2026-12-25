@@ -9630,22 +9630,6 @@
 - Completion criteria: Complete one refresh before the first change. About 3 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-connections.md`
 
-## batched-ntfy-alerts-ignore-late-changes.md
-
-- Outcome: `fix code`
-- Assessment: When several phone alerts are due together, Farhelm picks them all up at once and sends them one by one.
-  If you answer a session or turn alerts off during those few seconds, its alert can still arrive. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/ntfy.rs: the sender loop (:720-760)
-  takes every due alert (take_due, :663-676) and reads settings once, then sends each with up to 5 s allowed (:42).
-  Withdrawals touch only alerts still held (:576-626). At most five go out per minute, so the window is seconds, about
-  25 s at worst. Bucket: `other`. Fits `other`.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Take one due alert per turn of the loop, so that settings and withdrawals apply before each send.
-  About 55 lines, tests included.
-- Execution: planned in `plans/queue/status-follows-the-agent.md`
-
 ## abandoned-download-sweep-test-misses-part-files.md
 
 - Outcome: `fix code`
