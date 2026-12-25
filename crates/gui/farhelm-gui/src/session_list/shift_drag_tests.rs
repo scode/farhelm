@@ -3,14 +3,22 @@
 
 use std::time::Duration;
 
+use farhelm_proto::ui_channel::{Preferences, SIDEBAR_WIDTH_RANGE};
 use gpui::{
     InputEvent, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseUpEvent, Pixels, Point,
     TestAppContext, VisualTestContext, point, px,
 };
 
+use super::environment_tests::{Provider, connected, environment_host};
 use super::groups_tests::{group, grouped_snapshot};
 use super::marking_tests::{click_with, ctrl, fleet, markers, open_list, stored};
-use super::tests::{acknowledge_commands, change, listing_meta, row_order, selected, session};
+use super::tests::{
+    acknowledge_commands, change, listing, listing_meta, preferences_state, row_order, selected,
+    session,
+};
+use crate::hosts::tests::{host, hosts};
+use crate::launcher::view_tests::with_real_text_system;
+use crate::render_count;
 use crate::test_support::{self, frame};
 
 fn shift() -> Modifiers {
@@ -70,6 +78,165 @@ fn a_sweep_shrinks_back_to_its_start_without_leaving_a_click(cx: &mut TestAppCon
     release(cx, at, Modifiers::none());
     assert_eq!(markers(cx), ["b"], "there was no leftover click");
     assert_eq!(selected(cx).as_deref(), Some("a"));
+}
+
+/// Why this matters: the first mark replaces the list's heading with the marked bar, and the bar wraps in a narrow
+/// sidebar, so marking itself moves the rows under a still pointer. The range went by where the rows had been, and
+/// changed at the release, when nobody was looking (R-1NXGE).
+///
+/// Specified, in the narrowest sidebar and with real glyph widths, since the bar's height depends on wrapping
+/// (R-VE9DD): one move of a sweep ends just inside the edge of a row that the bar's arrival then moves off the pointer.
+/// Once drawn, the marks go up to the row now under the pointer, and the release there changes nothing.
+#[test]
+fn a_sweeps_range_follows_the_rows_its_own_marks_move() {
+    with_real_text_system(sweep_while_the_bar_arrives);
+}
+
+fn sweep_while_the_bar_arrives(cx: &mut TestAppContext) {
+    let keys = ["a", "b", "c", "d", "e"];
+    let preferences = preferences_state(Preferences {
+        sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
+        ..Preferences::default()
+    });
+    let (_fake, _list, cx) = open_list(cx, vec![listing(&keys, &keys.map(session)), preferences]);
+    let unmarked = test_support::bounds(cx, "session-row-d");
+    click_with(cx, "session-row-a", ctrl());
+    let marked = test_support::bounds(cx, "session-row-d");
+    let moved = marked.top() - unmarked.top();
+    assert!(
+        moved.abs() > px(1.) && moved.abs() < unmarked.size.height,
+        "the premise: the bar moves the rows, by less than one: {moved:?}"
+    );
+    click_with(cx, "session-row-a", ctrl());
+    assert_eq!(markers(cx), [] as [&str; 0]);
+    assert_eq!(
+        test_support::bounds(cx, "session-row-d"),
+        unmarked,
+        "the premise"
+    );
+
+    // Rows that move down leave the pointer over the row above, and rows that move up over the one below.
+    let (edge, expected): (_, &[_]) = if moved > px(0.) {
+        (unmarked.top() + px(1.), &["b", "c"])
+    } else {
+        (unmarked.bottom() - px(1.), &["b", "c", "d", "e"])
+    };
+    press(cx, "session-row-b", shift());
+    let at = point(unmarked.center().x, edge);
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
+    test_support::settle(cx);
+    assert_eq!(markers(cx), expected, "the marks follow the pointer's row");
+    release(cx, at, shift());
+    assert_eq!(markers(cx), expected, "the release changes nothing");
+}
+
+/// Why this matters: marking a sandbox session adds its buttons to the marked bar, which can put the bar on one more
+/// line. With the pointer on the edge between that session and the one above, the two ranges then undo each other: each
+/// moves the rows so that the other fits. The list redraws by itself while a session is running, and following the
+/// pointer at every redraw made the marks and the bar flicker under a still hand. On macOS the same move is also
+/// delivered again and again while the button is down.
+///
+/// Specified, with real glyph widths (R-VE9DD) and running sessions: the pointer rests on such an edge for a few
+/// seconds while the list redraws itself, with and without repeats of its last move. The range settles once and stays,
+/// also through the release, although the other row is under the pointer by then.
+#[test]
+fn a_still_pointer_never_makes_two_ranges_take_turns() {
+    with_real_text_system(rest_where_two_ranges_undo_each_other);
+}
+
+fn rest_where_two_ranges_undo_each_other(cx: &mut TestAppContext) {
+    let preferences = preferences_state(Preferences {
+        sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
+        ..Preferences::default()
+    });
+    let registry = hosts(&[
+        host(1, "local", connected()),
+        environment_host(Provider::Sandbox, connected()),
+    ]);
+    let rows = [session("a").host(1), session("b").host(1), session("c")];
+    let state = vec![listing(&["a", "b", "c"], &rows), preferences, registry];
+    for repeats in [false, true] {
+        let (_fake, _list, cx) = open_list(cx, state.clone());
+        rest_on_the_edge(repeats, cx);
+    }
+}
+
+fn rest_on_the_edge(repeats: bool, cx: &mut VisualTestContext) {
+    click_with(cx, "session-row-b", ctrl());
+    let short = test_support::bounds(cx, "session-row-c");
+    click_with(cx, "session-row-c", ctrl());
+    assert_eq!(markers(cx), ["b", "c"]);
+    let grown = test_support::bounds(cx, "session-row-c").top() - short.top();
+    assert!(
+        grown > px(2.) && grown < short.size.height,
+        "the premise: c's buttons move the rows down, by less than one: {grown:?}"
+    );
+    click_with(cx, "session-row-b", ctrl());
+    click_with(cx, "session-row-c", ctrl());
+    assert_eq!(markers(cx), [] as [&str; 0]);
+
+    // Under the bar that b alone gives, this is c. Under the taller one that b and c give, it is b.
+    let at = point(short.center().x, short.top() + px(1.));
+    press(cx, "session-row-b", shift());
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
+    test_support::settle(cx);
+    assert_eq!(markers(cx), ["b"], "the range settled");
+    assert!(
+        test_support::bounds(cx, "session-row-c").contains(&at),
+        "the premise: the pointer is over c again, so the longer range would fit"
+    );
+    cx.update(|_, cx| render_count::reset(cx));
+    for _ in 0..30 {
+        test_support::advance(cx, Duration::from_millis(100));
+        if repeats {
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
+            test_support::settle(cx);
+        }
+        assert_eq!(markers(cx), ["b"], "the marks take turns");
+    }
+    assert!(
+        cx.update(|_, cx| render_count::count("session-list", cx)) > 0,
+        "the premise: the list redrew by itself"
+    );
+    release(cx, at, shift());
+    assert_eq!(markers(cx), ["b"], "the release changes nothing");
+}
+
+/// Why this matters: the wheel moves the rows under a held, still pointer too. A range that did not follow it covered
+/// other sessions than the ones the pointer had passed.
+///
+/// Specified: the pointer rests in the middle of a row during a sweep, and each turn of the wheel moves the list by one
+/// row. The range goes up to the row then under the pointer every time, also on the way back over rows it already had.
+#[gpui::test]
+fn the_wheel_moves_the_range_under_a_still_pointer(cx: &mut TestAppContext) {
+    let keys: Vec<&'static str> = (0..40)
+        .map(|index| -> &'static str { format!("s{index:02}").leak() })
+        .collect();
+    let (_fake, list, cx) = open_list(cx, fleet(&keys));
+    press(cx, "session-row-s01", shift());
+    let at = drag_to(cx, "session-row-s04", shift());
+    let row = test_support::bounds(cx, "session-row-s04").top()
+        - test_support::bounds(cx, "session-row-s03").top();
+    let mut wheel = |rows: f32, last: usize| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), row * -rows)),
+            ..Default::default()
+        });
+        test_support::settle(cx);
+        let marked: Vec<_> = keys
+            .iter()
+            .copied()
+            .filter(|key| stored(&list, key, cx))
+            .collect();
+        assert_eq!(marked, keys[1..=last], "up to s{last:02}");
+    };
+    wheel(0., 4);
+    wheel(1., 5);
+    wheel(1., 6);
+    wheel(1., 7);
+    wheel(-1., 6);
+    wheel(-1., 5);
 }
 
 /// GPUI can still have an unrelated plain press pending after a lost release. Ending a sweep on that old row must

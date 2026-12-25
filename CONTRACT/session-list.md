@@ -355,6 +355,10 @@ original row remains its anchor. A Shift press that stays on its row is a Shift+
 keeps the marks without opening a row. Escape, interrupted pointer capture, or the start row leaving the listing
 restores the earlier marks.
 
+Accepted gap: marking can change the marked bar's height and so move the rows under a resting pointer. The range follows
+them, but does not return to a row it already ended on until the pointer moves, the wheel scrolls the list or the
+listing changes, and a release meanwhile keeps the marks shown. Otherwise two ranges could take turns.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_shrinks_back_to_its_start_without_leaving_a_click,
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_press_that_stays_in_its_row_is_a_shift_click_and_plain_drag_is_inert,
@@ -362,6 +366,8 @@ test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::an_interrupted
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_restores_its_marks_if_the_store_loses_the_source_before_the_frame,
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_crosses_collapsed_groups_without_marking_hidden_members,
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_scrolls_to_more_rows_while_its_anchor_is_clipped,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweeps_range_follows_the_rows_its_own_marks_move,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_still_pointer_never_makes_two_ranges_take_turns,
 review
 
 ### R-XMZWD: Toggling one mark

@@ -2669,10 +2669,6 @@ consequences.
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
 
-- [`sweep-header-growth-changes-marked-range.md`](sweep-header-growth-changes-marked-range.md) — A Shift sweep is
-  re-sampled only when the listed keys change (`session_list.rs:1018`), not when the marked bar pushes rows down, so on
-  Linux releasing without moving can change the marked range (shift size unverified).
-
 - [`switcher-search-misses-home-abbreviation.md`](switcher-search-misses-home-abbreviation.md) — The quick switcher
   shows `~/src/app` but matches only the full path (`session_list/quick_switcher.rs:341`), so a query typed with `~`
   finds nothing and offers New.
