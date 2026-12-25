@@ -208,6 +208,10 @@ pub(crate) fn question(
 
 /// Send the source's Delete guard and, for a batch, require that it still qualifies for Replace. A Guarded answer
 /// supplies a new launch through `with` instead of YOLO consent. Both answers use the same [`ReplaceSessionBody`].
+///
+/// `with` is always a copy of the listed row here (the launcher's Replace with builds its own body), so its presence
+/// alone marks the settings as copied. The helm then remembers none of them (R-2ET33): the owning host listed them, and
+/// a wrapper command among them would otherwise become the user's default on every host.
 pub(crate) fn command(
     session: &str,
     guard: DeleteGuard,
@@ -218,6 +222,7 @@ pub(crate) fn command(
     let body = ReplaceSessionBody {
         bulk,
         confirm_yolo: consent,
+        settings_from_source: with.is_some(),
         with,
         only_if_nothing_alive: guard.only_if_nothing_alive(),
         only_if_agent_ended: guard.only_if_agent_ended(),

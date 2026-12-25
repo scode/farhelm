@@ -152,8 +152,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
   ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail).
-- R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
-  the original host incarnation, the Delete guard and a Guarded permission selection.
+- R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the Replace-with request, marked as
+  copied from the source (R-2ET33), with the original host incarnation, the Delete guard and a Guarded permission
+  selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
   concurrent rename can carry over, and the directory stays fixed for that session.
 - R-WCVME: If, before the YOLO answer, the source leaves the listing, moves to another host or its saved launch changes,

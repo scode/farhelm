@@ -4720,8 +4720,8 @@ async fn a_replace_dropped_after_its_create_still_deletes_the_source() {
 /// what the owning host listed, which a remote host controls. Recording
 /// them as the user's choice let a compromised host set the helm-wide
 /// defaults to yolo with trust just by listing such a row and waiting for
-/// the user to press Replace. Only settings the user chose in the GUI (a
-/// "replace with" body, the composer) may do that.
+/// the user to press Replace. Only settings the user chose in the GUI (the
+/// launcher's Replace with, the composer) may do that.
 #[farhelm_testtrace::test]
 async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -4821,6 +4821,186 @@ async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
             .is_empty(),
         "a plain Replace must not add the listed row's launch to recent setups"
     );
+}
+
+/// Run one Replace with a wrapper in its `with` body to completion, and return
+/// the helm's preferences and its recent setups for the host afterwards.
+///
+/// The helm starts out remembering a different wrapper for the same agent and
+/// YOLO permissions, so a caller sees both a value wrongly written and one
+/// wrongly cleared. The two callers differ only in `settings_from_source`,
+/// which makes the difference between their results the flag's alone.
+async fn remembered_after_replace_with(
+    settings_from_source: bool,
+) -> (serde_json::Value, Vec<store::LaunchHistoryEntry>) {
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ControlMsg, Frame, LaunchPermission, LaunchSelection};
+
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: farhelm_proto::LaunchHarness::Codex,
+        model: None,
+        effort: None,
+        permissions: Some(LaunchPermission::Guarded),
+        wrapper_prefix: Some(vec!["listed-wrapper".into(), "--".into()]),
+        container: None,
+        workspace_trust: None,
+    };
+    let mut source = rest_harness::session("wrapped-src", 1_700_000_000);
+    source.launch = crate::launches::test_agent_launch(LaunchSelection {
+        permissions: Some(LaunchPermission::Yolo),
+        ..selection.clone()
+    });
+    let cwd = source.cwd.clone();
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let (harness, local) = spliced_replace_harness(client_side, vec![source]).await;
+    let fleet = harness.fleet.clone();
+    let listed = selection.clone();
+    let peer = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(peer_side);
+        let mut reader = FrameReader::new(r);
+        let mut writer = FrameWriter::new(w);
+        handshake(&mut reader, &mut writer, "supervisor")
+            .await
+            .unwrap();
+        // The user's own earlier launch, then the Replace's create.
+        for id in ["own-choice", "wrapped-new"] {
+            let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+            let ControlMsg::CreateSession { req_id, launch, .. } = request else {
+                panic!("expected CreateSession, got {request:?}");
+            };
+            let launch = launch.expect("the create names its launch");
+            if id == "wrapped-new" {
+                assert_eq!(
+                    launch
+                        .agent_selection()
+                        .and_then(|sent| sent.wrapper_prefix.clone()),
+                    listed.wrapper_prefix,
+                    "the replacement still starts through the wrapper"
+                );
+            }
+            let mut created = rest_harness::session(id, 1_700_000_500);
+            created.launch = launch;
+            fleet.edit(local, |script| script.sessions.push(created.clone()));
+            writer
+                .write_frame(&Frame::control(&ControlMsg::SessionCreated {
+                    req_id,
+                    session: created,
+                }))
+                .await
+                .unwrap();
+        }
+        let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+        let ControlMsg::DeleteSession { req_id, .. } = request else {
+            panic!("expected DeleteSession, got {request:?}");
+        };
+        fleet.edit(local, |script| {
+            script.sessions.retain(|s| s.id != "wrapped-src")
+        });
+        writer
+            .write_control(&ControlMsg::SessionDeleted {
+                req_id,
+                archived: false,
+                notice: None,
+            })
+            .await
+            .unwrap();
+    });
+
+    harness.await_refreshed(local).await;
+    let (status, body) = post_text(
+        &harness,
+        "/api/sessions",
+        serde_json::json!({
+            "cwd": "/own",
+            "confirm_yolo": true,
+            "launch": {
+                "harness": "codex", "permissions": "yolo", "wrapper_prefix": ["own-wrapper"],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    let (_, before) = get_json(&harness, "/api/preferences").await;
+    assert_eq!(
+        before["remembered_wrapper_prefixes"],
+        serde_json::json!({ "codex": ["own-wrapper"] }),
+        "test premise: the user's own launch was remembered"
+    );
+    assert_eq!(before["remembered_permissions"], "yolo");
+
+    let (status, body) = post_text(
+        &harness,
+        &harness.local_session_uri("/api/sessions/wrapped-src/replace"),
+        serde_json::json!({
+            "with": { "cwd": cwd, "title": "replacement", "launch": selection },
+            "settings_from_source": settings_from_source,
+        }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    peer.await.unwrap();
+
+    let (_, preferences) = get_json(&harness, "/api/preferences").await;
+    let history = harness
+        .store
+        .launch_history(local, "local-identity")
+        .await
+        .unwrap();
+    (preferences, history)
+}
+
+/// Spec (R-2ET33): a Replace whose `with` was copied from the listed session
+/// starts through that session's wrapper but leaves the remembered wrapper,
+/// the remembered permissions and the recent setups as the user's own last
+/// launch left them.
+///
+/// Why: this is Replace as guarded instead. The wrapper is a command line the
+/// owning host listed, so a remote host or an agent may have written it.
+/// Remembering it would run it on every host the user launches on next, and
+/// the body alone looks exactly like the launcher's Replace with.
+#[farhelm_testtrace::test]
+async fn a_replace_with_settings_copied_from_the_source_remembers_nothing() {
+    let (preferences, history) = remembered_after_replace_with(true).await;
+    assert_eq!(
+        preferences["remembered_wrapper_prefixes"],
+        serde_json::json!({ "codex": ["own-wrapper"] }),
+        "the listed wrapper must not replace the user's own: {preferences}"
+    );
+    assert_eq!(
+        preferences["remembered_permissions"], "yolo",
+        "nor may the guarded answer change the remembered mode: {preferences}"
+    );
+    assert_eq!(
+        history.len(),
+        1,
+        "only the user's own launch is a recent setup"
+    );
+}
+
+/// Spec (R-2ET33, R-0S4WZ): the same body without the copied mark, which is
+/// what the launcher's Replace with sends, is the user's own choice and is
+/// remembered as any create's settings are.
+///
+/// Why: the mark exists to separate these two requests. If the helm stopped
+/// remembering every `with`, the test beside this one would still pass while
+/// Replace with quietly lost the user's choices.
+#[farhelm_testtrace::test]
+async fn a_replace_with_the_user_chose_is_still_remembered() {
+    let (preferences, history) = remembered_after_replace_with(false).await;
+    assert_eq!(
+        preferences["remembered_wrapper_prefixes"],
+        serde_json::json!({ "codex": ["listed-wrapper", "--"] }),
+        "{preferences}"
+    );
+    // Guarded is Codex's default, which is remembered as no mode at all.
+    assert_eq!(
+        preferences.get("remembered_permissions"),
+        None,
+        "{preferences}"
+    );
+    assert_eq!(history.len(), 2, "the replacement joins the recent setups");
 }
 
 /// Spec: when the source's Delete completes with a notice, the Replace reply
@@ -15080,6 +15260,7 @@ mod client_bodies {
                 bulk: true,
                 confirm_yolo: true,
                 with,
+                settings_from_source: true,
                 only_if_nothing_alive: guard.only_if_nothing_alive(),
                 only_if_agent_ended: guard.only_if_agent_ended(),
                 refuse_if_tabs_open: guard.refuse_if_tabs_open(),
@@ -15091,6 +15272,7 @@ mod client_bodies {
                 bulk,
                 confirm_yolo,
                 with,
+                settings_from_source,
                 only_if_nothing_alive,
                 only_if_agent_ended,
                 refuse_if_tabs_open,
@@ -15098,6 +15280,7 @@ mod client_bodies {
             } = &body;
             assert_eq!(&req.bulk, bulk);
             assert_eq!(&req.confirm_yolo, confirm_yolo);
+            assert_eq!(&req.settings_from_source, settings_from_source);
             assert_eq!(&req.only_if_nothing_alive, only_if_nothing_alive);
             assert_eq!(&req.only_if_agent_ended, only_if_agent_ended);
             assert_eq!(&req.refuse_if_tabs_open, refuse_if_tabs_open);

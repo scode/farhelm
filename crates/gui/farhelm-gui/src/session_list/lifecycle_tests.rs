@@ -1254,6 +1254,8 @@ fn cancel_and_escape_close_a_yolo_question_not_yet_on_screen(cx: &mut TestAppCon
 /// mode. Tab reaches that answer before the host setting, and answering sends
 /// one guarded Replace with the original deletion precondition and choices.
 /// A rename received while the question is open carries into the new session.
+/// The request also says its settings were copied from the row, which is what
+/// keeps the listed wrapper from becoming the user's default (R-2ET33).
 /// This is an intentional individual Replace of a resumable source, so the batch check would refuse it.
 #[gpui::test]
 fn guarded_answer_replaces_with_the_saved_choices_and_delete_guard(cx: &mut TestAppContext) {
@@ -1302,6 +1304,7 @@ fn guarded_answer_replaces_with_the_saved_choices_and_delete_guard(cx: &mut Test
     let body = command.body.as_ref().expect("the Replace body");
     assert!(body.get("bulk").is_none());
     assert_eq!(body["confirm_yolo"], json!(false));
+    assert_eq!(body["settings_from_source"], json!(true));
     assert_eq!(body["only_if_nothing_alive"], json!(true));
     assert_eq!(body["only_if_agent_ended"], json!(false));
     let with = &body["with"];

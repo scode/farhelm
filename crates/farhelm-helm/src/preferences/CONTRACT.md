@@ -64,8 +64,8 @@ feature's part too.
 - R-WP06H: `color_terminal_frames`: unset and false leave frames uncolored on fresh and upgraded helms; null restores
   off; omission keeps the stored choice.
 - R-5KF5P: Each accepted user launch of a built-in agent sets or clears its agent type's `remembered_wrapper_prefixes`
-  entry in the launch-recording transaction; custom agents keep theirs on the catalog row (R-1V5XT); agent-origin and
-  command launches leave the map alone.
+  entry in the launch-recording transaction; custom agents keep theirs on the catalog row (R-1V5XT); agent-origin
+  launches, command launches and Replace answers that copy a listed session leave the map alone.
 - R-4ZP04: Seven nullable preference columns hold the former per-device settings, unset by default with fixed defaults
   (columns, ranges and defaults in detail).
 - R-BJJ4N: The SSH question sound has its own nullable `sound_ssh_sign_in` boolean; unset means on.
@@ -93,8 +93,6 @@ answer is shared by every client.
 enforced_by: test:crates/farhelm-helm/src/preferences.rs::the_preference_routes_read_and_merge_one_shared_row
 
 ### R-ZV6NH: Sparse per-field writes
-
-The helm merges a patch per field.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::the_preference_row_merges_per_field_and_null_clears,
 test:crates/farhelm-helm/src/preferences.rs::the_preference_routes_read_and_merge_one_shared_row
@@ -178,8 +176,6 @@ test:crates/farhelm-helm/src/store.rs::schema_50_adds_durable_template_shortcuts
 
 ### R-87X6Q: Number keys are one map
 
-The map is not merged per key.
-
 enforced_by: test:crates/farhelm-helm/src/preferences.rs::template_shortcuts_validate_replace_and_clear,
 test:crates/farhelm-helm/src/store.rs::schema_50_adds_durable_template_shortcuts
 
@@ -209,9 +205,9 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::terminal_frame_color_migrati
 
 ### R-5KF5P: Remembered wrapper prefixes
 
-Beyond R-TN5FC (agent-origin and command launches do not change the remembered prefix): the map starts empty on upgrade,
-and an admitted built-in user agent launch without a prefix removes its agent type's entry. Helms older than the step
-that added it (helm schema 60) refuse the database.
+Beyond R-TN5FC (agent-origin launches, command launches and Replace answers that copy a listed session do not change the
+remembered prefix): the map starts empty on upgrade, and an admitted built-in user agent launch without a prefix removes
+its agent type's entry. Helms older than the step that added it (helm schema 60) refuse the database.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::schema_60_adds_empty_wrapper_memory_without_losing_preferences,
 test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_submitted_launch_not_the_reply, review
@@ -258,7 +254,7 @@ test:crates/farhelm-helm/src/store.rs::invalid_voice_preferences_read_as_unset, 
 ### R-XN6RH: The highlights opt-out
 
 The highlights choice and the record of the last build whose highlights were shown or skipped live in the preferences
-row. Unset or true keeps highlights on.
+row.
 
 enforced_by: review
 

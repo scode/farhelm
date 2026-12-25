@@ -173,6 +173,17 @@ pub struct ReplaceSessionBody {
     /// folder with a 409. Its `github_checkout` is `None`: the helm refuses a
     /// new managed checkout with a 400 before routing.
     pub with: Option<CreateSessionBody>,
+    /// `with`'s settings were copied from the source's listed row, not chosen
+    /// by the user, so the helm remembers none of them as defaults or as a
+    /// recent setup (R-2ET33).
+    ///
+    /// True only for the guarded answer to plain Replace's YOLO question. The
+    /// launcher's Replace with, where the user reviews the settings and
+    /// presses Launch, sends the same shape of `with`, so the helm cannot tell
+    /// the two apart by itself. Without `with` the flag changes nothing: a
+    /// plain Replace always copies.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub settings_from_source: bool,
     /// The user saw nothing alive (R-9BG71). Take all conditions from
     /// the same [`crate::DeleteGuard`] even if the listing changes.
     pub only_if_nothing_alive: bool,

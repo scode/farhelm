@@ -122,8 +122,8 @@ The merged list and the viewer marks are the session list module's.
   normalization.
 - R-1WES3: If a caller sends `intent_key` both on the replace body and inside `with`, they must agree; differing keys
   are refused with 400.
-- R-2ET33: The helm compiles the guarded replacement with the destination's workspace trust policy and the ordinary
-  Replace-with bookkeeping.
+- R-2ET33: The helm compiles the guarded replacement with the destination's workspace trust policy and records no launch
+  history or remembered default from it, since its settings come from a listed session.
 
 **Browse**
 
@@ -441,11 +441,14 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_mismatched_intent
 
 ### R-2ET33: The guarded replacement
 
-The guarded answer of plain Replace's YOLO question sends a Replace-with body; the helm compiles that new launch with
-the destination's workspace trust policy and records launch history and remembered defaults as any Replace with does.
+The guarded answer of plain Replace's YOLO question sends a Replace-with body marked as copied from the source; the helm
+compiles that new launch with the destination's workspace trust policy. Like a plain Replace it records no launch
+history and no remembered default, because the settings, a wrapper included, are what the owning host listed and not a
+selection the user made (R-0S4WZ).
 
 enforced_by:
-test:crates/farhelm-helm/src/sessions_tests.rs::replace_with_normalizes_workspace_trust_before_create_and_delete, review
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_with_normalizes_workspace_trust_before_create_and_delete,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_settings_copied_from_the_source_remembers_nothing, review
 
 ### R-EF62Q: Browsing happens on the target host
 

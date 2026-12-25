@@ -66211,3 +66211,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: Fixed as decided. Change `yspmzunk`, bookmark `plan/menus-act-on-what-you-chose/05-leave-session-press`,
   [#6179](https://github.com/scode/farhelm/pull/6179/changes).
+
+## guarded-replace-remembers-host-chosen-wrapper.md
+
+- Outcome: `fix spec+code`
+- Assessment: You replace a session with the safer guarded option. Farhelm then remembers that session's wrapper command
+  as your default on every host, though a remote host or an agent may have written it. Confirmed. Two rules conflict.
+  Wrong defaults are plausible; an attack needs a hostile host. Checked on main (`c755f4a1f`) by source inspection, not
+  reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-2ET33.
+- Completion criteria: Remember nothing from a copied session; about 60–90 lines. Covered by a test. The rule states the
+  behavior.
+- Execution: Fixed as decided. Change `zpmyrnpr`, bookmark
+  `plan/trust-stays-with-its-machine/01-guarded-replace-remembers-nothing`,
+  [#6147](https://github.com/scode/farhelm/pull/6147/changes).
