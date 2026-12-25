@@ -51,3 +51,14 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `tests-supervisor-stops.md` — Make the tests of uploads, Delete, cleanup and conversation reports on a host catch the mistakes they are named after. (after `restored-backup-keeps-newer-work.md`, `tests-supervisor-sessions.md`)
 - [pending] `tests-helm-connections.md` — Make twelve tests of the app's and hosts' connections catch the faults they were written for. (after `config-transfer-is-safe.md`, `ssh-sign-in-completes.md`, `containers-leave-nothing-behind.md`)
 - [pending] `tests-agent-requests.md` — Add tests that notice when agents' farhelm commands reach, show or approve the wrong thing.
+- [pending] `voice-stops-and-sends.md` — Make dictation do what the screen says when a key joins, the agent ends, you clear a chat, or the mic won't close. (after `keep-dictated-speech.md`)
+- [pending] `keyboards-type-their-letters.md` — Make accent keys, Compose, Alt and Ctrl shortcuts, dictation keys and input methods work on every keyboard layout.
+- [pending] `terminal-scrolls-and-draws.md` — Make terminal scrolling, redrawing and deleting correct, and let wrapped Hebrew and Arabic text read from top to bottom.
+- [pending] `tests-real-agents.md` — Make the opt-in checks against real agents report what happened, and stop them typing into vendor questions.
+- [pending] `tests-installer-and-app.md` — Repair nine tests of app updates, the installer, uninstall and What's new, with no change to the app.
+- [pending] `tests-host-setup.md` — Recheck a Linux host before a confirmed setup or Update, and repair tests of host setup, Update and Uninstall.
+- [pending] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
+- [pending] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
+- [pending] `tests-helm-store.md` — Repair twelve tests for saved hosts, settings import, containers and sandboxes that miss the faults they are meant to catch.
+- [pending] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.
+- [pending] `host-setup-questions-hold.md` — Make host questions, menus and Retry do what they showed, and report refused host work in a notice when Hosts is closed. (after `menus-act-on-what-you-chose.md`)
