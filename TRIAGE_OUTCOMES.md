@@ -624,26 +624,6 @@
   six paths. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-service-core-vendor-internals-unrouted-for-core-rs.md
-
-- Outcome: `fix spec`
-- Assessment: No effect on users today. Someone changing how Farhelm records an agent's conversation is not pointed at
-  several of the rules for it, so a later change could break one unnoticed. Partly correct. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Running scripts/spec-for on core.rs lists only
-  service/core/vendor/CONTRACT.md, which held no rules, and not vendor/INTERNALS.md. That file still holds R-NNE7T,
-  R-9KS5Z, R-DAA2M, R-ARM0G, R-RJK57, R-PHNHV and R-7YANS, and core.rs implements several of them (the capture claim is
-  at core.rs:17218, used at 17573 and 17647). Corrected: R-8G7M0 has since moved to service/core/CONTRACT.md in
-  922007e57 (#5451), so that rule is routed again. Not verified: Whether moving the rules back would push the module's
-  file over its size allowance. Bucket: `other`. other is right.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Move the
-  rules the parent implements back to service/core/INTERNALS.md. Or promote the few that other files rely on to
-  vendor/CONTRACT.md. No code change.
-- Execution: planned in `plans/queue/rules-reach-their-code.md`
-
 ## trailing-model-enter-empty-leaves-stale-row-error.md
 
 - Outcome: `fix code`

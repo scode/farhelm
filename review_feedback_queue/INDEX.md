@@ -1265,10 +1265,6 @@ consequences.
   — Spec text: five spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` for a rule moved
   into `hosts/terminal` in `#5461`.
 
-- [`trailing-service-core-vendor-internals-unrouted-for-core-rs.md`](trailing-service-core-vendor-internals-unrouted-for-core-rs.md)
-  — Spec manifests: moving shared/parent-implemented report-admission rules into `service/core/vendor/INTERNALS.md`
-  (`#5461`) made them unrouted when editing `service/core.rs`.
-
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.

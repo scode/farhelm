@@ -30,7 +30,7 @@ reason = "36 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a mo
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "59 rule summaries come to 9.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "the lifecycle and shared report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Supervisor lifecycle verbs
@@ -39,7 +39,8 @@ What the rest of the supervisor, the helm and agents in sessions may rely on fro
 create, Restart, Restart with and a tab open admit or refuse, what a restart offer means, named starts, and the dormant
 running-agent prompt, and how a starting supervisor tells a holder of its state directory on its way out from one
 serving. The product promises behind them are in the session-creation, sessions-restart and harness parts; how report
-admission decides is in this module's `INTERNALS.md`.
+admission decides is in this module's `INTERNALS.md`, per harness in `vendor/INTERNALS.md`, and for the steps every
+report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/service/capture`.
 
 ## Summary
 

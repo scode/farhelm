@@ -7,15 +7,31 @@ implements_rules = ["R-H13YT","R-VFKDN","R-EZETZ"]
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "33 report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
+reason = "the per-harness report-admission rule summaries exceed the 3.0 KB summary cap for a module INTERNALS"
 +++
 
 # Vendor report admission: contract
 
 Per-harness conversation report admission lives under `crates/farhelm-supervisor/src/service/core/vendor/`. Its
-lifecycle-verb contracts live in the parent `crates/farhelm-supervisor/src/service/core/CONTRACT.md`; the admission
-invariants live in this module's `INTERNALS.md`.
+lifecycle-verb contracts live in the parent `crates/farhelm-supervisor/src/service/core/CONTRACT.md`; the per-harness
+admission invariants live in this module's `INTERNALS.md`, the shared ones in the parent's and in
+`crates/farhelm-supervisor/src/service/capture`.
 
 ## Summary
 
-No rules yet.
+- R-GPBTV: Restart verifies the Codex file or Grok's required records once before mutating. Missing withdraws (notifying
+  only if its CAS wins), inconsistent withdraws silently, an I/O error refuses.
+
+## Rules
+
+### R-GPBTV: The Codex check at Restart
+
+Beyond R-816JY (the outcomes of Restart's exact-target check): Restart verifies once, before any launch mutation. A
+missing file persists withdrawal through the exact-locator and generation CAS and notifies only when that write wins.
+Inconsistent metadata withdraws without a notification. An OS read error refuses with a retry message without changing
+the binding. Grok uses the same verdict policy for its exact records.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::codex_app_server_transcripts_are_admitted_and_pass_restarts_check,
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
+review

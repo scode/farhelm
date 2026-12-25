@@ -1,8 +1,8 @@
 # Supervisor lifecycle verbs and report admission: internals
 
-Rules for changing the supervisor's state, its lifecycle verbs, where a launch carries Farhelm's start hook, and
-conversation report admission. Most of this file is report admission: the claim, pin and compare-and-swap discipline
-every pinned integration shares, then each harness's own corridor and record checks (Codex, Grok, Muse, OMP). The
+Rules for changing the supervisor's state, its lifecycle verbs, where a launch carries Farhelm's start hook, and the
+claim, pin and compare-and-swap discipline that conversation report admission shares. Each harness's own corridor and
+record checks (Codex, Grok, Muse, OMP) are in the child module `crates/farhelm-supervisor/src/service/core/vendor`. The
 product promises these implement are in the harness parts and the sessions-restart part; rules here say "Beyond R-..."
 where they add to one. Terminals across supervisor restarts are the child module
 `crates/farhelm-supervisor/src/service/core/host_handover`.
@@ -70,6 +70,20 @@ where they add to one. Terminals across supervisor restarts are the child module
 
 - R-2PJ97: (Dormant) No activity or attachment lock is held across an await, and prompt delivery never takes the
   target's agent-request fence.
+
+**Report admission**
+
+- R-NNE7T: Report transactions take a capture-only per-session claim, separate from the lifecycle claim, and read the
+  current durable binding under it.
+- R-9KS5Z: The shared `ReportPin` lives in the nullable JSON column `codex_report_pin`, apart from the locator; its
+  historical name and shape serve every pinned kind.
+- R-DAA2M: Schema 31 adds the pin column with NULL for existing rows and no backfill.
+- R-ARM0G: Pinned admission writes pin and conversation in one CAS (`Store::admit_pinned_conversation`) fencing the
+  prior binding, the prior pin and the prior version (details in detail).
+- R-PHNHV: Grok finds its reporter in its own configuration; the per-launch opt-in decides whether the supervisor sets
+  up Farhelm's file there.
+- R-7YANS: Relaunch clears the Muse pin and an aborted relaunch does not restore it; no Muse-specific store column or
+  pin migration exists.
 
 ## Rules
 
@@ -279,5 +293,54 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_named
 ### R-2PJ97: No lock across an await in prompt delivery
 
 Why: crossing prompt requests must not wait for each other's relay fences.
+
+enforced_by: review
+
+### R-NNE7T: The capture claim
+
+Why: a pre-publication hook must not wait for its own launcher.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::claude_report_survives_the_former_claim_deadline,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_report_is_answered_while_the_session_lifecycle_claim_is_held,
+review
+
+### R-9KS5Z: Where the pin is stored
+
+The column on the session row holds the launch authority separately from the conversation locator. The historical SQL
+name and JSON shape are kept for the shared `ReportPin` used by Claude, Codex, Muse, Grok, Antigravity and custom
+agents.
+
+Why: a session has only one agent kind, so no migration or vendor tag is needed.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract,
+review
+
+### R-DAA2M: The pin column's migration
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill
+
+### R-ARM0G: One compare-and-swap for pin and conversation
+
+Admission reads the pin under the capture claim and writes it in the same CAS as the conversation, fencing the complete
+prior binding and the exact previous pin. The writer takes the replacement ownership version explicitly: Codex and Grok
+pass 1, plain-ID positional integrations pass 0. The previous version remains an independent CAS precondition. No
+in-memory pin mirror is needed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::report_pin_replacement_version_is_independent_of_the_prior_cas_version,
+test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract
+
+### R-PHNHV: Where Grok finds its reporter
+
+Beyond R-KPPX6 (Grok and Antigravity hook setup is a helm-wide per-agent opt-in): the reporter is found in the agent's
+configuration, not on the command line.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_respects_consent_and_host_opt_out,
+review
+
+### R-7YANS: Relaunch clears the Muse pin
+
+Beyond R-9V221.
 
 enforced_by: review
