@@ -68,7 +68,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   host registration API; an agent can ask for it with `farhelm agent host add --tailscale`.
 - R-8NGCK: The helm resolves a Tailscale host's node through Tailscale on its own machine (including a macOS
   `Tailscale.app` install in `~/Applications` before `/Applications`, with no CLI wrapper on PATH); the destination is a
-  node name, Tailscale DNS name or Tailscale IP, with an optional SSH login.
+  node name (the one Tailscale assigned, not one a machine reports for itself; detail for networks without assigned
+  names), Tailscale DNS name or Tailscale IP, with an optional SSH login.
 - R-FQ3VN: A Tailscale host's SSH host key is checked against the keys Tailscale advertises, without touching
   known-hosts files; a host Tailscale cannot verify gets an actionable error (known gap in detail).
 - R-J6JCW: Changing the Tailscale setting reconnects the host, keeping its identity and sessions; it dismisses a sign-in
@@ -381,7 +382,14 @@ After desktop startup (R-0Q0JE), the helm can use a GUI-only `Tailscale.app` on 
 `tailscale` binary or wrapper on PATH, or a login-shell lookup of its own. It checks `~/Applications` before
 `/Applications`, matching Apple's user-before-local domain order.
 
+A node name is the first label of the DNS name Tailscale assigned to the node, matched without regard to case. A machine
+chooses the hostname it reports, so that name neither matches nor makes a node name ambiguous, also for a node Tailscale
+lists without a DNS name, which is reached by its Tailscale IP. Only when the control server lists no DNS name for any
+node does the reported hostname serve as the node name. A node name that fits more than one node is refused.
+
 enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::a_self_reported_name_never_competes_with_an_assigned_one,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::a_reported_name_works_where_no_node_has_an_assigned_one,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::macos_app_fallbacks_try_the_users_applications_first,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::status_request_runs_the_app_executable_in_cli_mode,

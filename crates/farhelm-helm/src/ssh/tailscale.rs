@@ -657,6 +657,12 @@ struct Peer {
 
 impl Status {
     /// Exact IPs and qualified names take priority. Short names must identify a single node across the tailnet.
+    ///
+    /// A short name is the first label of the DNS name Tailscale assigned (R-8NGCK). The hostname a node reports for
+    /// itself is not one: the node found here decides which SSH host keys are trusted, and any machine in the tailnet
+    /// can report any hostname, so matching it would let that machine stand in for the real one or make its name
+    /// ambiguous. Only when no node has a DNS name (a control server without MagicDNS) is there nothing assigned to
+    /// prefer, and the reported hostnames are the only names left.
     fn resolve(&self, host: &str) -> anyhow::Result<(IpAddr, &[String])> {
         let peers = || {
             self.local
@@ -678,10 +684,14 @@ impl Status {
         let peer = match (matches.next(), matches.next()) {
             (Some(peer), None) => Some(peer),
             (None, None) if exact_ip.is_none() && !name.contains('.') => {
+                let names_assigned = peers().any(|peer| !peer.dns_name.is_empty());
                 let mut matches = peers().filter(|peer| {
-                    peer.host_name.eq_ignore_ascii_case(name)
-                        || peer.dns_name.split_once('.')
+                    if names_assigned {
+                        peer.dns_name.split_once('.')
                             .is_some_and(|(short, _)| short.eq_ignore_ascii_case(name))
+                    } else {
+                        peer.host_name.eq_ignore_ascii_case(name)
+                    }
                 });
                 let first = matches.next();
                 if let (Some(first), Some(second)) = (first, matches.next()) {
@@ -890,14 +900,90 @@ mod tests {
             "nodekey:dev": {"HostName": "dev", "DNSName": "dev.tail.example.",
                 "TailscaleIPs": ["100.100.12.34", "fd7a:115c:a1e0::1"],
                 "SSH_HostKeys": ["ssh-ed25519 AAAA"]},
-            "nodekey:a": {"HostName": "race", "DNSName": "build.tail.example.",
+            "nodekey:a": {"HostName": "builder", "DNSName": "build.tail.example.",
                 "TailscaleIPs": ["100.100.12.35"], "sshHostKeys": ["ssh-ed25519 BBBB"]},
-            "nodekey:b": {"HostName": "race", "DNSName": "queue.tail.example.",
-                "TailscaleIPs": ["100.100.12.36"], "sshHostKeys": []}
+            "nodekey:b": {"HostName": "queue", "DNSName": "queue.tail.example.",
+                "TailscaleIPs": ["100.100.12.36"], "sshHostKeys": []},
+            "nodekey:c": {"HostName": "one", "DNSName": "race.a.example.",
+                "TailscaleIPs": ["100.100.12.37"], "sshHostKeys": ["ssh-ed25519 CCCC"]},
+            "nodekey:d": {"HostName": "two", "DNSName": "race.b.example.",
+                "TailscaleIPs": ["100.100.12.38"], "sshHostKeys": ["ssh-ed25519 DDDD"]}
         }
     }"#;
 
-    /// A short name may match a DNS prefix or a host name, while an explicit IPv6 address stays IPv6.
+    /// A status whose peers are `(HostName, DNSName, IP)`, each advertising a host key that names its IP, so a test can
+    /// tell which node it was given. This machine reports `helm` and has `own_dns_name`.
+    fn status_of(own_dns_name: &str, peers: &[(&str, &str, &str)]) -> Status {
+        let peers: serde_json::Map<String, serde_json::Value> = peers
+            .iter()
+            .map(|(host_name, dns_name, ip)| {
+                (
+                    format!("nodekey:{ip}"),
+                    serde_json::json!({
+                        "HostName": host_name, "DNSName": dns_name, "TailscaleIPs": [ip],
+                        "sshHostKeys": [format!("ssh-ed25519 {ip}")],
+                    }),
+                )
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "TUN": true, "BackendState": "Running",
+            "Self": {"HostName": "helm", "DNSName": own_dns_name, "TailscaleIPs": ["100.100.1.1"]},
+            "Peer": peers,
+        }))
+        .unwrap()
+    }
+
+    /// Spec (R-8NGCK): a short name finds the node Tailscale assigned it to. A node that only reports the name is never
+    /// found by it and never makes it ambiguous, whether Tailscale lists it under another DNS name or under none.
+    ///
+    /// Why: a machine chooses the hostname it reports, and the node chosen here supplies the SSH host keys Farhelm
+    /// trusts. Any other machine in the tailnet could otherwise block the host or receive its sign-in answers.
+    #[farhelm_testtrace::test]
+    fn a_self_reported_name_never_competes_with_an_assigned_one() {
+        let real = ("box", "dev.tail.example.", "100.100.2.1");
+        let renamed = ("dev", "impostor.tail.example.", "100.100.2.2");
+        let unnamed = ("DEV", "", "100.100.2.3");
+        for others in [vec![renamed], vec![unnamed], vec![renamed, unnamed]] {
+            let mut peers = others.clone();
+            peers.push(real);
+            let status = status_of("helm.tail.example.", &peers);
+            let (address, keys) = status.resolve("dev").unwrap();
+            assert_eq!(address, real.2.parse::<IpAddr>().unwrap(), "{others:?}");
+            assert_eq!(keys, [format!("ssh-ed25519 {}", real.2)]);
+
+            // Without the real node, the name belongs to nobody. This machine's own DNS name alone shows that the
+            // control server assigns names, so the nameless node's report still does not count.
+            let status = status_of("helm.tail.example.", &others);
+            let error = status.resolve("dev").unwrap_err().to_string();
+            assert!(error.contains("No Tailscale node"), "{others:?}: {error}");
+        }
+    }
+
+    /// Spec (R-8NGCK): when Tailscale lists no DNS name for any node, this machine included, the reported hostname is
+    /// the node name, and two nodes reporting the same one are refused.
+    ///
+    /// Why: a control server without MagicDNS assigns no names at all. Requiring one there would cut off hosts that
+    /// connect by name today and gain nothing, since no assigned name exists to protect.
+    #[farhelm_testtrace::test]
+    fn a_reported_name_works_where_no_node_has_an_assigned_one() {
+        let status = status_of(
+            "",
+            &[
+                ("dev", "", "100.100.3.1"),
+                ("twin", "", "100.100.3.2"),
+                ("twin", "", "100.100.3.3"),
+            ],
+        );
+        let (address, _) = status.resolve("Dev").unwrap();
+        assert_eq!(address, "100.100.3.1".parse::<IpAddr>().unwrap());
+        let error = status.resolve("twin").unwrap_err().to_string();
+        assert!(error.contains("More than one Tailscale node"), "{error}");
+        assert!(error.contains("100.100.3.2"), "{error}");
+        assert!(error.contains("100.100.3.3"), "{error}");
+    }
+
+    /// A short name matches an assigned DNS prefix, while an explicit IPv6 address stays IPv6.
     #[farhelm_testtrace::test]
     fn finds_peers_by_ip_and_name() {
         let status: Status = serde_json::from_str(FIXTURE).unwrap();
@@ -921,8 +1007,9 @@ mod tests {
         let status: Status = serde_json::from_str(FIXTURE).unwrap();
         for (host, message) in [
             ("race", "full MagicDNS name"),
-            ("race", "build.tail.example"),
-            ("race", "queue.tail.example"),
+            ("race", "race.a.example"),
+            ("race", "race.b.example"),
+            ("builder", "No Tailscale node"),
             ("100.100.12.33", "does not advertise SSH host keys"),
             ("queue.tail.example", "does not advertise SSH host keys"),
             ("unknown.tail.example", "No Tailscale node"),

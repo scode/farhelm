@@ -339,7 +339,13 @@ recipes to clean up first.
 
 Why: it keeps the route available for confirmed resource cleanup.
 
+Known gap: a Tailscale host whose registered name is not, or is no longer, the one Tailscale assigned is not found by
+that name (R-8NGCK), and while it still holds such resources its address cannot be corrected either. Renaming the
+machine in Tailscale to the registered name restores the route, once no other machine holds that name. The refusal says
+so.
+
 enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
+test:crates/farhelm-helm/src/store/podman.rs::refusing_a_new_address_names_the_tailscale_rename,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup
 
 ### R-45WQF: Where a container's host appears

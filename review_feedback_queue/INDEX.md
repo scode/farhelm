@@ -98,10 +98,6 @@ consequences.
   shown for one frame, a Cmd+W aimed at a shell tab that just went deletes the session unasked with confirmations
   skipped (`terminal/set.rs:2782`; `R-X3S14` and `R-M0DN7` may accept it).
 
-- [`tailscale-short-name-matches-self-reported-name.md`](tailscale-short-name-matches-self-reported-name.md) —
-  `Status::resolve` (`ssh/tailscale.rs:681`) matches a short name against each node's self-reported HostName as well as
-  its DNS name, so another tailnet node can block the host or receive its sign-in answers.
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).

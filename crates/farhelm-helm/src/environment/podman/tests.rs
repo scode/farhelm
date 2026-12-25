@@ -1635,24 +1635,57 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
 
 /// A place's saved images are ownership even with no session rows. Removing
 /// or retargeting that endpoint would make confirmed cleanup impossible.
+///
+/// The place is a Tailscale host, so the refused address change also says that
+/// renaming the machine there makes it reachable (R-S6JK2), as it does for a
+/// host that holds containers. The images have a refusal text of their own, so
+/// the sentence could go missing here alone.
 #[farhelm_testtrace::test]
 async fn recipe_artifacts_keep_their_place_reachable_until_cleanup() {
     let (_directory, provider, _commands, place) = fixture().await;
+    let row = provider
+        .0
+        .store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == place)
+        .unwrap();
+    assert!(
+        provider
+            .0
+            .store
+            .set_ssh_tailscale(&row, true)
+            .await
+            .unwrap()
+    );
     provider
         .edit("dev", place, |state| state.retired_images.push(ID.into()))
         .await
         .unwrap();
-    for attempt in [
-        provider.0.store.remove_ssh_host(place).await,
-        provider
-            .0
-            .store
-            .update_ssh_destination(place, "replacement.example")
-            .await,
+    for (attempt, names_the_rename) in [
+        (provider.0.store.remove_ssh_host(place).await, false),
+        (
+            provider
+                .0
+                .store
+                .update_ssh_destination(place, "replacement.example")
+                .await,
+            true,
+        ),
     ] {
         let reason = attempt.unwrap_err().to_string();
         assert!(
-            reason.contains("dev") && reason.contains("clean up"),
+            reason.starts_with(
+                "This host still has recipe images or helpers for dev. Clean them up on this host \
+                 first."
+            ),
+            "{reason}"
+        );
+        assert_eq!(
+            reason.contains("renaming it there to \"place\" makes it reachable again"),
+            names_the_rename,
             "{reason}"
         );
     }

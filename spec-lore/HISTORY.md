@@ -1193,6 +1193,15 @@ retired: R-976QA
   ordinary SSH hosts, with the same explicit Save, unsaved dot and pinned actions. Loopback on a shared host admits
   other accounts too, so the section warns about that access. A tunnel failure on a connected SSH host now warrants the
   same attention row as on an environment host. Source: `ssh-host-outbound-tunnels`, decisions 1, 5 and 6.
+- 2026-12-24 (R-8NGCK): the maintainer decided that a Tailscale node name is the unique one Tailscale assigned ("Prefer
+  Tailscale's own unique name"), accepting that hosts added under the other name need their address edited. Until then a
+  short name also matched the hostname a machine reports for itself; source: triage outcome
+  `tailscale-short-name-matches-self-reported-name.md`
+- 2026-12-25 (R-S6JK2, R-8NGCK): the landing monitor, answering for the maintainer, accepted a gap this leaves: a
+  Tailscale host that holds containers or recipe images can't have its address edited, so one saved under another name
+  than Tailscale's is reachable again only once its machine is renamed there. The refusal names that way out. Allowing
+  the address change when the saved name finds no machine was the rejected alternative, because a mistyped address could
+  point the host at another machine; source: the answered question of the `trust-stays-with-its-machine` plan
 
 ## Host setup and provisioning
 

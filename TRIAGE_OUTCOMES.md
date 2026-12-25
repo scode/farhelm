@@ -309,21 +309,6 @@
 - Completion criteria: Save it the same way; about 40 lines. Covered by a test. The rule states the behavior.
 - Execution: planned in `plans/queue/trust-stays-with-its-machine.md`
 
-## tailscale-short-name-matches-self-reported-name.md
-
-- Outcome: `fix spec+code`
-- Assessment: You added a host by a short name such as dev. Another machine calls itself dev. Farhelm refuses to
-  connect, or, if yours is gone, connects to the other and may send it your password. Confirmed matching. How Tailscale
-  treats reported names is general knowledge, not checked. Checked on main (`c755f4a1f`) by source inspection, not
-  reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-  Rules to change: R-8NGCK.
-- Completion criteria: Prefer Tailscale's own unique name; about 30–50 lines. Hosts added by the other name would need
-  their address edited. Covered by a test. The rule states the behavior.
-- Execution: planned in `plans/queue/trust-stays-with-its-machine.md`
-
 ## startup-sweep-deletes-attachments-after-db-restore.md
 
 - Outcome: `fix code`
