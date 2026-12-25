@@ -3561,27 +3561,6 @@
   keeping it in memory only is the smaller shape. About 120 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/tests-direct-agent.md`
 
-## bytes-cut-marker-reports-whole-size.md
-
-- Outcome: `fix code`
-- Assessment: You look at a large file change or a long command output in the Farhelm interface. It ends with a note
-  such as '[40000 bytes cut]', but that is the size of the whole text and not of the missing part, so you cannot tell
-  how much you are not seeing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  transcript.rs:88-98 (clamp_text) puts text.len() in the marker and never subtracts what it keeps. The module docs
-  (transcript.rs:10-11) promise 'a marker saying how much was cut'. It applies to tool output and diffs from about 32
-  KiB in all, 16 KiB for each side of a single diff (fit_body, 206-238), and to prompts, notices, titles and stderr
-  lines. Text cut twice names the already shortened size. The only tests check just the ending 'bytes cut]'
-  (acp/tests.rs:809, 827). Not verified: How often Antigravity itself sends output that long rather than shortening it
-  first. Bucket: `other`. other is right: a wrong number and nothing lost.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Work out the kept length first and report the difference, reserving room for the widest number,
-  and assert the number in a test. Alternatively reword the marker to give the whole size ('cut from N bytes'), which
-  also stays closer to right when text is cut twice. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-direct-agent.md`
-
 ## missing-socket-rules-contradict.md
 
 - Outcome: `fix spec`

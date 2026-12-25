@@ -1031,6 +1031,19 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
     )));
 }
 
+/// What a session's error quotes of a stderr line that was cut, and the
+/// number of bytes the cut marker at its end says are missing.
+fn quoted_and_cut(detail: &str) -> (&str, usize) {
+    let quote = detail.find("fatal: ").expect("the line is quoted");
+    let (kept, marker) = detail[quote..]
+        .split_once(" … [")
+        .expect("the quote ends in a marker");
+    let cut = marker
+        .strip_suffix(" bytes cut]")
+        .expect("nothing follows the marker");
+    (kept, cut.parse().expect("a number"))
+}
+
 /// Why: the newest stderr line is usually the error itself; an excerpt
 /// that dropped it for being long would leave the user an error with no
 /// cause (R-XSS0B).
@@ -1038,14 +1051,17 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
 /// Specified: a newest stderr line longer than the excerpt's budget is cut
 /// to fit rather than left out, and one exactly the budget's length is
 /// kept whole (the separator only comes between lines, so the first line
-/// has the whole budget).
+/// has the whole budget). The bytes quoted of a cut line and the number in
+/// its marker add up to the line as it reads, also for one of bytes that
+/// aren't text, which is longer once decoded than even a notice may be: it
+/// is cut from the line itself, not from a copy already shortened.
 #[test]
 fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
-    let error_detail = |line: &str| {
+    let error_detail = |line: &[u8]| {
         let mut core = core();
         core.begin(1);
         let at = core.offset();
-        core.on_output(at, Stream::Stderr, format!("{line}\n").as_bytes(), 2);
+        core.on_output(at, Stream::Stderr, &[line, b"\n"].concat(), 2);
         core.on_exited(ChildExit::Code(1), 3);
         let status = DirectStatus {
             link: Link::Connected,
@@ -1057,13 +1073,25 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
             other => panic!("expected an error, got {other:?}"),
         }
     };
-    let overlong = format!("fatal: {}", "e".repeat(EXCERPT_BYTES * 2));
-    let detail = error_detail(&overlong);
-    assert!(detail.contains("fatal: eeee"), "{detail}");
+    for rest in [
+        vec![b'e'; EXCERPT_BYTES * 2],
+        vec![b'e'; 3000],
+        vec![0xff; 3000],
+    ] {
+        let line = [b"fatal: ".as_slice(), &rest].concat();
+        let reads = String::from_utf8_lossy(&line);
+        let detail = error_detail(&line);
+        let (kept, cut) = quoted_and_cut(&detail);
+        assert!(kept.len() > "fatal: ".len(), "{detail}");
+        assert!(reads.starts_with(kept), "{detail}");
+        assert_eq!(kept.len() + cut, reads.len(), "{detail}");
+        let quote = &detail[detail.find("fatal: ").expect("the line is quoted")..];
+        assert!(quote.len() <= EXCERPT_BYTES, "{detail}");
+    }
 
     let exact = format!("fatal: {}", "x".repeat(EXCERPT_BYTES - "fatal: ".len()));
     assert_eq!(exact.len(), EXCERPT_BYTES);
-    let detail = error_detail(&exact);
+    let detail = error_detail(exact.as_bytes());
     assert!(detail.ends_with(&exact), "{detail}");
 }
 
@@ -1078,9 +1106,9 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
 /// when the long line arrives split over two records, where it still counts
 /// as one line. A beginning of multi-byte text is never cut inside a
 /// character. A 3 KiB line, which is a notice whole, is in the error with the
-/// short line too, cut once with its own length named. A line that begins
-/// with 5 KiB of spaces is a blank line: it gives no notice, and the error
-/// quotes the reason before it.
+/// short line too, cut once, its mark naming what is left out. A line that
+/// begins with 5 KiB of spaces is a blank line: it gives no notice, and the
+/// error quotes the reason before it.
 #[test]
 fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
     let started = |records: &[&str]| {
@@ -1136,11 +1164,10 @@ fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
     let line = format!("fatal: {}", "e".repeat(3 * 1024));
     let (notices, detail) = started(&[&format!("{line}\nbye\n")]);
     assert_eq!(notices, [line.clone(), "bye".to_owned()]);
-    let cut = format!("e … [{} bytes cut]\nbye", line.len());
-    assert!(
-        detail.contains(": fatal: eeee") && detail.ends_with(&cut),
-        "{detail}"
-    );
+    let quoted = detail.strip_suffix("\nbye").expect("the short line last");
+    let (kept, cut) = quoted_and_cut(quoted);
+    assert!(kept.starts_with("fatal: eeee"), "{detail}");
+    assert_eq!(kept.len() + cut, line.len(), "{detail}");
 
     let (notices, detail) = started(&[&format!("the reason\n{}\n", " ".repeat(5 * 1024))]);
     assert_eq!(notices, ["the reason"]);

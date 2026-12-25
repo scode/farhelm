@@ -22,8 +22,7 @@ Suggested bucket: `other`. A gap in what can be checked later, with nothing lost
 confirmed. Not verified: that Antigravity puts the whole command into the title and doesn't repeat it in the output.
 
 Possible cover: R-2G0T3 says the transcript's copy of a call may be cut, to explain why an approval carries its own. It
-doesn't accept that a command nobody approved can't be read. The wrong number in the note is
-`bytes-cut-marker-reports-whole-size.md`.
+doesn't accept that a command nobody approved can't be read.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.
