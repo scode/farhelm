@@ -754,68 +754,195 @@ to the `enforced_by` of R-W601X, R-MB905 and R-3RFY3.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 9625bd).
+### 2026-12-25: answer to a blocked question
 
-### In short
+The question, as the executor put it:
 
-Setting up a Tensorlake sandbox can be interrupted: Farhelm is closed, the connection hangs, or a step fails. This plan
-fixes eight problems with what happens then, and with the lists of leftover sandboxes and containers in Settings. All of
-it is built, tested and reviewed, in six draft pull requests.
+> Blocked on 2026-12-25 (claim 9625bd).
+>
+> ### In short
+>
+> Setting up a Tensorlake sandbox can be interrupted: Farhelm is closed, the connection hangs, or a step fails. This
+> plan fixes eight problems with what happens then, and with the lists of leftover sandboxes and containers in Settings.
+> All of it is built, tested and reviewed, in six draft pull requests.
+>
+> One required step is left: the review of the text users see in the app. It has to run on Gemini 4 Neon through
+> Antigravity, and the repository's rules allow no other model. Antigravity is signed out on the machine this plan runs
+> on.
+>
+> ### The text to review
+>
+> Two messages are new:
+>
+> - "Farhelm could not check whether this image or snapshot already contains Farhelm supervisor state", followed by the
+>   cause. Setup of a sandbox stops with this when the check could not be completed, for example because the connection
+>   dropped. Before, Farhelm claimed that the image did contain it.
+> - "Tensorlake did not finish within 20 seconds; the cleanup carries on. Press Refresh in Sandboxes not on this helm to
+>   see how it ended". Settings shows this after Delete on a leftover sandbox when Tensorlake is slow. "Sandboxes not on
+>   this helm" is the name of the list. Before, the message promised that the list would show the end by itself.
+>
+> Four existing messages now appear in more places:
+>
+> - "initial Tensorlake setup has not passed the supervisor state check; run setup again to continue" is now also shown
+>   in Hosts right after a setup failed. Before, it appeared only after a restart of Farhelm.
+> - "Use the host's recorded sandbox (no snapshot build)", followed by the step "Use the recorded sandbox NAME with N
+>   CPUs, N GB memory and N GB disk", now appears whenever setup is run again on a sandbox Farhelm already created, both
+>   in the question and in the progress. Before, some of these reruns named a snapshot build and a new sandbox instead.
+> - "reaching the Tensorlake sandbox" now also starts the error when every connection attempt during setup hangs. The
+>   cause follows it. Before, that error said only that the command timed out.
+> - "Tensorlake has no running sandbox NAME; it was deleted outside Farhelm. Delete this host to remove it from the
+>   list" is now also shown in Hosts when setup never finished and the sandbox is gone. Before, Hosts said to run setup
+>   again.
+>
+> ### The question
+>
+> How should this text get its review? The options:
+>
+> 1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
+>    It did this for earlier plans, because it is signed in there. The range is `938d65a9..0b922856`. Nobody has to sign
+>    in, and nothing is waived. The cost is one more pass through the queue. It also depends on the monitor's machine
+>    still being signed in; if it isn't, option 2 is left.
+> 2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+>    arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
+>    each needs the sign-in. The executor that takes it then runs the review. This takes your time now, but later plans
+>    that change text in the app won't stop for this reason while the sign-in lasts.
+> 3. **Judge the messages above yourself, and waive the review for this plan.** This is the quickest, but the text then
+>    skips the check you require for all text in the app. The risk is small: a clumsy message that a later change can
+>    fix. Name any change you want in your answer.
+>
+> ### Where the work stands
+>
+> - #6190: setup says what really happened. It holds the message about the check, and the ones about the recorded
+>   sandbox and about reaching the sandbox.
+> - #6194: setup can be run again after Farhelm was reopened.
+> - #6207: Add host notices a Tensorlake key saved in Settings on a Mac.
+> - #6218: the message about a slow cleanup.
+> - #6233: keyboard focus stays with the leftover you chose when a list is refreshed.
+> - #6245: a sandbox that was suspended before its setup finished offers Resume.
+>
+> What remains after the review is to apply its findings to the pull request that holds the message, update the tests
+> that quote it, and deliver the report. A draft of that report is in the plan's record (`plan/sandbox-setup-recovers`).
 
-One required step is left: the review of the text users see in the app. It has to run on Gemini 4 Neon through
-Antigravity, and the repository's rules allow no other model. Antigravity is signed out on the machine this plan runs
-on.
+The maintainer's answer:
 
-### The text to review
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Two messages are new:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`938d65a9..0b922856`, #6190 to #6245). Its findings follow in full. Treat them like the findings of a review you ran
+yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran the review.
 
-- "Farhelm could not check whether this image or snapshot already contains Farhelm supervisor state", followed by the
-  cause. Setup of a sandbox stops with this when the check could not be completed, for example because the connection
-  dropped. Before, Farhelm claimed that the image did contain it.
-- "Tensorlake did not finish within 20 seconds; the cleanup carries on. Press Refresh in Sandboxes not on this helm to
-  see how it ended". Settings shows this after Delete on a leftover sandbox when Tensorlake is slow. "Sandboxes not on
-  this helm" is the name of the list. Before, the message promised that the list would show the end by itself.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Several findings replace a cause with a plainer one: that setup "hasn't finished", that the sandbox "already" exists,
+  or that Tensorlake "no longer has" it. Check in the code that the new sentence is true wherever the message appears,
+  above all when the check for an earlier supervisor's data failed or found some. Keep that difference where the user
+  needs it to decide what to do.
+- Some of these messages were on main before this plan and are joined to other text. Change those only if every place
+  that joins them still reads right, and otherwise leave them and say so in the report.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-Four existing messages now appear in more places:
+### Findings
 
-- "initial Tensorlake setup has not passed the supervisor state check; run setup again to continue" is now also shown in
-  Hosts right after a setup failed. Before, it appeared only after a restart of Farhelm.
-- "Use the host's recorded sandbox (no snapshot build)", followed by the step "Use the recorded sandbox NAME with N
-  CPUs, N GB memory and N GB disk", now appears whenever setup is run again on a sandbox Farhelm already created, both
-  in the question and in the progress. Before, some of these reruns named a snapshot build and a new sandbox instead.
-- "reaching the Tensorlake sandbox" now also starts the error when every connection attempt during setup hangs. The
-  cause follows it. Before, that error said only that the command timed out.
-- "Tensorlake has no running sandbox NAME; it was deleted outside Farhelm. Delete this host to remove it from the list"
-  is now also shown in Hosts when setup never finished and the sandbox is gone. Before, Hosts said to run setup again.
+1. **Location**: `crates/farhelm-helm/src/provisioning/tensorlake_backend.rs:28` (`Hosts -> <Tensorlake host> -> Setup`
+   failed step and run message, `Settings -> Recipes` snapshot/image preparation failure, and session launcher
+   `Not launched.` error)
+   - **Before**: `"Farhelm could not check whether this image or snapshot already contains Farhelm supervisor state"`
+   - **After**: `"Could not check whether this image or snapshot already has Farhelm supervisor state"`
+   - **Why**: Repeats `"Farhelm"` twice in one clause and uses stiff `"contains"` instead of plain `"has"` (AI/robotic
+     phrasing, `scode-voice`).
 
-### The question
+2. **Location**: `crates/farhelm-helm/src/tensorlake/orphans.rs:366-367`
+   (`Settings -> Tensorlake -> Sandboxes not on this helm` inline failure line when `Delete` outlives the 20-second
+   reply bound)
+   - **Before**:
+     `"Tensorlake did not finish within {} seconds; the cleanup carries on. Press Refresh in Sandboxes not on this helm to see how it ended"`
+   - **After**:
+     `"Tensorlake did not finish within {} seconds, so cleanup is still running. Press Refresh in Sandboxes not on this helm to check if it finished."`
+   - **Why**: Chains clauses with a semicolon, uses robotic phrasing (`"the cleanup carries on"`,
+     `"to see how it ended"`), and omits the trailing period on a two-sentence message; matches the card's own
+     `"Click Refresh to check if it finished."` tooltip (AI/robotic phrasing, composed-string hygiene; behavioral rule
+     `R-7XK88`, not quoted verbatim).
 
-How should this text get its review? The options:
+3. **Location**: `crates/farhelm-helm/src/environment/mod.rs:380` (`Hosts -> <Tensorlake host>` row status line after a
+   failed or interrupted setup, Connection failure details, and refused Update/probe)
+   - **Before**: `"initial Tensorlake setup has not passed the supervisor state check; run setup again to continue"`
+   - **After**: `"Setup for this Tensorlake sandbox hasn't finished. Run setup again to continue."`
+   - **Why**: Exposes internal admission-gate jargon (`"has not passed the supervisor state check"`) even when setup
+     failed before reaching that check (build, SSH timeout, or app restart), starts lowercase as a standalone error, and
+     chains clauses with a semicolon without a trailing period (settled vocabulary/banned internals, composed-string
+     hygiene; behavioral rule `R-W601X`, not quoted verbatim).
 
-1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
-   It did this for earlier plans, because it is signed in there. The range is `938d65a9..0b922856`. Nobody has to sign
-   in, and nothing is waived. The cost is one more pass through the queue. It also depends on the monitor's machine
-   still being signed in; if it isn't, option 2 is left.
-2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
-   arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
-   each needs the sign-in. The executor that takes it then runs the review. This takes your time now, but later plans
-   that change text in the app won't stop for this reason while the sign-in lasts.
-3. **Judge the messages above yourself, and waive the review for this plan.** This is the quickest, but the text then
-   skips the check you require for all text in the app. The risk is small: a clumsy message that a later change can fix.
-   Name any change you want in your answer.
+4. **Location**: `crates/farhelm-helm/src/environment/mod.rs:382` (`Hosts -> <container host>` row status line,
+   Connection failure details, and refused Update/probe)
+   - **Before**: `"initial container setup has not passed the supervisor state check"`
+   - **After**: `"Setup for this container hasn't finished."`
+   - **Why**: Exposes internal admission-gate jargon (`"has not passed the supervisor state check"`) and starts
+     lowercase as a standalone error (settled vocabulary/banned internals, composed-string hygiene; keeps `R-45WQF` by
+     omitting any rerun instruction).
 
-### Where the work stands
+5. **Location**: `crates/farhelm-helm/src/provisioning/tensorlake_add.rs:193` (`Hosts -> <Tensorlake host> -> Re-run`
+   confirmation dialog plan, `Copy plan`, and live setup progress)
+   - **Before**: `"Use the host's recorded sandbox (no snapshot build)"`
+   - **After**: `"Skip snapshot build (this host already has a sandbox)"`
+   - **Why**: `"recorded sandbox"` is internal database/spec jargon (`website/EDITORIAL_RULES.md`, "Jargon"), and
+     leading both step 1 and step 2 with `"Use the [host's] recorded sandbox"` repeats the same action across
+     consecutive steps (behavioral rules `R-GD1VE`, `R-GR876`, not quoted verbatim).
 
-- #6190: setup says what really happened. It holds the message about the check, and the ones about the recorded sandbox
-  and about reaching the sandbox.
-- #6194: setup can be run again after Farhelm was reopened.
-- #6207: Add host notices a Tensorlake key saved in Settings on a Mac.
-- #6218: the message about a slow cleanup.
-- #6233: keyboard focus stays with the leftover you chose when a list is refreshed.
-- #6245: a sandbox that was suspended before its setup finished offers Resume.
+6. **Location**: `crates/farhelm-helm/src/provisioning/tensorlake_add.rs:215-225`
+   (`Hosts -> <Tensorlake host> -> Re-run` and `Add host -> Tensorlake` confirmation dialog plan, `Copy plan`, and live
+   setup progress)
+   - **Before**: `"{} sandbox {sandbox} with {} CPUs, {} GB memory and {} GB disk"` (with `"Use the recorded"` when
+     `recorded_sandbox` is true)
+   - **After**: `"{} sandbox {sandbox} with {} {}, {} GB memory and {} GB disk"` using `"Use existing"` instead of
+     `"Use the recorded"` and `"CPU"` / `"CPUs"` based on `size.cpus`
+   - **Why**: `"recorded"` is internal database/spec jargon (`website/EDITORIAL_RULES.md`, "Jargon") and hardcoded
+     `"CPUs"` produces a broken plural (`"1 CPUs"`) for single-CPU sandboxes (composed-string hygiene).
 
-What remains after the review is to apply its findings to the pull request that holds the message, update the tests that
-quote it, and deliver the report. A draft of that report is in the plan's record (`plan/sandbox-setup-recovers`).
+7. **Location**: `crates/farhelm-helm/src/provisioning/tensorlake_backend.rs:102, 131`
+   (`Hosts -> <Tensorlake host> -> Setup` failed step/run message, `Settings -> Recipes` snapshot preparation failure,
+   and session launcher `Not launched.` error)
+   - **Before**: `const CONTEXT: &str = "reaching the Tensorlake sandbox";` (composed as
+     `"reaching the Tensorlake sandbox: the host command timed out"` on line 131 and
+     `"reaching the Tensorlake sandbox: host stderr ..."` on lines 125–129)
+   - **After**: `const CONTEXT: &str = "Could not reach the Tensorlake sandbox";` and, on line 131's timeout arm,
+     `"Could not reach the Tensorlake sandbox: SSH timed out"`
+   - **Why**: Lowercase, verb-less standalone error fragment (`"reaching the Tensorlake sandbox: ..."`) and vague
+     internal wording (`"the host command timed out"`) when the SSH readiness wait times out (composed-string hygiene,
+     AI/internal phrasing).
+
+8. **Location**: `crates/farhelm-helm/src/tensorlake/hosts.rs:128-129` (`Hosts -> <Tensorlake host>` row status line and
+   Connection failure details `Checking host status · ...`, now also shown for unfinished sandboxes with a saved sandbox
+   ID)
+   - **Before**:
+     `"Tensorlake has no running sandbox {sandbox}; it was deleted outside Farhelm. Delete this host to remove it from the list"`
+   - **After**:
+     `"Tensorlake no longer has sandbox {sandbox} (it was terminated or deleted outside Farhelm). Delete this host to remove it from the list."`
+   - **Why**: `"no running sandbox"` conflates suspended sandboxes with gone ones, `"it was deleted outside Farhelm"`
+     overstates the cause when Tensorlake itself terminated the sandbox, and the message chains clauses with a semicolon
+     without a trailing period (accuracy, AI/robotic phrasing, composed-string hygiene; behavioral rules `R-BPR6W`,
+     `R-W601X`, not quoted verbatim).
+
+9. **Location**: `crates/farhelm-helm/src/tensorlake/hosts.rs:574` (`Hosts -> <Tensorlake host> -> Setup` failed
+   step/run message via `tensorlake_add.rs:1278`, and session launcher `Not launched.` error)
+   - **Before**: `"the sandbox is suspended; resume it and run setup again"` (renders in setup as
+     `"the sandbox is suspended; resume it and run setup again; run setup again to continue"`)
+   - **After**: `"The sandbox is suspended. Resume it first"`
+   - **Why**: Appending `tensorlake_add.rs:1278`'s `"; run setup again to continue"` duplicates `"run setup again"`,
+     starts lowercase, and tells a failed session launch to run setup again; matches the adjacent `Suspending` message
+     on line 579 (composed-string hygiene, surface accuracy).
+
+10. **Location**: `crates/gui/farhelm-gui/src/hosts/offers.rs:485` and `crates/gui/farhelm-gui/src/hosts/menu.rs:449`
+    (`Hosts -> <host> -> Actions menu -> Re-run` description and tooltip, now also offered for unfinished setups after
+    app restart with no failed run)
+    - **Before**: Description `"Try the failed setup again"`; tooltip `"Re-run: try this host's failed setup again"`
+    - **After**: Description `"Run this host's setup again"`; tooltip `"Try setting up this host again"`
+    - **Why**: Calling an interrupted setup `"the failed setup"` is inaccurate after a restart when no failed run is
+      shown, and the tooltip repeats the `"Re-run: "` label prefix already shown on the menu item (surface accuracy,
+      tooltip hygiene).
