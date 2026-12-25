@@ -1769,10 +1769,6 @@ consequences.
   (`terminal/attached.rs:1224`) leaves the 15 s fault-forgetting timer running through a link drop, against `R-QN2WF`;
   the module docs say this is intended, and the direct-agent surface does the same.
 
-- [`scrollback-rule-contradicts-full-screen.md`](scrollback-rule-contradicts-full-screen.md) — Spec text: `R-DQE5Y`
-  (`CONTRACT/terminal-core.md:111`) says every retained line can be scrolled to, but `hides_primary_history` hides it
-  behind a running full-screen program, and the rule's own enforcing test asserts that.
-
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
   terminal is not live, so the kept text can't be selected, and the notice's advice can't work.
@@ -1901,25 +1897,9 @@ consequences.
   `grok_parent_corrects_a_child_first_selection` (`hook_identity.rs:3616`) and its unit test cover only the retired Grok
   type, so nothing tests `R-5JY58`'s correction for Grok Build 2.x.
 
-- [`wide-character-over-erased-half-vanishes.md`](wide-character-over-erased-half-vanishes.md) — `write_at_cursor`
-  (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
-  orphaned right half of an erased one (`R-CAP7W`, not on `R-PT2FR`'s list).
-
-- [`clipboard-write-naming-two-selections-lost.md`](clipboard-write-naming-two-selections-lost.md) — The vendored parser
-  reads only the first letter of an OSC 52 target (`vendor/vte/src/ansi.rs:1553`), so a write to `pc` or `sc` never
-  reaches the system clipboard and no notice appears (`R-FARNY`).
-
 - [`snapshot-reader-accepts-impossible-cells.md`](snapshot-reader-accepts-impossible-cells.md) — `Reader::cell`
   (`snapshot/v1/wire.rs:609`) accepts control characters, letters as combining marks and impossible flag combinations,
   although `R-2YXHK` allows only cells that live output can make.
-
-- [`cut-wide-character-blanks-left-neighbor.md`](cut-wide-character-blanks-left-neighbor.md) — `write_at_cursor`
-  (`vendor/alacritty_terminal/src/term/mod.rs:1304`) treats a wide lead cut off in the last column as a spacer and
-  blanks the unrelated character to its left (`R-CAP7W`).
-
-- [`insert-mode-blanks-character-before-cursor.md`](insert-mode-blanks-character-before-cursor.md) — In insert mode
-  `Term::input` (`vendor/alacritty_terminal/src/term/mod.rs:1572`) rotates a stale wide-character spacer to the cursor,
-  so the write that follows blanks the character on its left (`R-CAP7W`).
 
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row

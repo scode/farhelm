@@ -108,8 +108,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   to a bound, while no supervisor reads it.
 - R-6F2BJ: An attaching or reconnecting viewer gets the current screen, then the whole scrollback once (oldest first),
   then only changes: the current screen and appended lines.
-- R-DQE5Y: Scrollback stays while a full-screen program shows and after it exits; how the program ended shows below the
-  last row; every retained line and the lost-output notice can be scrolled to.
+- R-DQE5Y: Scrollback stays while a full-screen program shows and after it exits, but cannot be scrolled to while a
+  running program shows its full-screen display; how the program ended shows below the last row; otherwise every
+  retained line and the lost-output notice can be scrolled to.
 - R-1Q9ZE: When scrollback changes in a way an append can't show, the viewer gets the whole scrollback again once the
   change settles, not at every step of a resize drag.
 
@@ -240,10 +241,16 @@ enforced_by: review
 
 ### R-PT2FR: Where fidelity stops
 
-The terminal need not match xterm in these rare modes, decorations, chords and wide-character edge cases: only the
-oldest X10 mouse mode; overline via SGR 53; AltGr held with Shift+Enter; copying across a wide character cut by a
-selection edge; deleting or inserting characters starting at a wide character's spacer column (DCH or ICH); and lines
-wrapped over a thousand rows. The list is the whole set of accepted divergences, not examples.
+The terminal need not match xterm in these rare modes, decorations, chords, clipboard requests and wide-character edge
+cases: only the oldest X10 mouse mode; overline via SGR 53; AltGr held with Shift+Enter; a clipboard request (OSC 52)
+that names several targets, which counts by its first one only; copying across a wide character cut by a selection edge;
+deleting or inserting characters starting at a wide character's spacer column (DCH or ICH); writing over a half-erased
+wide character, which can blank the character written there until the program erases both halves and draws it again;
+cutting a wide character at the right edge, by narrowing the terminal under a full-screen program or by inserting
+characters before it, which can blank its left neighbor until the program redraws, or, if that neighbor is wide, until
+the program erases there and draws it again; inserting in insert mode (IRM) with a wide character at the right edge,
+which can blank the character before the cursor until the program redraws; and lines wrapped over a thousand rows. The
+list is the whole set of accepted divergences, not examples.
 
 enforced_by: review
 
@@ -492,8 +499,10 @@ test:crates/farhelm-supervisor/src/grid_output/tests.rs::history_reads_append_wh
 
 ### R-DQE5Y: Scrollback around a full-screen program
 
-Every retained line can still be scrolled to and selected, including the history above a full-screen program's final
-frame. The notice of lost output can also be reached by scrolling.
+While a running program shows its full-screen display, earlier output and the notice of lost output are kept but can be
+neither scrolled to nor selected, as terminals normally do. Once the program leaves that display or ends, every retained
+line can be scrolled to and selected again, including the history above a full-screen program's final frame, and the
+notice can be reached by scrolling.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_live_exit_shows_its_line,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::an_exited_alternate_screen_can_scroll_and_select_its_primary_history,

@@ -2439,6 +2439,15 @@ retired: R-M5WZD
   building, to say what R-2N7QS already requires. So was the clause that the strip shows a harmless refusal while it
   still lists the tab, where the approved text said only that such a refusal is not reported. Source: triage and
   planning answers for the `tab-closes-ask-and-report` plan.
+- 2026-12-24 (R-PT2FR): the maintainer added four cases to the closed list of accepted terminal differences that they
+  had confirmed on 2026-11-21, so that they aren't reported again: a clipboard request that names several targets,
+  writing over a half-erased wide character, cutting a wide character at the right edge, and insert mode with one there.
+  Asked which reported terminal faults to fix, they chose all but the four that need a rare mode or a half-erased wide
+  character. A wide character drawn over a half-erased or cut one stays blank until the program erases there first, so
+  the rule says that, where the approved wording said that a redraw brings it back. Source: triage outcomes
+  `clipboard-write-naming-two-selections-lost.md`, `wide-character-over-erased-half-vanishes.md`,
+  `cut-wide-character-blanks-left-neighbor.md` and `insert-mode-blanks-character-before-cursor.md`, plan
+  `rules-terminal-and-agents`.
 
 ## Attachments, file links and downloads
 
