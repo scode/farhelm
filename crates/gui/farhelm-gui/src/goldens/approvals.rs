@@ -118,6 +118,55 @@ pub(super) fn approval_hidden_text(_: &SceneState, _: &mut Window, cx: &mut App)
     approval_scene(approval, 520., cx)
 }
 
+/// A card with less room than it needs, as in a short window: its facts are cut off, its first message is further down,
+/// and both the heading and the line above the answers say what the user isn't seeing (R-2Q33Z, R-ZGZWJ).
+pub(super) fn approval_more_below(_: &SceneState, window: &mut Window, cx: &mut App) -> AnyElement {
+    use crate::approvals::card::{CardState, card};
+    use crate::approvals::model::{Card, TunnelOffer};
+    let mut approval = approval_spawn();
+    let farhelm_proto::approvals::ApprovalAction::Launch {
+        host_name,
+        cwd,
+        launch,
+        ..
+    } = approval.action
+    else {
+        unreachable!("the approval scenes start from a launch");
+    };
+    approval.action = farhelm_proto::approvals::ApprovalAction::LaunchWithPrompt {
+        verb: farhelm_proto::approvals::LaunchVerb::Create,
+        host_name,
+        cwd,
+        repo: None,
+        title: None,
+        launch,
+        source: None,
+        prompt: "Delete the old backups first, then start the import.".to_owned(),
+    };
+    let state = CardState {
+        width: px(660.),
+        waiting: 1,
+        busy: false,
+        refusal: None,
+        measure: None,
+        body_scroll: Some(crate::components::scroll_handle(
+            "approval-more-below-body".to_owned(),
+            window,
+            cx,
+        )),
+    };
+    let model = Card::of(&approval, TunnelOffer::NotOffered);
+    div()
+        .p(px(12.))
+        .child(div().flex().flex_col().max_h(px(300.)).child(card(
+            &model,
+            &state,
+            Rc::new(|_, _, _| {}),
+            cx,
+        )))
+        .into_any_element()
+}
+
 /// The same spawn at the old minimum window's card width, from a host with a long name: labels stacked over their
 /// values, the From line wrapping with its ID and Copy ID under the title, and the answer buttons wrapping onto lines of
 /// their own, each "Always allow" button shrinking and wrapping its host name inside the card rather than running past

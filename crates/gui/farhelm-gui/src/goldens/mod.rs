@@ -1369,6 +1369,12 @@ static SCENES: &[Scene] = &[
         setup: no_setup,
     },
     Scene {
+        name: "approval-more-below",
+        size: (684., 324.),
+        draw: approval_more_below,
+        setup: no_setup,
+    },
+    Scene {
         name: "terminal-styles",
         size: (380., 200.),
         draw: terminals,

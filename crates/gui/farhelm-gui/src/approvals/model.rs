@@ -62,7 +62,7 @@ pub struct Card {
     /// The request's kind in the wire spelling (`"launch"`, `"host_edit"`), for element ids and tests.
     pub kind: &'static str,
     /// The action the card asks about, in the app's words ([`summary`]); the waiting list's headers use it too.
-    pub heading: &'static str,
+    pub heading: String,
     /// The compact From line: who asked.
     pub from: Requester,
     /// The aligned list of labelled facts. Holds no [`Fact::Box`]: those are in `boxes`.
@@ -225,7 +225,53 @@ pub fn kind(action: &ApprovalAction) -> &'static str {
 
 /// The action in the app's words, shared by the expanded card's heading and the waiting list's headers. Never quotes a
 /// value: what the action acts on is in the facts.
-pub fn summary(action: &ApprovalAction) -> &'static str {
+///
+/// A launch that carries a first message says so here (R-2Q33Z). The message has a box of its own, but the last one on
+/// the card, where a short window leaves it below the fold, and allowing a session is not the same as allowing what it
+/// will be told to do. An empty message says nothing to the agent, so the heading leaves it out. Its empty box still
+/// shows that the launch carries one.
+///
+/// The words are not "send it a first message": most headings end in another noun ("the requesting session"), and "it"
+/// would seem to mean that one.
+pub fn summary(action: &ApprovalAction) -> String {
+    let words = action_words(action);
+    match first_message(action) {
+        Some(message) if !message.is_empty() => format!("{words} and send a first message"),
+        Some(_) | None => words.to_owned(),
+    }
+}
+
+/// The first message a launch sends the agent it starts, if any. It can be empty: the command line and the helm let
+/// one through, and the supervisor passes it on.
+///
+/// The heading and the message's box both ask here, so a kind of launch can't have one without the other. The match has
+/// no wildcard, so that a new kind of request does not compile until someone says whether it sends one. A template's
+/// message is not one: saving a template sends nothing. Neither is the prompt of [`ApprovalAction::Prompt`], which goes
+/// to an agent that is already running and is what that request is about.
+fn first_message(action: &ApprovalAction) -> Option<&str> {
+    match action {
+        ApprovalAction::LaunchWithPrompt { prompt, .. } => Some(prompt.as_str()),
+        ApprovalAction::LaunchWithAgentWrapper { prompt, .. }
+        | ApprovalAction::LaunchWithConversation { prompt, .. }
+        | ApprovalAction::LaunchEnvironment { prompt, .. } => prompt.as_deref(),
+        ApprovalAction::Launch { .. }
+        | ApprovalAction::OpenUrl { .. }
+        | ApprovalAction::Rename { .. }
+        | ApprovalAction::Stop { .. }
+        | ApprovalAction::Prompt { .. }
+        | ApprovalAction::Delete { .. }
+        | ApprovalAction::Restart { .. }
+        | ApprovalAction::TemplateWrite { .. }
+        | ApprovalAction::TemplateWriteWithShortcuts { .. }
+        | ApprovalAction::TemplateDelete { .. }
+        | ApprovalAction::HostAdd { .. }
+        | ApprovalAction::HostEdit { .. }
+        | ApprovalAction::HostRemove { .. } => None,
+    }
+}
+
+/// What the action does, apart from a first message ([`summary`]).
+fn action_words(action: &ApprovalAction) -> &'static str {
     use LaunchVerb::{Clone, Create, Spawn, SpawnInherited};
     match action {
         ApprovalAction::OpenUrl { .. } => "Open a link in your browser",
@@ -492,18 +538,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                 facts.push(boxed("agent-supplied wrapper", &words.join(" ")));
             }
             launch_facts(launch, Runs::Start, &mut facts);
-            match action {
-                ApprovalAction::LaunchWithPrompt { prompt, .. }
-                | ApprovalAction::LaunchWithConversation {
-                    prompt: Some(prompt),
-                    ..
-                }
-                | ApprovalAction::LaunchWithAgentWrapper {
-                    prompt: Some(prompt),
-                    ..
-                } => facts.push(boxed("initial prompt", prompt)),
-                _ => {}
-            }
+            facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
         }
         ApprovalAction::LaunchEnvironment {
             scope,
@@ -513,7 +548,6 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             title,
             launch,
             source,
-            prompt,
             ..
         } => {
             if let Some(source) = source {
@@ -552,9 +586,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                     }),
             );
             launch_facts(launch, Runs::Start, &mut facts);
-            if let Some(prompt) = prompt {
-                facts.push(boxed("initial prompt", prompt));
-            }
+            facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
         }
         ApprovalAction::Rename { target, title } => {
             session_facts(Role::Target, target, &mut facts);

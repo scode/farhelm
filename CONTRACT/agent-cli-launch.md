@@ -98,7 +98,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
 - R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok, Muse, OMP and
   OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
-- R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block.
+- R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block, and a launch that
+  sends one says so in its heading.
 - R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
   approve an unseen prompt.
 - R-452P4: A completed keyed create replays even if its template's prompt changed; an interrupted ordinary agent create
@@ -408,10 +409,14 @@ review
 ### R-2Q33Z: The card shows the whole prompt
 
 Both prompt-bearing cards, a launch with a prompt and a template with a prompt, render the full message escaped in a
-scrollable multiline block.
+scrollable multiline block. The heading of a launch that sends a first message says that it does, on the card and in the
+waiting list. A template's heading doesn't, since saving it sends nothing. A message further down the card is announced
+by the line above the answers (`CONTRACT/agent-cli-approvals.md`, R-ZGZWJ).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::initial_prompt_create_cards_show_and_dispatch_the_same_message,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_launch_says_in_its_heading_that_it_sends_a_first_message,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_waiting_launch_shows_that_it_sends_a_first_message_in_a_narrow_pane,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::an_approvals_complete_initial_prompt_is_keyboard_scrollable
 
 ### R-1K3Z6: An older UI cannot approve an unseen prompt

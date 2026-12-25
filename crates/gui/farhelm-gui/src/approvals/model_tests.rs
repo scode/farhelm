@@ -699,7 +699,12 @@ fn named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper() {
             assert_eq!(card.kind, "launch_with_conversation");
             assert_eq!(
                 card.heading,
-                "Start a new session in an existing conversation"
+                match prompt {
+                    Some(_) => {
+                        "Start a new session in an existing conversation and send a first message"
+                    }
+                    None => "Start a new session in an existing conversation",
+                }
             );
             assert_eq!(card.facts, expected);
             let mut boxes = fresh.boxes.clone();
@@ -757,7 +762,7 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
     assert!(rows.contains(&boxed("initial prompt", "start here")));
     assert_eq!(
         summary(&sandbox),
-        "Start a session in a new sandbox or container"
+        "Start a session in a new sandbox or container and send a first message"
     );
     let card = Card::of(&request("r", "host", sandbox), TunnelOffer::NotOffered);
     assert_eq!(
@@ -809,6 +814,135 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
         "a container has no sandbox size and no billed preparation, although its scope allows preparing an image"
     );
     assert_eq!(kind(&container), "launch_environment_v2");
+}
+
+/// R-2Q33Z: a launch that sends its agent a first message says so in the heading, which is also what the waiting list
+/// shows. The message's own box is the last thing on the card, so in a short window the user could allow a session
+/// without learning that it would be told what to do. Specified: every kind of launch that can carry a message, with
+/// each way of starting it, keeps its plain heading without one and with an empty one, which has nothing to say, and
+/// adds "and send a first message" with one. Every message the launch carries has its box, the empty one too, since
+/// it is still passed to the agent. A template that holds a message keeps its heading, since saving it sends nothing.
+#[test]
+fn a_launch_says_in_its_heading_that_it_sends_a_first_message() {
+    let host = || "box".to_owned();
+    let cwd = || "/w".to_owned();
+    let launch = || command("agent --go", false, None);
+    let with_prompt = |verb, prompt: Option<String>| match prompt {
+        Some(prompt) => ApprovalAction::LaunchWithPrompt {
+            verb,
+            host_name: host(),
+            cwd: cwd(),
+            repo: None,
+            title: None,
+            launch: launch(),
+            source: None,
+            prompt,
+        },
+        None => ApprovalAction::Launch {
+            verb,
+            host_name: host(),
+            cwd: cwd(),
+            repo: None,
+            title: None,
+            launch: launch(),
+            source: None,
+        },
+    };
+    let with_wrapper = |verb, prompt| ApprovalAction::LaunchWithAgentWrapper {
+        verb,
+        host_name: host(),
+        cwd: cwd(),
+        repo: None,
+        title: None,
+        launch: launch(),
+        source: None,
+        prompt,
+    };
+    let with_conversation = |verb, prompt| ApprovalAction::LaunchWithConversation {
+        verb,
+        host_name: host(),
+        cwd: cwd(),
+        repo: None,
+        title: None,
+        launch: launch(),
+        source: None,
+        conversation: "conversation".into(),
+        agent_wrapper: false,
+        prompt,
+    };
+    let in_environment = |verb, prompt| ApprovalAction::LaunchEnvironment {
+        verb,
+        scope: environment_scope(Place::TensorlakeAccount),
+        place_name: None,
+        cwd: cwd(),
+        repo: None,
+        title: None,
+        launch: launch(),
+        source: None,
+        prompt,
+    };
+    type Build<'a> = &'a dyn Fn(LaunchVerb, Option<String>) -> ApprovalAction;
+    let new = "Start a new session";
+    let same = "Start a new session with the same setup as the requesting session";
+    let copy = "Start a copy of a session";
+    let conversation = "Start a new session in an existing conversation";
+    let environment = "Start a session in a new sandbox or container";
+    let environment_copy = "Copy a session into a new sandbox or container";
+    let cases: [(Build, LaunchVerb, &str); 14] = [
+        (&with_prompt, LaunchVerb::Create, new),
+        (&with_prompt, LaunchVerb::Spawn, new),
+        (&with_prompt, LaunchVerb::SpawnInherited, same),
+        (&with_prompt, LaunchVerb::Clone, copy),
+        (&with_wrapper, LaunchVerb::Create, new),
+        (&with_wrapper, LaunchVerb::Spawn, new),
+        (&with_wrapper, LaunchVerb::SpawnInherited, same),
+        (&with_wrapper, LaunchVerb::Clone, copy),
+        (&with_conversation, LaunchVerb::Create, conversation),
+        (&with_conversation, LaunchVerb::Spawn, conversation),
+        (&in_environment, LaunchVerb::Create, environment),
+        (&in_environment, LaunchVerb::Spawn, environment),
+        (&in_environment, LaunchVerb::SpawnInherited, environment),
+        (&in_environment, LaunchVerb::Clone, environment_copy),
+    ];
+    for (build, verb, plain) in cases {
+        for (prompt, sends) in [(None, false), (Some(""), false), (Some("do this"), true)] {
+            let action = build(verb, prompt.map(str::to_owned));
+            let at = format!("{} {verb:?} {prompt:?}", kind(&action));
+            let heading = if sends {
+                format!("{plain} and send a first message")
+            } else {
+                plain.to_owned()
+            };
+            assert_eq!(summary(&action), heading, "{at}: the waiting list");
+            let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+            assert_eq!(card.heading, heading, "{at}: the card");
+            let boxes: Vec<Fact> = card
+                .boxes
+                .into_iter()
+                .filter(|fact| fact.key() == "initial prompt")
+                .collect();
+            let expected: Vec<Fact> = prompt
+                .map(|prompt| boxed("initial prompt", prompt))
+                .into_iter()
+                .collect();
+            assert_eq!(boxes, expected, "{at}: the message's box");
+        }
+    }
+
+    let template = ApprovalAction::TemplateWrite {
+        name: "review".into(),
+        replaces_existing: false,
+        fields: TemplateFields {
+            prompt: Some("do this".into()),
+            ..TemplateFields::default()
+        },
+        host_name: None,
+    };
+    assert!(
+        facts(&template).contains(&boxed("initial prompt", "do this")),
+        "premise: the template's card shows its message"
+    );
+    assert_eq!(summary(&template), "Create a launch template");
 }
 
 // ---- Lifecycle cards ------------------------------------------------------------------------------------------------
@@ -1781,6 +1915,8 @@ type WholeCard = (
 /// answers. Why: the port keeps the old wording exactly, and a card that dropped or reordered a fact, a note, or a
 /// heading reworded by accident, would still pass a test that only checks that facts exist. The shortcut card's
 /// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
+/// One heading departs from the old app on purpose: a launch that carries a first message says that it sends one
+/// (R-2Q33Z).
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {
@@ -1870,7 +2006,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 source: None,
                 prompt: "first".into(),
             },
-            "Start a new session with the same setup as the requesting session",
+            "Start a new session with the same setup as the requesting session and send a first message",
             vec![
                 value("new session on host", "box"),
                 value("managed checkout of", "GitHub: acme/web"),
@@ -2090,7 +2226,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 source: None,
                 prompt: Some("start".into()),
             },
-            "Start a session in a new sandbox or container",
+            "Start a session in a new sandbox or container and send a first message",
             vec![
                 value("recipe", "dev"),
                 Fact::Words("creates", "a new Tensorlake sandbox"),

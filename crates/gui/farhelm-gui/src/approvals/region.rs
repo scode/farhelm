@@ -19,10 +19,11 @@
 //! open session's terminal area, below its tabs and top lines. The region is as wide as the card and centered in the
 //! pane; it starts 12 pixels below the terminal area's top (the pane's top with no session open) and takes at most
 //! three quarters of the pane and the space left below it ([`place`]). Inside that cap the card's body gives way first,
-//! its boxes shrinking toward two lines and then its fact list scrolling, so the header, From line and answer bar stay.
-//! If even those, with the late notice and the waiting list, do not fit, the region takes the whole window, and below
-//! that it scrolls as a whole. What those fixed parts need depends on wrapping, so it is measured as they are drawn
-//! ([`Pinned`]), and a change draws the region once more.
+//! its boxes shrinking toward two lines and then its fact list scrolling, so the header, From line and answer bar, with
+//! the line above it that says how much more of the body there is, stay. If even those, with the late notice and the
+//! waiting list, do not fit, the region takes the whole window, and below that it scrolls as a whole. What those fixed
+//! parts need depends on wrapping, so it is measured as they are drawn ([`Pinned`]), and a change draws the region once
+//! more.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -544,7 +545,7 @@ impl Render for Region {
 /// Its accessible name says both, the host escaped as everywhere.
 fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
     let palette = theme::palette(cx);
-    let summary = model::sentence_case(model::summary(&approval.action));
+    let summary = model::sentence_case(&model::summary(&approval.action));
     let host = HostText::from_host(approval.host_name.as_str());
     let name = HostSentence::new(SharedString::from(format!(
         "approval-{}-waiting-name",
@@ -568,7 +569,14 @@ fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
             .gap_x(px(12.))
             .gap_y(px(4.))
             .min_w_0()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(summary))
+            .child(
+                // Wraps in a narrow pane, where it would otherwise run out of the header and lose its end, which is
+                // where it says that a first message is sent.
+                div()
+                    .min_w_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(summary),
+            )
             .child(
                 div()
                     .flex()

@@ -1424,6 +1424,245 @@ fn a_sideways_value_says_how_many_characters_are_out_of_view(cx: &mut TestAppCon
     );
 }
 
+/// How tall the line above the answers is, which every card keeps free for saying that there is more below.
+const MORE_LINE: Pixels = px(19.);
+
+/// R-ZGZWJ: a card whose body goes on below its visible part says so directly above the answers, before the user
+/// scrolls, and one whose body fits does not. The answers are pinned, so a first message or a command further down is
+/// easily never seen, and a card that showed nothing let the user allow it all the same. The line must not move the
+/// answers as it comes and goes, or a press aimed at one lands beside it. Specified, for one request of every kind at
+/// the old pane sizes: an overflowing body has the words between the body and the first answer, inside the region and no
+/// more than a line's height above it, with the number of 19.5 pixel lines that its hidden height takes, give or take
+/// one; after a wheel to the body's end they are gone; every answer, and the region itself, stays where it was. A
+/// fitting body has none. Both cases occur, and in the short windows too.
+#[gpui::test]
+fn a_card_with_more_below_says_so_directly_above_its_answers(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[]);
+    let kinds = every_kind();
+    // How many cards overflow and how many fit, in the tall windows and in the short ones.
+    let mut seen = [[0, 0], [0, 0]];
+    let mut previous: Option<String> = None;
+    for (width, height) in [
+        (960., 900.),
+        (650., 900.),
+        (320., 900.),
+        (960., 500.),
+        (320., 500.),
+    ] {
+        cx.simulate_resize(size(px(width), px(height)));
+        for approval in &kinds {
+            let gone: Vec<&str> = previous.as_deref().into_iter().collect();
+            push(&mut helm, std::slice::from_ref(approval), &gone);
+            settle(cx);
+            previous = Some(approval.id.clone());
+            let at = format!("{} in a {width}x{height} window", approval.id);
+            let id = |part: &str| format!("approval-{}-{part}", approval.id);
+            let answers = |nodes: &[DriverNode]| -> Vec<Bounds<Pixels>> {
+                [
+                    "allow",
+                    "always-allow",
+                    "always-allow-own-host",
+                    "tunnel-and-open",
+                    "deny",
+                ]
+                .iter()
+                .filter_map(|word| bounds_of(nodes, &id(&format!("answer-{word}"))))
+                .collect()
+            };
+            let nodes = frame(cx);
+            let words = more(&nodes, &id("more"), "Request");
+            let seen = &mut seen[usize::from(height < 900.)];
+            let hidden = overflow_below(&nodes, &id("body"));
+            if hidden < px(1.) {
+                seen[1] += 1;
+                assert_eq!(words, None, "{at}: all of the body shows");
+                continue;
+            }
+            seen[0] += 1;
+            let words =
+                words.unwrap_or_else(|| panic!("{at}: the card says that its body goes on"));
+            let (count, unit) = words.split_once(' ').expect("a number and its unit");
+            let count: usize = count.parse().expect("a number");
+            assert_eq!(
+                unit,
+                if count == 1 {
+                    "more line"
+                } else {
+                    "more lines"
+                },
+                "{at}"
+            );
+            assert!(
+                (count as f32 - hidden / px(19.5)).abs() <= 1.,
+                "{at}: {words:?} for {hidden:?} out of view"
+            );
+            let region = drawn_at(&nodes, "approval-region");
+            let body = drawn_at(&nodes, &id("body"));
+            let mark = drawn_at(&nodes, &id("more"));
+            let before = answers(&nodes);
+            let first = before
+                .iter()
+                .fold(px(f32::MAX), |top, answer| top.min(answer.top()));
+            assert!(inside(region, mark), "{at}: {mark:?} is inside the region");
+            assert!(
+                mark.top() >= body.bottom() && mark.bottom() <= first,
+                "{at}: {mark:?} is between the body and the answers"
+            );
+            assert!(
+                first - mark.bottom() < MORE_LINE,
+                "{at}: {mark:?} is directly above the answers at {first:?}"
+            );
+
+            wheel(cx, body, px(10_000.));
+            // The pointer now rests on whatever box is there, which may have taken part of the turn for itself.
+            for _ in 0..8 {
+                if more(&frame(cx), &id("more"), "Request").is_none() {
+                    break;
+                }
+                wheel(cx, body, px(10_000.));
+            }
+            let end = frame(cx);
+            assert_eq!(
+                more(&end, &id("more"), "Request"),
+                None,
+                "{at}: nothing is left below at the end"
+            );
+            assert_eq!(answers(&end), before, "{at}: the answers stay");
+            assert_eq!(
+                drawn_at(&end, "approval-region"),
+                region,
+                "{at}: the region stays"
+            );
+        }
+    }
+    assert!(
+        seen.iter().flatten().all(|cards| *cards > 0),
+        "premise: both cases occur in tall windows and in short ones: {seen:?}"
+    );
+}
+
+/// How much of the region at its natural height in a tall window is not the open card's body, and how tall that body
+/// is: the parts that stay and the part that gives way.
+fn fixed_and_body(cx: &mut VisualTestContext, id: &str) -> (Pixels, Pixels) {
+    let nodes = frame(cx);
+    assert!(
+        overflow_below(&nodes, &format!("approval-{id}-body")) < px(1.),
+        "premise: the whole body shows"
+    );
+    let region = drawn_at(&nodes, "approval-region").size.height;
+    let body = drawn_at(&nodes, &format!("approval-{id}-body")).size.height;
+    (region - body, body)
+}
+
+/// R-83KZX: the line above the answers counts toward the card's minimum on every card, blank or not. A line that took
+/// room only while it had something to say could leave the region with no place to stay: below the tabs the fixed parts
+/// fit only without the line, but there the body is cut and needs it; in the whole window the body shows whole, so the
+/// line goes and the region moves back, and so on with every frame, the answers moving under the pointer. Specified: in
+/// a window whose cap for the region is just short of the fixed parts with the line, and which is itself tall enough for
+/// the whole card, the region takes the whole window with no words above the answers, and it stays there over the next
+/// frames. Both can be true of one window only while the body is under a third of the fixed parts, hence the late notice
+/// and the waiting requests around a short card.
+#[gpui::test]
+fn the_line_above_the_answers_never_moves_the_region_back_and_forth(cx: &mut TestAppContext) {
+    let queue: Vec<PendingApproval> = ["a", "b", "c", "d"].map(|id| stop(id, "box")).into();
+    let (_helm, cx, _window) = queued_with_the_late_notice(cx, &queue, 1200., 900.);
+    let (fixed, body) = fixed_and_body(cx, "a");
+    // The cap is three quarters of the window here, so it lies between the fixed parts without the line and with it.
+    let height = ((fixed - MORE_LINE / 2.) / 0.75).round();
+    assert!(
+        height * 0.75 < fixed && height * 0.75 > fixed - MORE_LINE,
+        "premise: only without the line do the fixed parts fit below the tabs"
+    );
+    assert!(
+        height >= fixed + body,
+        "premise: the whole card fits in the whole window: {fixed:?} and {body:?} in {height:?}"
+    );
+    cx.simulate_resize(size(px(1200.), height));
+    settle(cx);
+    let first = drawn_at(&frame(cx), "approval-region");
+    assert_eq!(first.top(), px(0.), "the region has the whole window");
+    for _ in 0..4 {
+        let nodes = frame(cx);
+        assert_eq!(drawn_at(&nodes, "approval-region"), first);
+        assert_eq!(more(&nodes, "approval-a-more", "Request"), None);
+    }
+}
+
+/// R-AVDHZ: a window that has room for the heading and the answers but not for the line above them scrolls the whole
+/// region. Pinning the answers there would leave them over a body that is cut off with nothing to say so. Specified: in
+/// such a window the body has its full height and no words say that there is more; the wheel moves the heading, and at
+/// the end Deny, which starts out of view, is inside the window below all of the card's text.
+#[gpui::test]
+fn a_window_too_short_for_the_line_above_the_answers_scrolls_as_a_whole(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    let (fixed, body) = fixed_and_body(cx, "a");
+    let window = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(1200.), (fixed - MORE_LINE / 2.).round()),
+    );
+    cx.simulate_resize(window.size);
+    settle(cx);
+    let start = frame(cx);
+    assert_eq!(
+        drawn_at(&start, "approval-a-body").size.height,
+        body,
+        "the body does not give way"
+    );
+    assert_eq!(more(&start, "approval-a-more", "Request"), None);
+    let deny = "approval-a-answer-deny";
+    assert!(
+        !inside(window, drawn_at(&start, deny)),
+        "premise: Deny starts below the window"
+    );
+
+    wheel(cx, drawn_at(&start, "approval-region"), px(2000.));
+    let end = frame(cx);
+    assert!(
+        drawn_at(&end, "approval-a-heading").top()
+            < drawn_at(&start, "approval-a-heading").top() - px(1.),
+        "the wheel scrolls the region, its heading included"
+    );
+    assert!(inside(window, drawn_at(&end, deny)), "Deny is reached");
+    assert!(
+        drawn_at(&end, "approval-a-body").bottom() < drawn_at(&end, deny).top(),
+        "the answers come after the card's text"
+    );
+}
+
+/// R-2Q33Z: a request in the waiting list says that it sends a first message, also in a narrow pane. The words are the
+/// end of a long heading, so a header that let them run past its edge would lose exactly them. Specified: in a 320
+/// pixel wide window, the header of a waiting launch with a message is named with the full heading and draws it inside
+/// the header.
+#[gpui::test]
+fn a_waiting_launch_shows_that_it_sends_a_first_message_in_a_narrow_pane(cx: &mut TestAppContext) {
+    let queue = [stop("a", "box"), create_with_prompt("b", "/srv", "Do this")];
+    let (_helm, cx, _terminal) = open(cx, &queue);
+    cx.simulate_resize(size(px(320.), px(900.)));
+    settle(cx);
+    let heading = "Start a new session and send a first message";
+    let id = "approval-b-waiting";
+    let nodes = frame(cx);
+    assert_eq!(
+        label(cx, id).as_deref(),
+        Some(format!("{heading}, from host build-box").as_str())
+    );
+    let header = drawn_at(&nodes, id);
+    let texts = texts_within(&nodes, id);
+    let words = texts
+        .iter()
+        .find(|text| text.text.as_ref() == heading)
+        .expect("the header draws the whole heading");
+    assert!(
+        words.bounds.size.height > px(20.),
+        "premise: the heading is too long for one row here"
+    );
+    assert!(
+        inside(header, words.bounds) && words.visible_bounds == words.bounds,
+        "all of it is in view: {:?} in {header:?}",
+        words.bounds
+    );
+}
+
 /// R-ZGZWJ: inside the region's cap the card's body gives way first, its boxes shrinking toward two lines and only then
 /// its fact list scrolling, so the header and the answer bar stay. The old app checked it in two steps ("long boxes
 /// shrink to their computed minima before the body scrolls"): a first resize takes away half of what the boxes can give
