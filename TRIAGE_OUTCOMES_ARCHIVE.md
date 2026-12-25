@@ -72811,3 +72811,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   be updated, an automatic one stays quiet, and neither clears an earlier failure. About 60 lines, tests included.
 - Execution: Fixed as decided. Change `mztxorqk`, bookmark `plan/app-updates-keep-choices/02-moved-app`,
   [#6398](https://github.com/scode/farhelm/pull/6398/changes).
+
+## update-installs-after-automatic-updates-off.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm is fetching an update in the background when you switch automatic updates off. It keeps
+  downloading and installs the new version anyway, although you just said no. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs: the setting is last checked at 1192, and
+  the install step starts at 1198. install_release (about 1414-1449) then makes three more requests of up to 60 s each
+  (84) and starts the installer (run_installer, about 1519) without checking again. The tests at 1980 and 4384 switch
+  the setting off before the install step, so they miss this. Bucket: `other`. `other` is right: a window of seconds to
+  minutes, and the installed version is genuine. What settles it: R-CTYXR: "an automatic check whose setting is turned
+  off starts no further request; one already started may finish." The comment at updater.rs:1189 agrees: "Off means no
+  background install from then on".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Pass the permission check into the install step, ask it before each request and before starting
+  the installer, and end quietly when it says no. About 70 lines, tests included. Size gate: if the diff goes over about
+  100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment),
+  execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `txoxxkol`, bookmark `plan/app-updates-keep-choices/03-setting-stops-download`,
+  [#6399](https://github.com/scode/farhelm/pull/6399/changes).

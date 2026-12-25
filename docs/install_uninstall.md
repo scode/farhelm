@@ -59,12 +59,14 @@ selecting the version number also checks; its hover then says how the check went
 latest, that notice appears only after automatic checks have failed for at least three days; finding the latest release
 successfully ends that streak. Failed automatic work is logged and tried again at the next check, without changing the
 daily schedule. To stop the automatic checks and installs, untick **install updates automatically** in the settings
-dialog (the gear at the foot of the navigation rail). The running app also pauses automatic checks and installs if it
-cannot read the saved setting. You can still check on demand or run the installer yourself. With automatic updates on, a
-version you pinned with `FARHELM_VERSION` that is older than the latest stable release is replaced by it at the next
-automatic check, which includes the one at startup. This applies only to the app installed at
-`~/Applications/Farhelm.app`; a build from main never updates itself. If you move the app out of `~/Applications` while
-it runs, a check you ask for fails and says that this copy can't be updated.
+dialog (the gear at the foot of the navigation rail). This also stops an update whose installer has not started yet,
+unless you have asked for a check meanwhile; an installer that has already started finishes, including its download of
+the new version. The running app also pauses automatic checks and installs if it cannot read the saved setting. You can
+still check on demand or run the installer yourself. With automatic updates on, a version you pinned with
+`FARHELM_VERSION` that is older than the latest stable release is replaced by it at the next automatic check, which
+includes the one at startup. This applies only to the app installed at `~/Applications/Farhelm.app`; a build from main
+never updates itself. If you move the app out of `~/Applications` while it runs, a check you ask for fails and says that
+this copy can't be updated.
 
 You can update while Farhelm is open. The running Farhelm keeps working as it was, on the version it started with:
 sessions keep running, new sessions start, and agents' `farhelm` commands and conversation tracking keep working. Quit

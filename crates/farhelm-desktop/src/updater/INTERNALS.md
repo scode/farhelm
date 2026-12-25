@@ -141,7 +141,7 @@ test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisor
 test:crates/farhelm-desktop/src/updater.rs::withdrawal_checks_obey_trigger_privacy_and_probe_order,
 test:transport_tests.rs::the_production_client_refuses_non_https_urls,
 test:crates/farhelm-desktop/src/updater.rs::disabling_automatic_updates_stops_new_advisory_requests_unless_joined,
-review
+test:crates/farhelm-desktop/src/updater.rs::turning_automatic_updates_off_stops_an_update_still_downloading, review
 
 ### R-3WZRC: Advisory deadlines and caps
 

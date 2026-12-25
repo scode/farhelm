@@ -1856,10 +1856,6 @@ consequences.
   copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
   about 79 of 128 trace slots in every passing recorded run.
 
-- [`update-installs-after-automatic-updates-off.md`](update-installs-after-automatic-updates-off.md) — The updater
-  checks the automatic-updates setting for the last time before the install step (`updater.rs:1192`), so an update
-  already downloading in the background is still fetched and installed after the user turns updates off.
-
 - [`unfitting-frame-reopens-maximized.md`](unfitting-frame-reopens-maximized.md) — `FrameKeeper::placement`
   (`window_state.rs:347`) keeps the maximized flag when it falls back to a safe size, against `R-PQG7D`'s summary, and
   the test that claims otherwise never saves a maximized frame.

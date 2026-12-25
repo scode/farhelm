@@ -249,7 +249,7 @@ impl UpdaterHandle {
     }
 
     /// Turn automatic updates on or off. The worker reads the setting
-    /// before every automatic check and again before an automatic install.
+    /// before an automatic check, each of its requests and its installer start.
     /// Re-enabling also clears the probe-failure streak in memory and disk,
     /// even if no worker wake observed the off period. A failed write keeps
     /// both the saved choice and in-memory history unchanged and returns a
@@ -463,8 +463,9 @@ fn read_installed_record(path: &Path) -> Option<String> {
 
 /// Runs the installer pinned to the version it is given.
 /// Install a release, handing the installer what the check read under the
-/// installation lock (`None` when there was nothing to expect).
-type InstallFn = dyn Fn(&str, Option<&Expectation>) -> anyhow::Result<()> + Send;
+/// installation lock (`None` when there was nothing to expect). The last
+/// argument is `allowed` of [`install_release`].
+type InstallFn = dyn Fn(&str, Option<&Expectation>, &dyn Fn() -> bool) -> anyhow::Result<()> + Send;
 
 /// Read the installation under its lock, without waiting.
 type SnapshotFn = dyn Fn() -> Result<Snapshot, InstallLockError> + Send;
@@ -865,6 +866,8 @@ enum CheckResult {
     ProbeFailed(String),
     InstallFailed(String),
     VerificationFailed(String),
+    /// Automatic updates went off during a check no user had joined: no notice.
+    Stopped,
     /// A known withdrawal is a user-check refusal. It is not an offline streak
     /// or an indication that the app has lost its signing keys.
     Withdrawn(String),
@@ -875,6 +878,7 @@ impl CheckResult {
     fn activity(&self) -> Activity {
         match self {
             Self::Success(activity) => activity.clone(),
+            Self::Stopped => Activity::Idle,
             Self::ProbeFailed(reason)
             | Self::InstallFailed(reason)
             | Self::VerificationFailed(reason)
@@ -1212,12 +1216,17 @@ impl Engine {
         // user has joined stops here; a run the user asked for goes on.
         if !self.check_allowed() {
             tracing::info!("updater: automatic updates were turned off during the check");
-            return CheckResult::Success(Activity::Idle);
+            return CheckResult::Stopped;
         }
         tracing::info!("updater: installing {latest} (installed: {baseline})");
         self.set_current(Activity::Installing(latest.clone()));
-        let install_error = (self.deps.install)(&latest, expectation.as_ref()).err();
+        let install_error =
+            (self.deps.install)(&latest, expectation.as_ref(), &|| self.check_allowed()).err();
         if let Some(error) = install_error.as_ref() {
+            if error.downcast_ref::<Stopped>().is_some() {
+                tracing::info!("updater: not installing {latest}: {error}");
+                return CheckResult::Stopped;
+            }
             if error.downcast_ref::<InstallerBusy>().is_some() {
                 tracing::info!(
                     "updater: the installer found the installation lock busy; trying again later"
@@ -1419,6 +1428,18 @@ impl std::fmt::Display for UnverifiableRelease {
 
 impl std::error::Error for UnverifiableRelease {}
 
+/// Automatic updates were turned off during a download no user had asked for.
+#[derive(Debug)]
+struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("automatic updates were turned off during the download")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
 /// Verify release `version` and run its installer, in `dir`.
 ///
 /// The install step's whole trust decision, with the network and the
@@ -1431,14 +1452,22 @@ impl std::error::Error for UnverifiableRelease {}
 /// own downloads); it must list `install.sh`; the downloaded script must
 /// match that entry. Only then is `run` called. A failure of any of those is
 /// an [`UnverifiableRelease`]; a failed download is an ordinary error, and
-/// either way nothing has been run.
+/// either way nothing has been run. `allowed` is asked before each `fetch`
+/// and before `run`, and a no ends the install as [`Stopped`]. What has
+/// already started is left to finish.
 fn install_release(
     version: &str,
     ring: &[&str],
     dir: &Path,
+    allowed: &dyn Fn() -> bool,
     fetch: &dyn Fn(&str, usize) -> anyhow::Result<Vec<u8>>,
     run: &dyn Fn(&Path, &Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    let ask = || if allowed() { Ok(()) } else { Err(Stopped) };
+    let fetch = |name: &str, cap: usize| {
+        ask()?;
+        fetch(name, cap)
+    };
     let sums = fetch("SHA256SUMS", SUMS_MAX_BYTES)?;
     let signature = fetch("SHA256SUMS.minisig", SIGNATURE_MAX_BYTES)?;
     let entries = farhelm_helm::verify_signed_sums(ring, version, &sums, &signature)
@@ -1466,6 +1495,7 @@ fn install_release(
         .with_context(|| format!("writing {}", script_path.display()))?;
     std::fs::write(&sums_path, &sums)
         .with_context(|| format!("writing {}", sums_path.display()))?;
+    ask()?;
     run(&script_path, &sums_path)
 }
 
@@ -1537,7 +1567,11 @@ impl std::fmt::Display for InstallerTooOld {
 
 impl std::error::Error for InstallerTooOld {}
 
-fn run_installer(version: &str, expectation: Option<&Expectation>) -> anyhow::Result<()> {
+fn run_installer(
+    version: &str,
+    expectation: Option<&Expectation>,
+    allowed: &dyn Fn() -> bool,
+) -> anyhow::Result<()> {
     let dir = private_temp_dir()?;
     let fetch = |name: &str, cap: usize| {
         fetch_capped(
@@ -1548,7 +1582,8 @@ fn run_installer(version: &str, expectation: Option<&Expectation>) -> anyhow::Re
     };
     let run =
         |script: &Path, sums: &Path| spawn_installer(&dir, script, sums, version, expectation);
-    let outcome = install_release(version, farhelm_helm::RELEASE_KEY_RING, &dir, &fetch, &run);
+    let ring = farhelm_helm::RELEASE_KEY_RING;
+    let outcome = install_release(version, ring, &dir, allowed, &fetch, &run);
     let _ = std::fs::remove_dir_all(&dir);
     outcome
 }
@@ -2000,6 +2035,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn turning_automatic_updates_off_during_a_check_stops_its_install() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
+        rig.shared.status.lock().unwrap().retain_failure = true;
         let automatic = Arc::clone(&rig.automatic);
         rig.engine.deps.probe = Box::new(move || {
             *automatic.lock().unwrap() = false;
@@ -2008,6 +2044,8 @@ mod tests {
         rig.engine.wake_once();
         assert!(rig.installs.lock().unwrap().is_empty());
         assert_eq!(rig.published().activity, Activity::Idle);
+        let kept = rig.shared.status.lock().unwrap().retain_failure;
+        assert!(kept, "stopping is no success, so an earlier failure stays");
 
         // The same, with the user asking for a check while the probe is out.
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
@@ -2251,7 +2289,7 @@ mod tests {
             *ran.borrow_mut() = Some((std::fs::read(script)?, std::fs::read(sums)?));
             Ok(())
         };
-        let result = install_release(FIXTURE_VERSION, ring, dir.path(), &fetch, &run);
+        let result = install_release(FIXTURE_VERSION, ring, dir.path(), &|| true, &fetch, &run);
         (result, ran.into_inner())
     }
 
@@ -2519,7 +2557,7 @@ mod tests {
             install: Box::new({
                 let installed = Arc::clone(&installed);
                 let installs = Arc::clone(&installs);
-                move |version, _expectation| {
+                move |version, _expectation, _| {
                     installs.lock().unwrap().push(version.to_string());
                     if install_works {
                         *installed.lock().unwrap() = Some(version.to_string());
@@ -2621,7 +2659,7 @@ mod tests {
         let install_view = Arc::clone(&rig.shared);
         let install_seen = Arc::clone(&seen);
         let installed = Arc::clone(&rig.installed);
-        rig.engine.deps.install = Box::new(move |version, _expectation| {
+        rig.engine.deps.install = Box::new(move |version, _expectation, _| {
             install_seen
                 .lock()
                 .unwrap()
@@ -2884,7 +2922,7 @@ mod tests {
         );
 
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
-        rig.engine.deps.install = Box::new(|_version, _expectation| Err(StateChanged.into()));
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| Err(StateChanged.into()));
         rig.engine.wake_once();
         assert_eq!(
             rig.published().activity,
@@ -2998,7 +3036,7 @@ mod tests {
         );
 
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
-        rig.engine.deps.install = Box::new(|_version, _expectation| Err(InstallerBusy.into()));
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| Err(InstallerBusy.into()));
         rig.engine.wake_once();
         assert_eq!(
             rig.published().activity,
@@ -3016,7 +3054,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(None));
         rig.engine.deps.install = Box::new({
             let seen = Arc::clone(&seen);
-            move |_version, expectation| {
+            move |_version, expectation, _| {
                 *seen.lock().unwrap() = expectation.cloned();
                 Ok(())
             }
@@ -3065,7 +3103,7 @@ mod tests {
         for manual in [false, true] {
             let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
             *rig.automatic.lock().unwrap() = !manual;
-            rig.engine.deps.install = Box::new(|_, _| Err(InstallerTooOld.into()));
+            rig.engine.deps.install = Box::new(|_, _, _| Err(InstallerTooOld.into()));
             if manual {
                 rig.engine.shared.check_now();
             }
@@ -3078,7 +3116,7 @@ mod tests {
             assert!(!shown.tooltip.contains("can no longer verify"));
             assert!(shown.tooltip.ends_with(REINSTALL_COMMAND));
 
-            rig.engine.deps.install = Box::new(|_, _| bail!("download failed"));
+            rig.engine.deps.install = Box::new(|_, _, _| bail!("download failed"));
             rig.advance(CHECK_INTERVAL);
             if manual {
                 rig.engine.shared.check_now();
@@ -3118,7 +3156,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn an_unverifiable_release_leaves_a_lasting_reinstall_notice() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
-        rig.engine.deps.install = Box::new(|_version, _expectation| {
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| {
             Err(UnverifiableRelease("no key in the ring verifies it".to_string()).into())
         });
         rig.engine.wake_once();
@@ -3129,7 +3167,7 @@ mod tests {
         assert!(readout(&state).tooltip.contains(REINSTALL_COMMAND));
 
         // A plain failure later leaves it as it was.
-        rig.engine.deps.install = Box::new(|_version, _expectation| bail!("download failed"));
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| bail!("download failed"));
         rig.advance(CHECK_INTERVAL);
         rig.engine.wake_once();
         assert!(
@@ -3148,14 +3186,14 @@ mod tests {
 
         // Set again, then cleared by a verified install.
         *rig.latest.lock().unwrap() = Some("1.1.0".to_string());
-        rig.engine.deps.install = Box::new(|_version, _expectation| {
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| {
             Err(UnverifiableRelease("signed for another version".to_string()).into())
         });
         rig.advance(CHECK_INTERVAL);
         rig.engine.wake_once();
         assert!(rig.published().reinstall.is_some());
         let installed = Arc::clone(&rig.installed);
-        rig.engine.deps.install = Box::new(move |version, _expectation| {
+        rig.engine.deps.install = Box::new(move |version, _expectation, _| {
             *installed.lock().unwrap() = Some(version.to_string());
             Ok(())
         });
@@ -3172,7 +3210,7 @@ mod tests {
         let mut rig = make_rig("1.0.0", Some("0.9.0"), Some("1.0.0"), true);
         let install = std::mem::replace(
             &mut rig.engine.deps.install,
-            Box::new(|_version, _expectation| {
+            Box::new(|_version, _expectation, _| {
                 Err(UnverifiableRelease("signed for another version".to_string()).into())
             }),
         );
@@ -3202,7 +3240,7 @@ mod tests {
         let mut rig = make_rig("1.0.0", Some("1.1.0"), Some("1.2.0"), true);
         let install = std::mem::replace(
             &mut rig.engine.deps.install,
-            Box::new(|_version, _expectation| {
+            Box::new(|_version, _expectation, _| {
                 Err(UnverifiableRelease("signed for another version".to_string()).into())
             }),
         );
@@ -3235,7 +3273,7 @@ mod tests {
     fn a_reinstall_from_a_terminal_clears_the_notice() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
         *rig.automatic.lock().unwrap() = false;
-        rig.engine.deps.install = Box::new(|_version, _expectation| {
+        rig.engine.deps.install = Box::new(|_version, _expectation, _| {
             Err(UnverifiableRelease("no key in the ring verifies it".to_string()).into())
         });
         rig.engine.shared.check_now();
@@ -3337,7 +3375,7 @@ mod tests {
         for requested in [false, true] {
             for failed in [false, true] {
                 let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
-                rig.engine.deps.install = Box::new(move |_, _| {
+                rig.engine.deps.install = Box::new(move |_, _, _| {
                     if failed {
                         Err(anyhow::anyhow!("HTTP 404")).context("fetching release archive")
                     } else {
@@ -3819,7 +3857,7 @@ mod tests {
         rig.engine.wake_once();
         rig.advance(PROBE_FAILURE_NOTICE_AFTER);
         *rig.latest.lock().unwrap() = Some("1.1.0".into());
-        rig.engine.deps.install = Box::new(|_, _expectation| {
+        rig.engine.deps.install = Box::new(|_, _expectation, _| {
             Err(UnverifiableRelease("fixture signature refused".into()).into())
         });
         rig.engine.wake_once();
@@ -3857,7 +3895,7 @@ mod tests {
         fresh.observe(&second.activity, second.notice_id);
         assert_eq!(feedback, fresh, "the equal later notice is shown again");
         let installed = Arc::clone(&rig.installed);
-        rig.engine.deps.install = Box::new(move |version, _expectation| {
+        rig.engine.deps.install = Box::new(move |version, _expectation, _| {
             *installed.lock().unwrap() = Some(version.into());
             Ok(())
         });
@@ -3936,6 +3974,44 @@ mod tests {
         rig.engine.wake_once();
         assert_eq!(*rig.installs.lock().unwrap(), ["1.1.0"]);
         assert!(rig.published().update_ready());
+    }
+
+    /// Spec: turning automatic updates off stops a background update before its
+    /// next request or, after the last, before the installer, and an earlier
+    /// automatic failure stays. An update the user has joined goes on. Why: the
+    /// requests can take minutes, and no installer may start after the user's no.
+    #[farhelm_testtrace::test]
+    fn turning_automatic_updates_off_stops_an_update_still_downloading() {
+        for (off_at, joined) in [(1, false), (2, false), (3, false), (1, true), (3, true)] {
+            let mut rig = make_rig("1.0.0", Some("1.0.0"), Some(FIXTURE_VERSION), false);
+            rig.engine.wake_once();
+            let failed = rig.published();
+            assert!(matches!(failed.activity, Activity::Failed(_)));
+            let (automatic, shared) = (Arc::clone(&rig.automatic), Arc::clone(&rig.shared));
+            let requests = Arc::new(AtomicUsize::new(0));
+            let made = Arc::clone(&requests);
+            rig.engine.deps.install = Box::new(move |version, _, allowed| {
+                let fetch = |name: &str, _: usize| {
+                    if made.fetch_add(1, Ordering::SeqCst) + 1 == off_at {
+                        *automatic.lock().unwrap() = false;
+                        if joined {
+                            shared.check_now();
+                        }
+                    }
+                    Ok(good_release()[name].clone())
+                };
+                let run = |_: &Path, _: &Path| bail!("the installer ran");
+                let (dir, ring) = (tempfile::tempdir()?, fixture_ring());
+                install_release(version, &[&ring[0]], dir.path(), allowed, &fetch, &run)
+            });
+            rig.advance(CHECK_INTERVAL);
+            rig.engine.wake_once();
+            let (made, state) = (requests.load(Ordering::SeqCst), rig.published());
+            assert_eq!(made, if joined { 3 } else { off_at }, "requests");
+            assert!(joined || state == failed, "off at {off_at}: {state:?}");
+            let ran = format!("{:?}", state.activity).contains("the installer ran");
+            assert_eq!(ran, joined, "off at {off_at}");
+        }
     }
 
     /// Spec: while an installed update waits for a restart, the automatic
@@ -4032,7 +4108,7 @@ mod tests {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
         // Replace the installer with one that claims success and installs
         // nothing.
-        rig.engine.deps.install = Box::new(|_, _expectation| Ok(()));
+        rig.engine.deps.install = Box::new(|_, _expectation, _| Ok(()));
         rig.shared.check_now();
         rig.engine.wake_once();
         assert!(matches!(rig.published().activity, Activity::Failed(_)));
@@ -4059,7 +4135,7 @@ mod tests {
         let asked = Arc::clone(&shared);
         let seen_during = Arc::new(Mutex::new(None));
         let seen = Arc::clone(&seen_during);
-        engine.deps.install = Box::new(move |_, _expectation| {
+        engine.deps.install = Box::new(move |_, _expectation, _| {
             asked.check_now();
             *seen.lock().unwrap() = Some(asked.subscribe().borrow().activity.clone());
             bail!("download failed")
