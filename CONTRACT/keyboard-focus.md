@@ -182,6 +182,10 @@ The known differences, each a known gap until fixed:
   count of waiting requests, a template's permission mode, which is drawn as a chip (rows in Farhelm's own words and a
   launch's Permissions row are exposed), the field name of a value that wraps (the value itself is exposed), and the
   fixed notes. In an agent's Add host request: who asks and the details Add approves.
+- On Linux, typing through an input method counts as moving on (R-8E0C9) by the text it produces, not by its key
+  presses. A held key's repeats, and text sent again or committed without a key press, therefore count too, and a key
+  that leaves no new text (Backspace on a composition's last character) does not. Text that comes without a key press
+  also ends the guards against a second Escape and held keys early (R-REG31, R-22S0V, R-Y35VV).
 
 enforced_by: review
 

@@ -5410,7 +5410,9 @@ mod voice {
         let option = |alt| option(61, alt);
         fleet.cx.simulate_event(option(true));
         assert!(fleet.cx.update(|_, cx| controller::active(cx)));
-        fleet.cx.simulate_event(gpui::ImeConsumedKeyEvent);
+        fleet
+            .cx
+            .simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
         assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
         fleet.cx.simulate_event(option(false));
         settle(fleet.cx);
@@ -5424,10 +5426,14 @@ mod voice {
                 .cx
                 .update(|_, cx| controller::status(cx).unwrap().toggle)
         );
-        fleet.cx.simulate_event(gpui::ImeConsumedKeyEvent);
+        fleet
+            .cx
+            .simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
         assert!(fleet.cx.update(|_, cx| controller::active(cx)));
         fleet.cx.simulate_event(option(true));
-        fleet.cx.simulate_event(gpui::ImeConsumedKeyEvent);
+        fleet
+            .cx
+            .simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
         fleet.cx.simulate_event(option(false));
         assert!(fleet.cx.update(|_, cx| controller::active(cx)));
         assert_eq!(mic.starts.borrow().len(), 2);

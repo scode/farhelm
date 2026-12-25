@@ -42,6 +42,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   move as `focus::focus_in_layer` makes it, though on the page `focus::focus_control` has always moved focus at once,
   also to a control not drawn yet, and then scrolled nothing. No behavior changed, and the maintainer decided nothing
   about them; source: the `approval-cards-tell-everything` plan.
+- 2026-12-25 (R-X3YRT, R-TJPYT): keys an input method takes count as moving on, through the event the vendored platform
+  code already sent on macOS for the dictation gesture. The vendored Wayland client sends the same event, a planner's
+  choice: the triage outcome named the places that receive the text, but GPUI Kit owns the text fields' receiver, which
+  Farhelm doesn't patch, and those places also get the text of ordinary keys, held ones included. Source: triage outcome
+  `input-method-typing-not-counted-as-moving-on.md`, plan `keyboards-type-their-letters`.
 
 ## Findings
 

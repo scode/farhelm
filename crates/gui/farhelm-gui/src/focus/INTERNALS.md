@@ -15,7 +15,8 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 - R-R9P8N: A press on the page's empty space that no element took sends focus home.
 - R-MC09V: Tab reach follows macOS's Keyboard navigation setting, read on every press; on Linux Tab reaches every
   control.
-- R-X3YRT: Key presses count toward "the user moved on" before any binding runs.
+- R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
+  when the platform reports them.
 - R-B6QNX: After Escape closes the last layer or cancels voice dictation, the interceptor swallows a second Escape
   within 500 ms inclusive. A fresh Escape can still dismiss a layer that stayed open or opened in the meantime.
 - R-TJPYT: A held key counts only where it was first pressed: once focus has moved, its repeats do nothing until a fresh
@@ -114,7 +115,12 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_c
 Key presses count toward "the user moved on" where GPUI shows every keystroke before any binding runs: a key a binding
 handles (Farhelm's Tab and Escape, GPUI Kit's editing keys in a text input) never reaches an ordinary key listener.
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on
+A key an input method takes is no keystroke to GPUI. It counts at the root, through the event the vendored platform code
+sends for it: on macOS for each such key that is not a held repeat, on Wayland for composition text and for a commit
+longer than one byte (a shorter one arrives as a key press). Wayland reports text, not keys, which leaves the known gap
+R-R42A3 lists.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on, review
 
 ### R-B6QNX: The after-close Escape guard
 
@@ -141,7 +147,9 @@ press, a key an input method takes or a click ends the guard.
 
 Known gap: the check sees only repeats the platform marks as held. Text an input method commits is not among them: it
 arrives without a key-down (R-52JBW) or, for a single ASCII character on Wayland, as a key-down never marked held
-(R-K1HWE), so a held letter can still type after focus has moved.
+(R-K1HWE), so a held letter can still type after focus has moved. On Wayland an input method's key is known only by its
+text, so composition text or a commit longer than one byte ends this guard, and the after-close Escape guard (R-B6QNX)
+with it, even when it is sent again without a key press (R-R42A3).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_closed_without_a_key_swallows_only_a_key_still_held,

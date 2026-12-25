@@ -42,7 +42,7 @@ index 029862d..f9f8131 100644
      let characters = unsafe {
          let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
 diff --git a/src/window.rs b/src/window.rs
-index 17d89df..6a95111 100644
+index 17d89df..2d220a9 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -10,7 +10,7 @@ use dispatch2::DispatchQueue;
@@ -87,7 +87,7 @@ index 17d89df..6a95111 100644
                      lock.do_command_handled.take();
                      drop(lock);
                  }
-@@ -3074,10 +3080,16 @@ extern "C" fn handle_key_event(
+@@ -3074,10 +3080,18 @@ extern "C" fn handle_key_event(
                          msg_send![input_context, handleEvent: native_event]
                      }
                  };
@@ -102,11 +102,13 @@ index 17d89df..6a95111 100644
                  } else if handled == Bool::YES {
 +                    // The modifier may come up before this key does. Tell
 +                    // gesture listeners now, without offering the key to bindings.
-+                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent));
++                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent {
++                        is_held: key_down_event.is_held,
++                    }));
                      return Bool::YES;
                  }
  
-@@ -3278,18 +3290,16 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+@@ -3278,18 +3292,16 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                  lock.synthetic_drag_counter += 1;
              }
  
@@ -135,7 +137,7 @@ index 17d89df..6a95111 100644
                      return;
                  }
  
-@@ -3307,6 +3317,25 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+@@ -3307,6 +3319,25 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
      }
  }
  
@@ -161,7 +163,7 @@ index 17d89df..6a95111 100644
  fn visibility(state: &MacWindowState) -> WindowVisibility {
      let is_visible = state
          .native_window()
-@@ -3962,16 +3991,12 @@ extern "C" fn attributed_substring_for_proposed_range(
+@@ -3962,16 +3993,12 @@ extern "C" fn attributed_substring_for_proposed_range(
  extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
      let state = unsafe { get_window_state(this) };
      let mut lock = state.as_ref().lock();
@@ -181,7 +183,7 @@ index 17d89df..6a95111 100644
          state.as_ref().lock().do_command_handled = Some(!handled.propagate);
      }
  
-@@ -4448,6 +4473,51 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+@@ -4448,6 +4475,51 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
  mod tests {
      use super::*;
  

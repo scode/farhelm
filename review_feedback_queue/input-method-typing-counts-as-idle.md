@@ -17,9 +17,9 @@ reading only; not reproduced.
 
 Coverage check when recorded: not covered.
 
-- `input-method-typing-not-counted-as-moving-on.md` has the same cause, but concerns launches and other late results
-  that take the keyboard. PR 2 of its plan, `plans/queue/keyboards-type-their-letters.md`, raises the "moved on" count
-  in `note_ime_press` and doesn't set the time of the last activity.
+- `input-method-typing-not-counted-as-moving-on.md`, settled since, had the same cause, but concerned launches and other
+  late results that take the keyboard. Its fix, from the plan `keyboards-type-their-letters`, raises the "moved on"
+  count in `note_ime_press` and doesn't set the time of the last activity.
 - No TODO.md, BUGS.md or `TRIAGE_OUTCOMES.md` entry covers it.
 
 Location: `crates/gui/farhelm-gui/src/focus.rs:455` (`note_ime_press`)
@@ -46,13 +46,12 @@ reading, it waits.
 
 Fix: have `note_ime_press` record the activity and wake the waiter, as `note_input` does. Calling `note_input(true, ..)`
 would also mark the keyboard as the latest input, which shows the focus ring after a click. That seems to be what
-R-QA2VK asks for, but it is a visible change, so decide it on purpose or record the time alone. Best done after PR 2 of
-the plan, which changes the same function and sends the same event on Linux.
+R-QA2VK asks for, but it is a visible change, so decide it on purpose or record the time alone.
 
 Confidence: confirmed from source. Not confirmed: how often a user goes five minutes without a key that counts.
 
-On Linux under Wayland, composition text and commits longer than one byte also arrive without a key press
-(`vendor/gpui_platform_linux/src/linux/wayland/client.rs:2358`), so they have the same gap. The Linux app has no updates
-(R-8QWNH), so the reminder should not matter there.
+On Linux under Wayland, composition text and commits longer than one byte also arrive without a key press. The vendored
+Wayland client sends the same event for them, so they have the same gap. The Linux app has no updates (R-8QWNH), so the
+reminder should not matter there.
 
 Possible cover: none found.

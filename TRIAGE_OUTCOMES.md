@@ -802,32 +802,6 @@
   the item back to the maintainer.
 - Execution: planned in `plans/queue/launcher-environments-explain.md`
 
-## input-method-typing-not-counted-as-moving-on.md
-
-- Outcome: `fix code`
-- Assessment: You start a session and, while it launches, keep writing to another agent in Japanese, Chinese or Korean.
-  When the launch finishes, Farhelm acts as if you had touched nothing, opens the new session and moves the keyboard
-  there. The rest of your sentence goes to the wrong agent. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. Current main. The count behind "the user moved on" rises only in note_press (focus.rs:352) and
-  note_click (386). On macOS a key an input method consumes becomes ImeConsumedKey and never a key-down
-  (vendor/gpui_platform_macos/src/window.rs:3099-3104). GPUI hands that event no keystroke
-  (vendor/gpui/src/window.rs:7289), and Farhelm's root listener uses it only to cancel a dictation modifier (focus.rs,
-  root(), capture_ime_consumed_key). On Linux, Wayland commits longer than a byte and compositions go to handle_ime
-  (wayland/client.rs:2358-2410), and X11 to handle_ime_commit/preedit (x11/client.rs). Consumers: launch results
-  (launcher/launch.rs:355, 816, 1131), a new tab (terminal/set.rs:833) and every late dialog (layers.rs, open()).
-  R-8E0C9: "Moving on means any key press or any click inside Farhelm"; its exclusions do not name input methods.
-  Correction: Enter and other keys the input method hands back do count, so the exposure runs from pressing Launch to
-  the first such key or click. Not verified: Not run on macOS or Linux. Where the system puts a composition still open
-  when focus moves is not known. Bucket: `high`. `high` is right: moderate harm in common use for these users. Text
-  reaching the wrong agent is not established as a loss.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Count an input-method key in the existing root listener on macOS. For Linux, count composition
-  and commits where the terminal and text fields receive them. Doing macOS alone first is a sensible smaller step, since
-  only the Mac app ships. About 90 lines, tests included.
-- Execution: planned in `plans/queue/keyboards-type-their-letters.md`
-
 ## right-to-left-paragraph-lines-reversed.md
 
 - Outcome: `fix code`

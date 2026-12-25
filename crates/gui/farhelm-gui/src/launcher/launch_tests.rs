@@ -294,6 +294,31 @@ fn a_launch_the_user_moved_on_from_moves_nothing(cx: &mut gpui::TestAppContext) 
     assert!(!any_open(cx), "nothing opened");
 }
 
+/// Someone who writes to another agent through an input method while a launch is out may produce no key-down at all
+/// (R-X3YRT). The launch must leave them there like anyone else who types (R-8E0C9, R-C6E1B), or the rest of their
+/// sentence goes to the new session. Specified: a key the input method takes after Launch, then the reply naming b: the
+/// selection and focus stay where they were and nothing opens.
+#[gpui::test]
+fn a_launch_leaves_someone_typing_through_an_input_method_alone(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched(cx);
+    let id = create.id;
+    let before = selected(cx);
+    let focus_before = cx.update(|window, cx| window.focused(cx));
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
+    created(&mut helm, cx, id, "b");
+    assert_eq!(
+        selected(cx),
+        before,
+        "the selection stayed where the user is typing"
+    );
+    assert_eq!(
+        cx.update(|window, cx| window.focused(cx)),
+        focus_before,
+        "and so did the keyboard"
+    );
+    assert!(!any_open(cx), "nothing opened");
+}
+
 /// R-1ZYR9: "A failed launch or follow-up question restores the same launcher and draft if the user has not moved on",
 /// and every refused launch shows an alert with a warning icon beside Launch, starting "Not launched." before the
 /// refusal's own words (R-Q8HQG). The draft must survive, or a refusal costs the user everything they typed. Specified:
