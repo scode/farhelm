@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 import trial_commands as commands
 import trial_monitor
-from trial_guest import STAGED_FILES, FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
+from trial_guest import BOOTSTRAP, STAGED_FILES, FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
 
 
 class TrialGuestTests(unittest.TestCase):
@@ -267,6 +267,35 @@ print(update_path('v1.1.0', 'v1.1.0', False))
         with self.assertRaisesRegex(RuntimeError, 'lost guest action history'):
             commands.transfer(task, 'export')
         self.assertFalse((self.ops.home / 'closed').exists())
+
+    def test_staging_that_ran_nothing(self):
+        """Only an assignment nobody received, whose staging ran no action, can close with an empty history.
+
+        For an issued one a missing directory means the evidence is lost. Once staging took its lock, its own record
+        holds what happened. An empty answer would hide either.
+        """
+        def bootstrap(home, context, action, issued):
+            """Run the command that Tart sends, with a temporary home."""
+            task = dict(run_id='r' * 12, pass_id=FRESH, task_id='t', issued=issued, context=context)
+            return subprocess.run([sys.executable, '-B', '-c', BOOTSTRAP], capture_output=True, timeout=10,
+                                  input=json.dumps(dict(task=task, action=action)).encode(), env={'HOME': str(home)})
+
+        for name, context in (('trial-' + 'r' * 12, {}), ('skydive-t', {'skydive': ['install']})):
+            for action in ('export', 'inspect'):
+                with self.subTest(name=name, action=action), tempfile.TemporaryDirectory() as home:
+                    empty = dict(run_id='r' * 12, pass_id=FRESH, task_id='t', action=action, ok=True, steps=[],
+                                 monitor=dict(healthy=False, events=[], gaps=[]))
+                    self.assertEqual(json.loads(bootstrap(home, context, action, False).stdout), empty)
+                    lost = bootstrap(home, context, action, True)
+                    self.assertNotEqual(lost.returncode, 0)
+                    self.assertIn(b'FileNotFoundError', lost.stderr)
+                    # A full disk can stop the copy halfway.
+                    root = Path(home) / name
+                    root.mkdir()
+                    (root / 'trial_guest.py').write_text('def guest(p):\n    return "asked the guest"\n')
+                    self.assertEqual(json.loads(bootstrap(home, context, action, False).stdout), empty)
+                    (root / 'sequence.lock').touch()
+                    self.assertEqual(json.loads(bootstrap(home, context, action, False).stdout), 'asked the guest')
 
     def test_failure_reasons(self):
         """Preserve actionable public-default refusals without leaking arbitrary command errors."""

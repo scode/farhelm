@@ -87,10 +87,13 @@ Keep the pair supervised while reconciling the missing evidence.
 
 If interrupted, first reconcile the journal, owner, current guests and pending ID. Use `trial inspect DIR PASS` for
 read-only diagnostics. Recover the actual outstanding observation or record the uncertainty as blocked once the operator
-has stopped. If staging failed or collection was interrupted after saving the reply, use `trial collect DIR PASS` to
-recover evidence without replaying any actions. Never repeat an installer, provisioning, launch, restart or agent turn
-to resolve uncertainty. An OS permission or authentication prompt ends this attempt. Leave the pair supervised if the
-operator is still active or ownership or export is uncertain.
+has stopped. If `trial ask` was refused before it sent anything to the guest, `trial status DIR` shows no pending task.
+Fix the cause and run `trial ask DIR PASS` again, or stop the pair. If staging failed after that point, or collection
+was interrupted after saving the reply, use `trial collect DIR PASS` to recover evidence without replaying any actions.
+When staging never got as far as running anything on the guest, that records every check as blocked, and the pair can be
+stopped. Never repeat an installer, provisioning, launch, restart or agent turn to resolve uncertainty. An OS
+permission or authentication prompt ends this attempt. Leave the pair supervised if the operator is still active or
+ownership or export is uncertain.
 
 ## What to assign and what to verify
 

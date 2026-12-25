@@ -359,7 +359,12 @@ def collect(run, pair):
 
 
 def transition(run, args):
-    """Reserve the only assignment before staging so a lost terminal cannot repeat it."""
+    """Reserve the only assignment before staging so a lost terminal cannot repeat it.
+
+    `trial_guest.execute` saves that reservation just before it sends the
+    staging command. Don't save it here: a refusal before anything was sent
+    has to leave the pair free to be asked for again or stopped.
+    """
     pair = args.pair
     entry = run.selected(pair)
     if entry['phase'] != 'ready' or not entry.get('guests'):
@@ -371,7 +376,6 @@ def transition(run, args):
         lifecycle.require_owner(run)
         inference.require_live(run, pair, entry)
         task = entry['pending_task'] = dict(id=SCENARIOS[pair] + '-' + uuid.uuid4().hex[:8], started=time.time())
-        run.save()
         stage = transfer(run, pair, 'stage')
         if stage.get('ok') is not True:
             raise Refused('staging failed, collect diagnostics')
