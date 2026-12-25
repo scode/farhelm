@@ -812,8 +812,8 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
 
 /// R-CR7XB: Skip session confirmations skips "interrupted-card Replace" too
 /// (`session-confirmations.spec.ts`: the card's Replace "sends at once" with the drawn row's guard). Specified: with
-/// the preference on, a click on the card's Replace sends one Replace with the nothing-alive guard and draws no
-/// question.
+/// the preference on and no terminal tab open, a click on the card's Replace sends one Replace with the nothing-alive
+/// guard and draws no question.
 #[gpui::test]
 fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) {
     let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], true));
@@ -824,6 +824,37 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
         [replace("a", DeleteGuard::NothingAlive)]
     );
     assert!(!drawn(main.cx, "prompt-confirm"));
+}
+
+/// R-CR7XB, R-3VXG8: a session whose agent terminal is gone can still have a shell tab running, and the card that takes
+/// the terminals' place draws no tab strip, so with **Skip session confirmations** on one click used to end that shell
+/// with nothing on screen saying it was there. Specified: with the preference on, the card's Replace of such a session
+/// asks inside the card and names the open tab; Cancel sends nothing; asked again, Confirm sends one Replace whose
+/// guard lets it close that tab.
+#[gpui::test]
+fn with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(missing_terminal("a"), 1)], true));
+    lifecycle(&mut main.helm);
+    assert!(drawn(main.cx, CARD), "the premise: the card shows");
+    assert!(!drawn(main.cx, STRIP_ID), "the premise: no tab is drawn");
+    for answer in ["prompt-cancel", "prompt-confirm"] {
+        test_support::click(main.cx, "session-card-replace");
+        assert!(drawn_inside(main.cx, answer, CARD), "asked in the card");
+        assert!(
+            painted(&frame(main.cx)).iter().any(|text| text.starts_with(
+                "1 terminal tab is still open — replacing closes it and anything running inside."
+            )),
+            "the question names the tab"
+        );
+        assert_eq!(sent(&mut main.helm), [], "nothing before an answer");
+        test_support::click(main.cx, answer);
+        assert!(!drawn(main.cx, "prompt-confirm"));
+        let expected = match answer {
+            "prompt-cancel" => vec![],
+            _ => vec![replace("a", DeleteGuard::AgentEnded)],
+        };
+        assert_eq!(sent(&mut main.helm), expected, "{answer}");
+    }
 }
 
 /// R-1QBY8: the YOLO question shows "with the control or surface that started the launch", and the

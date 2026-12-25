@@ -905,6 +905,13 @@ retired: R-CVE73
   over the very tab they had just agreed to close, and only a Restart first got rid of it; source: triage outcome
   `trailing-hung-shell-tab-blocks-close-and-delete.md` and the maintainer's planning answers of 2026-12-24 for the
   `deletes-finish-or-say-why` plan.
+- 2026-12-24 (R-CR7XB, R-0CP42, R-3VXG8, R-9H18Q): the maintainer decided that Replace asks while the session has an
+  open terminal tab even with Skip session confirmations on ("Replace asks when tabs are open, as Delete does"), from
+  its menu, the top row and the recovery card. Before, the switch skipped every Replace question, and the card replaced
+  a session on one click while it hid the session's running shell tab. The maintainer accepts such exceptions "as long
+  as the circumstances under which we still require confirmation are sufficiently rare, justified, not unreasonable, and
+  not annoying". Source: triage outcome `card-replace-ends-hidden-shell-tabs.md`, executed by plan
+  `always-ask-before-hidden-loss`.
 
 ## Keyboard focus rulebook
 

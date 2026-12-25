@@ -298,12 +298,16 @@ pub(super) fn asks_row(
         || (!skips_questions && (ask_when_nothing_alive || !shows_nothing_alive(row)))
 }
 
-/// Whether a Delete of `row` asks even while **Skip session confirmations** is on: whenever the row lists an open
-/// terminal tab. The maintainer asked for this: macOS's Delete shortcut, ⌘W, is the chord a terminal emulator closes a
+/// Whether a Delete or a Replace of `row` asks even while **Skip session confirmations** is on: whenever the row lists
+/// an open terminal tab, whose shell and programs either action would end. One test for both, so that they cannot
+/// drift apart.
+///
+/// The maintainer first asked for it for Delete: macOS's Delete shortcut, ⌘W, is the chord a terminal emulator closes a
 /// tab with, so skipping the question would let one keystroke meant for a tab end the session and every tab with it.
 /// It applies to every way to delete a session (header, its shortcut, row menu, and a bulk Delete of marked sessions)
 /// so that they keep agreeing (R-PAD9D). The header's hover help reads it too, so that it does not promise a Delete
-/// without a question.
+/// without a question. A single Replace follows it because the tabs can be out of sight where Replace is pressed: the
+/// recovery card hides them ([`super::replace::begin`], R-CR7XB, R-3VXG8).
 ///
 /// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
 /// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).

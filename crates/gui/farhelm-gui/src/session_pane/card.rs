@@ -22,15 +22,17 @@
 //! - **The text** says what happened and what the card offers ([`text`]), from the same clauses as Restart's hover help
 //!   (`session_list::restart`), so the two cannot drift apart.
 //! - **Restart** is one click: the card shows only when no agent process is left, so there is nothing to stop and
-//!   nothing is asked, even when the last status the helm kept still reads working (a terminal that went missing
-//!   leaves the last definite status in place). It is drawn only when the conversation can be resumed. **Replace**
-//!   asks its inline question in the card, unless Skip session confirmations is on, through `replace::begin` and `confirm` as the row and the header do.
-//!   A legacy launch (a session from before launch kinds) or a launch naming a retired agent cannot be copied,
-//!   so its card offers the launcher's Replace with in Replace's place. Once the launcher opens, the sidebar shows
-//!   Sessions in place of the Hosts panel, a New handoff like the header's Replace with… (`super::header`). Restart
-//!   and Replace need the supervisor. The environment can already be frozen while the row still says reachable.
-//!   The card shares the header's action snapshot and uses `session_list::availability` for those waits and for
-//!   Replace with, which can open the launcher even when the launch will first have to wake the host.
+//!   nothing is asked, even when the last status the helm kept still reads working (a terminal that went missing leaves
+//!   the last definite status in place). It is drawn only when the conversation can be resumed. **Replace** asks its
+//!   inline question in the card through `replace::begin` and `confirm`, as the row and the header do. With Skip
+//!   session confirmations on it asks only when the session has an open terminal tab: the card stands where the tab
+//!   strip would be, so its question is the only thing here that says a tab is open. A legacy launch (a session from
+//!   before launch kinds) or a launch naming a retired agent cannot be copied, so its card offers the launcher's
+//!   Replace with in Replace's place. Once the launcher opens, the sidebar shows Sessions in place of the Hosts panel,
+//!   a New handoff like the header's Replace with… (`super::header`). Restart and Replace need the supervisor. The
+//!   environment can already be frozen while the row still says reachable. The card shares the header's action snapshot
+//!   and uses `session_list::availability` for those waits and for Replace with, which can open the launcher even when
+//!   the launch will first have to wake the host.
 //! - **While it asks.** The card's open Replace question is a lifecycle confirmation like any other, so it refuses the
 //!   session's other lifecycle actions (R-DEXZZ: "While a session has an open lifecycle confirmation or pending
 //!   request, another lifecycle action ... on it is refused"): the header's, the row menu's and the card's own Restart.
@@ -600,8 +602,9 @@ fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut 
 
 impl SessionPane {
     /// The card's Replace at `mark`: ask Replace's question inside the card and keep it ([`keep_question`]), or send it
-    /// at once when confirmations are skipped (`replace::begin` decides). Nothing happens while the card's question is
-    /// open, when the card no longer owns this target, or when the session refuses competing commands.
+    /// at once when confirmations are skipped and no terminal tab is open (`replace::begin` decides). Nothing happens
+    /// while the card's question is open, when the card no longer owns this target, or when the session refuses
+    /// competing commands.
     fn replace_from_card(
         &mut self,
         target: &menu::Actionable,

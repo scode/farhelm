@@ -38,8 +38,9 @@ part.
   does not count); an idle, waiting or unknown live agent is stopped and relaunched unasked (exceptions in detail).
 - R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
   that began working after an unconfirmed click is refused, not stopped.
-- R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped; the marked bar's Restart/Replace
-  replaces unasked only when it shows nothing that may still be running, or confirmations are skipped.
+- R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped and the session shows no open
+  terminal tab; the marked bar's Restart/Replace replaces unasked only when it shows nothing that may still be running,
+  or confirmations are skipped.
 
 **The terminal across Restart**
 
@@ -252,6 +253,7 @@ The marked bar is in the session-list part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,
 review
 
 ### R-TK73X: Restart carries the scrollback
