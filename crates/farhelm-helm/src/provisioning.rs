@@ -12292,38 +12292,61 @@ if gate.exists():
 
     /// Child capture fails closed on either unbounded peer output or a
     /// deadline, returning only after the offending process has been killed
-    /// and reaped.
+    /// and reaped. What it started in the background is killed with it.
+    ///
+    /// Why the background helper matters: a setup command is often a shell
+    /// that starts others, and one left running could go on changing the host
+    /// after the step was reported as failed. The helper holds none of the
+    /// captured streams, so only ending the whole process group stops it. The
+    /// marker shows that it was started before the capture could end anything.
     #[farhelm_testtrace::test]
     async fn child_capture_bounds_output_and_reaps_timeouts() {
-        let spawn = |script: &str| {
+        let root = tempfile::tempdir().unwrap();
+        for (case, then, deadline, reason) in [
+            (
+                "overflow",
+                "head -c 70000 /dev/zero; wait",
+                Duration::from_secs(30),
+                "exceeded",
+            ),
+            ("timeout", "wait", Duration::from_millis(20), "timed out"),
+        ] {
+            let marker = root.path().join(case);
             let mut command = tokio::process::Command::new("sh");
             command
-                .args(["-c", script])
+                .arg("-c")
+                .arg(format!(
+                    "sleep 300 >/dev/null 2>&1 & : > {}; {then}",
+                    shell_words::quote(marker.to_str().unwrap())
+                ))
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
             isolate_process_group(&mut command);
-            command.spawn().unwrap()
-        };
+            let child = command.spawn().unwrap();
+            let group = child.id().unwrap() as i32;
+            let cleanup = KillGroupOnDrop(group);
+            assert!(
+                wait_for_fixture_file(&marker, Duration::from_secs(10)).await,
+                "{case}: fixture premise: the helper was started"
+            );
+            assert!(
+                alive(-group),
+                "{case}: fixture premise: the group is running"
+            );
 
-        let overflow = capture_child(
-            spawn("head -c 70000 /dev/zero"),
-            Duration::from_secs(5),
-            "overflow fixture",
-        )
-        .await
-        .expect_err("output beyond the cap must terminate the child");
-        assert!(overflow.context.contains("exceeded"));
-
-        let timeout = capture_child(
-            spawn("sleep 300"),
-            Duration::from_millis(20),
-            "timeout fixture",
-        )
-        .await
-        .expect_err("a timed-out child must be terminated");
-        assert!(timeout.context.contains("timed out"));
+            let failure = capture_child(child, deadline, case)
+                .await
+                .expect_err("a child beyond its bounds must be terminated");
+            assert!(failure.context.contains(reason), "{case}: {failure}");
+            wait_for_exit(
+                -group,
+                &format!("{case}: the background helper outlived its command"),
+            )
+            .await;
+            std::mem::forget(cleanup);
+        }
     }
 
     /// Set up, Update and Remove planning each hold one of the helm's few
@@ -17318,9 +17341,10 @@ if gate.exists():
         .map_err(|_| anyhow::anyhow!("the thread ending the fixture's hosts panicked"))?
     }
 
-    /// Exercise an error return while the checked teardown guard is live.
-    fn planted_failure(mut guard: UnitGuard) -> anyhow::Result<()> {
-        guard.cleanup()?;
+    /// Fail while holding a unit's guard, as a test does whose assertion or
+    /// `?` ends it early. Nothing here cleans up, so only the guard's `Drop`
+    /// can.
+    fn planted_failure(_guard: UnitGuard) -> anyhow::Result<()> {
         bail!("planted failure")
     }
 
@@ -18392,14 +18416,21 @@ if gate.exists():
             };
             assert_eq!(completed.status, RunStatus::Completed, "{completed:?}");
             if remote {
-                // No filesystem to hash. The convergence proof is what the
-                // next few lines already do: the UPDATE transferred a
-                // DIFFERENT binary (the hash guard would have skipped an
-                // identical one, so a completed run means bytes moved),
-                // restarted the unit onto it, and the helm reconnects to a
+                // No filesystem to hash, so the run's own steps say that the
+                // new binary moved. The run's status cannot: it is Completed
+                // as well when the hash guard skips both steps. What follows
+                // shows the rest: the unit restarted onto a binary that
+                // landed whole and executable, since the helm reconnects to a
                 // supervisor that still owns the session started before the
-                // replacement. A payload that failed to land, landed
-                // truncated, or lost its execute bit could not produce that.
+                // replacement.
+                for name in ["upload-farhelm", "install-farhelm"] {
+                    let step = completed
+                        .steps
+                        .iter()
+                        .find(|step| step.step == name)
+                        .unwrap_or_else(|| panic!("no step {name}: {completed:?}"));
+                    assert_eq!(step.status, StepStatus::Completed, "{step:?}");
+                }
             } else {
                 assert_eq!(
                     hex_sha256(&tokio::fs::read(lib_dir.join("farhelm")).await.unwrap()),
@@ -18655,8 +18686,12 @@ if gate.exists():
         real_provisioning_case(false, true).await;
     }
 
-    /// A planted failure is followed by checked teardown of a real active
-    /// runtime unit, then verified again from the outer scope.
+    /// Why: tests that start a real user unit rely on their guard's `Drop`
+    /// when they fail before cleaning up. If it stopped working, each such
+    /// failure would leave a unit running in the developer's own user manager.
+    ///
+    /// Spec: after a failure that cleans up nothing itself, a real unit that
+    /// was active is stopped and no longer registered, and its file is gone.
     #[farhelm_testtrace::test]
     async fn teardown_guard_runs_on_failure() {
         if !user_manager_available().await {
@@ -18668,11 +18703,8 @@ if gate.exists():
         let root = tempfile::tempdir().unwrap();
         let unit = format!("farhelm-provisioning-test-{}.service", uuid::Uuid::new_v4());
         let unit_path = root.path().join(&unit);
-        std::fs::write(
-            &unit_path,
-            "[Service]\nType=simple\nExecStart=/usr/bin/sleep 300\n",
-        )
-        .unwrap();
+        let unit_text = "[Service]\nType=simple\nExecStart=/usr/bin/sleep 300\n";
+        std::fs::write(&unit_path, unit_text).unwrap();
         let activated = std::process::Command::new("systemctl")
             .args(["--user", "--runtime", "enable", "--now", "--"])
             .arg(&unit_path)
@@ -18693,21 +18725,36 @@ if gate.exists():
             "failed to activate nonce unit: {}",
             String::from_utf8_lossy(&activated.stderr)
         );
+        // The printed state rather than whether the query succeeded: a unit
+        // linked from elsewhere never counts as enabled, so the query fails
+        // both before and after the teardown.
+        let state = |query: &str| {
+            let output = std::process::Command::new("systemctl")
+                .args(["--user", query, "--", &unit])
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        assert_eq!(
+            [state("is-active"), state("is-enabled")],
+            ["active", "linked-runtime"],
+            "fixture premise: the unit is running and registered before the failure"
+        );
         assert!(planted_failure(guard).is_err());
         assert!(
             !unit_path.exists(),
             "the unit file survived failure teardown"
         );
-        let active = std::process::Command::new("systemctl")
-            .args(["--user", "is-active", "--", &unit])
-            .status()
-            .unwrap();
-        let enabled = std::process::Command::new("systemctl")
-            .args(["--user", "is-enabled", "--", &unit])
-            .status()
-            .unwrap();
-        assert!(!active.success());
-        assert!(!enabled.success());
+        assert_eq!(state("is-active"), "inactive");
+        // A link left behind reads as "not-found" while its target is missing,
+        // the same as no link at all. With the file back in place, only a
+        // removed link still does. The file goes with the temporary root.
+        std::fs::write(&unit_path, unit_text).unwrap();
+        assert_eq!(
+            state("is-enabled"),
+            "not-found",
+            "the unit's registration survived failure teardown"
+        );
     }
 
     /// Build a tiny but real `.tar.gz` archive at `<dir>/<package>-<target>.tar.gz`,
