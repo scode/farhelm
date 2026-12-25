@@ -10329,6 +10329,36 @@ fn paste(data: &str, last: bool) -> GridInput {
     }
 }
 
+/// Speechify checks the focused element before it sends the paste shortcut. A terminal that takes keys but has
+/// no accessible role leaves it looking at the window. Connecting after focus has settled must find the live grid
+/// as a text area, without offering the program's screen as an editable value.
+#[gpui::test]
+fn dictation_finds_the_live_terminal_before_paste(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    h.choose(&h.owner.clone());
+    h.cx.simulate_accessibility_activation();
+    settle(h.cx);
+    let tree =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let focused = &tree["nodes"][tree["gpui_focus"].as_str().expect("accessible focus")]["aria"];
+    assert_eq!(focused["role"], "MultilineTextInput");
+    assert!(focused["value"].is_null());
+    h.set_clipboard("blue canoe");
+    keys(h.cx, paste_chords()[0]);
+    assert_eq!(h.sent(), [(paste("blue canoe", true), true)]);
+    h.inert(true);
+    let tree =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+    assert!(
+        !tree.contains("MultilineTextInput"),
+        "an inert grid cannot take paste"
+    );
+}
+
 /// A paste sends the clipboard's text to the program as a paste, not as typing, so the supervisor can bracket it for a
 /// program that asked: from each of this platform's chords (Cmd+V on a Mac; Ctrl+Shift+V and Shift+Insert on Linux)
 /// and from the action itself, which is how a menu item reaches the focused terminal. The text goes out exactly as

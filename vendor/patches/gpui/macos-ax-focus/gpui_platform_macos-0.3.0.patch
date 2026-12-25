@@ -1,0 +1,42 @@
+diff --git a/src/window.rs b/src/window.rs
+index a0f68f73c..151814b07 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1482,11 +1482,8 @@ impl MacWindow {
+ impl Drop for MacWindow {
+     fn drop(&mut self) {
+         let mut this = self.0.lock();
+-        // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
+-        // window's content view, and that content view keeps the `GPUIView` it
+-        // hosts alive. Together with the `Rc<Mutex<MacWindowState>>` parked in
+-        // both views' `windowState` ivar, that forms
+-        // `MacWindowState -> adapter -> content view -> GPUIView -> MacWindowState`,
++        // AccessKit retains the GPUIView, whose windowState ivar owns an Rc.
++        // That forms MacWindowState -> adapter -> GPUIView -> MacWindowState,
+         // a cycle the delegate/`frame_source` teardown below cannot break. Drop
+         // the adapter here so the native view, its `CAMetalLayer` and the
+         // renderer's command queue are actually released with the window.
+@@ -2629,14 +2626,20 @@ impl PlatformWindow for MacWindow {
+         };
+         let action_handler = A11yActionHandler(callbacks.action);
+ 
+-        let adapter = unsafe {
+-            accesskit_macos::SubclassingAdapter::for_window(
+-                lock.native_window as *mut c_void,
++        // AppKit asks the first responder for accessibilityFocusedUIElement. With for_window the
++        // parent content view knows the focused field, but the GPUIView answers with the window.
++        // SAFETY: The content view owns this NSView until window teardown drops the adapter above.
++        let mut adapter = unsafe {
++            accesskit_macos::SubclassingAdapter::new(
++                lock.native_view.as_ptr().cast(),
+                 activation_handler,
+                 action_handler,
+             )
+         };
+ 
++        // The window may have become key before GPUI installed the adapter. No tree has been
++        // requested yet, so this only sets the initial focus state and raises no events.
++        let _ = adapter.update_view_focus_state(native_views::gpui_view_is_focused(&lock));
+         lock.accesskit_adapter = Some(adapter);
+     }
+ 

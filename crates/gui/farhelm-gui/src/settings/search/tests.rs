@@ -68,6 +68,39 @@ fn result_ids(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
+/// Speechify asks for the focused control before sending a paste. Even if accessibility starts after the
+/// dialog opens, it should find the search field. One paste edits the query once and opens no result.
+#[gpui::test]
+fn dictation_finds_settings_search_before_paste(cx: &mut TestAppContext) {
+    let (_helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    focus_search(cx);
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let focused = &tree["nodes"][tree["gpui_focus"].as_str().expect("accessible focus")]["aria"];
+    assert_eq!(focused["role"], "TextInput");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("folder trust".into()));
+    keys(
+        cx,
+        match THIS_PLATFORM {
+            Platform::Mac => "cmd-v",
+            Platform::Linux => "ctrl-v",
+        },
+    );
+    assert!(search_focused(cx));
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<SettingsDialog>(cx).unwrap();
+        assert_eq!(
+            dialog.read(cx).search.input.text(cx).to_string(),
+            "folder trust"
+        );
+    });
+}
+
 /// Announcements need a reachable opt-out on builds without the App updater.
 /// A search hit lands on the Notifications switch, and saving changes only the shared check preference.
 #[gpui::test]

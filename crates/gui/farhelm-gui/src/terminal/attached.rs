@@ -2598,6 +2598,13 @@ impl Render for AttachedTerminal {
         let body = if inert {
             body
         } else {
+            // Dictation apps can ask what has focus before sending the paste shortcut. Without a role GPUI
+            // leaves the grid out of that answer. Only a live terminal takes text. The program owns the
+            // line being edited, so there's no field value to read or replace with the contents of the grid.
+            let body = body.when(self.is_live(), |body| {
+                body.role(gpui::Role::MultilineTextInput)
+                    .aria_label("Terminal")
+            });
             focus::track(body, &self.focus, OnPress::Focus)
         };
         // Measures the whole pane, banner included (see `banner`). The measurement is handed over after the frame:

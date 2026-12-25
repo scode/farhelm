@@ -1327,6 +1327,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `zoomed-open`            | gpui 45 / 1, gpui_platform_macos 15 / 5                                                   | Restore maximized Mac windows before they appear            |
 | `reduce-motion-observer` | gpui 54 / 0                                                                               | Notify animation drivers when the motion preference changes |
 | `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
+| `macos-ax-focus`         | gpui_platform_macos 11 / 8                                                                | Report the focused control to Mac dictation apps            |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1429,6 +1430,11 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   The basis is the source of the accessibility library and its Linux and macOS adapters; nobody has checked it by
   listening to a screen reader. `tests/driver_record.rs` covers the default and its limits. Drop the layer if upstream
   does the same.
+- **macos-ax-focus.** AppKit asks the first responder which control has focus. GPUI makes its drawing view first
+  responder but installs AccessKit on that view's parent. In a GPUI window on a Mac the parent reported a text field
+  while the app reported only the window. Speechify stops there without trying to paste. The layer installs AccessKit on
+  the drawing view and gives it the current focus state in case the window is already key. Drop it when upstream reports
+  the focused control through the application.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1533,6 +1539,7 @@ git apply --directory=vendor/gpui patches/gpui/zoomed-open/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/zoomed-open/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpui_platform_macos-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
