@@ -11,11 +11,12 @@
 //!   preferences have arrived with the snapshot, which stands in for R-WTM2M's "before preferences load".
 //! - **One read per opening.** Opening sends one `GET /api/sessions?sort=activity` with no filter, because the
 //!   switcher searches every host whatever the sidebar shows, and matches locally over that snapshot as the user
-//!   types. The snapshot does not follow pushed changes while the switcher is open, as the old one did not. Each
-//!   opening is a switcher of its own, and its read's reply holds it only weakly, so a reply that arrives after its
-//!   switcher closed reaches nobody, and never a switcher opened since. The read is a
-//!   plain command, not an operation: nothing waits on it but this dialog. Until it answers the switcher says
-//!   "Loading sessions…" and Enter picks nothing; a refusal says "Couldn't load sessions:" and the helm's words.
+//!   types. The snapshot does not follow pushed changes while the switcher is open, as the old one did not, except that
+//!   a pick of a session found gone takes its row out ("Picking a session that is gone", below). Each opening is a
+//!   switcher of its own, and its read's reply holds it only weakly, so a reply that arrives after its switcher closed
+//!   reaches nobody, and never a switcher opened since. The read is a plain command, not an operation: nothing waits
+//!   on it but this dialog. Until it answers the switcher says "Loading sessions…" and Enter picks nothing; a refusal
+//!   says "Couldn't load sessions:" and the helm's words.
 //! - **Matching.** Which sessions match is the old matcher's rule ([`matching_positions`]): the trimmed query as a
 //!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the row's `host_name` or
 //!   its working directory, in full or as the row shows it, with the home folder as `~`. The order ([`ranked`]) puts
@@ -62,6 +63,14 @@
 //!   (`SessionList::picked_from_switcher`; R-N0X7F: "Opening a session hidden by the host choice or status filter
 //!   resets both to All once the open is accepted", and R-84SW3: "All or a host avatar returns to Sessions, as does an
 //!   accepted quick-switcher pick").
+//! - **Picking a session that is gone.** The snapshot can list a session deleted since it was read. When the pushed
+//!   listing proves that ([`session::proven_gone`]), the pick opens nothing: the switcher stays, says "That session is
+//!   no longer available" under the field and drops the row (R-WEFH2). Going ahead would close the switcher, reset the
+//!   filters for a session nobody can open, and leave the list to select some other one. Only a complete, unfiltered
+//!   listing is proof. Under a filter, past the listing cap or after a failed read such a pick still goes ahead, an
+//!   accepted gap: asking the helm first would slow down every pick for a rare race. A session created just before the
+//!   snapshot is not refused by mistake, because the helm sends its pending changes before it answers a read
+//!   (R-6XCCZ), so the pushed listing is at least as new as the snapshot.
 //! - **Closing.** Escape, Close and a press outside the card close it and return focus to what held it when it opened
 //!   ([`ReturnTo::Opener`]). The veil takes that press, so it never also reaches the row or terminal under it.
 //! - **Templates.** A query that starts with `tl:` in any ASCII case ([`template_rows::template_query`]) turns the
@@ -74,10 +83,11 @@
 //!   the session read is loading or after it failed (R-08XQZ: "After a failed session read, the switcher's New row and
 //!   template search remain usable"). For the same reason the rows can change while the user looks at them, so the
 //!   choice is a template's name rather than a row's place, by the rule both template lists share
-//!   ([`QuickSwitcher::chosen`]; R-WN9TW). A session's place is safe, since that listing never changes. A pick closes
-//!   the switcher, then hands the name to [`template_rows::pick_from_switcher`], which opens New with the template
-//!   applied and never launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that
-//!   opened New returns the list from the Hosts panel, as the New row's does, since both are New handoffs.
+//!   ([`QuickSwitcher::chosen`]; R-WN9TW). A session's place is safe, since only a pick changes that listing, and it
+//!   moves the highlight along ([`QuickSwitcher::drop_gone`]). A pick closes the switcher, then hands the name to
+//!   [`template_rows::pick_from_switcher`], which opens New with the template applied and never launches; it does
+//!   nothing while a dialog holds the keyboard, hence the order. A pick that opened New returns the list from the Hosts
+//!   panel, as the New row's does, since both are New handoffs.
 //! - **Quick launch.** With nothing typed, a row pinned below the matches offers "Quick launch: " and the ⚡ template's
 //!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. The name is
 //!   read once per frame and handed to the pick, so the row starts the template it names even if ⚡ has just moved. It
@@ -522,7 +532,8 @@ enum Read {
     Loading,
     /// The helm refused or the reply could not be read; the reason may quote a host, so it is host text.
     Failed(HostText),
-    /// The listing the switcher searches until it closes.
+    /// The listing the switcher searches until it closes. Pushed changes never touch it; only a pick that finds its
+    /// session gone takes that row out ([`QuickSwitcher::pick`]).
     Loaded(SessionList),
 }
 
@@ -532,7 +543,13 @@ enum Refused {
     /// The launcher was busy. The words are the wait's own, read as each frame is drawn ([`menu::launcher_wait`]),
     /// since one wait can give way to another.
     LauncherBusy,
+    /// The session was deleted since the switcher read its listing ([`SESSION_GONE`]). Its row has gone too, so the
+    /// words are all that tells the user which way the press went.
+    SessionGone,
 }
+
+/// Said after a pick of a session that no longer exists, in the words other refusals use for a choice that went away.
+const SESSION_GONE: &str = "That session is no longer available";
 
 /// The golden pictures start at the loaded view. Opening and replying through
 /// the channel are covered by the switcher's interaction tests.
@@ -808,7 +825,13 @@ impl QuickSwitcher {
             return;
         }
         match self.selection(&rows) {
-            Some(Selected::Session(index)) => self.pick(index, window, cx),
+            Some(Selected::Session(index)) => {
+                let Read::Loaded(listing) = &self.read else {
+                    return;
+                };
+                let key = listing.sessions[index].info.id.clone();
+                self.pick(&key, window, cx);
+            }
             Some(Selected::New) => self.pick_new(window, cx),
             Some(Selected::QuickLaunch) => self.pick_quick_launch(window, cx),
             // Templates were picked by name above.
@@ -881,17 +904,50 @@ impl QuickSwitcher {
         }
     }
 
-    /// Open the session at `index` in the switcher's listing as the user's choice, after closing the switcher (the
-    /// module docs say why in that order), then have the session list show it. The session is opened under its row's
-    /// served id, which is the key the store files it under. An index the listing does not hold picks nothing. The
-    /// listing never changes once loaded, so an index taken when a row was drawn still names that row.
-    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take the session at `index` of the listing out of it, because a pick found it gone, and say so.
+    ///
+    /// The highlight among sessions is a place, so it moves along with the rows: a click on a gone row above it must
+    /// not hand the next Enter to the row below the one the user had chosen. When the gone session was the last match
+    /// and highlighted, the match above it is highlighted, if there is one. The row that would otherwise move up is New
+    /// or Quick launch, and a second Enter would then start something the user never chose.
+    fn drop_gone(&mut self, index: usize, cx: &mut Context<Self>) {
+        // The matches are ranked, so a row's place among them is not its index in the listing.
+        let matches = self.matches(cx);
+        let place = matches.iter().position(|&listed| listed == index);
+        if let Some(place) = place {
+            let last = place + 1 == matches.len();
+            if place < self.selected || (place == self.selected && last) {
+                self.selected = self.selected.saturating_sub(1);
+            }
+        }
+        if let Read::Loaded(listing) = &mut self.read {
+            listing.sessions.remove(index);
+            listing.total = listing.total.saturating_sub(1);
+        }
+        self.refused = Some(Refused::SessionGone);
+        cx.notify();
+    }
+
+    /// Open the session `key` of the switcher's listing as the user's choice, after closing the switcher (the module
+    /// docs say why in that order), then have the session list show it. `key` is the row's served id, which is also the
+    /// key the store files the session under.
+    ///
+    /// A session that the pushed listing proves gone is not opened (the module docs' "Picking a session that is gone").
+    /// Its row leaves the listing, and the heading's count with it, and nothing outside the switcher changes: the open
+    /// session, the filters and the Hosts panel stay (R-N0X7F, R-84SW3). A key the listing does not hold, such as a
+    /// click's on a row an earlier pick took out, picks nothing.
+    fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Read::Loaded(listing) = &self.read else {
             return;
         };
-        let Some(row) = listing.sessions.get(index) else {
+        let Some(index) = listing.sessions.iter().position(|row| row.info.id == key) else {
             return;
         };
+        if session::proven_gone(key, cx) {
+            self.drop_gone(index, cx);
+            return;
+        }
+        let row = &listing.sessions[index];
         if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }
@@ -962,11 +1018,12 @@ impl Render for QuickSwitcher {
         // Read once, so that no two launch rows, nor the refusal, can disagree in one frame. When the wait is over its
         // refusal goes for good: a later wait must not bring back the words for a press made before it.
         let wait = menu::launcher_wait(cx);
-        if wait.is_none() {
+        if wait.is_none() && self.refused == Some(Refused::LauncherBusy) {
             self.refused = None;
         }
         let refusal = self.refused.and_then(|refused| match refused {
             Refused::LauncherBusy => wait,
+            Refused::SessionGone => Some(SESSION_GONE),
         });
 
         let pulses = ticker::is_active(window, cx)
@@ -1092,12 +1149,14 @@ impl Render for QuickSwitcher {
                         .map(|&index| {
                             let row = &list.sessions[index];
                             let weak = weak.clone();
+                            // By key, since a pick that finds its session gone takes the row out, which moves the
+                            // rows after it.
+                            let key = row.info.id.clone();
                             let selected = selected == Some(Selected::Session(index));
                             result_row(row, term, selected, catalog, &row_context, palette)
                                 .on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |switcher, cx| {
-                                        switcher.pick(index, window, cx)
-                                    });
+                                    let _ = weak
+                                        .update(cx, |switcher, cx| switcher.pick(&key, window, cx));
                                 })
                                 .into_any_element()
                         })

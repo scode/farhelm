@@ -370,10 +370,9 @@ impl SessionList {
     /// query to every session if the filters hide it ([`pick_hidden`]), so the open session is listed. A pick the
     /// filters show leaves them in place.
     ///
-    /// NOTE: Called once the pick has opened the session. Opening a pick is never refused in this app, as at the
-    /// reference commit, where the old `guarded_open` always accepted; R-N0X7F's rule that a refused pick keeps both
-    /// choices therefore has no case here. A widening query the helm refuses keeps both choices the way any refused
-    /// query does ([`Choice::settle`]).
+    /// NOTE: Called once the pick has opened the session, so R-N0X7F's rule that a refused pick keeps both choices has
+    /// no case here: a pick of a session proven gone is refused in the switcher and never gets this far (R-WEFH2). A
+    /// widening query the helm refuses keeps both choices the way any refused query does ([`Choice::settle`]).
     pub(crate) fn picked_from_switcher(&mut self, row: &SessionRow, cx: &mut Context<Self>) {
         self.hide_hosts(cx);
         let Some(store) = session::current_store(cx) else {

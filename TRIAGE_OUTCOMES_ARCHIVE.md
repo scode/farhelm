@@ -77835,3 +77835,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ylwotokxzzzu`, bookmark
   `plan/launcher-lists-stay-steady/06-unavailable-launch-rows`,
   [#6575](https://github.com/scode/farhelm/pull/6575/changes).
+
+## switcher-pick-of-gone-session-is-silent.md
+
+- Outcome: `fix code`
+- Assessment: You open the quick switcher, and while it is open an agent deletes or replaces one of the listed sessions.
+  You pick that one: the switcher closes as if it had worked, but the session you were in before is still open, with no
+  message. If the sidebar was filtered, the filter is reset too. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. quick_switcher.rs `pick` uses the listing read when the switcher opened and calls
+  `selection::switch_to` without asking whether the session still exists, although `session::listing_proves_gone`
+  (session.rs) can prove it. selection.rs `settle` then drops the missing selection and `automatic` picks from the visit
+  history. filters.rs:511-531 `pick_hidden` returns true for a row the filtered listing lacks, so the filters go back to
+  All. Not verified: Which session ends up open and where focus lands were followed in the source only. While a filter
+  is on, Farhelm cannot prove the session gone at the moment of the pick. Bucket: `other`. `other` is right; typing into
+  the wrong agent needs the user to miss which session is shown.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: At the pick, if the current list proves the session gone, keep the switcher open, say 'That
+  session is no longer available' and drop the row. With a filter on, either accept the gap or ask the helm first. About
+  70 lines, tests included.
+- Execution: Fixed as decided. Change `omnomuqqslqm`, bookmark
+  `plan/launcher-lists-stay-steady/07-gone-session-pick`,
+  [#6590](https://github.com/scode/farhelm/pull/6590/changes).
