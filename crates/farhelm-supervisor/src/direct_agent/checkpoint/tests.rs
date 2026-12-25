@@ -52,9 +52,9 @@ pub(crate) fn stdout(core: &mut Core, bytes: &[u8], now: u64) {
 /// mid-turn checkpoint end in, as an update Farhelm has no use for, so a test
 /// can feed whole lines after it.
 ///
-/// NOTE: A bare newline would not do. It would leave a line that starts as a
-/// JSON object and does not parse, which costs the running calls their kept
-/// actions and has requests about unseen calls refused (R-2G0T3).
+/// NOTE: A bare newline would not do. It would leave a damaged message cut
+/// before its payload, which counts as lost output: the waiting request is
+/// withdrawn, the running calls end and the turn becomes uncertain (R-2G0T3).
 fn finish_half_line(core: &mut Core, now: u64) {
     core.take_fresh();
     stdout(

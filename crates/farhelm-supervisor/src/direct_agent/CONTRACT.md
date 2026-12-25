@@ -637,13 +637,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
-  until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB
-  counts as a gap unless it starts as a notification, and in a live conversation (one being opened, resumed or set up, a
-  ready session, or a running conversation clear, but not a `session/load` replay), a notification dropped past 4 MiB, a
-  broken JSON line or a tool message without a readable call ID clears kept actions and engages the lost-tool-state
-  guard alongside its warning; evicting a running call past 256 there also engages it, keeping the remaining tracked
-  calls' actions intact); a gap steps the count request IDs come from; a gap in a ready session retires unanswered mode
-  and setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title
+  until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB,
+  or a damaged protocol message other than stdout's unfinished last line, counts as a gap unless it starts as a
+  notification, and in a live conversation (one being opened, resumed or set up, a ready session, or a running
+  conversation clear, but not a `session/load` replay), a notification dropped past 4 MiB or damaged, another broken
+  JSON line or a tool message without a readable call ID clears kept actions and engages the lost-tool-state guard
+  alongside its warning; evicting a running call past 256 there also engages it, keeping the remaining tracked calls'
+  actions intact); a gap steps the count request IDs come from; a gap in a ready session retires unanswered mode and
+  setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title
   mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an
   otherwise admissible request for size.
 
@@ -659,7 +660,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
   waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
-  can make later permission requests be cancelled (R-2G0T3; detail).
+  can count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
 - R-FW5K0: On a connection that was offered ACP forms, hold each form of the open turn for the user and answer its
   request exactly once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes
   outside the conversation's open turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or
@@ -1173,12 +1174,22 @@ it leaves out stays as last reported, and when the action was not kept, only one
 it known again. Only a new call's start takes a field it leaves out as empty.
 
 A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
-full leaves that call's action not kept. In a live conversation, two more messages have the effect of a notification
-dropped past 4 MiB, since the driver cannot tie them to a call: a line that starts as a JSON object but does not parse,
-and a tool message without a readable call ID. After them no running call's action is kept, and a request that names no
-running call is answered cancelled, with a warning, since its call's start may be what was lost. Accepted gap: an update
-for a call the driver never saw start is ignored, readable or not, so while the lost-tool-state guard is off a request
-about that call shows only what the request gives.
+full leaves that call's action not kept.
+
+A line that starts as a JSON object but does not parse is a damaged protocol message when one of the member names
+readable at its start is a JSON-RPC message's (`jsonrpc`, `id`, `method`, `params`, `result` or `error`), or when it
+opens with a quoted member name that cannot be read. It is handled as a line dropped past 4 MiB is: as a gap, unless its
+first bytes show a notification. When it counts as a gap, the transcript always says that a message was ignored, however
+many stray lines were noticed before (R-GB1W8). A banner or log line that starts with a brace and shows neither is not a
+damaged message, so it never fails a start. A stray line that does open with one of those names cannot be told from a
+damaged message, so it counts as one and can fail a start. The unfinished last line when stdout closes is not a damaged
+message either: the agent's exit, or the closed-output error (R-8SQ2T), settles what still waits. In a live
+conversation, three more messages have the effect of a notification dropped past 4 MiB, since the driver cannot tie them
+to a call: a damaged notification, any other line that starts as a JSON object but does not parse, and a tool message
+without a readable call ID. After one of them no running call's action is kept, and a request that names no running call
+is answered cancelled, with a warning, since its call's start may be what was lost. Accepted gap: an update for a call
+the driver never saw start is ignored, readable or not, so while the lost-tool-state guard is off a request about that
+call shows only what the request gives.
 
 The "exact current action" is the one the request was asked with, fixed when it arrives. A later update to the call
 reaches its drawer in the transcript, never the pending request or the option an answer picks; a request about the call
@@ -1268,6 +1279,13 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_mess
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_while_a_clear_runs_guards_only_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_while_a_conversation_opens_or_is_set_up_guards_its_first_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_outside_any_conversation_guards_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_between_turns_is_always_noticed,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_answer_to_a_setting_change_retires_it,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_answer_during_a_start_fails_it,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::only_a_brace_line_that_opens_like_a_message_is_a_damaged_one,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_damaged_answer_to_a_clear_ends_the_clear_only_once_it_was_sent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unfinished_last_line_is_no_damaged_message,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_tool_message_without_an_id_shows_one_notice,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_call_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not_json_keeps_requests_working,
@@ -1447,13 +1465,14 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 and without checking their fields. A notice already in a transcript stays.
 
 Output on the protocol stream that is not a protocol message is noticed a few times, quoted except where R-FW5K0 forbids
-it, and otherwise skipped, except that a line that starts as a JSON object but does not parse can also make later
-permission requests be cancelled, as can a tool message without a readable call ID, which is noticed once per kind
-(R-2G0T3). A reply naming a request id but carrying neither a result nor an error (a null result is a result) is such
-output: it answers nothing, so the request it names stays pending until a real reply comes, a setup step such as
-Guarded's mode switch (R-3CZP5) included. A request whose id is too long, or not a string or number, is dropped with a
-warning and no reply, which would copy it (R-PS4ZX); a permission request with an overlong option id or kind is answered
-cancelled, with a notice.
+it, and otherwise skipped, except that a damaged protocol message is handled as an overlong line is, as lost output that
+is always noticed unless it starts as a notification, and that a damaged notification, another line that starts as a
+JSON object but does not parse, or a tool message without a readable call ID, which is noticed once per kind, can make
+later permission requests be cancelled (R-2G0T3). A reply naming a request id but carrying neither a result nor an error
+(a null result is a result) is such output: it answers nothing, so the request it names stays pending until a real reply
+comes, a setup step such as Guarded's mode switch (R-3CZP5) included. A request whose id is too long, or not a string or
+number, is dropped with a warning and no reply, which would copy it (R-PS4ZX); a permission request with an overlong
+option id or kind is answered cancelled, with a notice.
 
 `elicitation/create` is one more unhandled request on a connection that was not offered forms, and R-FW5K0's on one that
 was. `$/cancel_request` is handled on every connection, without a notice or a reply of its own: it takes back the
@@ -1464,6 +1483,7 @@ An unhandled request under the ID of one that still waits gets no refusal. It en
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::noise_is_noticed_a_few_times_and_unknown_requests_are_refused,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_between_turns_is_always_noticed,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear,

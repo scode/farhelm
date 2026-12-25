@@ -117,11 +117,13 @@
 //! starts after the loss can be asked about. A message Farhelm has to
 //! ignore in a live conversation ([`AcpDriver::conversation_live`]) is such
 //! a loss too when it may have been a tool call message: a notification
-//! dropped for its length, a JSON object cut short or otherwise broken, a
-//! tool call message that does not say which call it is about. That is a
+//! dropped for its length or damaged, another broken JSON object, a tool call
+//! message that does not say which call it is about. Such a message is a
 //! milder loss ([`AcpDriver::lose_kept_actions`]): the calls running then go
 //! on, and can be asked about again once the agent has given their whole
-//! action again. Forgetting a running call there to make room for another
+//! action again. A damaged message that is not a notification may have been
+//! an answer or a request, so it is lost output like a gap, not this milder
+//! loss. Forgetting a running call there to make room for another
 //! ([`AcpDriver::remember_call`]) is the mildest: what is known of the calls
 //! still remembered holds, so they can be asked about as before.
 //!
@@ -310,6 +312,11 @@ const MAX_UNHANDLED_KIND_BYTES: usize = 128;
 /// that must reach the user whole. An agent's own message is clamped to a
 /// label before it is embedded, so this bound only backs that up.
 const MAX_FAILURE_DETAIL: usize = 4096;
+
+/// The warning for a damaged message that counts as lost output
+/// ([`DirectAgentDriver::on_line`]). A message too long to read has the same
+/// effect and gets the runtime's own warning.
+const DAMAGED_MESSAGE: &str = "Farhelm ignored an unreadable message from the agent.";
 
 /// The most lines of non-protocol stdout shown as notices; the rest are
 /// counted silently.
@@ -576,10 +583,12 @@ enum ToolStateLoss {
     Gap,
     /// A message Farhelm had to ignore may have reported a tool call. It was
     /// a notification dropped for its length
-    /// ([`DirectAgentDriver::on_dropped`]), a line that starts as a JSON
-    /// object but does not parse ([`DirectAgentDriver::on_line`]), or a tool
-    /// call message without a readable call ID ([`AcpDriver::on_update`]).
-    /// R-2G0T3 gives all three the same effect.
+    /// ([`DirectAgentDriver::on_dropped`]), a damaged notification or
+    /// another line that starts as a JSON object but does not parse
+    /// ([`DirectAgentDriver::on_line`]), or a tool call message without a
+    /// readable call ID ([`AcpDriver::on_update`]). R-2G0T3 gives them all
+    /// the same effect. A damaged message that is not a notification is a
+    /// [`Self::Gap`], unless it is stdout's unfinished last line.
     ///
     /// NOTE: The name is from when only the first counted. Checkpoints hold
     /// it, so it stays.
@@ -4658,9 +4667,11 @@ impl AcpDriver {
     /// silently.
     ///
     /// Where the agent may ask forms, a line that looks like a message is
-    /// not quoted. A form is only readable as a whole, so one bad character
-    /// brings it here, and what a form says stays out of warnings
-    /// (R-FW5K0).
+    /// not quoted, since it may hold a form, and what a form says stays out of
+    /// warnings (R-FW5K0). A damaged form is normally lost output and never
+    /// comes here ([`DirectAgentDriver::on_line`]), but one inside a list, one
+    /// on stdout's unfinished last line or one whose ID follows its payload
+    /// does.
     fn noise(&mut self, line: &[u8], out: &mut Effects) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
@@ -5019,9 +5030,14 @@ impl AcpDriver {
     /// Unlike after lost output ([`AcpDriver::lose_tool_state`]) the running
     /// calls stay running: only one message is missing, so what the agent
     /// says of them next still reaches their drawers, and an update giving a
-    /// call's whole action makes it one that can be asked about again. For
-    /// the same reason nothing else the driver waits on is settled here: a
-    /// start or a clear goes on.
+    /// call's whole action makes it one that can be asked about again.
+    /// Nothing else the driver waits on is settled here either, so a start
+    /// or a clear goes on: every message that ends up here either is taken
+    /// not to have been an answer or a request, or shows no sign of having been
+    /// a protocol message at all. One that may have been either is lost output
+    /// ([`DirectAgentDriver::on_gap`]). The exception is stdout's unfinished
+    /// last line, which may have been an answer: the agent's exit, or the
+    /// error for a closed stdout, settles what waits for it.
     fn lose_kept_actions(&mut self) {
         if !self.conversation_live() {
             return;
@@ -5077,53 +5093,96 @@ impl AcpDriver {
     }
 }
 
-/// Whether `head`, the start of a stdout line dropped for its length
-/// (cut anywhere, so never whole JSON), shows a JSON-RPC notification: an
-/// object whose members ahead of its first `params`, `result` or `error`
-/// include `method` and not `id`. Those members are the envelope, and ACP's
-/// SDKs write it ahead of the payload, so the head holds it; a head that
-/// does not reach the payload, or is not an object, is not one.
+/// What the start of a line that is not whole JSON still shows of a JSON-RPC
+/// message: which of its members can be read ahead of the first `params`,
+/// `result` or `error`. The line was dropped for its length (so only its
+/// first bytes are here, cut anywhere) or is damaged.
 ///
-/// Members after the payload are never seen, so a request that put its `id`
-/// last would read as a notification and be handled as a dropped one is
-/// ([`DirectAgentDriver::on_dropped`]), never answered; an answer has no
-/// `method` and never reads as one.
-fn is_notification_head(head: &[u8]) -> bool {
-    /// The envelope members seen so far, filled in by walking the object's
-    /// members until the payload: serde reports the cut-off input as an
-    /// error, which is expected and ignored, since what was read before it
-    /// is all this needs.
-    #[derive(Default)]
-    struct Envelope {
-        method: bool,
-        id: bool,
-        payload: bool,
+/// Those members are the envelope, and ACP's SDKs write it ahead of the
+/// payload, which is what makes a line long and where damage normally is. So
+/// the envelope is usually whole, and says whether the line can have been
+/// something the driver waits on (R-2G0T3).
+#[derive(Default)]
+struct Envelope {
+    /// A member name was read, whatever it was.
+    named: bool,
+    /// The line opens with a quoted member name that cannot be read.
+    first_name_damaged: bool,
+    jsonrpc: bool,
+    method: bool,
+    id: bool,
+    /// `params`, `result` or `error` was reached, where the walk stops.
+    payload: bool,
+}
+
+impl<'de> serde::de::Visitor<'de> for &mut Envelope {
+    type Value = ();
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a JSON-RPC message")
     }
-    impl<'de> serde::de::Visitor<'de> for &mut Envelope {
-        type Value = ();
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("a JSON-RPC message")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-            while let Some(key) = map.next_key::<String>()? {
-                match key.as_str() {
-                    "params" | "result" | "error" => {
-                        self.payload = true;
-                        return Ok(());
-                    }
-                    "method" => self.method = true,
-                    "id" => self.id = true,
-                    _ => {}
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            self.named = true;
+            match key.as_str() {
+                "params" | "result" | "error" => {
+                    self.payload = true;
+                    return Ok(());
                 }
-                map.next_value::<serde::de::IgnoredAny>()?;
+                "jsonrpc" => self.jsonrpc = true,
+                "method" => self.method = true,
+                "id" => self.id = true,
+                _ => {}
             }
-            Ok(())
+            map.next_value::<serde::de::IgnoredAny>()?;
         }
+        Ok(())
     }
-    let mut envelope = Envelope::default();
-    let mut reader = serde_json::Deserializer::from_slice(head);
-    let _ = reader.deserialize_map(&mut envelope);
-    envelope.payload && envelope.method && !envelope.id
+}
+
+impl Envelope {
+    /// Walk the members of the object `line` starts as until its payload.
+    /// serde reports where the line is cut off or damaged as an error, which
+    /// is expected and ignored: what was read before it is all this needs.
+    fn read(line: &[u8]) -> Self {
+        let mut envelope = Envelope::default();
+        let mut reader = serde_json::Deserializer::from_slice(line);
+        let _ = reader.deserialize_map(&mut envelope);
+        envelope.first_name_damaged = !envelope.named
+            && line
+                .trim_ascii_start()
+                .strip_prefix(b"{")
+                .is_some_and(|members| members.trim_ascii_start().starts_with(b"\""));
+        envelope
+    }
+
+    /// Whether the line shows a notification: `method` and no `id` ahead of
+    /// a payload. One that does not reach its payload is not known to be one.
+    ///
+    /// Members after the payload are never seen, so a request that put its
+    /// `id` last would read as a notification, and be handled as one and
+    /// never answered. An answer has no `method` and never reads as one.
+    fn is_notification(&self) -> bool {
+        self.payload && self.method && !self.id
+    }
+
+    /// Whether the line could have been a protocol message at all: one of
+    /// the names a JSON-RPC message starts with was read, or the first name
+    /// is itself damaged and may have been one.
+    ///
+    /// This keeps a wrapper's `{ welcome to the build host`, or its log line
+    /// cut short, from counting as an answer that never came, which would
+    /// fail every start on that host. A stray line that does open with one of
+    /// these names (`{"id": 1},` from a list printed over several lines)
+    /// cannot be told apart and counts as a message.
+    fn could_be_message(&self) -> bool {
+        self.first_name_damaged || self.jsonrpc || self.method || self.id || self.payload
+    }
+}
+
+/// Whether `head`, the first bytes of a stdout line dropped for its length,
+/// shows a notification ([`Envelope::is_notification`]).
+fn is_notification_head(head: &[u8]) -> bool {
+    Envelope::read(head).is_notification()
 }
 
 impl AcpDriver {
@@ -5201,6 +5260,7 @@ impl DirectAgentDriver for AcpDriver {
     fn on_line(
         &mut self,
         line: &[u8],
+        unsent: Option<&[OutboundKind]>,
         plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
@@ -5217,10 +5277,35 @@ impl DirectAgentDriver for AcpDriver {
             Err(_) => {
                 // One bad character anywhere fails the whole line: a diff
                 // that holds half of an emoji (`\ud83d` alone) is enough. So
-                // a line that starts as an object may have been a tool call
-                // message, and what it said is gone (R-2G0T3). A banner or a
-                // log line does not start as one, and costs nothing.
+                // a line that starts as an object may have been a message
+                // (R-2G0T3). A banner or a log line normally does not start
+                // as one, and costs nothing.
                 if line.trim_ascii_start().starts_with(b"{") {
+                    let envelope = Envelope::read(line);
+                    // It may have been an answer or a request, and neither
+                    // comes twice: whatever waits for it, here or in the
+                    // agent, would wait for good. So it is lost output, as a
+                    // line too long to read is (`on_dropped`). Farhelm sends
+                    // the agent no reply, since the ID to reply under cannot
+                    // be relied on.
+                    //
+                    // stdout's unfinished last line (no `unsent`) is left
+                    // out: the agent's exit, or the error for a closed
+                    // stdout, settles everything that waits. Lost output
+                    // there would turn an ordinary exit during a `/clear`
+                    // into a failed session (R-N0Z5E).
+                    if let Some(unsent) = unsent
+                        && envelope.could_be_message()
+                        && !envelope.is_notification()
+                    {
+                        // Said each time, unlike a stray line: this one costs
+                        // the user a request or a turn's ending, and
+                        // `on_gap` is silent about some of that. Never
+                        // quoted: it may be a form (R-FW5K0).
+                        out.notice(NoticeKind::Warning, DAMAGED_MESSAGE.to_string());
+                        self.on_gap(unsent, plan, now_ms, out);
+                        return;
+                    }
                     self.lose_kept_actions();
                 }
                 self.noise(line, out);
@@ -5612,8 +5697,9 @@ impl DirectAgentDriver for AcpDriver {
         self.retire_setting_changes(out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
-            // A dropped possible answer follows this same path without
-            // an OutputGap row. Viewers need the signal either way.
+            // A possible answer that was dropped for its length or
+            // damaged follows this same path without an OutputGap row.
+            // Viewers need the signal either way.
             out.event(DirectAgentOutput::TurnUncertain { turn: turn.turn });
             out.notice(NoticeKind::OutputLost, OUTPUT_LOST_TEXT.to_string());
         }

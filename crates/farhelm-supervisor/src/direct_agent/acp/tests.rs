@@ -181,15 +181,21 @@ impl Agent {
         self.now += 1;
         let mut out = self.live_step();
         let bytes = serde_json::to_vec(&line).expect("encodes");
-        self.driver
-            .on_line(&bytes, &self.plan, self.now, &mut out, end_offset);
+        self.driver.on_line(
+            &bytes,
+            Some(&[]),
+            &self.plan,
+            self.now,
+            &mut out,
+            end_offset,
+        );
         self.take(out);
     }
 
     fn raw(&mut self, bytes: &[u8]) {
         let mut out = self.live_step();
         self.driver
-            .on_line(bytes, &self.plan, self.now, &mut out, 0);
+            .on_line(bytes, Some(&[]), &self.plan, self.now, &mut out, 0);
         self.take(out);
     }
 
@@ -12432,9 +12438,11 @@ fn an_unreadable_message_engages_the_lost_tool_guard() {
     }
 }
 
-/// Why: a message Farhelm cannot read is one message, not a stretch of lost
-/// output, so nothing but the kept actions may be given up for it. A user
-/// must not lose a question already on screen, or be told the turn may be
+/// Why: a damaged notification, or a tool call message that names no call,
+/// answers nothing and asks nothing. So nothing but the kept actions may be
+/// given up for it, unlike for a damaged message that may have been a
+/// request or an answer (R-2G0T3). A user must not lose a question already
+/// on screen, or be told the turn may be
 /// over (R-ZE9PQ). A setting change must not count as made or refused, since
 /// its answer can still come (R-GB1W8). A start and a clear must finish
 /// (R-BWGME), and a `session/load`, which replays old messages on every
@@ -12572,6 +12580,256 @@ fn an_unreadable_message_leaves_everything_else_alone() {
     }
 }
 
+/// `message` as the agent's line, with `DAMAGE` in one of its texts made half
+/// of an emoji's escape (`\ud83d`), so that the whole line cannot be read.
+fn damaged(message: Value) -> Vec<u8> {
+    let line = serde_json::to_string(&message)
+        .expect("encodes")
+        .replace("DAMAGE", r"\ud83d");
+    assert!(
+        serde_json::from_str::<Value>(&line).is_err(),
+        "premise: {line}"
+    );
+    line.into_bytes()
+}
+
+/// The texts of the warnings `agent` gave since event `from`, lost output's
+/// included.
+fn warned_since(agent: &Agent, from: usize) -> Vec<String> {
+    events_since(agent, from)
+        .into_iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning | NoticeKind::OutputLost,
+                text,
+            } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Why: a permission request or an answer with one damaged character was
+/// skipped like a stray line. The agent then waited for an answer that never
+/// came, or Farhelm for a turn's end that had come, and Interrupt did not
+/// always end it (R-2G0T3, R-VVYHG).
+///
+/// Specified: during a turn, each of these makes the turn uncertain and is
+/// said to have been ignored: a damaged permission request, the prompt's
+/// damaged answer, a line cut short before its payload, one whose payload
+/// comes first, and one whose first member name is damaged. Farhelm sends
+/// nothing for it. One Interrupt then ends the turn, and the next prompt
+/// goes out.
+#[test]
+fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
+    // Each line is written for the ID of the prompt it answers or interrupts.
+    type Line = fn(&Value) -> Vec<u8>;
+    let lines: [(&str, Line); 5] = [
+        ("a request", |_| {
+            damaged(ask(
+                "ask",
+                json!({ "toolCallId": "t1", "title": "Edit DAMAGE" }),
+            ))
+        }),
+        ("the prompt's answer", |turn| {
+            damaged(json!({ "jsonrpc": "2.0", "id": turn,
+                            "result": { "stopReason": "end_turn", "note": "DAMAGE" } }))
+        }),
+        ("cut before the payload", |_| {
+            br#"{"jsonrpc":"2.0","method":"session/upd"#.to_vec()
+        }),
+        ("payload first", |_| {
+            br#"{"result":{"note":"\ud83d"},"id":3,"jsonrpc":"2.0"}"#.to_vec()
+        }),
+        ("a damaged first name", |_| {
+            br#"{"json\ud83drpc":"2.0","id":3,"result":{}}"#.to_vec()
+        }),
+    ];
+    for (name, line) in lines {
+        let mut agent = resumable();
+        agent.input(prompt("look")).expect("prompt");
+        let turn = agent.expect_request("session/prompt");
+        let (from, sent) = (agent.events.len(), agent.sent.len());
+        agent.raw(&line(&turn));
+        assert_eq!(
+            warned_since(&agent, from),
+            [DAMAGED_MESSAGE, OUTPUT_LOST_TEXT],
+            "{name}"
+        );
+        assert_eq!(agent.sent.len(), sent, "{name}: no reply");
+        assert_eq!(
+            agent.driver.view().turn.map(|turn| turn.uncertain),
+            Some(true),
+            "{name}"
+        );
+        agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+        assert!(agent.driver.view().turn.is_none(), "{name}: one Interrupt");
+        agent.input(prompt("next")).expect("prompt");
+        assert_eq!(
+            agent.sent.last().expect("sent")["params"]["prompt"][0]["text"],
+            "next",
+            "{name}"
+        );
+    }
+}
+
+/// Why: between turns nothing else shows that a request was lost, and the
+/// notices for stray lines run out after three. A damaged request after that
+/// was skipped in silence, though the agent waits for it (R-GB1W8). It also
+/// costs the user any request already on screen, which may have been
+/// withdrawn in what was lost (R-2G0T3).
+///
+/// Specified: with no turn open, a request waiting and more stray lines than
+/// are noticed gone by, each of two damaged requests gives one warning that
+/// quotes nothing. The waiting request is withdrawn and answered cancelled.
+#[test]
+fn a_damaged_request_between_turns_is_always_noticed() {
+    let mut agent = resumable();
+    for _ in 0..=NOISE_NOTICES {
+        agent.raw(b"a stray line");
+    }
+    assert_eq!(noise_notices(&agent), NOISE_NOTICES as usize, "premise");
+    agent.line(ask("waiting", json!({ "title": "make" })));
+    assert_eq!(
+        agent.driver.view().pending_permissions.len(),
+        1,
+        "premise: a request waits"
+    );
+    assert!(agent.driver.view().turn.is_none(), "premise: no turn");
+
+    for _ in 0..2 {
+        let from = agent.events.len();
+        agent.raw(&damaged(ask(
+            "ask",
+            json!({ "title": "SECRET-WORDS DAMAGE" }),
+        )));
+        assert_eq!(warned_since(&agent, from), [DAMAGED_MESSAGE]);
+    }
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert_eq!(
+        agent.sent.last(),
+        Some(&json!({ "jsonrpc": "2.0", "id": "waiting",
+                      "result": { "outcome": { "outcome": "cancelled" } } }))
+    );
+}
+
+/// Why: a setting change waits for the agent's answer, and `/clear` is
+/// refused while one waits. A damaged answer used to leave it waiting until
+/// Restart (R-2G0T3, R-BWGME).
+///
+/// Specified: a damaged answer to the user's model change retires the
+/// change, with a warning that it is unknown whether the agent made it, and
+/// `/clear` is then taken.
+#[test]
+fn a_damaged_answer_to_a_setting_change_retires_it() {
+    let mut agent = resumable();
+    let change = switch(&mut agent, "model", "pro");
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("premise: the change waits");
+    let from = agent.events.len();
+    agent.raw(&damaged(
+        json!({ "jsonrpc": "2.0", "id": change, "result": { "note": "DAMAGE" } }),
+    ));
+    let said = warned_since(&agent, from);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0], DAMAGED_MESSAGE);
+    assert!(
+        said[1].contains("whether it made this change is unknown"),
+        "{said:?}"
+    );
+    assert!(agent.driver.state.requests.is_empty(), "retired: {said:?}");
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("nothing waits any more");
+}
+
+/// Why: a start waits for the agent's answers to `initialize` and to the
+/// opening. A damaged one used to leave the session starting for good
+/// (R-2G0T3, R-N0Z5E).
+///
+/// Specified: a damaged answer to `initialize`, to `session/new` or to
+/// `session/load` warns that a message was ignored and fails the start,
+/// saying that output was lost.
+#[test]
+fn a_damaged_answer_during_a_start_fails_it() {
+    for (method, plan) in [
+        ("initialize", plan()),
+        ("session/new", plan()),
+        ("session/load", continuing(false)),
+    ] {
+        let mut agent = Agent::new(plan);
+        agent.begin();
+        if method != "initialize" {
+            agent.answer(
+                "initialize",
+                json!({ "agentCapabilities": { "loadSession": true } }),
+            );
+        }
+        let id = agent.expect_request(method);
+        let from = agent.events.len();
+        agent.raw(&damaged(
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "note": "DAMAGE" } }),
+        ));
+        assert_eq!(
+            warned_since(&agent, from).first().map(String::as_str),
+            Some(DAMAGED_MESSAGE),
+            "{method}"
+        );
+        assert!(
+            matches!(&agent.driver.state.phase, Phase::Failed { detail, .. }
+                if detail.contains("lost while its session was starting")),
+            "{method}: {:?}",
+            agent.driver.state.phase
+        );
+    }
+}
+
+/// Why: a wrapper around the agent may print a line that opens with a brace
+/// before the agent says anything. Were each of them a damaged message, no
+/// session could start on that host (R-2G0T3, R-X38P6).
+///
+/// Specified: while `initialize` is out, a lone brace, a banner in braces, a
+/// log line cut short and a brace before an unquoted name are each treated
+/// as a stray line (so only the first three are noticed), and the session
+/// then opens. Such a line counts
+/// as a message only if it opens with one of JSON-RPC's member names or with
+/// a quoted name that cannot be read. A printed list's `{"id": 1},` opens
+/// with one, so it counts too, the accepted cost of not telling them apart.
+#[test]
+fn only_a_brace_line_that_opens_like_a_message_is_a_damaged_one() {
+    let stray = [
+        br"{".as_slice(),
+        b"{ welcome to the build host }",
+        br#"{"level":"info","msg":"#,
+        b"  { id: 1 }",
+    ];
+    let mut agent = Agent::new(plan());
+    agent.begin();
+    for line in stray {
+        assert!(!Envelope::read(line).could_be_message(), "{line:?}");
+        agent.raw(line);
+        assert_eq!(agent.driver.state.phase, Phase::Initializing, "{line:?}");
+    }
+    assert_eq!(noise_notices(&agent), NOISE_NOTICES as usize);
+    agent.answer("initialize", json!({ "agentCapabilities": {} }));
+    agent.answer("session/new", json!({ "sessionId": "s1" }));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+
+    for line in [
+        br#"{"id": 1},"#.as_slice(),
+        br#"{"jsonrpc""#,
+        br#" { "method" : "#,
+        br#"{"params":{"#,
+        br#"{"result":"#,
+        br#"{"error":"#,
+        br#"{"level":"info","id":"#,
+        br#"{"jsonr"#,
+        b"{\"\xff\":1}",
+    ] {
+        assert!(Envelope::read(line).could_be_message(), "{line:?}");
+    }
+}
+
 /// Why: a tool call message that names no call used to be taken as one about
 /// the call with an empty ID. It drew a drawer nothing else the agent said
 /// could reach, and two such messages changed each other's. An agent that
@@ -12702,9 +12960,9 @@ fn a_request_with_an_unreadable_call_id_is_cancelled() {
 /// message record no loss and leave the running call's action as it was. The
 /// lines with text in them show the usual notices, three at most. A request
 /// about `t1` that leaves everything out is then held showing its command,
-/// and so is one about a call never seen. A broken message still counts once
-/// the notices have run out: it says nothing, and new requests about either
-/// call are cancelled.
+/// and so is one about a call never seen. A damaged notification still
+/// counts once the notices have run out: it says nothing, and new requests
+/// about either call are cancelled.
 #[test]
 fn output_that_is_not_json_keeps_requests_working() {
     let mut agent = resumable();

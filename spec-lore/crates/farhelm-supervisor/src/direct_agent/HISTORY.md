@@ -539,3 +539,17 @@ cited rule; nothing here is a current rule.
   wording. The start that the chat shows for such a repeat carries the kept details too, as far as Farhelm kept the
   action. Source: triage outcome `repeated-tool-start-blanks-approval-action.md`, plan
   `direct-approvals-show-the-action`.
+- 2026-12-25 (R-2G0T3, R-GB1W8): a damaged protocol message that is not a notification now counts as lost output, as an
+  overlong one does. This replaces the treatment confirmed on 2026-12-22 and recorded on 2026-12-23, under which every
+  line that starts as a JSON object and does not parse cost only the running calls' kept details: a damaged permission
+  request or answer then left the agent, a start or a `/clear` waiting without a way out, sometimes without a notice. It
+  also narrows the exemption for a `session/load` replay agreed on 2026-12-23
+  (`product-council/decisions/2026-12-23-damaged-message-approval-leftovers.md`): a damaged notification there still has
+  no effect beyond the notice, but any other damaged message fails the start, as an overlong one does. The maintainer
+  decided on 2026-12-24 that a damaged message gets the overlong line's recovery, and approved the wording, which
+  includes that a stray line that opens like a message counts as one. The planner chose the rest. Repairing the damaged
+  character, which the triage outcome allowed instead or as well, was left out, since an approval would then show
+  something the agent did not write. Skipping the recovery until `initialize` is answered was left out too, since it
+  would leave a start waiting on a damaged first answer. No shipped agent has been seen to write such a request or
+  answer. Source: triage outcome `trailing-broken-line-permission-request-unanswered.md`, plan
+  `direct-approvals-show-the-action`.

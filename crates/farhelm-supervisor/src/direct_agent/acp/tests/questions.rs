@@ -817,28 +817,44 @@ fn a_form_may_leave_out_what_acp_gives_a_default() {
 }
 
 /// Why: one bad character makes a whole line unreadable, half of an emoji's
-/// escape for one, and the line is then handled as stray output, which is
-/// quoted in a warning. A form is no stray output: it may ask for something
-/// secret, and its words stay out of warnings (R-FW5K0). A banner still has
-/// to be quoted, or nobody could tell what the agent printed.
+/// escape for one. A form may ask for something secret, and its words stay
+/// out of warnings, whether the line counts as a damaged message or, inside
+/// a list, as stray output (R-FW5K0). A banner still has to be quoted, or
+/// nobody could tell what the agent printed.
 ///
-/// Specified: where forms were offered, a line that starts like a message
-/// and cannot be read, alone or in a list, gets a warning that repeats none
-/// of it. Nothing is answered, since the ID is as unreadable as the rest,
-/// and nothing waits. Other stray output is quoted there too.
+/// Specified: where forms were offered, no event repeats anything of such a
+/// form. Nothing is answered, since the ID is as unreadable as the rest, and
+/// nothing waits. Alone, or after a space, the line is a damaged message: a
+/// warning says that one was ignored, and the turn is uncertain, so that an
+/// Interrupt ends it (R-2G0T3). Inside a list it is stray output with one
+/// warning. Other stray output is quoted there too.
 #[test]
 fn an_unreadable_form_is_not_quoted() {
     let broken = serde_json::to_string(&note_form(json!(5)))
         .expect("encodes")
         .replace("What should I use?", r"SECRET-WORDS \ud83d");
     assert!(broken.contains(r"SECRET-WORDS \ud83d"), "premise");
-    for line in [broken.clone(), format!(" {broken}"), format!("[{broken}]")] {
+    for (line, message) in [
+        (broken.clone(), true),
+        (format!(" {broken}"), true),
+        (format!("[{broken}]"), false),
+    ] {
         let mut agent = mid_turn();
         let (sent, events) = step_raw(&mut agent, line.as_bytes());
         assert_eq!((sent, waiting(&agent)), (vec![], vec![]), "{line}");
-        let warned = only_warning(&events, &line);
-        assert!(warned.contains("not a protocol message"), "{warned}");
-        assert!(!warned.contains("SECRET"), "{warned}");
+        assert!(!format!("{events:?}").contains("SECRET"), "{events:?}");
+        let uncertain = agent.driver.view().turn.map(|turn| turn.uncertain);
+        assert_eq!(uncertain, Some(message), "{line}");
+        if message {
+            assert_eq!(
+                warned_since(&agent, agent.events.len() - events.len()),
+                [DAMAGED_MESSAGE, OUTPUT_LOST_TEXT],
+                "{line}"
+            );
+        } else {
+            let warned = only_warning(&events, &line);
+            assert!(warned.contains("not a protocol message"), "{warned}");
+        }
     }
     let mut agent = mid_turn();
     let (_, events) = step_raw(&mut agent, b"Loading plugins");
