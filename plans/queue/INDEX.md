@@ -35,7 +35,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `rules-hosts-and-app.md` — Make the rules for hosts, sandboxes, the Mac app and dictation say what Farhelm really does, with no change in the app. (after `hosts-reconnect-with-reasons.md`, `ssh-sign-in-completes.md`)
 - [complete] `rules-sessions-and-launching.md` — Correct the rules for launching, restarting, deleting and listing sessions to match the app, and accept five gaps. (after `folders-stay-with-their-machine.md`)
 - [in-flight a32038] `launcher-finds-agents-and-models.md` — Make launcher search find the agent, model or folder you typed, keep typed model text, and never drop a launch without a word. (after `launch-answers-tell-the-truth.md`)
-- [pending] `trash-counts-and-warnings.md` — Keep Trash usable while a host frees space, and make its count, help and warnings say what is really going on.
+- [in-flight c64494] `trash-counts-and-warnings.md` — Keep Trash usable while a host frees space, and make its count, help and warnings say what is really going on.
 - [pending] `rules-reach-their-code.md` — Show everyone who changes Farhelm all the written rules for the code they touch, with no change to the app.
 - [pending] `stop-first-then-clear.md` — Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages. (after `chat-answers-match-the-screen.md`)
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
