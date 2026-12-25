@@ -35,6 +35,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit the size of the microphone name fix.** A microphone's name comes from outside Farhelm, so it could contain
+  characters that reorder the text around it. Farhelm now draws such names so that they can't. On 2026-12-25 the landing
+  monitor accepted this fix on your behalf at about 175 changed lines, 38 of them its test, instead of the about 100 set
+  in triage. The alternative was to leave the fix out and put the review finding back in the queue. You probably see no
+  difference with today's microphones. From plan `voice-stops-and-sends`.
 - **Revisit the size limit for the "Start guarded session instead" fix.** When you launch in yolo mode into a new
   checkout and answer Farhelm's question with "Start guarded session instead", the session can start in another checkout
   folder than the one the question named, if another session took that folder meanwhile. On 2026-12-25 the landing
