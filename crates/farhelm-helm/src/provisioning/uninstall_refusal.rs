@@ -17,6 +17,17 @@ pub(super) const TENSORLAKE_DELETE_INSTEAD: &str = "This host is a Tensorlake sa
      does not uninstall from it. Choose Delete sandbox instead, which terminates the sandbox and \
      deletes its snapshots";
 
+/// A host entry's name, quoted for a sentence that points the user at it.
+///
+/// Matches the GUI's label for the reserved default name; other names keep the
+/// user's alias.
+pub(super) fn listed_name(name: &str, kind: HostKind) -> String {
+    peer_text(match (kind, name) {
+        (HostKind::Local, "this machine") => "Local (this machine)",
+        _ => name,
+    })
+}
+
 /// Explain why an answering host cannot be checked before uninstalling it.
 ///
 /// Only these states offer Remove: no usable connection exists through this
@@ -89,15 +100,7 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
         }
         HostState::Duplicate { twin: owner, .. } => {
             let other = twin
-                .map(|(name, kind)| {
-                    // Match the GUI's label for the reserved default name;
-                    // other names keep the user's alias.
-                    let name = match (kind, name) {
-                        (HostKind::Local, "this machine") => "local (this machine)",
-                        _ => name,
-                    };
-                    peer_text(name)
-                })
+                .map(|(name, kind)| listed_name(name, kind))
                 .unwrap_or_else(|| format!("another entry (host {owner})"));
             let uninstall = match twin {
                 Some((_, HostKind::Local)) => "To remove Farhelm from the helm's own machine, \
@@ -264,7 +267,7 @@ mod tests {
             "{removed}"
         );
         assert_plain_remove_refusal(&removed);
-        for (name, shown) in [("desk", "desk"), ("this machine", "local (this machine)")] {
+        for (name, shown) in [("desk", "desk"), ("this machine", "Local (this machine)")] {
             let local = unusable_host(&state, Some((name, HostKind::Local))).unwrap();
             assert!(
                 local.contains(&format!("same machine as \"{shown}\"")),

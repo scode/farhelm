@@ -474,9 +474,10 @@ pub(super) type AutomaticAdmissionHold = (
 /// that does respond: another protocol version, an identity other than the
 /// one on record, no identity at all, or an identity another registry entry
 /// holds. Each message names the refusal and what to do about it, reusing
-/// the wording the hosts panel and the update step's trust check already
-/// use, so the run fails with the reason the panel shows instead of a bare
-/// "timed out". The whole sentence is the failure's context with an empty
+/// the wording the hosts panel already uses, so the run fails with the
+/// reason the panel shows instead of a bare "timed out".
+/// `twin` is the listed name of the entry a [`HostState::Duplicate`] points
+/// at, `None` when that entry is gone. The whole sentence is the failure's context with an empty
 /// second half, because [`BackendFailure::rendered`] labels that half as
 /// host stderr, which this is not. Builds and identities came from the
 /// peer, so they go through [`peer_text`] (escaped and bounded).
@@ -484,7 +485,7 @@ pub(super) type AutomaticAdmissionHold = (
 /// `Unreachable` and `Retired` deliberately get no early stop: the attach
 /// step's fresh window outlasts an unreachable verdict, and anything else is
 /// left to its ordinary 30-second budget.
-fn attach_refusal(state: &HostState) -> Option<BackendFailure> {
+fn attach_refusal(state: &HostState, twin: Option<&str>) -> Option<BackendFailure> {
     const REFUSED: &str = "the helm refused the supervisor this run installed";
     let sentence = match state {
         HostState::VersionSkew {
@@ -514,11 +515,9 @@ fn attach_refusal(state: &HostState) -> Option<BackendFailure> {
         HostState::IdentityUnverified { recorded } => {
             format!("{REFUSED}: it {}", unverified_identity_remedy(recorded))
         }
-        HostState::Duplicate { twin, identity } => format!(
-            "{REFUSED}: identity {} belongs to host {twin}; remove that entry or change this \
-             one's destination, then press Retry",
-            peer_text(identity),
-        ),
+        HostState::Duplicate { identity, .. } => {
+            format!("{REFUSED}: {}", shared_identity(twin, identity))
+        }
         // Not a refusal of the supervisor, but just as final for this run:
         // nothing is dialed while the sandbox is suspended, so waiting out
         // the attach would only time out.
@@ -534,6 +533,38 @@ fn attach_refusal(state: &HostState) -> Option<BackendFailure> {
         _ => return None,
     };
     Some(BackendFailure::new(sentence, ""))
+}
+
+/// Why a host listed twice is refused, and the way out: `twin` is the other
+/// entry's listed name ([`super::uninstall_refusal::listed_name`]).
+///
+/// The host stays marked as listed twice until Retry, so the other entry may
+/// be gone by now (`None`). Asking the user to remove it would then be advice
+/// they can't follow; Retry alone is what's left.
+fn shared_identity(twin: Option<&str>, identity: &str) -> String {
+    let identity = peer_text(identity);
+    match twin {
+        Some(twin) => format!(
+            "{twin} in your list of hosts has the same host ID ({identity}). Remove that host or \
+             change this host's destination, then choose Retry"
+        ),
+        None => format!(
+            "another host had the same host ID ({identity}), but it has since been removed. \
+             Choose Retry to connect this host"
+        ),
+    }
+}
+
+/// Why Update is refused for a host that reports another identity than the
+/// recorded one, whether the connection, planning's own check or the last check
+/// after confirmation saw it.
+fn changed_identity_refusal(recorded: &str, reported: &str) -> String {
+    format!(
+        "Farhelm can't update this host because it now reports host ID {} instead of the \
+         expected {}. Choose Adopt or fix this host's destination first.",
+        peer_text(reported),
+        peer_text(recorded),
+    )
 }
 
 /// An answered hello with no identity calls for a fresh report or a registry change.
@@ -1968,8 +1999,11 @@ impl ProvisioningService {
                 reason.to_string(),
             )));
         }
-        self.require_update_trusted(host)
-            .map_err(anyhow::Error::new)?;
+        if let Some(refusal) = self.untrusted_update_refusal(host).await? {
+            return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
+                refusal,
+            )));
+        }
         let original_target = self.probe_target_for_row(&row).await?;
         if let (Some(intent), Some(setup)) = (interactive, &self.setup_sign_in) {
             setup
@@ -2014,13 +2048,9 @@ impl ProvisioningService {
                 if let (Some(recorded), Some(reported)) = (&row.host_identity, &host_identity)
                     && recorded != reported
                 {
-                    // Variant roles: `actual` = helm.db's value, `expected` =
-                    // the caller's; see HostStoreError::IdentityMismatch.
-                    return Err(anyhow::Error::new(HostStoreError::IdentityMismatch {
-                        host,
-                        expected: reported.clone(),
-                        actual: Some(recorded.clone()),
-                    }));
+                    return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
+                        changed_identity_refusal(recorded, reported),
+                    )));
                 }
                 expected_identity = expected_identity.or(host_identity);
                 if row.kind.has_remote_install() {
@@ -2521,17 +2551,13 @@ impl ProvisioningService {
                     ));
                 }
                 if let Some(status) = &status {
-                    // The connection snapshot supplies the twin's ID, while the
-                    // registry supplies its current display name and whether it
-                    // has a panel uninstall action. A removed twin still gets a
-                    // useful fallback; neither lookup grants authority
-                    // to uninstall anything through this unusable connection.
+                    // The twin's kind says whether it has a panel uninstall
+                    // action. A removed twin still gets a useful fallback;
+                    // neither lookup grants authority to uninstall anything
+                    // through this unusable connection.
                     let twin = if let HostState::Duplicate { twin, .. } = &status.state {
-                        self.store
-                            .list_hosts()
+                        self.twin_row(*twin)
                             .await?
-                            .into_iter()
-                            .find(|row| row.id == *twin)
                             .map(|row| (row.display_name(), row.kind))
                     } else {
                         None
@@ -3415,12 +3441,12 @@ impl ProvisioningService {
                     .require_registration_unchanged(host, registration)
                     .await?;
                 self.require_provisionable_lifecycle(&row)?;
-                self.require_update_trusted(host)?;
+                self.require_update_trusted(host).await?;
                 // An automatic Update has already had its chance to ask during planning. If its master
                 // expires while the files download, the same batch probe fails with ordinary progress.
                 if !automatic && let Some(setup) = &self.setup_sign_in {
                     setup.establish_for_run(&target.transport, host).await?;
-                    self.require_update_trusted(host)?;
+                    self.require_update_trusted(host).await?;
                 }
                 let observation = self.backend.probe(target).await?;
                 let (plan, discovered) = match observation {
@@ -3464,12 +3490,7 @@ impl ProvisioningService {
                                 }
                                 Some(reported) if reported != expected => {
                                     return Err(BackendFailure::new(
-                                        format!(
-                                            "the supervisor identity changed after UPDATE planning. \
-                                             Expected {}, reported {}. Plan again.",
-                                            peer_text(expected),
-                                            peer_text(reported),
-                                        ),
+                                        changed_identity_refusal(expected, reported),
                                         "",
                                     ));
                                 }
@@ -3711,6 +3732,41 @@ impl ProvisioningService {
         }
     }
 
+    /// The listed name of the other entry `state` points at when it is a
+    /// [`HostState::Duplicate`]. `None` for any other state, and once that
+    /// entry is gone.
+    async fn twin_name(&self, state: &HostState) -> anyhow::Result<Option<String>> {
+        let HostState::Duplicate { twin, .. } = state else {
+            return Ok(None);
+        };
+        let row = self.twin_row(*twin).await?;
+        Ok(row.map(|row| super::uninstall_refusal::listed_name(&row.display_name(), row.kind)))
+    }
+
+    /// The registry's current row for the other entry a
+    /// [`HostState::Duplicate`] names, for its display name: the connection
+    /// snapshot carries only an internal id. `None` once that entry is gone.
+    async fn twin_row(&self, twin: HostId) -> anyhow::Result<Option<HostRow>> {
+        let rows = self.store.list_hosts().await?;
+        Ok(rows.into_iter().find(|row| row.id == twin))
+    }
+
+    /// [`Self::untrusted_update_refusal`] as a run's failure, for the check
+    /// after confirmation.
+    async fn require_update_trusted(&self, host: HostId) -> Result<(), BackendFailure> {
+        match self.untrusted_update_refusal(host).await {
+            Ok(None) => Ok(()),
+            Ok(Some(refusal)) => Err(BackendFailure::new(refusal, "")),
+            Err(error) => Err(BackendFailure::new(
+                format!("Couldn't read your list of hosts: {error:#}"),
+                "",
+            )),
+        }
+    }
+
+    /// Why UPDATE is refused over an open identity or ownership decision, as
+    /// one sentence for the user, or `None` when it may go ahead.
+    ///
     /// UPDATE cannot resolve an identity decision that the connection
     /// manager has deliberately frozen for the user. Refusing both while
     /// planning and immediately before mutation closes the confirmation
@@ -3729,27 +3785,22 @@ impl ProvisioningService {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn require_update_trusted(&self, host: HostId) -> Result<(), BackendFailure> {
+    async fn untrusted_update_refusal(&self, host: HostId) -> anyhow::Result<Option<String>> {
         let Some(state) = self.manager.state(host) else {
-            return Ok(());
+            return Ok(None);
         };
-        match state {
-            HostState::IdentityMismatch { recorded, reported } => Err(BackendFailure::new(
-                "UPDATE is refused while the host identity is frozen",
-                format!(
-                    "recorded {recorded:?}, reported {reported:?}; adopt the identity or fix the destination first"
-                ),
-            )),
-            HostState::Duplicate { twin, identity } => Err(BackendFailure::new(
-                "UPDATE is refused while the host duplicates another registry row",
-                format!(
-                    "identity {identity:?} belongs to host {twin}; remove that entry or change this \
-                     one's destination, then press Retry"
-                ),
-            )),
-            HostState::OwnedElsewhere { owner, .. } => {
-                Err(BackendFailure::new(owner_refusal(&owner), ""))
+        Ok(match state {
+            HostState::IdentityMismatch { recorded, reported } => {
+                Some(changed_identity_refusal(&recorded, &reported))
             }
+            HostState::Duplicate { ref identity, .. } => {
+                let twin = self.twin_name(&state).await?;
+                Some(format!(
+                    "Farhelm can't update this host because {}.",
+                    shared_identity(twin.as_deref(), identity)
+                ))
+            }
+            HostState::OwnedElsewhere { owner, .. } => Some(owner_refusal(&owner)),
             HostState::SignInNeeded
             | HostState::Connecting { .. }
             | HostState::Unreachable { .. }
@@ -3760,8 +3811,8 @@ impl ProvisioningService {
             | HostState::Stopped { .. }
             | HostState::Suspended { .. }
             | HostState::Retired { .. }
-            | HostState::Deleting { .. } => Ok(()),
-        }
+            | HostState::Deleting { .. } => None,
+        })
     }
 
     async fn finish_use_as_is(
@@ -4175,13 +4226,18 @@ impl ProvisioningService {
                     "",
                 ));
             }
-            if (ticket.is_some_and(|ticket| status.refusal_attempt > ticket)
+            if ticket.is_some_and(|ticket| status.refusal_attempt > ticket)
                 || sign_in_ticket
                     .as_ref()
-                    .is_some_and(|ticket| ticket.sees_refusal(status.refusal_attempt)))
-                && let Some(failure) = attach_refusal(&status.state)
+                    .is_some_and(|ticket| ticket.sees_refusal(status.refusal_attempt))
             {
-                return Err(failure);
+                // Without this error, a list that can't be read would be told as the other entry being removed.
+                let twin = self.twin_name(&status.state).await.map_err(|error| {
+                    BackendFailure::new(format!("Couldn't read your list of hosts: {error:#}"), "")
+                })?;
+                if let Some(failure) = attach_refusal(&status.state, twin.as_deref()) {
+                    return Err(failure);
+                }
             }
             if matches!(
                 status.state,

@@ -13,7 +13,7 @@ Nothing said beforehand that the old installation was gone.
 
 `fail_action` (`crates/farhelm-helm/src/provisioning/service.rs:3930-3936`) appends the advice to run again to every
 failed setup or update, whatever the cause. `attach_refusal` (483 to 533) has already written the right remedy into the
-reason. The same suffix follows 'remove that entry or change this one's destination, then press Retry', 'Use Take over
+reason. The same suffix follows 'Remove that host or change this host's destination, then choose Retry', 'Use Take over
 in Hosts first' and 'Sign-in needed. Use Sign in ...'.
 
 `require_update_trusted` (about 3705) then refuses the rerun. Planning goes ahead when nothing answers
