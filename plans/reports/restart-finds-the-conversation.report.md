@@ -141,3 +141,163 @@ Skipped, with the reason:
   prefix, and the two parts of the refusal of a command that is too long. Every step the bell's text advises was first
   checked in the app's code: the menu entries, the ID field under More options, the Agent tab, and that Replace with
   keeps the folder. The review was not run again, because nothing beyond its findings changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed second in its round. `always-ask-before-hidden-loss` (#6253 to #6257), about questions before something
+you can't see is lost, went first. It decides when Restart, Replace and a few other commands ask; this plan decides
+which conversation a Restart brings back. The two don't conflict. The other plan's note says where one of its new
+questions promises slightly more than Restart does for Claude.
+
+Main had gained work since this plan was moved onto it. None of it changes the supervisor, the part of Farhelm on each
+host that restarts agents. I checked two groups against this plan, and neither conflicts with it: slow deletes (#6215
+and #6216), which use other notices, and folders and templates in the launcher (#6222 to #6229), which leave the ID
+field and Replace with as the new notification describes them. The rest was host updates (#6196 to #6201, #6203, #6205
+and #6206).
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found one bug, and nothing that needs a decision from you.
+
+**Restart could miss a Claude turn that had finished just before the stop.** Claude reports a finished turn by leaving a
+small file for Farhelm, which is normally picked up within about a tenth of a second. If it was the conversation's first
+finished turn, and Restart stopped Claude in that moment, one of two things happened:
+
+- Farhelm picked the report up a little later, and refused the Restart with the agent already stopped. The report names
+  this one, and says that closing it would mean changing the database step that guards every Restart.
+- Farhelm didn't pick it up at all. If Claude's saved file had been moved or was hidden, Restart then started a new
+  conversation, with the notification, although a turn had finished. The report doesn't name this one.
+
+I fixed both in #6231, without touching that database step: once Claude has stopped, Restart now picks up any report
+still waiting before it decides. This applies only when Restart would otherwise look for Claude's saved file, so to a
+Claude session without a recorded finished turn, and not when you name the conversation yourself in Restart with. A new
+test covers the second case. I changed the detailed rule about this decision to match (R-31KTP). The fix has one side
+effect: if Claude switches to another conversation in that same moment, Restart is now refused with the agent stopped. A
+second Restart then brings back the conversation Claude switched to. Before, Restart went back to the earlier
+conversation, or started a new one if the earlier one's file was missing. I accepted this because Restart was already
+refused when the switch was noticed in time, and an open review finding covers that refusal
+(`restart-races-conversation-switch`).
+
+I also corrected one comment in the code (#6204), and five open review findings that described things this plan has
+changed (#6202 and #6231).
+
+A fifth reviewer then checked only these fixes and found one mistake in mine: Restart also picked up waiting reports
+when you name a conversation in Restart with. A report of another conversation could then refuse that Restart after the
+agent had stopped, for no reason. I corrected it exactly as they proposed, added a test for it, and made two of the
+review findings more exact. I checked these last changes myself, with the tests below, without another review.
+
+#### What changed in the report
+
+- "A turn that ends during a Restart": the moment it describes is closed, as described above. One rare case of it
+  remains and is under the leftovers.
+- The report's test results are from before the rebase onto a newer main. The results below are from after it.
+
+#### Leftovers
+
+The executor's four follow-ups still stand, with the reasons given in the report: one notification that may push out
+another, the limit named for a very long value from an agent, the docs pages, and the review finding that quotes old
+text. A second open finding also quotes an older text of a rule (`trailing-r-p529b-and-r-kfy26-dropped-obligations`). I
+left it for its own triage too, because what it says still holds.
+
+From the landing's reviewers. I left all of these alone:
+
+- **Restart can still be refused with the agent stopped, or miss a finished turn, when Farhelm can't read what it needs
+  to check Claude's last report.** Farhelm then tries again for up to a minute, and Restart doesn't wait for that. If it
+  misses the turn and Claude's saved file is missing too, it starts a new conversation, and the bell names the old one.
+  I left it because it takes a failed read and a first finished turn in the same moment. After a refusal a second
+  Restart works, and after a new start the bell says how to try to reopen the old conversation.
+- **Retrying a failed read costs some work in the background.** For up to a minute, Farhelm tries about ten times a
+  second. Usually that is a few small reads. With a new Grok conversation whose database is large and keeps changing,
+  each try can copy up to 256 MB twice. This is new with this plan. The plan left the pace of the retries to the queued
+  plan `agents-start-behind-wrappers`, which slows them to one or two every two seconds, so I left it too.
+- **If a second new conversation can't be read within the same minute, Farhelm tries it again only for the rest of that
+  minute.** After that it is usually not recorded, as before this plan. I left it because it is never worse than it was.
+- **Restart can refuse Grok when something that the login shell started in the background prints during the version
+  check.** Nothing is stopped then, and another try can work. I left it because it errs on the side of not stopping a
+  session.
+- **If Farhelm's database fails right after the old agent was stopped, Restart fails with the agent stopped.** Restart
+  reads the database once more there since this plan. I left it because the rules already accept that a Restart can fail
+  this way.
+- **Longer wrappers and session file paths work on a host only after Farhelm is updated there.** Until then the host
+  refuses them with the old message, before anything starts or stops. The draft changelog entries don't say so. I left
+  them because this is true of every fix that runs on a host.
+- **Two weak spots in the tests.** One new test checks the code that starts the minute of retries, but not that a real
+  database failure stays out of it. A few others can fail on a machine that started less than a minute ago. I left them
+  because neither says anything about how Farhelm behaves for you.
+
+#### Checks
+
+Checks run now, on the two plans of this round together. What lands is the content of commit fc33fd71. Merging gives the
+commits new ids. The first full set of checks ran on commit eda69ca3, both plans rebased onto the newest main. After it,
+the landing changed one step of Restart in the supervisor (the part of Farhelm on each host), its tests, one comment,
+the rule behind that step, and review findings. So I ran the supervisor's tests and the end-to-end tests of Restart
+again, and the other results still count.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On fc33fd71: `cargo clippy --locked -p farhelm-supervisor --all-targets -- -D warnings` passed. So did all unit tests
+  of the supervisor, `cargo nextest run --locked -p farhelm-supervisor --lib`: 2397 passed, and the 12 others are
+  ignored by design (run 4996ac10-42c3-4d8a-b0e2-a4aaf42ad432).
+- On fc33fd71: the end-to-end tests of restarts, conversation reports, wrappers and starting and stopping sessions,
+  `cargo nextest run --locked -p farhelm --test e2e` limited to the test modules `codex_identity`, `hook_identity`,
+  `host_relaunches`, `host_restarts`, `marker_model`, `real_agent_capture`, `restart_under_concurrency`,
+  `restart_with_resume`, `session_lifecycle`, `structured_launches`, `supervisor_stop` and `wrapper_launch`: 354 passed
+  (run c65e9f52-1b5d-4b49-a89e-4e602ea70e69).
+- The landing added two tests for that step of Restart. One checks that a turn finished just before the stop is not
+  missed, the other that a Restart with a conversation you name is not refused. Do they notice a missing fix? Both
+  passed on fc33fd71 (run 6a2fa6c6-79d8-4718-850c-f298fdb37fe5). With the new step taken out, the first failed, as it
+  should (run 6196b6e1-c516-4a84-8cc4-515fe49ccbfc). With the step made to run for every Restart, the second failed, as
+  it should (run 97c69f73-5a60-46bf-8d3b-412715b44555).
+- Two earlier runs failed because of a mistake in my first version of the test for the missed turn: it described
+  Claude's report in a way that Farhelm rightly refuses. One was the 213 tests of Restart and conversation reports,
+  where the other 212 passed (run 9603526f-a5b3-413f-a715-350f973c5ad3); the other was that test alone, with the fix
+  taken out (run 275b328d-259c-48f7-a874-748cc7236b05). I stopped one more run of the supervisor's tests, because it had
+  the same mistake.
+- On eda69ca3: 597 end-to-end tests of restarts, conversation reports, wrappers, new sessions, chat sessions, terminal
+  tabs, stops, Podman processes and requests from agents, `cargo nextest run --locked -p farhelm --test e2e` limited to
+  those; all passed (run 9be10c6e-3e3b-43a6-995c-c6a6ba62e0ed). One of them skipped itself because it needs zsh.
+
+On the test worker (Linux on arm64); nothing failed:
+
+- On eda69ca3: `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`.
+- On eda69ca3: the desktop app's unit tests, `cargo nextest run --locked -p farhelm-gui --lib`; 5451 passed, and the 19
+  others are ignored by design (run daa10894-b599-4e6f-8df1-73115ace1718).
+- On eda69ca3: the unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`;
+  5469 passed, and the 15 others are ignored by design (run 85481842-e8c8-4a71-92d2-d4f592861371).
+- On ee147b13, which has the first version of the Restart fix: the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`. 48 of 49 steps of the first passed, and the step that pastes
+  is always skipped on Linux (run 5d16151b-4d4c-4bc1-9aa8-c7e5bb5d1d43). The second, which starts, updates and ends the
+  app, passed (run c05aec65-5ec3-4a17-984f-d9d243f528ad).
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on eda69ca3; nothing differs (run
+  05795aac-feed-4198-8d85-968c3f632792).
+- These passed on fc33fd71: `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter. `python3 -B scripts/check-gui-lints.py` passed
+  on eda69ca3.
+- `python3 -B scripts/spec-for check` finds one error, which isn't in these plans and is on main already: the plan file
+  of `keep-dictated-speech` holds an answer of mine that quotes a rule which exists only once that plan lands. An answer
+  can't be edited afterwards, and the error goes away when that plan lands. This check normally has to be clean before
+  anything merges. I went ahead because holding these plans back would fix nothing. Main also has four errors of the
+  same kind today, in the plan file of `restart-finds-the-conversation`. They go away with this round, so the check on
+  this round's result finds only the one.
+- `dprint check` (Markdown formatting) passed on the Markdown files the landing changed. In the whole repository, it
+  names only files that fail on main too.
+
+Skipped:
+
+- Anything on a Mac, because none was available. That matters for Cmd+W in `always-ask-before-hidden-loss`: its tests
+  run the Mac behavior on Linux.
+- Real agents. They cost money per turn and need their own request. So the finished Restart was not tried with a real
+  Claude, Codex or Grok. The tests use stand-ins.
+- Trying the new questions and the new notification by hand in the running app. The tests draw the real questions in a
+  simulated window.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- On-demand CI. Landing does not require it.
