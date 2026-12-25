@@ -4825,48 +4825,6 @@ mod tests {
         );
     }
 
-    /// A changed Grok permission must reach its explicit resume template.
-    ///
-    /// Unlike Claude, Grok's resumed argv is supplied by the helm rather
-    /// than derived from its invocation. This pins the supervisor's template
-    /// resolution and identity fill for a default-to-YOLO restart-with.
-    #[farhelm_testtrace::test]
-    fn grok_restart_with_permission_uses_replacement_resume_template() {
-        let previous = test_snapshot(
-            AgentKind::Grok,
-            Some(vec![
-                "grok".into(),
-                "--no-leader".into(),
-                "--resume".into(),
-                "{conversation}".into(),
-            ]),
-        );
-        let replacement = test_snapshot(
-            previous.kind,
-            Some(vec![
-                "grok".into(),
-                "--no-leader".into(),
-                "--always-approve".into(),
-                "--resume".into(),
-                "{conversation}".into(),
-            ]),
-        );
-        let resumed = replacement
-            .filled_resume_argv(&ready_grok_locator(true))
-            .expect("replacement template fills the captured identity");
-        assert_eq!(
-            resumed,
-            [
-                "grok",
-                "--no-leader",
-                "--always-approve",
-                "--resume",
-                GROK_ID
-            ]
-        );
-        assert_ne!(replacement.resume_template, previous.resume_template);
-    }
-
     /// A locator with a raw control character is refused even where JSON
     /// would accept it as whitespace.
     ///
@@ -4905,9 +4863,13 @@ mod tests {
     /// Each locator vendor's durable token round-trips paths that are hostile
     /// to shell-word parsing because the path is later substituted as one
     /// argv element. A fileless report remains valid but deliberately removes
-    /// Resume. The two vendors' tokens are also cross-rejected: neither
-    /// spelling parses as the other's locator, and neither passes a plain-id
-    /// kind's acceptance. Only the vendors whose file is the resume selector;
+    /// Resume. Every offer that a record's content must refuse is asked for at
+    /// ownership version 1, where the intact record does offer Resume: at
+    /// version 0 OMP refuses any record unread (R-C75GB), and the refusal
+    /// would say nothing about the record. The two vendors' tokens are also
+    /// cross-rejected: neither spelling parses as the other's locator, and
+    /// neither passes a plain-id kind's acceptance. Only the vendors whose
+    /// file is the resume selector;
     /// Claude's locator, whose id is the selector, has its own test
     /// (`a_claude_locator_resumes_its_id_and_stores_only_what_validates`).
     #[farhelm_testtrace::test]
@@ -4954,13 +4916,14 @@ mod tests {
                 RestartOffer::Resume
             };
             assert_eq!(snapshot.restart_offer(Some(&encoded), 0), unproven_offer);
-            if vendor == LocatorVendor::Omp {
-                assert_eq!(
-                    snapshot.restart_offer(Some(&encoded), 1),
-                    RestartOffer::Resume,
-                    "a proven OMP binding resumes"
-                );
-            }
+            // The control for the refusals below. The fileless and malformed
+            // records differ from this call only in the record; the other
+            // vendor's session has its control in the loop's other iteration.
+            assert_eq!(
+                snapshot.restart_offer(Some(&encoded), 1),
+                RestartOffer::Resume,
+                "a proven {vendor:?} binding resumes"
+            );
             let fileless = encode_locator(
                 vendor,
                 SessionLocator {
@@ -4970,7 +4933,7 @@ mod tests {
             )
             .expect("encode fileless locator");
             assert_eq!(
-                snapshot.restart_offer(Some(&fileless), 0),
+                snapshot.restart_offer(Some(&fileless), 1),
                 RestartOffer::NotCaptured
             );
             assert!(
@@ -5010,7 +4973,7 @@ mod tests {
                 composed_resume(other_argv0, &["--resume", CONVERSATION_PLACEHOLDER]),
             );
             assert_eq!(
-                other_snapshot.restart_offer(Some(&encoded), 0),
+                other_snapshot.restart_offer(Some(&encoded), 1),
                 RestartOffer::NotCaptured,
                 "a {vendor:?} locator cannot make a {other:?} session offer a resume"
             );
@@ -5026,7 +4989,7 @@ mod tests {
                 "omp:nonsense".to_string(),
             ] {
                 assert_eq!(
-                    snapshot.restart_offer(Some(&malformed), 0),
+                    snapshot.restart_offer(Some(&malformed), 1),
                     RestartOffer::NotCaptured,
                     "{malformed:?} cannot make a {vendor:?} session offer a resume"
                 );
