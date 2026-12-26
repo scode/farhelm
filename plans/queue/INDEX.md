@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 3b1ede] `tests-gui-sessions.md` — Repair or add seven checks of the session list, the unreachable-host card, dictation, focus and file links. (after `keep-dictated-speech.md`, `host-settings-keep-edits.md`, `session-pane-cards-offer-help.md`)
 - [complete] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
 - [complete] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
-- [complete] `rules-sessions-and-launching.md` — Correct the rules for launching, restarting, deleting and listing sessions to match the app, and accept five gaps. (after `folders-stay-with-their-machine.md`)
+- [landing 318c4a] `rules-sessions-and-launching.md` — Correct the rules for launching, restarting, deleting and listing sessions to match the app, and accept five gaps. (after `folders-stay-with-their-machine.md`)
 - [in-flight 47c85e] `launcher-finds-agents-and-models.md` — Make launcher search find the agent, model or folder you typed, keep typed model text, and never drop a launch without a word. (after `launch-answers-tell-the-truth.md`)
 - [complete] `trash-counts-and-warnings.md` — Keep Trash usable while a host frees space, and make its count, help and warnings say what is really going on.
 - [complete] `rules-reach-their-code.md` — Show everyone who changes Farhelm all the written rules for the code they touch, with no change to the app.
