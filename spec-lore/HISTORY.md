@@ -1832,6 +1832,11 @@ retired: R-976QA
 
 ## Hosts and host entries
 
+- 2026-12-26 (R-MXNY1, R-8A4M7) The maintainer authorized these changes with the
+  `host-setup-update-and-uninstall-follow-ups` plan. A container host's address may start reaching a different account.
+  **Keep sessions running** applies only to the machine and account whose warning was shown. A later check that can't
+  read the setting no longer dismisses a confirmed warning.
+
 - 2026-12-20 (R-EGQGR, R-6HA0W, R-JKZVP) The maintainer confirmed that a sandbox found suspending is still possibly
   billing. Hosts shows **Suspending…** with the observation time, without attributing the request or raising an
   attention problem. A confirmed missing or terminated sandbox is no longer running even though its host still needs

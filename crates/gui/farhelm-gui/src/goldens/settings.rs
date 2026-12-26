@@ -1210,14 +1210,18 @@ fn containers_scene(
             usable: true,
             reason: None,
             lingering_command: None,
+            check_id: Some(1),
+            lingering_target: None,
+            lingering_unverified: false,
         });
     }
     if second_host_warns {
-        hosts[1]
+        let check = hosts[1]
             .container_check
             .as_mut()
-            .expect("every scene host was given a check")
-            .lingering_command = Some("sudo loginctl enable-linger dev".into());
+            .expect("every scene host was given a check");
+        check.lingering_command = Some("sudo loginctl enable-linger dev".into());
+        check.lingering_target = Some("shown".into());
     }
     let fixture = SettingsFixture {
         hosts,

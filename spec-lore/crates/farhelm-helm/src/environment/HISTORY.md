@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-1PB86) The maintainer authorized binding the button to the displayed warning with the
+  `host-setup-update-and-uninstall-follow-ups` plan. A fresh check alone could claim a replacement machine and turn
+  lingering on there when the address behind an unused entry changed.
+
 - 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
   until the container host's own Farhelm was connected, although the start never went through it. No reason for that
   wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome

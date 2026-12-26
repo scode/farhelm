@@ -49,6 +49,8 @@
 //!   completion's more specific explanation until the next operation on that key starts (R-FYHV7). A
 //!   partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
 //!   refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
+//!   A lingering identity refusal moves to a display key because a retry may finish without checking the host again
+//!   (`Operations::note_lingering_mismatch`).
 //! - A refusal is more than words. Its completion gets a [`Refusal`]: the words, the reply's status and the helm-only
 //!   markers the reply carried ([`HelmMarker`]), so a feature tells a refusal it answers (a YOLO launch to confirm, a
 //!   host busy with another operation, a timeout whose work goes on) from one it only shows, without reading the
@@ -445,6 +447,8 @@ enum Key {
     /// A container host's lingering, by the host's registry id: apart from the host's own key, so turning it on never
     /// makes anything else about the host busy (R-RY5HT).
     Lingering(String),
+    /// Display only. No work runs on this key.
+    LingeringMismatch(String),
     /// A named credential of the helm's catalog, by its name, which the helm never changes after creation.
     Credential(String),
     /// Serializes register, edit and delete on the same custom-agent ID.
@@ -530,11 +534,16 @@ impl OpKey {
         OpKey(Key::Trash(host.to_owned()))
     }
 
-    /// The lingering of a container host's account, by the host's registry id: one key per host, so the buttons in
-    /// Settings and the launcher are one operation with one busy state and one refusal ([`Work::EnableLingering`]).
+    /// One request key per container host, by its registry id, so the buttons in
+    /// Settings and the launcher share one request and its result ([`Work::EnableLingering`]).
     /// Distinct from [`OpKey::host`], whose busy state is the host's registry operations'.
     pub(crate) fn lingering(host: &str) -> OpKey {
         OpKey(Key::Lingering(host.to_owned()))
+    }
+
+    /// Both surfaces keep the last identity refusal here until another check finishes (R-8A4M7).
+    pub(crate) fn lingering_mismatch(host: &str) -> OpKey {
+        OpKey(Key::LingeringMismatch(host.to_owned()))
     }
 
     /// A named credential of the helm's catalog, by its name: the key names the resource a save acts on (its creation,
@@ -966,6 +975,9 @@ pub struct Failure {
     /// was refused or failed. The line then says so at its end, since the setting holds although nothing was replaced
     /// (R-Y0FQK). `None` for all other work.
     pub(crate) yolo_allowed_on: Option<HostText>,
+    /// A lingering mismatch can outlive the warning itself. The next
+    /// finished check after this one retires the mismatch on both surfaces.
+    pub(crate) lingering_mismatch_at: Option<u64>,
 }
 
 /// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
@@ -1102,8 +1114,8 @@ impl Operations {
     ///
     /// Starting clears the key's previous failure (the old app's rule: a row's error stays until the retry that
     /// supersedes it); short of a reset, the only other ways it goes are a hold of the key ([`Operations::hold`]),
-    /// which starts the key's new work as far as its views go, and [`Operations::forget`], from a feature that showed
-    /// it elsewhere.
+    /// which starts the key's new work as far as its views go, a feature calling [`Operations::forget`], or moving
+    /// the refusal to its own key (`Operations::note_lingering_mismatch`).
     ///
     /// `on_settled` runs after the store has recorded the outcome and notified, outside the store's update, so it may
     /// read the store. It is never called for a command the reset lost.
@@ -1215,6 +1227,7 @@ impl Operations {
                     bulk_skip: None,
                     recipe_users: Vec::new(),
                     yolo_allowed_on: None,
+                    lingering_mismatch_at: None,
                 },
             );
         }
@@ -1222,6 +1235,23 @@ impl Operations {
             outcome,
             user_moved_on: focus::has_moved_on(mark, cx),
         })
+    }
+
+    /// Pair the refusal with the check already pushed when the reply arrived.
+    /// The new account may also have lingering off. Its own press can fail
+    /// without a fresh check, so both answers have to fit at once.
+    pub(crate) fn note_lingering_mismatch(
+        &mut self,
+        host: &str,
+        check_id: u64,
+        cx: &mut Context<Operations>,
+    ) {
+        if let Some(mut failure) = self.failures.remove(&OpKey::lingering(host)) {
+            failure.lingering_mismatch_at = Some(check_id);
+            self.failures
+                .insert(OpKey::lingering_mismatch(host), failure);
+            cx.notify();
+        }
     }
 
     /// Record a partial result of `work` on `key` in the place a refusal goes ([`Operations::failure`]), with the same
@@ -1396,6 +1426,7 @@ impl Operations {
                 bulk_skip: None,
                 recipe_users: Vec::new(),
                 yolo_allowed_on: None,
+                lingering_mismatch_at: None,
             },
         );
         cx.notify();

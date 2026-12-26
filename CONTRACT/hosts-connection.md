@@ -541,7 +541,8 @@ prevent that.
 Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's setup, Update and Uninstall (R-HG9BC), and an
 ordinary SSH host's credential choices and outbound tunnels. Saving either checks the identity the user saw, and
 adopting a new identity resets both (R-NQMYN). Forgetting a container host checks the recorded machine and account again
-at confirmation (R-S6JK2).
+at confirmation (R-S6JK2). Turning lingering on for a container host (**Keep sessions running**) checks that the host
+still reaches the machine and account whose warning was shown (R-8A4M7).
 
 enforced_by: review
 

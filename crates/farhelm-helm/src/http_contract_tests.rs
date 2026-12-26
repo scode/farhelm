@@ -314,6 +314,9 @@ fn host_list_body() -> serde_json::Value {
         usable: true,
         reason: None,
         lingering_command: None,
+        check_id: Some(1),
+        lingering_target: None,
+        lingering_unverified: false,
     });
     hosts[1].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
         checked_at: Some(1_700_000_300),
@@ -321,6 +324,9 @@ fn host_list_body() -> serde_json::Value {
         usable: false,
         reason: Some("Podman is not installed on this host".to_string()),
         lingering_command: None,
+        check_id: Some(2),
+        lingering_target: None,
+        lingering_unverified: false,
     });
     hosts[8].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
         checked_at: Some(1_700_000_400),
@@ -328,6 +334,9 @@ fn host_list_body() -> serde_json::Value {
         usable: true,
         reason: None,
         lingering_command: Some("sudo loginctl enable-linger dev".to_string()),
+        check_id: Some(3),
+        lingering_target: Some("a".repeat(64)),
+        lingering_unverified: true,
     });
     // An ordinary SSH host's own credential choices, every field set somewhere.
     // The local host and environment hosts leave `credentials` out.

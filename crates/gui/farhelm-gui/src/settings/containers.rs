@@ -259,8 +259,8 @@ impl Containers {
         self.check(cx);
     }
 
-    /// The store changed: end a refusal a newer result superseded, drop the lingering refusals of hosts that no longer
-    /// warn, and check the hosts that need it (the module docs).
+    /// A push can retire a refusal, including a lingering mismatch that
+    /// outlasted its warning, or bring a host that needs its first check.
     fn follow(&mut self, cx: &mut Context<Self>) {
         lingering::settle_refusals(cx);
         if self

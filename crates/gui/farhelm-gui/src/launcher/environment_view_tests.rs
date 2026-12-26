@@ -922,17 +922,43 @@ fn push_host1_lingering(
     cx: &mut gpui::VisualTestContext,
     command: Option<&str>,
 ) {
+    push_host1_check(
+        helm,
+        cx,
+        command.map(|cmd| (cmd, "shown-account")),
+        1,
+        false,
+        false,
+    );
+}
+
+/// Push checks with the same wall time, including a check in progress. Only
+/// completion of the next check can retire a mismatch, even on a fast host.
+fn push_host1_check(
+    helm: &mut FakeHelm,
+    cx: &mut gpui::VisualTestContext,
+    warning: Option<(&str, &str)>,
+    check_id: u64,
+    refreshing: bool,
+    unverified: bool,
+) {
     let mut hosts = fixture_hosts(&[0, 1, 2]);
     let check = &mut hosts.entries[0].value["container_check"];
     assert_eq!(check["usable"], json!(true), "premise: host1 is usable");
-    check["lingering_command"] = json!(command);
+    check["lingering_command"] = json!(warning.map(|(command, _)| command));
+    check["lingering_target"] = json!(warning.map(|(_, target)| target));
+    check["check_id"] = json!(check_id);
+    check["refreshing"] = json!(refreshing);
+    check["lingering_unverified"] = json!(unverified);
     helm.push(CollectionChanges {
         collection: hosts.collection,
         meta: hosts.meta,
         upsert: hosts.entries,
         remove: Vec::new(),
     });
-    test_support::settle(cx);
+    // click_in_body sends the press directly. Present the account first,
+    // as the shared button requires for both keyboard and pointer presses.
+    test_support::show_next_frame(cx);
 }
 
 /// Whether the button under `id` takes a press; `None` when it is not drawn. A busy button is drawn and takes none.
@@ -989,6 +1015,7 @@ fn the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches(
     let enable = pressed.remove(0);
     assert_eq!(enable.method, farhelm_helm_client::Method::Post);
     assert_eq!(enable.path, "/api/hosts/1/enable-lingering");
+    assert_eq!(enable.body, Some(json!({"target": "shown-account"})));
     assert_eq!(takes_press(cx, ENABLE), Some(false), "busy while it is out");
 
     test_support::click(cx, "launcher-launch");
@@ -1001,6 +1028,7 @@ fn the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches(
     );
 }
 
+/// A replacement account on the same host keeps the button focused. Enter must wait for that account to be shown.
 /// The button goes a moment after it worked, often with focus still on it. Focus must then stay in the launcher
 /// (R-KR9GC), and must not land on Launch itself, where Space would launch too. Specified: with the button focused and
 /// pressed with Enter, answered 204, and the warning pushed away, another control of the launcher has focus, it is not
@@ -1034,11 +1062,38 @@ fn the_lingering_button_leaves_focus_in_the_launcher_when_it_goes(cx: &mut TestA
         Some(ENABLE),
         "premise: Tab reaches the button"
     );
+    test_support::show_next_frame(cx);
+    let mut hosts = fixture_hosts(&[0, 1, 2]);
+    let check = &mut hosts.entries[0].value["container_check"];
+    check["lingering_command"] = json!("sudo loginctl enable-linger replacement");
+    check["lingering_target"] = json!("replacement-account");
+    check["check_id"] = json!(2);
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert!(
+        name_of(cx, "launcher-lingering-1-remedy")
+            .unwrap()
+            .contains("replacement")
+    );
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(ENABLE));
+    // keys() would present the replacement before delivering Enter.
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(helm.commands(), [], "the new account wasn't shown yet");
     keys(cx, "enter");
     let pressed = answer_except(&mut helm, cx, |command| {
         command.path == "/api/hosts/1/enable-lingering"
     });
     assert_eq!(pressed.len(), 1, "premise: Enter presses it: {pressed:?}");
+    assert_eq!(
+        pressed[0].body,
+        Some(json!({"target":"replacement-account"}))
+    );
     helm.reply(pressed[0].id, 204, None);
     test_support::settle(cx);
 
@@ -1053,6 +1108,149 @@ fn the_lingering_button_leaves_focus_in_the_launcher_when_it_goes(cx: &mut TestA
         command.path == "/api/environment-sessions"
     });
     assert_eq!(launches, []);
+}
+
+/// Press in Settings over the launcher. The check triggered by that press
+/// reaches a different account and arrives before the refusal. Whether that
+/// account has its own warning determines whether a retry is possible.
+fn lingering_mismatch<'a>(
+    cx: &'a mut TestAppContext,
+    replacement: Option<(&str, &str)>,
+) -> (FakeHelm, &'a mut gpui::VisualTestContext) {
+    let (mut helm, cx) = window_with(
+        cx,
+        container_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+    );
+    answer_except(&mut helm, cx, |_| false);
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        let opener = cx.focus_handle();
+        let section = crate::settings::Section::Containers;
+        assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
+    });
+    settle(cx);
+    answer_except(&mut helm, cx, |_| false);
+    push_host1_check(
+        &mut helm,
+        cx,
+        Some(("sudo loginctl enable-linger dev", "shown-account")),
+        4,
+        false,
+        true,
+    );
+    for place in ["launcher", "containers"] {
+        let warning = name_of(cx, &format!("{place}-lingering-1-warning")).unwrap();
+        assert!(
+            warning.contains("couldn't check whether the setting changed"),
+            "{warning}"
+        );
+        assert_eq!(
+            takes_press(cx, &format!("{place}-lingering-1-enable")),
+            Some(true)
+        );
+    }
+    test_support::click(cx, "containers-lingering-1-enable");
+    let commands = helm.commands();
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(commands[0].body, Some(json!({"target": "shown-account"})));
+    push_host1_check(&mut helm, cx, replacement, 5, false, false);
+    helm.reply(
+        commands[0].id,
+        409,
+        Some(json!(
+            "This host now reaches a different machine or account."
+        )),
+    );
+    settle(cx);
+    (helm, cx)
+}
+
+/// If the replacement account already lingers, losing both the warning and the
+/// answer would look like a successful change. Both surfaces keep that refusal
+/// without the button, even across a refresh start, until another check finishes
+/// in the same second.
+#[gpui::test]
+fn both_surfaces_keep_a_lingering_mismatch_until_the_next_check_finishes(cx: &mut TestAppContext) {
+    let (mut helm, cx) = lingering_mismatch(cx, None);
+    for refreshing in [false, true] {
+        if refreshing {
+            push_host1_check(&mut helm, cx, None, 5, true, false);
+        }
+        for place in ["launcher", "containers"] {
+            let refusal = name_of(cx, &format!("{place}-lingering-1-refused")).unwrap();
+            assert!(
+                refusal.contains("different machine or account"),
+                "{refusal}"
+            );
+            for part in ["warning", "enable", "remedy"] {
+                assert_eq!(
+                    takes_press(cx, &format!("{place}-lingering-1-{part}")),
+                    None
+                );
+            }
+        }
+    }
+    push_host1_check(&mut helm, cx, None, 6, false, false);
+    for place in ["launcher", "containers"] {
+        assert_eq!(name_of(cx, &format!("{place}-lingering-1-refused")), None);
+    }
+}
+
+/// A retry for the replacement can reuse a fresh check and fail without
+/// starting another. Both surfaces must keep the mismatch during the retry,
+/// show both refusals afterwards and retire only the mismatch at the next check.
+#[gpui::test]
+fn a_lingering_retry_keeps_the_mismatch_alongside_its_own_refusal(cx: &mut TestAppContext) {
+    let replacement = Some(("sudo loginctl enable-linger other", "replacement-account"));
+    let (mut helm, cx) = lingering_mismatch(cx, replacement);
+    let button = "containers-lingering-1-enable";
+    assert_eq!(takes_press(cx, button), Some(true));
+    assert!(
+        name_of(cx, "containers-lingering-1-remedy")
+            .unwrap()
+            .contains("enable-linger other")
+    );
+    test_support::click(cx, button);
+    let retry = helm.commands();
+    assert_eq!(retry.len(), 1, "{retry:?}");
+    assert_eq!(retry[0].path, "/api/hosts/1/enable-lingering");
+    assert_eq!(
+        retry[0].body,
+        Some(json!({"target": "replacement-account"}))
+    );
+    let alerts = [
+        "launcher-lingering-1-refused",
+        "containers-lingering-1-refused",
+    ];
+    for id in alerts {
+        assert!(
+            name_of(cx, id)
+                .unwrap()
+                .contains("different machine or account"),
+            "{id}"
+        );
+    }
+    helm.reply(retry[0].id, 500, Some(json!("Lingering was refused.")));
+    settle(cx);
+    for id in alerts {
+        let words = name_of(cx, id).unwrap();
+        assert!(
+            words.contains("different machine or account"),
+            "{id} {words}"
+        );
+        assert!(words.contains("Lingering was refused."), "{id} {words}");
+    }
+    push_host1_check(&mut helm, cx, replacement, 6, false, false);
+    for id in alerts {
+        let words = name_of(cx, id).unwrap();
+        assert!(
+            !words.contains("different machine or account"),
+            "{id} {words}"
+        );
+        assert!(words.contains("Lingering was refused."), "{id} {words}");
+    }
 }
 
 /// Both buttons for a host are one operation (R-KJ5VF). Settings can open over the launcher, and a second request, or a

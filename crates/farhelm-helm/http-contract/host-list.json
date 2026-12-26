@@ -36,7 +36,10 @@
         "refreshing": true,
         "usable": true,
         "reason": null,
-        "lingering_command": null
+        "check_id": 1,
+        "lingering_command": null,
+        "lingering_target": null,
+        "lingering_unverified": false
       }
     },
     {
@@ -70,7 +73,10 @@
         "refreshing": false,
         "usable": false,
         "reason": "Podman is not installed on this host",
-        "lingering_command": null
+        "check_id": 2,
+        "lingering_command": null,
+        "lingering_target": null,
+        "lingering_unverified": false
       },
       "credentials": {
         "claude": {
@@ -278,7 +284,10 @@
         "refreshing": false,
         "usable": true,
         "reason": null,
-        "lingering_command": "sudo loginctl enable-linger dev"
+        "check_id": 3,
+        "lingering_command": "sudo loginctl enable-linger dev",
+        "lingering_target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "lingering_unverified": true
       }
     },
     {

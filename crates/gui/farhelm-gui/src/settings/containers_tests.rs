@@ -72,6 +72,9 @@ fn container_host(
         usable: matches!(result, Some((_, None))),
         reason: result.and_then(|(_, reason)| reason.map(str::to_owned)),
         lingering_command: None,
+        check_id: result.map(|(at, _)| at),
+        lingering_target: None,
+        lingering_unverified: false,
     });
     view
 }
@@ -81,6 +84,7 @@ fn warning_host(id: i64, name: &str) -> HostView {
     let mut view = container_host(id, name, false, Some((100, None)));
     if let Some(check) = view.container_check.as_mut() {
         check.lingering_command = Some("sudo loginctl enable-linger dev".into());
+        check.lingering_target = Some("shown-account".into());
     }
     view
 }
@@ -1365,7 +1369,7 @@ fn a_check_refused_after_a_delete_still_shows(cx: &mut TestAppContext) {
 /// (R-R6TZG). Specified: with build-box usable and not lingering, and gpu-1 usable with no command pushed, both rows
 /// read Ready; only build-box has the warning, the button, the line saying what it covers and the administrator's
 /// command; opening the section and Refresh send only the leftovers read and the checks; and one press sends one `POST
-/// /api/hosts/7/enable-lingering` with no body.
+/// /api/hosts/7/enable-lingering` carrying the displayed target.
 #[gpui::test]
 fn a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it(
     cx: &mut TestAppContext,
@@ -1400,12 +1404,81 @@ fn a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it(
         paths(&pressed),
         [(Method::Post, "/api/hosts/7/enable-lingering".to_string())]
     );
-    assert_eq!(pressed[0].body, None);
+    assert_eq!(pressed[0].body, Some(json!({"target":"shown-account"})));
+}
+
+/// The replacement account may need the same button at the same spot. A
+/// pointer held across that change must authorize neither account. Only a
+/// new press, after presentation, may send the replacement's target.
+#[gpui::test]
+fn a_held_lingering_press_cannot_authorize_a_replacement_account(cx: &mut TestAppContext) {
+    const ENABLE: &str = "containers-lingering-7-enable";
+    let mut row = warning_host(7, "build-box");
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&row));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(pressable(cx, ENABLE), Some(true));
+    let at = center(cx, ENABLE);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    row.container_check.as_mut().unwrap().lingering_target = Some("replacement".into());
+    push_hosts(&mut helm, &[row], cx);
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(
+        center(cx, ENABLE),
+        at,
+        "premise: the replacement is under the pointer"
+    );
+    let at = crate::test_support::nudge_held_pointer(cx, at);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(sent(&mut helm), []);
+    click(cx, ENABLE);
+    let fresh = sent(&mut helm);
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].body, Some(json!({"target": "replacement"})));
+}
+
+/// Both accounts' buttons were on screen. Removing the first host moves
+/// the second button under the pointer. It must not accept a press at
+/// that spot until its new position has actually been presented.
+#[gpui::test]
+fn a_lingering_button_that_moved_under_the_pointer_waits_for_presentation(cx: &mut TestAppContext) {
+    const FIRST: &str = "containers-lingering-7-enable";
+    const SECOND: &str = "containers-lingering-8-enable";
+    let mut rows = [warning_host(7, "build-box"), warning_host(8, "gpu-1")];
+    rows[1].container_check.as_mut().unwrap().lingering_target = Some("second-account".into());
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &rows);
+    show_containers_with(&mut helm, cx, &[7, 8], listed(json!([]), &[]));
+    crate::test_support::show_next_frame(cx);
+    let at = center(cx, FIRST);
+    assert!(!crate::test_support::bounds(cx, SECOND).contains(&at));
+
+    let only = hosts(&rows[1..]);
+    helm.push(CollectionChanges {
+        collection: only.collection,
+        meta: only.meta,
+        upsert: only.entries,
+        remove: vec![HostView::key(7)],
+    });
+    settle(cx);
+    assert!(!drawn(cx, FIRST));
+    assert!(crate::test_support::bounds(cx, SECOND).contains(&at));
+    // The ordinary click helper would present the new layout first.
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(sent(&mut helm), []);
+    crate::test_support::show_next_frame(cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
+    let pressed = sent(&mut helm);
+    assert_eq!(pressed.len(), 1);
+    assert_eq!(pressed[0].path, "/api/hosts/8/enable-lingering");
+    assert_eq!(pressed[0].body, Some(json!({"target": "second-account"})));
 }
 
 /// The button's whole life from the keyboard. A disabled button would drop focus while it works, a second press must
-/// not send a second request, and a refusal explains a warning that is still there, so it must not outlive it: a host
-/// that warns again later, perhaps at another address, has not refused anything. Specified: Space on the button sends
+/// not send a second request, and a refusal by loginctl explains a warning that is still there. A host that warns
+/// again later, perhaps at another address, has not refused anything. Specified: Space on the button sends
 /// the request and leaves it focused, taking no press, while Space again sends nothing; a refusal shows its reason
 /// under the warning and the button takes presses again; the next press takes the reason away; answered 204, the
 /// warning stays until the push without the command takes it, its button and its command away, with focus on another
