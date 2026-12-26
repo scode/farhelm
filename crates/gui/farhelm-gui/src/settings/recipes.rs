@@ -647,8 +647,14 @@ impl Recipes {
         if self.editor.as_ref().map(Entity::entity_id) != Some(editor) {
             return;
         }
-        self.editor = None;
+        self.discard_editor(cx);
         focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
+    }
+
+    /// Drop the editor and its Delete question without focusing the list. Discard can leave Settings open on
+    /// Export & import. The close question calls this only for a listed draft (a pending Delete excludes it).
+    pub(super) fn discard_editor(&mut self, cx: &mut Context<Self>) {
+        self.editor = None;
         cx.notify();
     }
 

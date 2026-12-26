@@ -19,7 +19,7 @@
 - [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
 - [Sessions and window controls](#sessions-and-window-controls) (75)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (17)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (16)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
 - [Tunnels](#tunnels) (7)
 
@@ -1880,10 +1880,6 @@
 - [`refused-settings-save-shows-no-reason.md`](refused-settings-save-shows-no-reason.md) — Turning on ntfy alerts
   without a topic and pressing Save looks like nothing happened: the refusal is drawn at the bottom of the long
   Notifications page and the page does not scroll to it. Other Settings pages do the same.
-
-- [`export-result-below-fold.md`](export-result-below-fold.md) — After Export configuration, progress, success and
-  failure are drawn at the very bottom of the page under the separate Import card and are never scrolled to, so a failed
-  export can look as if nothing happened.
 
 - [`import-blockers-hard-to-act-on.md`](import-blockers-hard-to-act-on.md) — When sandboxes, containers or recipes block
   an import, the question doesn't say where to delete them, uses names the Hosts panel doesn't show, and must be

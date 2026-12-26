@@ -397,32 +397,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
   `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
-- **Clean up private export and import working copies on ordinary Quit.** Track active configuration export, import, and
-  import-inspection working directories in Farhelm's private data folder and remove them on ordinary Quit (matching how
-  partial export files in the chosen folder are cleaned up on quit, so temporary copies holding credentials are never
-  left behind), and add a test verifying that the real quit handler invokes that cleanup. From plan
-  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
-
-- **Keep refusing configuration imports across failed Retry attempts after a local identity conflict.** Once Farhelm has
-  observed this machine's local host report a changed or duplicate identity, keep refusing configuration imports across
-  failed **Retry** attempts until this machine's local host connects again or the conflict is resolved, while still
-  allowing imports during an ordinary offline outage with no known identity conflict. From plan
-  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
-
 - **Fix the error message when copying a remote file's contents to the clipboard is cut short.** When copying a file's
   contents from a remote host fails partway through after transfer begins, report that the file could not be read to the
   end, note that the host may have disconnected, and tell the user to try again—leaving the clipboard unchanged and
   keeping the helm-connection error when reaching the local helm itself fails. Closes
   `review_feedback_queue/cut-short-copy-blames-helm.md`. From plan `config-transfer-is-safe`. Plan:
   `plans/queue/file-transfer-errors-and-banners.md`.
-
-- **Keep export outcomes inside the Export card and block every Settings close route over an unseen export failure.** In
-  Settings → Export & import, place export progress and results inside the Export card (and import's inside the Import
-  card) and scroll them into view when they change. Mark Export & import in the Settings list on an unseen export
-  failure (treating an error hidden behind the unsaved-changes prompt or scrolled out of view as unseen), and make every
-  route out of Settings—Close, Discard, and Save—reveal an unseen export failure before closing while applying Save or
-  Discard to other Settings edits independently. Closes `review_feedback_queue/export-result-below-fold.md`. From plan
-  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
 
 - **Cancel chat permission requests with blank choice labels or missing, empty, or duplicate answer IDs.** Cancel any
   permission request in the chat interface whose answer choices include a missing, empty, or whitespace-only label, or a

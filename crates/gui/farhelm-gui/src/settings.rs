@@ -855,7 +855,7 @@ pub(crate) struct SettingsDialog {
     /// Search temporarily replaces the page. Keep its scroll offset in the dialog so clearing the query restores it.
     page_scroll: ScrollHandle,
     /// How the page drawn next scrolls to the refusal that stopped a waiting close ([`editing::CloseScroll`]), or to an
-    /// import's outcome ([`SettingsDialog::show_import_outcome`]), taken by that render. Navigation and search
+    /// outcome on Export & import ([`SettingsDialog::show_transfer_outcome`]), taken by that render. Navigation and search
     /// supersede it before layout: they drop it, since the page they show is not the refusal's.
     close_scroll: Option<editing::CloseScroll>,
     /// The footer's Close button. It is the one control a close stopped by missed hosts can leave focus on without
@@ -867,6 +867,9 @@ pub(crate) struct SettingsDialog {
     /// its page has not been drawn since. The page's row in the section list is marked meanwhile, and a close shows the
     /// page first (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
     unseen_refusal: Option<editing::CloseRefusal>,
+    /// Independent of a refused page Save. The export line survives an import, and drawing its page alone does
+    /// not mean the line was in view (R-6EQWQ).
+    unseen_export_failure: bool,
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
     /// whether Discard was drawn and Save busy ([`SettingsDialog::page_answers`]).
     page_frame: crate::prompt::ActionFrame<editing::PageAction, (bool, bool)>,
@@ -1010,6 +1013,7 @@ impl SettingsDialog {
             close_focus: cx.focus_handle().tab_stop(true),
             save_loop: None,
             unseen_refusal: None,
+            unseen_export_failure: false,
             page_frame: crate::prompt::ActionFrame::default(),
             custom_frame: crate::prompt::ActionFrame::default(),
             close_waiting: None,
@@ -1119,8 +1123,13 @@ impl SettingsDialog {
             self.open_custom_editor(key, window, cx);
         }
         if section == Section::Transfer && self.transfer.is_none() {
-            let (dialog, window) = (cx.weak_entity(), self.window);
-            self.transfer = Some(cx.new(|cx| transfer::Transfer::new(dialog, window, cx)));
+            let (dialog, handle) = (cx.weak_entity(), self.window);
+            let page = cx.new(|cx| transfer::Transfer::new(dialog, handle, cx));
+            cx.subscribe_in(&page, window, |dialog, _, event, window, cx| {
+                dialog.transfer_changed(event, window, cx);
+            })
+            .detach();
+            self.transfer = Some(page);
         }
         if section == Section::Containers && self.containers.is_none() {
             let surface = self.layer.map(|layer| (self.window, layer));
@@ -2081,7 +2090,7 @@ impl SettingsDialog {
     /// preference row whenever no save is out, but the failure line of a refused one would stay beside the imported
     /// value, so their drafts start anew as in [`SettingsDialog::new`]. That drops no save: an import is refused while a
     /// preference save is out (R-818J3). App's automatic-updates switch is this device's own setting, not part of an
-    /// import, and keeps its line. The Export & import page itself stays, since it is the one the import came from.
+    /// import, and keeps its line. Export & import stays too, including its export line and any unseen failure mark.
     fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
         self.checkout_fields = None;
         self.spare = Configured::new();
@@ -2154,13 +2163,10 @@ impl Render for SettingsDialog {
                 editing::PageEnd::Bottom => self.page_scroll.scroll_to_bottom(),
             }
             if let Some(reveal) = scroll.reveal() {
-                window.defer(cx, move |window, cx| {
-                    if let Some(control) = reveal.control() {
-                        focus::reveal_control(&control, window, cx);
-                    }
-                });
+                window.defer(cx, move |window, cx| reveal.show(window, cx));
             }
         }
+        self.watch_failure(window, cx);
         let page = if searching {
             div()
                 .flex_1()

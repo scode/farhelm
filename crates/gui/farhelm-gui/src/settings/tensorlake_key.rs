@@ -568,6 +568,10 @@ impl TensorlakeKey {
 
     /// Clear the typed replacement without sending a Clear command for the stored key.
     pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
+        // Settings can stay open after Discard. Only the form that asked may release the shared lock (R-6Z0H7).
+        if matches!(self.check, KeyCheckStep::Asking(_)) {
+            self.set_check(KeyCheckStep::None, cx);
+        }
         self.key.discard(self.window, cx);
         self.outcome = None;
         cx.notify();

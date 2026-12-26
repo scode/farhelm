@@ -440,6 +440,14 @@ impl Credentials {
         cx.notify();
     }
 
+    /// Drop the draft and its Delete question without focusing a hidden list, rereading the catalog or clearing a
+    /// delivery report. Discard can leave Settings open on Export & import.
+    pub(super) fn discard_editor(&mut self, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.key_revealed = false;
+        cx.notify();
+    }
+
     /// The open editor is done: a press of Back or Cancel, or the done answer of a save or a Delete it sent. It closes,
     /// with focus on its list's (`group`'s) Add button unless the user moved on since `mark`, the press that closed it
     /// or that started the save, or a save that a close sent or waits on missed hosts, when focus stays clear of the

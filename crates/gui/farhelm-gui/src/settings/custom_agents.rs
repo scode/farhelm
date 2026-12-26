@@ -63,12 +63,14 @@ impl Section {
             .into()
     }
 
-    /// The hover help of the page's row in the section list. With an unseen refused save (`failed`) it explains the
-    /// row's red mark instead of saying what a click does. It names the page, since another page is open beside the
-    /// row and "this page" would read as that one.
+    /// Explain the row's red mark. A failed save names the page to open. Export & import can already be
+    /// open with the error below the fold, in which case clicking the row scrolls to it.
     ///
     /// The registered name stays isolated from the surrounding tooltip words, including after a pushed rename.
     pub(super) fn nav_help(&self, label: &str, failed: bool, cx: &App) -> HoverHelp {
+        if failed && *self == Self::Transfer {
+            return HoverHelp::tooltip("Configuration export failed. Show the error.");
+        }
         let (before, after) = if failed {
             ("A save on the ", " page failed. Open it to see why.")
         } else {
@@ -451,7 +453,8 @@ impl Editor {
     }
 
     /// Restore the saved registration or Add's opening draft. Only a blank Add follows Display name as it changes.
-    fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Discard from the close question leaves this page and its own Delete confirmation in place (R-2805S).
+    pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.stored.as_ref();
         self.generated_id = (saved.is_none() && self.initial_id.is_empty()).then(String::new);
         self.name.set_text(

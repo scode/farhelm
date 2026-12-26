@@ -40,8 +40,9 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 - R-2JC9M: A page's footer Save and Discard (custom agent pages included) act only on that page and the draft versions
   they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
   the next page's buttons.
-- R-6EQWQ: A page Save refused after the user moved on moves no page, search or focus unless a waiting close shows it.
-  If its form is clean, the unseen page is marked and a close shows it first.
+- R-6EQWQ: A page Save refused after the user moved on, or an export that fails out of view, moves no page, search or
+  focus unless a close shows it. A clean form's refusal and a failed export mark their page until seen, and a close
+  shows them first (what counts as seen, and Discard and Save for exports, in detail).
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -135,13 +136,15 @@ test:tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page
 Scroll to the refusal that stopped the close, even if the page already shows another error. Reveal a refused switch, the
 Terminal link choice, the Voice shortcut or microphone choice, or the Hosts idle auto-suspend picker with its failure
 line under it. A form whose words sit in the page (the file types list, the Voice preamble, a checkout field, a
-Tensorlake key) has its field revealed. ntfy's refusal and a failed Send test take the page's bottom, and a failed
-export or inspection on Export & import reveals the Import button from there, with the outcome line under it. The
-recipe, credential and custom agent editors pin their refusals by the footer and scroll nothing. A credential save that
-a close sent or waits on and that missed hosts moves no focus into the page, where revealing a control could scroll the
-missed-host lines at the overview's top away: focus stays where it was, or goes to the footer's Close when it was in the
-closing editor, unless the user moved on since the close's latest press (R-8E0C9): the Close or Escape that asked, the
-question's Save, or a Close or Escape pressed again while it waits.
+Tensorlake key) has its field revealed. ntfy's refusal and a failed Send test take the page's bottom, and on Export &
+import a failed export reveals the Export button from there and a failed inspection the Import button, each with its
+card's outcome line under it. On either card, if the progress or result and the button don't fit together, show the line
+in full, or its top if even the line doesn't fit (R-5YFKT). The recipe, credential and custom agent editors pin their
+refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that missed hosts moves
+no focus into the page, where revealing a control could scroll the missed-host lines at the overview's top away. Focus
+stays where it was, or goes to the footer's Close when it was in the closing editor, unless the user moved on since the
+close's latest press (R-8E0C9). That can be the Close or Escape that asked, the question's Save, or a Close or Escape
+pressed again while it waits.
 
 enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
 test:credential_tests.rs::missed_hosts_from_a_close_stay_in_view_in_a_short_window,
@@ -158,6 +161,10 @@ test:tests.rs::a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_
 test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
 test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error,
 test:transfer_tests.rs::a_failed_export_that_stops_a_close_is_scrolled_into_view,
+test:transfer_tests.rs::close_reveals_an_export_failure_that_fits_without_its_button,
+test:transfer_tests.rs::a_long_export_path_is_revealed_without_its_button,
+test:transfer_tests.rs::a_long_import_refusal_is_visible_after_cancel,
+test:transfer_tests.rs::each_card_shows_its_own_progress_and_result,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question, review
 
 ### R-1VRAE: Closing waits for the spare row's save
@@ -198,16 +205,24 @@ test:credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmatio
 ### R-6EQWQ: A refused page Save does not pull the user back
 
 Beyond R-V4P1S: moving on is judged from the press of that Save (R-8E0C9). With no input since, the refused form's page
-is shown. This rule covers page Saves only; which page a refusal that stops a close shows is in R-MBG7X and R-FCTN5, and
-a close that waited for the page Save shows its refusal too.
+is shown. For a page Save, which page a refusal that stops a close shows is in R-MBG7X and R-FCTN5, and a close that
+waited for the page Save shows its refusal too.
 
 A form that keeps its refused draft has its unsaved-changes dot; a refused checkout value is dropped (R-8YPQ2) and
 leaves none, so Settings could close with the failure unseen (R-0GZCQ). When the form kept no unsaved edit and the page
 is not on screen, the page's row in the section list is therefore marked until the page is drawn, and a close asked
 before then shows the page instead of closing. The mark alone is not enough: a search lists only matching sections
 (R-JTDBW) and can hide it. The stopped close scrolls to the refusal like R-FCTN5, and comes before the question about
-unsaved edits; the next close goes on as usual. A page covered by search results is not on screen. Drawing the page
-takes the mark away, and so does an import.
+unsaved edits. A page covered by search results is not on screen. Drawing the page takes a refused page Save's mark
+away, and so does an import.
+
+A failed export is remembered apart from a refused page Save, so neither hides the other. Drawing its page is not enough
+to clear it. The failure line has to be painted wholly inside the page's visible area (its top, when it is taller), with
+Export & import shown, no search results, other layer or approval card over it (R-YNWCW), and no closing Save running. A
+new export, which replaces the line, clears it too. A configuration import does not, because the line stays on the page.
+Close and Escape, Discard after dropping the listed edits, and a closing Save once its saves are done all stay open for
+it. They scroll to it as R-FCTN5 says, except that a closing Save leaves it for a later close when something else keeps
+Settings open first (R-MBG7X, R-56SP9) or the user has moved on (R-V4P1S, R-51X61).
 
 enforced_by: test:tests.rs::a_page_save_refused_after_moving_on_leaves_the_user_there_and_marks_its_row,
 test:tests.rs::a_refusal_covered_by_search_results_marks_its_row_until_the_page_is_drawn,
@@ -215,7 +230,18 @@ test:tests.rs::a_page_save_refused_with_no_input_since_shows_its_page,
 test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
 test:tests.rs::a_page_with_an_unsaved_edit_and_an_unseen_refusal_says_both,
 test:tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
-test:transfer_tests.rs::a_successful_import_takes_an_unseen_refusals_mark_away
+test:transfer_tests.rs::a_successful_import_takes_an_unseen_refusals_mark_away,
+test:transfer_tests.rs::an_export_failure_away_from_the_page_waits_for_close,
+test:transfer_tests.rs::keep_editing_leaves_a_clipped_export_failure_unseen,
+test:transfer_tests.rs::the_unsaved_changes_question_keeps_a_visible_export_failure_marked,
+test:transfer_tests.rs::close_reveals_an_export_failure_that_fits_without_its_button,
+test:transfer_tests.rs::an_approval_card_keeps_an_export_failure_unseen,
+test:transfer_tests.rs::an_import_leaves_an_unseen_export_failure_marked,
+test:transfer_tests.rs::close_shows_a_refused_save_and_a_failed_export_in_turn,
+test:transfer_tests.rs::a_closing_save_shows_the_export_failure_after_saving,
+test:transfer_tests.rs::a_closing_save_leaves_an_export_failure_for_later_after_moving_on,
+test:credential_tests.rs::missed_hosts_take_precedence_over_an_unseen_export_failure,
+test:credential_tests.rs::discard_drops_only_listed_drafts_before_showing_an_export_failure
 
 ### R-JT9J7: Pages hold their own card bodies
 

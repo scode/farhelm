@@ -15,7 +15,8 @@
 //!   asks its question.
 //! - **A refusal nobody saw comes before a close** ([`SettingsDialog::unseen_refusal`]): a page Save's refusal that
 //!   left no unsaved edit behind and whose page has not been on screen since is marked in the section list, and a close
-//!   shows that page instead of closing.
+//!   shows that page instead of closing. A failed export has a separate mark until the line itself is in view.
+//!   Even Discard and Save stop for it, once they have dealt with the drafts (R-6EQWQ).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -523,7 +524,8 @@ impl Edit {
         }
     }
 
-    /// The ordinary footer discards fields only. Editors keep their own Cancel and leave behavior.
+    /// Restore a draft in place. Recipe and credential editors have no clean form to return to here. Their
+    /// owning sections drop them instead ([`SettingsDialog::discard_all_edits`]).
     fn discard(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Preamble(view) => view.update(cx, |form, cx| form.discard(window, cx)),
@@ -531,7 +533,8 @@ impl Edit {
             Self::Alerts(view) => view.update(cx, |form, cx| form.discard(window, cx)),
             Self::Checkout(view) => view.update(cx, CheckoutField::discard),
             Self::Key(_, view) => view.update(cx, TensorlakeKey::discard),
-            Self::Recipe(_) | Self::Credential(_) | Self::CustomAgent(..) => {}
+            Self::CustomAgent(_, view) => view.update(cx, |form, cx| form.restore(window, cx)),
+            Self::Recipe(_) | Self::Credential(_) => {}
         }
     }
 }
@@ -648,15 +651,13 @@ impl CloseRefusal {
 }
 
 /// How a page shown for a close's refusal is scrolled once it is drawn: to its bottom, then, when the refused control
-/// has a focus handle, to that control by the least distance (`focus::reveal_control`, which moves no focus). An
-/// import's outcome, the last line of Export & import, is brought into view the same way
-/// ([`SettingsDialog::show_import_outcome`]).
+/// has a focus handle, to that control by the least distance (`focus::reveal_control`, which moves no focus). Both
+/// transfer cards show their outcomes the same way ([`SettingsDialog::show_transfer_outcome`]).
 ///
-/// Starting from the bottom is what makes the plain reveal enough to show the failure line under the control, without
-/// a reveal of its own for that line. A control above the bottom view is revealed at the view's top, with its line
-/// under it; a control already in the bottom view stays there, and so does its line, since that view reaches the end
-/// of the page. ntfy's refusal and a failed Send test's line sit at the very bottom of Notifications, so they take the
-/// bottom alone.
+/// Starting from the bottom leaves room for the failure line below the control. A control above the bottom view
+/// lands at the view's top. One already in the bottom view stays there, with everything below it. A transfer's
+/// result may need the whole view to itself ([`Reveal::Transfer`]). ntfy's refusal and a failed Send test's line
+/// sit at the very bottom of Notifications, so they take the bottom alone.
 ///
 /// The Tensorlake key question is the other way round: its words stand above its answers, so the page starts from its
 /// top, and revealing Cancel from there leaves the words on screen above it ([`PageEnd::Top`]).
@@ -690,6 +691,8 @@ impl CloseScroll {
 pub(super) enum Reveal {
     /// A control with a focus handle of its own, the same in every frame.
     Control(FocusHandle),
+    /// A long message takes precedence over its button. Close waits for a failed export to be seen (R-6EQWQ).
+    Transfer(FocusHandle, transfer::LineMeasurement),
     /// The link choice's option that Tab enters it on, read only once the page is drawn. Which option that is changes
     /// with the drawing: the refused choice goes back to the stored option, and only the entry option's position is
     /// recorded, so a handle read when the refusal arrived could name an option the reveal cannot find.
@@ -697,11 +700,26 @@ pub(super) enum Reveal {
 }
 
 impl Reveal {
-    /// The handle to reveal, read when the reveal runs.
-    pub(super) fn control(&self) -> Option<FocusHandle> {
-        match self {
-            Reveal::Control(control) => Some(control.clone()),
-            Reveal::LinkEntry(entry) => entry.borrow().clone(),
+    /// Scroll without moving focus. A transfer's line can still be clipped after revealing its button.
+    /// Both reveals use this frame's coordinates. The second accounts for the first one's scroll, so it
+    /// moves only as far as the text needs. Cancel the focus ring margin for the text, which can be
+    /// exactly as tall as the viewport.
+    pub(super) fn show(self, window: &mut Window, cx: &mut App) {
+        let (control, line) = match self {
+            Reveal::Control(control) => (control, None),
+            Reveal::Transfer(control, measurement) => {
+                (control, measurement.get().map(|line| line.bounds))
+            }
+            Reveal::LinkEntry(entry) => {
+                let Some(control) = entry.borrow().clone() else {
+                    return;
+                };
+                (control, None)
+            }
+        };
+        focus::reveal_control(&control, window, cx);
+        if let Some(line) = line {
+            focus::reveal_bounds(&control, line.inset(focus::REVEAL_MARGIN), window, cx);
         }
     }
 }
@@ -802,6 +820,28 @@ impl SettingsDialog {
         }
         self.key_conflict = false;
         cx.notify();
+    }
+
+    /// Discard while staying open to show an export failure. The caller has checked every current draft against
+    /// the question (R-7HPJ6). Going through the same list here leaves a clean editor's unanswered question alone
+    /// and keeps a recipe whose Delete is still out (R-NS0X3).
+    fn discard_all_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for edit in self.edits(cx) {
+            match edit {
+                Edit::Recipe(_) => {
+                    if let Some(recipes) = &self.recipes {
+                        recipes.update(cx, recipes::Recipes::discard_editor);
+                    }
+                }
+                Edit::Credential(_) => {
+                    if let Some(credentials) = &self.credentials {
+                        credentials.update(cx, credentials::Credentials::discard_editor);
+                    }
+                }
+                _ => edit.discard(window, cx),
+            }
+        }
+        self.key_conflict = false;
     }
 
     /// Save what the footer `action` offered, through the save loop, whose approval check skips a draft edited since
@@ -1036,18 +1076,19 @@ impl SettingsDialog {
     /// save, a Test) is still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer
     /// draft. A leftover list's Delete question or Delete out keeps it open too (R-56SP9), on the page already shown:
     /// switching to the list's page would move focus and clear a search after the person may have moved on (R-V4P1S).
+    /// Only then does [`Self::finish_close`] check for a newer dialog and an unseen export failure.
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
             return;
         };
-        if save_loop.close.is_some() {
+        if let Some(press) = save_loop.close {
             if save_loop.has_delivery_warnings {
                 self.show_delivery_reports(window, cx);
             } else if self.edits(cx).is_empty()
                 && !self.close_busy(cx)
                 && !self.leftover_delete_active(cx)
             {
-                self.finish_close(window, cx);
+                self.finish_close(Some(press.get()), window, cx);
             }
         }
         self.close_settled(None, window, cx);
@@ -1256,9 +1297,26 @@ impl SettingsDialog {
     /// that became unavailable) gets no scroll at all: the bottom alone would only move the page away from wherever it
     /// is.
     fn reveal_scroll(&self, target: Target, cx: &App) -> Option<CloseScroll> {
-        self.search_target(target, cx).map(|control| CloseScroll {
+        let control = self.search_target(target, cx)?;
+        let measurement = match target {
+            Target::Transfer(transfer::Control::Export) => {
+                Some(&self.transfer.as_ref()?.read(cx).export_line)
+            }
+            Target::Transfer(transfer::Control::Import) => {
+                Some(&self.transfer.as_ref()?.read(cx).import_line)
+            }
+            _ => None,
+        };
+        let reveal = if let Some(bounds) = measurement {
+            // Only the next paint can tell us where this line is, or whether there's one at all.
+            bounds.set(None);
+            Reveal::Transfer(control, bounds.clone())
+        } else {
+            Reveal::Control(control)
+        };
+        Some(CloseScroll {
             from: PageEnd::Bottom,
-            reveal: Some(Reveal::Control(control)),
+            reveal: Some(reveal),
         })
     }
 
@@ -1290,13 +1348,36 @@ impl SettingsDialog {
         self.page_scroll.set_offset(gpui::Point::default());
     }
 
-    /// Bring the line that says how an import is going, or how it went, into view, if Export & import is on screen. The
-    /// line is that page's last, so it scrolls the way a close's refusal there does ([`CloseScroll`]).
-    pub(super) fn show_import_outcome(&mut self, cx: &mut Context<Self>) {
+    /// A transfer's progress or result belongs just below its own button. Reveal it without taking focus or
+    /// leaving another page or a search. The caller decides whether to scroll under a question.
+    pub(super) fn show_transfer_outcome(
+        &mut self,
+        button: transfer::Control,
+        cx: &mut Context<Self>,
+    ) {
         if self.shown == Section::Transfer && !self.search.active() {
-            self.close_scroll = self.reveal_scroll(Target::Transfer(transfer::Control::Import), cx);
+            self.close_scroll = self.reveal_scroll(Target::Transfer(button), cx);
             cx.notify();
         }
+    }
+
+    /// A close shows the failed export even from search. Only the line's paint can say it was seen.
+    fn show_unseen_export_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_page(Section::Transfer, window, cx);
+        self.show_transfer_outcome(transfer::Control::Export, cx);
+    }
+
+    /// A closing Save uncovers the page while the saves run. Counting that glimpse would let the last reply
+    /// close Settings over the failure, without giving the user a chance to read it (R-6EQWQ).
+    pub(super) fn can_see_export_failure(&self, window: &Window, cx: &App) -> bool {
+        self.unseen_export_failure
+            && self.shown == Section::Transfer
+            && !self.search.active()
+            && layers::top_layer(window, cx) == self.layer
+            && !self
+                .save_loop
+                .as_ref()
+                .is_some_and(|saving| saving.close.is_some())
     }
 
     /// Something the user did since takes back a close that is still under way: one waiting for work to settle, and one
@@ -1308,12 +1389,17 @@ impl SettingsDialog {
         }
     }
 
-    /// A pending close owns its completed saves. A newer interactive child needs its own answer before Settings closes.
-    fn finish_close(&self, window: &mut Window, cx: &mut App) {
+    /// A newer interactive child gets its own answer first. An unseen export failure then keeps Settings open
+    /// even after a successful Save. Only that asynchronous close can have been overtaken by input by now.
+    fn finish_close(&mut self, saving: Option<Mark>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(layer) = self.layer
             && !layers::has_interactive_child(layer, window, cx)
         {
-            layers::close(layer, window, cx);
+            if !self.unseen_export_failure {
+                layers::close(layer, window, cx);
+            } else if !saving.is_some_and(|press| focus::has_moved_on(&press, cx)) {
+                self.show_unseen_export_failure(window, cx);
+            }
         }
     }
 
@@ -1391,10 +1477,10 @@ impl SettingsDialog {
     }
 
     /// All three close routes ask the same question about the loaded drafts, including the ones hidden by search or
-    /// another section. While work is out the close waits for it instead ([`PendingClose`]); a close Save already
-    /// running closes Settings itself when it finishes. A refused page Save nobody has seen yet comes before the
-    /// question, since its form kept no draft for the question to name: this close shows that page, and the next one
-    /// goes on (R-6EQWQ).
+    /// another section. While work is out the close waits for it instead ([`PendingClose`]). A close Save already
+    /// running decides whether to close when it finishes. Two failures come before the question. A refused page
+    /// Save nobody has seen yet comes first, since its form kept no draft for the question to name. An unseen
+    /// export failure comes next. With both present, each close shows one (R-6EQWQ).
     pub(super) fn ask_to_close(
         &mut self,
         window: &mut Window,
@@ -1420,6 +1506,10 @@ impl SettingsDialog {
             self.show_close_refusal(&refusal, window, cx);
             return Dismissal::Stay;
         }
+        if self.unseen_export_failure {
+            self.show_unseen_export_failure(window, cx);
+            return Dismissal::Stay;
+        }
         let edits = self.edits(cx);
         if edits.is_empty() {
             return Dismissal::Close;
@@ -1441,7 +1531,7 @@ impl SettingsDialog {
             "Save changes before closing?",
             Answer::new(
                 "Save",
-                HoverHelp::tooltip("Save all the listed changes, then close Settings"),
+                HoverHelp::tooltip("Save all the listed changes"),
                 Tier::Primary,
             ),
             approved,
@@ -1455,7 +1545,7 @@ impl SettingsDialog {
         .alternative(
             Answer::new(
                 "Discard",
-                HoverHelp::tooltip("Close Settings without saving your changes"),
+                HoverHelp::tooltip("Discard all the listed changes"),
                 Tier::Ghost,
             ),
             move |approved, window, cx| {
@@ -1472,7 +1562,12 @@ impl SettingsDialog {
                         // its result, so Discard waits for it like any other close (R-NR1D5), and the question comes
                         // back once it has ended.
                         None if dialog.close_busy(cx) => dialog.wait_to_close(window, cx),
-                        None => dialog.finish_close(window, cx),
+                        None => {
+                            if dialog.unseen_export_failure {
+                                dialog.discard_all_edits(window, cx);
+                            }
+                            dialog.finish_close(None, window, cx);
+                        }
                         Some(edit) => dialog.reveal_edit_failure(&edit, window, cx),
                     }
                 });
@@ -1585,7 +1680,7 @@ impl SettingsDialog {
         } else if self.delivery_generation(cx) > pending.delivery_generation {
             self.show_delivery_reports(window, cx);
         } else if self.ask_to_close(window, cx) == Dismissal::Close {
-            self.finish_close(window, cx);
+            self.finish_close(None, window, cx);
         }
     }
 

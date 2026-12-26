@@ -119,8 +119,8 @@ the test in R-8E0C9.
   session's or group's sidebar menu, or a host's menu, closes instead (R-2805S).
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
   is gone, a session's or group's sidebar menu or a host's menu would show different items or shift them within it, an
-  anchored question's anchor goes, or the connection to the helm resets (Settings Save and configuration import
-  exceptions in detail).
+  anchored question's anchor goes, or the connection to the helm resets (Settings unsaved-changes and configuration
+  import exceptions in detail).
 
 **Things changing underneath**
 
@@ -692,7 +692,10 @@ waiting on its answer's request included, since everything open starts over on a
 
 The Settings exceptions: choosing **Save** for a Settings form (a custom agent's, a recipe's or a credential's) in an
 unsaved-changes question (Settings' question on closing, or the recipe editor's on leaving) takes that form's own
-unanswered Delete confirmation, in its pinned footer, away when the save starts (**Keep editing** leaves it open), and a
+unanswered Delete confirmation, in its pinned footer, away when the save starts (**Keep editing** leaves it open).
+Choosing **Discard** in one closes a discarded recipe or credential editor together with its unanswered Delete
+confirmation, and drops a Tensorlake key's open question with the key (R-MBG7X), also when Settings stays open for a
+failed export (R-NS0X3). A custom agent's editor then stays, with its confirmation, because it is a page of its own. A
 configuration import that may have replaced the configuration takes every such footer confirmation away with its form
 (R-5YFKT).
 
@@ -703,6 +706,10 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_whe
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_takes_an_unanswered_credential_delete_question_away,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discard_drops_only_listed_drafts_before_showing_an_export_failure,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_drops_a_listed_recipe_and_its_delete_question,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_restores_a_saved_agent_and_keeps_its_delete_question,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::discard_drops_the_key_question_before_showing_an_export_failure,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_agent_ending_closes_its_menu_before_delete_takes_stops_place,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_menu_closes_only_when_what_it_offers_changes,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::losing_the_only_other_pin_closes_a_pinned_sessions_menu,

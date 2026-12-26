@@ -186,24 +186,25 @@ pub(super) fn open_rail_with<'a>(
 fn open_rail_with_example_code(
     cx: &mut TestAppContext,
 ) -> (FakeHelm, &mut VisualTestContext, FocusHandle) {
-    open_rail_with(
-        cx,
-        &Preferences::default(),
-        vec![CollectionState {
-            collection: Collection::CustomAgents,
-            meta: meta(&["example-code"]),
-            entries: vec![KeyedEntry {
-                key: "example-code".into(),
-                value: json!({
-                    "id": "example-code",
-                    "display_name": "Example Code",
-                    "command": "~/bin/example",
-                    "supports_resumption": false,
-                    "supports_reporting": false,
-                }),
-            }],
+    open_rail_with(cx, &Preferences::default(), vec![example_code_catalog()])
+}
+
+/// A saved agent lets tests distinguish reverting a command from dropping the entire Add form.
+fn example_code_catalog() -> CollectionState {
+    CollectionState {
+        collection: Collection::CustomAgents,
+        meta: meta(&["example-code"]),
+        entries: vec![KeyedEntry {
+            key: "example-code".into(),
+            value: json!({
+                "id": "example-code",
+                "display_name": "Example Code",
+                "command": "~/bin/example",
+                "supports_resumption": false,
+                "supports_reporting": false,
+            }),
         }],
-    )
+    }
 }
 
 /// [`open_rail_with`], with the UI session's file transfers sent to `served` (a fake's handle) instead of a helm client,
@@ -369,7 +370,7 @@ fn add_from_restart<'a>(
 }
 
 /// Read the actual input values the Save action would use, including the ID before any edit.
-fn add_draft(cx: &mut VisualTestContext) -> CustomAgent {
+pub(super) fn add_draft(cx: &mut VisualTestContext) -> CustomAgent {
     cx.update(|_, cx| {
         let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
         let dialog = dialog.read(cx);
@@ -908,6 +909,53 @@ const DELETED_AGENT: &str = "example-code";
 
 /// The unsaved command [`deleting_a_registered_custom_agent`] types before its Delete.
 const EDITED_COMMAND: &str = "~/bin/example-edited";
+
+/// Discard applies only to the changes listed in the close question. The saved registration still exists, and
+/// its unanswered Delete must stay with the same editor when Settings stops at an unseen export failure.
+#[gpui::test]
+fn discard_restores_a_saved_agent_and_keeps_its_delete_question(cx: &mut TestAppContext) {
+    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
+    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _) = open_rail_serving(
+        cx,
+        &Preferences::default(),
+        vec![example_code_catalog()],
+        Some(served),
+    );
+    open_settings(cx);
+    hold_save_panel(cx);
+    let nav = "settings-section-custom-example-code";
+    click_nav(cx, nav);
+    let editor = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
+            let editor = dialog
+                .read(cx)
+                .custom_editor()
+                .expect("Example Code is open");
+            (editor.entity_id(), editor.read(cx).edit_revision(cx).0)
+        })
+    };
+    let before = editor(cx);
+    assert_eq!(before.1.command, "~/bin/example");
+    fill(cx, "custom-agent-command", EDITED_COMMAND);
+    assert_eq!(editor(cx).1.command, EDITED_COMMAND);
+    click(cx, "custom-agent-delete-custom-example-code");
+    let delete = "Delete this custom agent?";
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(delete));
+    click(cx, "settings-close");
+    let listed = label_of(cx, "settings-close-unsaved").expect("the listed drafts");
+    assert!(listed.contains("Example Code"), "{listed}");
+    fail_under_question(&mut fake, cx);
+    click(cx, "prompt-alternative-0");
+    assert_export_shown(cx);
+    click_nav(cx, nav);
+    assert_eq!(editor(cx), before);
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(delete));
+    assert_eq!(sent(&mut helm), [], "nothing saved or deleted");
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "the restored command leaves no unsaved edit");
+}
 
 /// The catalog removal of [`DELETED_AGENT`], as the helm pushes it once a Delete went through.
 fn deleted_agent_removal() -> CollectionChanges {
@@ -3258,7 +3306,7 @@ fn idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close(cx: &mut Tes
     click(cx, transfer::IMPORT_ID);
     settle(cx);
     assert!(
-        label(cx, transfer::OUTCOME_ID)
+        label(cx, transfer::IMPORT_OUTCOME_ID)
             .unwrap()
             .contains("Settings is still saving")
     );
@@ -4670,7 +4718,7 @@ fn entity(cx: &mut VisualTestContext, field: Field) -> Entity<super::CheckoutFie
 }
 
 /// The text in the open dialog's Checkouts field.
-fn text(cx: &mut VisualTestContext, field: Field) -> String {
+pub(super) fn text(cx: &mut VisualTestContext, field: Field) -> String {
     let entity = entity(cx, field);
     cx.update(|_, cx| entity.read(cx).text(cx))
 }
