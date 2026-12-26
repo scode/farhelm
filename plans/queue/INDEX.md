@@ -62,7 +62,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [in-flight 4d1b9b] `sandbox-origin.md` — Show where a sandbox came from before deletion.
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
-- [pending] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
+- [in-flight a24920] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
 - [pending] `checkout-lifetime.md` — Specify how long managed resources last.
 - [pending] `close-restart-screen.md` — Close only the restart screen report.
 - [pending] `resize-history.md` — Keep terminal history when resizing.
