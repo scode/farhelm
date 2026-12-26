@@ -279,9 +279,9 @@ fn advanced_activity_stamp(stored: i64, now: i64, quantum: i64) -> Option<i64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Observation {
     /// Whether the screen differs from this run's previous capture in a way
-    /// that counts as output, which a resize's redraw does not (see
-    /// [`ActivitySample::note_size`]). Only change counting reads this; a
-    /// recognized screen answers for itself.
+    /// that counts as output. A resize's redraw and changes during
+    /// Restart's startup don't count (R-R1Z4Y). A recognized screen
+    /// answers for itself.
     pub(crate) changed: bool,
     /// The reading this sample may count as a transition away from: the
     /// previous stored reading of this run, or `None` until a sample has
@@ -299,10 +299,10 @@ impl Observation {
     /// Whether this sample advances the session's last-activity stamp, and
     /// with it the age a row shows and the helm's unseen comparison.
     ///
-    /// Working refreshes it on every sample: from recognized content
-    /// whether or not the screen moved, from change counting only when it
-    /// did (change counting's working also covers the quiet samples before
-    /// it decays, which are not activity). Waiting sets it once, when it
+    /// Recognized work refreshes it on every sample. Change counting
+    /// needs actual changes after startup (see [`Self::changed`]), since
+    /// it also reads working for a few quiet samples before it decays.
+    /// Waiting sets it once, when it
     /// begins, so a question left unanswered for three hours shows three
     /// hours. Idle never does, which is what keeps an agent's own idle-time
     /// redraws from making an untouched session look recent and unread.
@@ -411,6 +411,10 @@ struct PendingResize {
 /// and any interval.
 #[derive(Debug, Default)]
 pub(crate) struct ActivitySample {
+    /// During a terminal Restart, change counting can't tell startup
+    /// output from work. Keep listing Running but don't date those
+    /// changes or play a sound on the way to idle (R-54KKX).
+    pub(crate) restart_settling: bool,
     /// Whether this run has ever shown a definite YOLO permission footer. Later
     /// non-YOLO or unreadable screens cannot withdraw that evidence: a missed
     /// switch back to bypass must not leave a reassuring shield. Replacement or
@@ -741,27 +745,28 @@ impl ActivitySample {
     /// A key can echo as soon as it reaches the pump. A sample of that
     /// echo must see the window cleared. Pass only the nonblocking queue
     /// handoff here, after encoding and collecting the whole paste.
+    ///
+    /// Return whether the input ended a Restart's startup so the caller
+    /// can hint even when the session still reads Running.
     pub(super) fn queue_user_input(
         activity: &std::sync::Mutex<Self>,
         terminal: &HostTerminal,
         queue: impl FnOnce() -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let mut sample = activity.lock().expect("activity mutex poisoned");
         let current = sample.accepts(terminal);
         queue()?;
-        if current {
-            sample.note_user_input();
-        }
-        Ok(())
+        Ok(current && sample.note_user_input())
     }
 
     /// Count changes again from the first key or completed paste queued
     /// for this terminal. Input alone says nothing about work (R-R1Z4Y).
-    fn note_user_input(&mut self) {
+    fn note_user_input(&mut self) -> bool {
         self.resize_baselines = 0;
         if let Some(pending) = &mut self.pending_resize {
             pending.cleared = true;
         }
+        std::mem::take(&mut self.restart_settling)
     }
 
     /// Note the terminal's size at a sample, before [`Self::observe_screen`]
@@ -867,6 +872,12 @@ impl ActivitySample {
             self.unchanged_streak = self.unchanged_streak.max(QUIET_SAMPLES_BEFORE_IDLE);
         }
         if let Some(reading) = fresh {
+            // An unrecognized changing screen can keep a session Running
+            // indefinitely. Only the first definite rest, question or
+            // recognized work distinguishes it from startup (R-54KKX).
+            if reading.anchored || reading.state != ScreenState::Working {
+                self.restart_settling = false;
+            }
             self.reading = reading;
             self.transition_ready = true;
         }
@@ -880,7 +891,7 @@ impl ActivitySample {
             self.startup_provisional = false;
         }
         Observation {
-            changed,
+            changed: changed && !self.restart_settling,
             prior,
             fresh,
         }
@@ -1861,11 +1872,12 @@ async fn sample_terminals(
         // and comparison counts change every sample and are not compared:
         // no client sees them.
         let status_before = super::status::live_status(entry);
-        let (observation, report_fallback, permission_changed) = {
+        let (observation, report_fallback, flags_changed) = {
             let mut activity = entry.run.activity.lock().expect("activity mutex poisoned");
             if !activity.accepts(terminal) {
                 continue;
             }
+            let settling = activity.restart_settling;
             let trust_changed =
                 activity.observe_trust(entry.info.launch.agent_type(), reader, &tail);
             let permission_changed =
@@ -1874,7 +1886,8 @@ async fn sample_terminals(
             let observation = activity.observe_screen(reader, &tail, &title);
             activity.note_work_after_input(submitted, &observation, Instant::now());
             let report = activity.note_fallback(&observation, reader.has_screen_rules());
-            (observation, report, permission_changed)
+            let flags_changed = permission_changed || settling != activity.restart_settling;
+            (observation, report, flags_changed)
         };
         if report_fallback {
             // No screen content in the log: screen text can carry anything
@@ -1887,7 +1900,7 @@ async fn sample_terminals(
             );
         }
         let status_changed = super::status::live_status(entry) != status_before;
-        if permission_changed || status_changed {
+        if flags_changed || status_changed {
             sup.hint_sessions_changed();
         }
         // Activity is always held first. When this sample already makes the
@@ -1896,7 +1909,7 @@ async fn sample_terminals(
         // extra refresh (see `hold_activity`). That includes working to
         // idle, which dates nothing itself: the stamp the session held while
         // it worked goes out with the status change.
-        let hints = permission_changed || status_changed || observation.starts_work();
+        let hints = flags_changed || status_changed || observation.starts_work();
         if observation.dates_activity() {
             hold_activity(sup, entry);
         }
@@ -2739,8 +2752,77 @@ mod tests {
                 conversation: None,
                 yolo_latched: false,
                 ended_before_opening: false,
+                restart_settling: false,
             }),
             refused_before: false,
+        }
+    }
+
+    /// A retained sample or core can outlive the process. Even planted
+    /// startup evidence must be invisible beside every non-running status,
+    /// including a failure that overrides a live runtime.
+    #[farhelm_testtrace::test]
+    async fn only_running_rows_can_report_restart_startup() {
+        use crate::direct_agent::DirectAgentHandle;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::Link;
+        use crate::service::status::entry_info;
+        use SessionStatus::*;
+
+        for expected in [
+            Running,
+            Idle,
+            Waiting,
+            Unknown,
+            Interrupted,
+            Exited { exit_code: None },
+        ] {
+            let outcome = if expected == Interrupted {
+                LastOutcome::Interrupted
+            } else {
+                LastOutcome::Running
+            };
+            let live = matches!(expected, Running | Idle | Waiting);
+            let mut terminal = entry_with(live.then(a_terminal), outcome.clone());
+            let mut direct = direct_status(DriverPhase::Starting, expected == Waiting, 0, None);
+            let core = direct.core.as_mut().unwrap();
+            core.restart_settling = true;
+            if expected == Idle {
+                core.phase = DriverPhase::Ready;
+            }
+            if !live {
+                direct.link = Link::Gone;
+            }
+            if expected == Unknown {
+                terminal.terminal = Some(a_terminal());
+                terminal.run.activity = ActivitySample::reloaded();
+                direct.link = Link::Connecting;
+            }
+            {
+                let mut sample = terminal.run.activity.lock().unwrap();
+                sample.restart_settling = true;
+                sample.reading.state = match expected {
+                    Idle => ScreenState::Idle,
+                    Waiting => ScreenState::Waiting,
+                    _ => ScreenState::Working,
+                };
+            }
+            assert_eq!(direct.restart_settling(), expected == Running);
+            let mut agent = entry_with(None, outcome);
+            agent.direct = Some(DirectAgentHandle::reporting(direct));
+            for entry in [&terminal, &agent] {
+                let row = entry_info(entry);
+                assert_eq!(row.status, expected);
+                assert_eq!(row.restart_settling, expected == Running);
+                if expected == Running {
+                    *entry.run.outcome.lock().unwrap() = LastOutcome::Error {
+                        detail: "launch failed".into(),
+                    };
+                    let row = entry_info(entry);
+                    assert!(matches!(row.status, Error { .. }));
+                    assert!(!row.restart_settling);
+                }
+            }
         }
     }
 
@@ -4890,31 +4972,111 @@ mod tests {
         );
     }
 
-    /// The sampler applies that to a real terminal: a Codex screen at work
-    /// starts the wait only in a pass after the launch's first submitted line
-    /// was noted.
-    ///
-    /// Why it matters: the bare sample above is told whether a line was
-    /// submitted. Here the sampler reads that from the session itself, which
-    /// is the link a broken warning would go missing on.
+    /// A changing prompt or replay would otherwise date a restart over
+    /// and over. The first idle reading, question or key ends that window,
+    /// and a reloaded supervisor has no such window to begin with.
     #[farhelm_testtrace::test]
-    async fn a_sampled_codex_at_work_starts_the_report_wait_once_a_line_was_submitted() {
-        let state = StateDir::new();
-        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+    fn startup_redraws_do_not_date_a_restarted_terminal() {
+        let restarting = || {
+            let mut sample = ActivitySample {
+                restart_settling: true,
+                ..ActivitySample::default()
+            };
+            let reader = reader_for(AgentKind::Generic);
+            for screen in ["starting", "loading", "history"] {
+                let observation = sample.observe_screen(reader, screen, "");
+                assert_eq!(sample.reading.state, ScreenState::Working);
+                assert!(sample.restart_settling);
+                assert!(!observation.dates_activity());
+            }
+            sample
+        };
+        let mut typed = restarting();
+        assert!(typed.note_user_input());
+        assert!(
+            !typed.note_user_input(),
+            "only the first key changes the listing"
+        );
+        let generic = reader_for(AgentKind::Generic);
+        assert!(typed.observe_screen(generic, "output", "").dates_activity());
+
+        let mut asking = restarting();
+        let question =
+            asking.observe_screen(reader_for(AgentKind::Claude), CLAUDE_APPROVAL_DIALOG, "");
+        assert_eq!(asking.reading.state, ScreenState::Waiting);
+        assert!(!asking.restart_settling);
+        assert!(question.dates_activity());
+
+        let mut quiet = restarting();
+        for _ in 0..QUIET_SAMPLES_BEFORE_IDLE {
+            assert!(quiet.restart_settling);
+            assert!(
+                !quiet
+                    .observe_screen(generic, "history", "")
+                    .dates_activity()
+            );
+        }
+        assert_eq!(quiet.reading.state, ScreenState::Idle);
+        assert!(!quiet.restart_settling);
+        assert!(quiet.observe_screen(generic, "output", "").dates_activity());
+        assert!(!ActivitySample::reloaded().lock().unwrap().restart_settling);
+    }
+
+    /// Give the next sample a complete, recognizable working screen so
+    /// a half-drawn frame can't make the test fall back to change counting.
+    async fn install_working_codex(sup: &Arc<Supervisor>) -> Arc<SessionEntry> {
         install_live_session_of_kind(
-            &sup,
+            sup,
             "codex",
             "printf '\\033]0;⠋ task | codex\\007output\\n› Ask Codex to do anything\\n  footer'; sleep 600",
             AgentKind::Codex,
         )
         .await;
-        wait_for_terminal_frame(
-            &sup,
-            "codex",
-            "output\n› Ask Codex to do anything\n  footer",
-        )
-        .await;
-        let entry = sup.sessions.lock().await["codex"].clone();
+        wait_for_terminal_frame(sup, "codex", "output\n› Ask Codex to do anything\n  footer").await;
+        sup.sessions.lock().await["codex"].clone()
+    }
+
+    /// The first recognized work after Restart must publish and hint
+    /// in that same pass. The status alone stays Running throughout.
+    #[farhelm_testtrace::test]
+    async fn recognizing_work_ends_restart_startup_and_publishes() {
+        use crate::service::status::entry_info;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let entry = install_working_codex(&sup).await;
+        let seeded = now_unix() - 3_600;
+        entry
+            .session
+            .last_activity_at
+            .store(seeded, Ordering::Relaxed);
+        {
+            let mut sample = entry.run.activity.lock().unwrap();
+            sample.restart_settling = true;
+            sample.observe("loading".into());
+            assert!(!sample.observe("replaying".into()));
+        }
+        let before = entry_info(&entry);
+        assert!(before.restart_settling);
+        assert_eq!(before.status, SessionStatus::Running);
+        let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+        let (_stop_tx, mut stop) = never_stopped();
+        // Omit the periodic flush so only the change itself can publish.
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        let after = entry_info(&entry);
+        assert_eq!(after.status, SessionStatus::Running);
+        assert!(!after.restart_settling);
+        assert!(after.last_activity_at > seeded);
+        hints.expect_hint("the listing now shows real work").await;
+    }
+
+    /// A Codex screen at work starts the wait only in a pass after the
+    /// launch's first submitted line was noted. The sampler must read that
+    /// from the session itself or the warning would go missing.
+    #[farhelm_testtrace::test]
+    async fn a_sampled_codex_at_work_starts_the_report_wait_once_a_line_was_submitted() {
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let entry = install_working_codex(&sup).await;
         let mut cursor = None;
         let (_stop_tx, mut stop) = oneshot::channel();
         sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;

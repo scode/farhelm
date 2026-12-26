@@ -527,6 +527,7 @@ mod tests {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "remembered".to_string(),
                     title: "remembered".to_string(),

@@ -1013,9 +1013,16 @@ async fn a_report_waiting_across_a_reload_is_what_restart_resumes() {
     let row = sup.store.session(&id).await.unwrap().unwrap();
     assert_eq!(row.captured_conversation.as_deref(), Some(REPORTED));
 
-    sup.restart_session(&id, true, None, None)
+    let reply = sup
+        .restart_session(&id, true, None, None)
         .await
         .expect("Restart");
+    // The reply cannot know whether the new process is running yet.
+    // The first listing that can must know it is a restart.
+    assert_eq!(reply.status, farhelm_proto::SessionStatus::Unknown);
+    assert!(!reply.restart_settling);
+    let restarted = sup.sessions.lock().await[&id].clone();
+    assert!(restarted.run.activity.lock().unwrap().restart_settling);
     let spec = crate::launch::spec_path_for_launch(state.path(), &id, before.generation + 1);
     let spec: crate::launch::LaunchSpec =
         serde_json::from_slice(&std::fs::read(spec).expect("the relaunch's spec"))
@@ -1958,6 +1965,9 @@ async fn a_terminal_less_host_row_restarts_in_a_new_host() {
     let failed = format!("{failed:#}");
     assert!(failed.contains("terminal host"), "{failed}");
     let after = sup.store.session(&id).await.expect("read").expect("row");
+    // Recovery rebuilds the old run. It has no startup to silence.
+    let restored = sup.sessions.lock().await[&id].clone();
+    assert!(!restored.run.activity.lock().unwrap().restart_settling);
     assert_eq!(
         (
             after.terminal_kind,
@@ -4991,11 +5001,14 @@ async fn grid_fixture(
 /// client's screen shows `hello from the host` and `ReplayComplete` arrives;
 /// a `text` input of `typed` then reaches the host's child. A line submitted
 /// during preparation is still sent. A later line starts the hooked launch's
-/// warning clock after the same terminal reaches agent handoff.
+/// warning clock after the same terminal reaches agent handoff. The
+/// first key already ends a Restart's silence and hints, even before
+/// the user submits a line or the sampler sees any output.
 #[farhelm_testtrace::test]
 async fn a_grid_client_attaches_a_host_agent_and_types_into_it() {
     let (state, sup, host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
     let entry = sup.sessions.lock().await["s1"].clone();
+    entry.run.activity.lock().unwrap().restart_settling = true;
     entry.run.hooked.store(true, Ordering::Relaxed);
     entry.run.handoff_seen.store(false, Ordering::Relaxed);
     let launch = LaunchArtifacts::for_launch(state.path(), &entry.info.id, entry.generation);
@@ -5017,6 +5030,8 @@ async fn a_grid_client_attaches_a_host_agent_and_types_into_it() {
     })
     .await;
 
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    assert!(crate::service::status::entry_info(&entry).restart_settling);
     peer.writer
         .write_frame(&Frame::data(2, br#"{"t":"text","data":"typed"}"#.to_vec()))
         .await
@@ -5027,6 +5042,10 @@ async fn a_grid_client_attaches_a_host_agent_and_types_into_it() {
         test_host.received()
     );
     assert!(host.status().caught_up);
+    hints.expect_hint("input ended restart startup").await;
+    let row = crate::service::status::entry_info(&entry);
+    assert_eq!(row.status, farhelm_proto::SessionStatus::Running);
+    assert!(!row.restart_settling);
 
     let enter = br#"{"t":"key","key":"Enter","code":"Enter","kc":13,"mods":0}"#.to_vec();
     peer.writer

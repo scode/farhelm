@@ -14,7 +14,7 @@
 //! manager for the merge rule and the id bound, which tied the storage layer
 //! to the connection layer above it.
 
-use farhelm_proto::{SessionInfo, SessionStatus};
+use farhelm_proto::SessionInfo;
 use std::cmp::Reverse;
 
 /// Longest bare ID the helm accepts, leaving room for its entry prefix.
@@ -107,11 +107,9 @@ pub fn eviction_victim<'a>(
         .map(|(_, id)| id)
 }
 
-/// The status a recorded session should end up with, given what the helm
-/// already knew and what a listing or a mutation's reply just said.
-///
-/// A PROVISIONAL `Unknown` never overwrites a definite status, and that one
-/// rule is the whole function.
+/// Keep the cached status and its restart flag together when a listing or
+/// mutation reply carries a provisional `Unknown` (R-PR742). Keeping just
+/// `Running` would turn startup back into work for the sound rules (R-36NEP).
 ///
 /// The asymmetry is the protocol's, not this helm's invention.
 /// `SessionStatus::Unknown`'s own contract is explicit that the value means
@@ -126,9 +124,7 @@ pub fn eviction_victim<'a>(
 /// through cost a real, user-visible regression: a restart of a live
 /// session replaced a cached `alive` with `unknown`, so the list answered a
 /// successful restart with a badge that says the helm has no idea — for a
-/// session it had definite knowledge about a moment earlier. Every other
-/// field of the reply is fresh and authoritative and is taken as given; the
-/// status alone is knowledge the reply does not have.
+/// session it had definite knowledge about a moment earlier.
 ///
 /// Keeping the previous value can leave it briefly STALE — a restart of an
 /// `exited` session goes on reading `exited` until the owning host's next
@@ -144,11 +140,10 @@ pub fn eviction_victim<'a>(
 /// There the `Unknown` is the truth, and the cached status is what must go:
 /// a kept `exited` offers a Delete that promises nothing is running, which
 /// the supervisor keeps refusing.
-pub fn merged_status(previous: &SessionStatus, incoming: &SessionInfo) -> SessionStatus {
+pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
     if incoming.has_provisional_unknown_status() {
-        previous.clone()
-    } else {
-        incoming.status.clone()
+        incoming.status.clone_from(&previous.status);
+        incoming.restart_settling = previous.restart_settling;
     }
 }
 
@@ -164,8 +159,8 @@ pub fn merged_status(previous: &SessionStatus, incoming: &SessionInfo) -> Sessio
 ///
 /// A mutation's reply is authoritative about everything it describes
 /// EXCEPT the sampled status and timestamps handled here: each is computed
-/// by machinery the reply did not run. `status` is
-/// [`merged_status`]'s subject. Activity age and work-start ordering are the supervisor's
+/// by machinery the reply did not run. [`retain_provisional_status`] handles
+/// the status and its flag. Activity age and work-start ordering are the supervisor's
 /// sampler's, and a create/rename/restart reply merely copies
 /// whatever the entry happened to hold when it was built — which can be
 /// OLDER than what a `ListSessions` drain already committed here, because
@@ -190,7 +185,7 @@ pub fn merged_status(previous: &SessionStatus, incoming: &SessionInfo) -> Sessio
 /// hand; writing a synthesized value into the cache would make a guess
 /// indistinguishable from an observation for every later merge.
 pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) {
-    incoming.status = merged_status(&previous.status, incoming);
+    retain_provisional_status(previous, incoming);
     incoming.last_activity_at = previous.last_activity_at.max(incoming.last_activity_at);
     incoming.last_work_started_at = previous
         .last_work_started_at
@@ -200,6 +195,7 @@ pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use farhelm_proto::SessionStatus;
 
     /// Spec: the eviction victim is the oldest row by creation time, with a
     /// tie going to the later id, and never the row just recorded.
@@ -236,8 +232,8 @@ mod tests {
     ///
     /// A mutation's reply can carry `Unknown` as a placeholder rather than an
     /// observation (see `SessionStatus`); recording it erased a known status
-    /// in the list, which is the regression [`merged_status`] exists to
-    /// prevent. Keeping an Error also keeps the identity that qualified
+    /// in the list. Keeping Running must also keep a settling restart
+    /// silent. Keeping an Error also keeps the identity that qualified
     /// consent for it, even when a Restart was the operation that replied.
     /// The authoritative `Unknown` is the opposite regression: keeping the
     /// status it replaces left a session reading `Exited` for good over an
@@ -252,25 +248,30 @@ mod tests {
             unknown_authoritative: true,
             ..reply(SessionStatus::Unknown)
         };
-        let running = SessionStatus::Running;
-        assert_eq!(
-            merged_status(&running, &reply(SessionStatus::Unknown)),
-            running
-        );
+        let mut running = reply(SessionStatus::Running);
+        running.restart_settling = true;
+        let mut provisional = reply(SessionStatus::Unknown);
+        merge_cached_session(&running, &mut provisional);
+        assert_eq!(provisional.status, SessionStatus::Running);
+        assert!(provisional.restart_settling);
         let error = SessionStatus::Error {
             detail: "session failed".into(),
             failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
             agent_ended: false,
         };
-        assert_eq!(merged_status(&error, &reply(SessionStatus::Unknown)), error);
+        let mut provisional = reply(SessionStatus::Unknown);
+        merge_cached_session(&reply(error.clone()), &mut provisional);
+        assert_eq!(provisional.status, error);
         let exited = SessionStatus::Exited { exit_code: Some(0) };
-        assert_eq!(merged_status(&running, &reply(exited.clone())), exited);
-        for previous in [running, error, exited] {
-            assert_eq!(
-                merged_status(&previous, &authoritative),
-                SessionStatus::Unknown,
-                "{previous:?}"
-            );
+        let mut definite = reply(exited.clone());
+        merge_cached_session(&running, &mut definite);
+        assert_eq!(definite.status, exited);
+        assert!(!definite.restart_settling);
+        for previous in [running, reply(error), definite] {
+            let mut incoming = authoritative.clone();
+            merge_cached_session(&previous, &mut incoming);
+            assert_eq!(incoming.status, SessionStatus::Unknown);
+            assert!(!incoming.restart_settling);
         }
     }
 

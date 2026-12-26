@@ -1229,10 +1229,6 @@ consequences.
   /permissions on older versions, makes the session read Waiting, rings the bell and can send a phone alert, though
   Claude asked nothing.
 
-- [`restart-startup-marks-session-unread.md`](restart-startup-marks-session-unread.md) — Restarting old sessions without
-  opening them, such as several marked ones after a reboot, can turn them unread with an age of seconds and play the
-  finished sound, though each agent only drew its start screen.
-
 - [`quick-second-question-not-announced.md`](quick-second-question-not-announced.md) — If the user answers an agent's
   question and leaves, and the agent asks again within about two seconds, Farhelm sees one long wait: no bell rings and
   no phone alert is sent for the second question.

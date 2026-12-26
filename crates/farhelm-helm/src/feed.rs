@@ -254,6 +254,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                restart_settling: false,
                 status: farhelm_proto::SessionStatus::Waiting,
                 ..rest_harness::session("sess-1", 1_700_000_000)
             }];

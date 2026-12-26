@@ -1765,18 +1765,17 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Keep a host's last in-memory status when a fresh list has no status
-/// evidence for that session yet; an authoritative `Unknown` is evidence and
-/// replaces it. Other fields remain from the new list;
-/// an identity-less host has no durable cache to perform this merge for it.
+/// An identity-less host has no durable cache to merge a fresh list into.
+/// Apply the same rule (R-PR742) against its last in-memory list so that a
+/// provisional `Unknown` loses neither the status nor its restart flag.
 fn retain_unknown_list_status(previous: &[SessionInfo], incoming: &mut [crate::store::CachedRow]) {
-    let statuses: HashMap<_, _> = previous
+    let sessions: HashMap<_, _> = previous
         .iter()
-        .map(|session| (session.id.as_str(), &session.status))
+        .map(|session| (session.id.as_str(), session))
         .collect();
     for entry in incoming {
-        if let Some(status) = statuses.get(entry.info().id.as_str()) {
-            entry.retain_status(status);
+        if let Some(session) = sessions.get(entry.info().id.as_str()) {
+            entry.retain_status(session);
         }
     }
 }
@@ -3131,7 +3130,7 @@ impl ConnectionManager {
             self.events.bump();
         }
         // A provisional `Unknown` is the one thing a reply cannot tell this
-        // side anything with (see [`crate::session_cache::merged_status`]): it is declined when
+        // side anything with (R-PR742). It is declined when
         // something definite is already known, and recorded as the absence
         // of knowledge when nothing is. Either way the answer the caller
         // actually wants is one `ListSessions` away, so ask for it NOW
@@ -10400,35 +10399,39 @@ mod tests {
     }
 
     /// Identity-less hosts keep their previous list only in memory. An
-    /// unclassified startup reply must retain its last status there while
-    /// still updating other fields, then yield to a definite observation,
-    /// which the `Unknown` of a host refused for good is too (R-PR742).
+    /// unclassified startup reply must retain its last status and restart
+    /// flag while still updating other fields. A definite observation,
+    /// including an authoritative `Unknown`, replaces both (R-PR742).
     #[farhelm_testtrace::test]
     fn an_identity_less_refresh_keeps_only_a_provisional_status() {
         let mut old = session("s1", 100);
-        old.status = SessionStatus::Waiting;
+        old.status = SessionStatus::Running;
+        old.restart_settling = true;
         let mut fresh = session("s1", 100);
         fresh.title = "new title".to_string();
         fresh.status = SessionStatus::Unknown;
-        let mut incoming = vec![crate::store::CachedRow::new(1, fresh).unwrap()];
+        let mut incoming = [crate::store::CachedRow::new(1, fresh).unwrap()];
 
-        retain_unknown_list_status(&[old.clone()], &mut incoming);
-        assert_eq!(incoming[0].info().status, SessionStatus::Waiting);
+        retain_unknown_list_status(std::slice::from_ref(&old), &mut incoming);
+        assert_eq!(incoming[0].info().status, SessionStatus::Running);
+        assert!(incoming[0].info().restart_settling);
         assert_eq!(incoming[0].info().title, "new title");
 
-        let mut definite = incoming.pop().unwrap().into_info();
+        let mut definite = session("s1", 100);
         definite.status = SessionStatus::Idle;
-        incoming.push(crate::store::CachedRow::new(1, definite).unwrap());
-        retain_unknown_list_status(&[old.clone()], &mut incoming);
+        let mut incoming = [crate::store::CachedRow::new(1, definite).unwrap()];
+        retain_unknown_list_status(std::slice::from_ref(&old), &mut incoming);
         assert_eq!(incoming[0].info().status, SessionStatus::Idle);
+        assert!(!incoming[0].info().restart_settling);
 
-        let mut refused = incoming.pop().unwrap().into_info();
+        let mut refused = session("s1", 100);
         refused.status = SessionStatus::Unknown;
         refused.unknown_authoritative = true;
-        incoming.push(crate::store::CachedRow::new(1, refused).unwrap());
+        let mut incoming = [crate::store::CachedRow::new(1, refused).unwrap()];
         retain_unknown_list_status(&[old], &mut incoming);
         assert_eq!(incoming[0].info().status, SessionStatus::Unknown);
         assert!(incoming[0].info().unknown_authoritative);
+        assert!(!incoming[0].info().restart_settling);
     }
 
     /// A row that has LEARNED an identity, met by a peer that reports none,
@@ -11243,6 +11246,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: id.to_string(),
             title: id.to_string(),

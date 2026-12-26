@@ -2039,10 +2039,10 @@ impl CachedRow {
         self.info
     }
 
-    /// Retain a previously sampled status when a listing has no fresh evidence.
-    /// This existing merge changes no references, so admission remains valid.
-    pub(crate) fn retain_status(&mut self, previous: &SessionStatus) {
-        self.info.status = crate::session_cache::merged_status(previous, &self.info);
+    /// Retain the status and its restart flag when a listing has no fresh evidence.
+    /// Neither field changes any references, so admission remains valid.
+    pub(crate) fn retain_status(&mut self, previous: &SessionInfo) {
+        crate::session_cache::retain_provisional_status(previous, &mut self.info);
     }
 }
 
@@ -11462,18 +11462,17 @@ impl HelmStore {
                 // An `Unknown` for a host the supervisor refused for good is
                 // such an observation, marked so, and replaces the row's
                 // status like any other (R-PR742).
-                // Only this field is retained; the rest of the fresh row
+                // Only the status and its restart flag survive. The fresh row
                 // still replaces the old one. A corrupt old payload offers
                 // no status to retain and is replaced normally.
                 //
-                // This is `crate::session_cache::merged_status`'s rule, with
-                // its test done first so any other status costs no decode of
-                // the stored row.
+                // Check before deserializing so a definite answer costs no
+                // decode of the stored row.
                 if entry.has_provisional_unknown_status()
                     && let Some((_, stored)) = previous.get(&entry.id)
                     && let Ok(old) = serde_json::from_str::<SessionInfo>(stored)
                 {
-                    entry.status = crate::session_cache::merged_status(&old.status, &entry);
+                    crate::session_cache::retain_provisional_status(&old, &mut entry);
                 }
                 let json = serde_json::to_string(&entry).context("serializing cached session")?;
                 // A row that was already stored EXACTLY as it is being
@@ -12965,6 +12964,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: id.to_string(),
             title: id.to_string(),
@@ -29163,7 +29163,7 @@ mod tests {
         assert_eq!(cached[0].title, "renamed", "the newer copy must win");
     }
 
-    /// An unclassified startup reply must carry the last cached status
+    /// An unclassified startup reply must carry the last cached status and restart flag
     /// through the same atomic replacement that updates the rest of a row.
     /// A later definite status must then win, or the preserved answer would
     /// become a permanent stale badge instead of a brief startup bridge.
@@ -29172,7 +29172,8 @@ mod tests {
         let (_dir, store) = fresh_store().await;
         let host = host_with_identity(&store, "startup@host", "startup-identity").await;
         let mut initial = session("s1", 100);
-        initial.status = SessionStatus::Idle;
+        initial.status = SessionStatus::Running;
+        initial.restart_settling = true;
         store
             .replace_host_sessions(
                 host,
@@ -29183,6 +29184,9 @@ mod tests {
             .await
             .unwrap();
 
+        let cached = store.cached_sessions(host).await.unwrap();
+        assert_eq!(cached[0].status, SessionStatus::Running);
+        assert!(cached[0].restart_settling);
         let mut provisional = session("s1", 100);
         provisional.title = "fresh title".to_string();
         provisional.status = SessionStatus::Unknown;
@@ -29197,11 +29201,14 @@ mod tests {
             .unwrap();
         assert!(changed, "the fresh title still changes the cached row");
         let cached = store.cached_sessions(host).await.unwrap();
-        assert_eq!(cached[0].status, SessionStatus::Idle);
+        assert_eq!(cached[0].status, SessionStatus::Running);
+        assert!(cached[0].restart_settling);
         assert_eq!(cached[0].title, "fresh title");
 
+        // A listing can end settling without changing the status. The
+        // flag alone must suffice to replace the row and wake the app.
         provisional.status = SessionStatus::Running;
-        store
+        let changed = store
             .replace_host_sessions(
                 host,
                 "startup-identity",
@@ -29210,10 +29217,10 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(
-            store.cached_sessions(host).await.unwrap()[0].status,
-            SessionStatus::Running
-        );
+        assert!(changed, "the restart settled");
+        let cached = store.cached_sessions(host).await.unwrap();
+        assert_eq!(cached[0].status, SessionStatus::Running);
+        assert!(!cached[0].restart_settling);
     }
 
     /// Why: a session whose agent host the supervisor refused for good used
@@ -29229,7 +29236,8 @@ mod tests {
     /// keeps the definite status, still without a mark. That last one takes
     /// its annotation from the reply, which is why the supervisor sends "stopped
     /// by user" along with it: the exit the row keeps showing reads the same
-    /// before and after (R-ZKTPS).
+    /// before and after (R-ZKTPS). The same distinction holds for a
+    /// settling restart, including its flag.
     #[farhelm_testtrace::test]
     async fn an_authoritative_unknown_replaces_a_cached_exit_through_both_writers() {
         for listing in [true, false] {
@@ -29254,17 +29262,35 @@ mod tests {
                 )
                 .await
                 .expect("cache the exit");
-            // The last reply's annotation differs from the cached row's, or
-            // it could not be told which of the two the row then shows.
+            let mut settling = row(SessionStatus::Running, false, None);
+            settling.restart_settling = true;
             for (incoming, expected) in [
                 (
                     row(SessionStatus::Unknown, true, None),
-                    (SessionStatus::Unknown, true),
+                    (SessionStatus::Unknown, true, false),
                 ),
-                (row(exited.clone(), false, None), (exited.clone(), false)),
                 (
+                    row(exited.clone(), false, None),
+                    (exited.clone(), false, false),
+                ),
+                (
+                    // A different annotation tells us which row supplied it.
                     row(SessionStatus::Unknown, false, stopped),
-                    (exited.clone(), false),
+                    (exited, false, false),
+                ),
+                (settling.clone(), (SessionStatus::Running, false, true)),
+                (
+                    row(SessionStatus::Unknown, false, None),
+                    (SessionStatus::Running, false, true),
+                ),
+                (
+                    row(SessionStatus::Idle, false, None),
+                    (SessionStatus::Idle, false, false),
+                ),
+                (settling, (SessionStatus::Running, false, true)),
+                (
+                    row(SessionStatus::Unknown, true, None),
+                    (SessionStatus::Unknown, true, false),
                 ),
             ] {
                 if listing {
@@ -29289,7 +29315,11 @@ mod tests {
                     .expect("read the cache")
                     .expect("the row is cached");
                 assert_eq!(
-                    (cached.status, cached.unknown_authoritative),
+                    (
+                        cached.status,
+                        cached.unknown_authoritative,
+                        cached.restart_settling
+                    ),
                     expected,
                     "listing: {listing}, incoming: {:?}",
                     incoming.status

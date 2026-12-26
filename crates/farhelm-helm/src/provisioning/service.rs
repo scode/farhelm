@@ -5161,7 +5161,7 @@ fn changed_peer(operation: ProvisioningOperation) -> String {
 ///
 /// A provisional Unknown can also belong to a session the user sees as
 /// exited, since the session list keeps the last definite status
-/// (`session_cache::merged_status`). Telling them to stop it would help
+/// (R-PR742). Telling them to stop it would help
 /// nobody, so the refusal then says what Farhelm is waiting for, and what
 /// ends the wait if the agent's host never answers (R-0GZCQ).
 async fn require_no_running_sessions(

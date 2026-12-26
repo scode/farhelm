@@ -17,6 +17,12 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-26 (R-MG4R6, R-GHG95) Protocol 121 adds the `superseded` stop reason for a turn overtaken by another prompt.
   An older viewer cannot decode it. From plan `chat-malformed-requests-and-transcript`.
 
+- 2026-12-26 (R-36NEP, R-54KKX, R-5SAXR, R-GHG95): Restart keeps reporting Running during startup because lifecycle
+  checks depend on it. The optional `restart_settling` flag lets the app tell startup going idle from a turn finishing.
+  Ignoring the flag can only bring back the sound, so the protocol version stays the same. Source is the TODO to
+  preserve age and read state and suppress turn-finished sounds on Restart, `restart-startup-marks-session-unread.md`
+  and the `session-activity-and-status-follow-ups` plan.
+
 - 2026-12-24 (R-MG4R6, R-6A50T, R-QEZRK, R-7KWMV, R-77XBE, R-BHMV9): the maintainer chose to keep messages the agent did
   not get or may not have got on the host, across restarts. Protocol 119 carries their list beside the prompt record and
   reports additions live. The viewer and the host both keep the newest 128 within 1 MiB, so the same messages are under

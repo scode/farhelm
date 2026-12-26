@@ -1533,6 +1533,7 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
         // the previous launch's conversation (R-MQYER).
         super::super::status::can_name_gone_conversation(status),
         status.yolo_latched(),
+        status.restart_settling(),
         core.and_then(|core| core.conversation.clone()),
     )
 }
@@ -5150,6 +5151,35 @@ mod listed_status_tests {
     use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
     use farhelm_proto::SessionStatus;
 
+    /// Going from a restart straight into a turn leaves the status
+    /// Running. The status watch still owes the helm a refresh so it
+    /// can play the sound when that turn finishes.
+    #[test]
+    fn ending_restart_startup_alone_changes_the_listing() {
+        let starting = DirectStatus {
+            link: Link::Connected,
+            core: Some(CoreStatus {
+                run_id: None,
+                phase: DriverPhase::Starting,
+                turn: None,
+                waiting: false,
+                exit: None,
+                error: None,
+                last_activity_ms: 0,
+                conversation: None,
+                yolo_latched: false,
+                ended_before_opening: false,
+                restart_settling: true,
+            }),
+            refused_before: false,
+        };
+        let mut working = starting.clone();
+        working.core.as_mut().unwrap().restart_settling = false;
+        assert_eq!(starting.session_status(), SessionStatus::Running);
+        assert_eq!(working.session_status(), SessionStatus::Running);
+        assert!(listed_status(&starting) != listed_status(&working));
+    }
+
     /// Why: the status watch hints connected helms only when what this
     /// runtime contributes to the listing changes (R-MQYER), and an Error
     /// row takes its `agent_ended` from the runtime's liveness answer, the
@@ -5179,6 +5209,7 @@ mod listed_status_tests {
             conversation: None,
             yolo_latched: false,
             ended_before_opening: false,
+            restart_settling: false,
         };
         let witnessed = DirectStatus {
             link: Link::Connected,
@@ -5278,6 +5309,7 @@ mod listed_status_tests {
             conversation: None,
             yolo_latched: false,
             ended_before_opening: false,
+            restart_settling: false,
         };
         let connected = DirectStatus {
             link: Link::Connected,

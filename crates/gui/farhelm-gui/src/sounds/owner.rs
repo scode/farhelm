@@ -165,6 +165,10 @@ impl StatusSounds {
             // the reduced status.
             let status = if row.effectively_waiting() {
                 Status::Waiting
+            } else if row.info.restart_settling {
+                // Restart still reads Running (R-36NEP), but going idle from startup finishes no turn.
+                // Record that distinction even when the session was running before Restart (R-5SAXR).
+                Status::Other
             } else {
                 Status::from(&row.info.status)
             };

@@ -2,7 +2,7 @@
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-supervisor/src/agent_kind"]
-implements_rules = ["R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
+implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","agent-cli-launch","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","harness-antigravity","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
@@ -171,6 +171,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   launch's host that cannot be read (R-6EKEX), whose Unknown must replace any cached status, R-PR742) from a provisional
   unknown; the field defaults to provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses
   older protocol versions because a peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
+- R-36NEP: `SessionInfo.restart_settling` is an additive bool, omitted when false (R-GHG95) and set only beside
+  `SessionStatus::Running` while a restarted session is still starting up (R-54KKX). Receivers use it only to silence
+  that restart's turn-finished sound (R-5SAXR).
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
   for.
 - R-PSX9S: Every terminal detach carries a DetachCode (taken_over, stalled, tab_closed, replaced, other) beside
@@ -632,6 +635,16 @@ enforced_by:
 test:crates/farhelm-proto/src/lib.rs::an_authoritative_unknown_is_marked_and_an_unmarked_one_is_provisional,
 test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
+
+### R-36NEP: A restart that is still settling
+
+An absent field reads as false, so older supervisors, older helms and rows cached before the field existed keep working,
+and no protocol bump is needed (R-62WE3). Ignoring it only brings back the sound (R-BHMV9). It never changes the
+displayed status, effective waiting (R-12H9H) or a lifecycle guard. When the helm keeps a cached status over a
+provisional `Unknown`, it keeps this flag with it (R-PR742). When Stop turns a recorded live status into Exited
+(R-86HKJ), the helm clears the flag. Otherwise it takes the incoming value.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::restart_settling_defaults_to_false_and_only_true_is_sent, review
 
 ### R-3YVZD: A session without a vouched host
 

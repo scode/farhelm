@@ -766,6 +766,9 @@ pub(crate) struct CoreStatus {
     /// stderr lines after it: the one report a user's Stop can also cause
     /// must be recognized whatever the agent printed on its way out.
     pub(crate) ended_before_opening: bool,
+    /// Derived from the checkpointed launch and driver state. The
+    /// connection still has to vouch for it (R-54KKX).
+    pub(crate) restart_settling: bool,
 }
 
 impl Core {
@@ -1235,10 +1238,11 @@ impl Core {
     /// [`line_dates_activity`].
     fn doing(&self) -> Doing {
         Doing {
-            starting: matches!(
-                self.driver.phase(),
-                DriverPhase::NotStarted | DriverPhase::Starting
-            ),
+            starting: !self.plan.restart
+                && matches!(
+                    self.driver.phase(),
+                    DriverPhase::NotStarted | DriverPhase::Starting
+                ),
             open: self.driver.open_work(),
         }
     }
@@ -2961,9 +2965,14 @@ impl Core {
                     DriverPhase::Failed(detail) => Some(detail.clone()),
                     _ => None,
                 });
+        let waiting = !view.pending_permissions.is_empty() || !view.pending_questions.is_empty();
         CoreStatus {
             run_id: self.run_id,
-            waiting: !view.pending_permissions.is_empty() || !view.pending_questions.is_empty(),
+            waiting,
+            restart_settling: self.plan.restart
+                && view.phase == DriverPhase::Starting
+                && view.turn.is_none()
+                && !waiting,
             turn: view.turn,
             phase: view.phase,
             exit: self.exit,
@@ -3183,13 +3192,14 @@ impl Core {
 /// its output.
 #[derive(Clone, Copy)]
 struct Doing {
-    /// Still opening its session.
+    /// Still opening its session on a first launch. A Restart's
+    /// handshake and replay would re-date the old conversation.
     starting: bool,
     open: OpenWork,
 }
 
 impl Doing {
-    /// Starting or in a turn, and not held up by a question to the user. An
+    /// Starting a first launch or in a turn, and not held up by a question. An
     /// agent can ask before its session is open, too.
     fn works(self) -> bool {
         self.open.waiting == 0 && (self.starting || self.open.turn.is_some())
@@ -3589,6 +3599,13 @@ impl DirectStatus {
                 }
             }
         }
+    }
+
+    /// Only a live reading can silence a Restart. A disconnected runtime
+    /// can keep its last core long after the agent has finished startup.
+    pub(crate) fn restart_settling(&self) -> bool {
+        self.core.as_ref().is_some_and(|core| core.restart_settling)
+            && self.session_status() == SessionStatus::Running
     }
 
     /// The agent's host is gone (`SessionInfo::terminal_missing`, R-NMG3V).

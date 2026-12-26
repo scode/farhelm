@@ -918,12 +918,9 @@ pub enum SessionStatus {
     /// mechanisms enforce it in two different places and neither can see the
     /// other:
     ///
-    /// - **Restart** never surfaces it at all: the helm's merge rule
-    ///   (farhelm-helm's `session_cache::merged_status`) refuses to let a
-    ///   provisional `Unknown` overwrite a status it already knows
-    ///   definitely, so the prior classification stays on screen across the
-    ///   gap. The one `Unknown` that does overwrite is a finding, not a gap
-    ///   ([`SessionInfo::unknown_authoritative`]).
+    /// - On **Restart**, the helm keeps the prior classification across
+    ///   a provisional `Unknown` (R-PR742). An authoritative `Unknown`
+    ///   replaces it ([`SessionInfo::unknown_authoritative`]).
     /// - **Create** has no prior definite status to hold, so the client
     ///   shows NO STATUS BADGE until the first classified status arrives
     ///   (the old Dioxus GUI rendered no badge element at all for this
@@ -1246,6 +1243,11 @@ pub struct SessionInfo {
     /// attach behavior until a fresh report says otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_missing: bool,
+    /// Running during a Restart's startup (R-54KKX). Use this only to
+    /// suppress the turn-finished sound when startup goes idle (R-5SAXR).
+    /// Older peers and cached rows omit it, so a restart can still ring.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_settling: bool,
     /// Current workspace-trust question for the session's harness. This is an
     /// informational managed-checkout hint, never permission authority. Missing
     /// screen evidence and older stored rows mean false.
@@ -1431,10 +1433,9 @@ pub struct SessionInfo {
     /// Either agent may still be running, so this `Unknown` replaces whatever
     /// status the helm had cached. Every other `Unknown` is provisional, and
     /// the helm keeps the last status it knew until a definite one arrives
-    /// (`farhelm-helm`'s `session_cache::merged_status`). Without the
-    /// distinction a cached `Exited` stayed on screen for good, and its
-    /// Delete and Replace asked for an ended agent the supervisor could not
-    /// vouch for.
+    /// (R-PR742). Without the distinction a cached `Exited` stayed on
+    /// screen for good, and its Delete and Replace asked for an ended
+    /// agent the supervisor could not vouch for.
     ///
     /// Read it through [`Self::has_provisional_unknown_status`]. It says
     /// nothing on any other status, where it is always `false`. Cached rows
@@ -6621,6 +6622,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -6700,6 +6702,30 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SessionInfo>(present).unwrap(),
             info
+        );
+    }
+
+    /// A Running row from an older supervisor or cache must keep its usual
+    /// sound behavior. Only a positive report distinguishes startup from
+    /// work, and that distinction must survive the helm's JSON round trip.
+    #[farhelm_testtrace::test]
+    fn restart_settling_defaults_to_false_and_only_true_is_sent() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "status": { "state": "running" }
+        }))
+        .expect("a row without restart_settling decodes");
+        assert!(!row.restart_settling);
+        let ordinary = serde_json::to_value(&row).unwrap();
+        assert!(ordinary.get("restart_settling").is_none());
+
+        row.restart_settling = true;
+        let settling = serde_json::to_value(&row).unwrap();
+        assert_eq!(settling["restart_settling"], true);
+        assert_eq!(
+            serde_json::from_value::<SessionInfo>(settling).unwrap(),
+            row
         );
     }
 
@@ -7051,6 +7077,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9169,6 +9196,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9409,6 +9437,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9470,6 +9499,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9621,6 +9651,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9669,6 +9700,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9714,6 +9746,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9761,6 +9794,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -10480,6 +10514,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                restart_settling: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
@@ -10703,6 +10738,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                restart_settling: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
@@ -10852,6 +10888,7 @@ mod tests {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: crate::AgentKind::Generic,
                         id: "s1".to_string(),
                         title: "renamed title".to_string(),
@@ -11471,6 +11508,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                restart_settling: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "t".repeat(4096),

@@ -930,7 +930,11 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
             matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
             "{name}: no golden writer reported context"
         );
-        assert_eq!(view["status"], json!(status), "{name} restores differently");
+        // The frozen views predate this derived field. Only fallback
+        // has a restarted run in Starting, waiting on a config reply.
+        let before = view["status"].as_str().unwrap().strip_suffix(" }").unwrap();
+        let expected = format!("{before}, restart_settling: {} }}", name == "fallback");
+        assert_eq!(expected, status, "{name} restores differently");
         expected_files.push(format!("{name}.blob"));
         expected_files.push(format!("{name}.view.json"));
         goldens.push((name, golden));
@@ -1137,7 +1141,13 @@ fn format_ten_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V10, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        // A current writer no longer dates the restart handshake in
+        // choice_fixture. Adoption above still expects the saved 3.
+        if matches!(name, "switched" | "pending" | "fallback") {
+            assert_eq!(golden_body["runtime"]["last_activity_ms"], 3);
+            golden_body["runtime"]["last_activity_ms"] = json!(0);
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V10),

@@ -738,6 +738,8 @@ pub(super) fn entry_info_with_direct(
     info.screen_yolo = activity.screen_yolo || direct.is_some_and(DirectStatus::yolo_latched);
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
+    info.restart_settling =
+        direct.map_or(activity.restart_settling, DirectStatus::restart_settling);
     drop(activity);
     {
         // A later tick can still save a published conversation after its
@@ -829,6 +831,8 @@ pub(super) fn entry_info_with_direct(
     // live opportunity to answer, so do not advertise the checkout setting.
     info.claude_trust_prompt &= info.status.is_live();
     info.workspace_trust_prompt &= info.status.is_live();
+    // A launch failure or exit can outrank a still-starting runtime.
+    info.restart_settling &= info.status == SessionStatus::Running;
     info
 }
 
@@ -1770,6 +1774,7 @@ mod tests {
                     conversation: None,
                     yolo_latched: false,
                     ended_before_opening: false,
+                    restart_settling: false,
                 }),
                 refused_before: false,
             })
@@ -1859,6 +1864,7 @@ mod tests {
             conversation: None,
             yolo_latched: false,
             ended_before_opening: false,
+            restart_settling: false,
         };
         let refused = || Link::Unavailable {
             reason: "the host cannot be used".into(),
@@ -2016,6 +2022,7 @@ mod tests {
             conversation: None,
             yolo_latched: false,
             ended_before_opening,
+            restart_settling: false,
         };
         let entry = |recorded: LastOutcome, link: &Link, core: Option<CoreStatus>| {
             let mut entry = entry_with(None, recorded);
@@ -2147,6 +2154,7 @@ mod tests {
                 conversation: None,
                 yolo_latched: false,
                 ended_before_opening: false,
+                restart_settling: false,
             })
         };
         let retrying = Link::Unavailable {
@@ -2335,6 +2343,7 @@ mod tests {
                     conversation: None,
                     yolo_latched: false,
                     ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
+                    restart_settling: false,
                 }),
                 refused_before: false,
             }));
