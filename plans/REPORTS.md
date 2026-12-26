@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`status-follows-the-agent`](reports/status-follows-the-agent.report.md) landed 2026-12-25 in #6372, #6373, #6374, #6375, #6377, #6378, #6379, #6380, #6381, #6382, #6383: Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
 - [`checkout-spares-never-block`](reports/checkout-spares-never-block.report.md) landed 2026-12-25 in #6326, #6327, #6328, #6329, #6330, #6331, #6332: Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
 - [`launch-answers-tell-the-truth`](reports/launch-answers-tell-the-truth.report.md) landed 2026-12-25 in #6322, #6323, #6324, #6336, #6368, #6369, #6370, #6371, #6440, #6391, #6392: Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start.
 - [`direct-composer-keys`](reports/direct-composer-keys.report.md) landed 2026-12-25 in #6301, #6316, #6320, #6325, #6376: Keep pasted text editable, make copying only copy in an agent's message box, and bring back lost hover help.
