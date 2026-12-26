@@ -1044,10 +1044,6 @@ consequences.
   sessions with Cmd+click or Shift+drag and presses Escape to clear them sends Escape to the open session's terminal.
   The marks stay, and the agent there may stop its current turn.
 
-- [`bulk-delete-question-buries-running-session.md`](bulk-delete-question-buries-running-session.md) — A bulk Delete
-  that catches one running session among many ended ones asks only "Delete 25 sessions?". The running one may be below
-  the visible rows, and Enter confirms and kills its agent.
-
 - [`drag-handle-press-steals-typing.md`](drag-handle-press-steals-typing.md) — Clicking the left edge of a session row,
   or dropping a dragged row nowhere, opens nothing and leaves the keyboard on an invisible drag handle, so what the user
   types next goes nowhere until they click the terminal.

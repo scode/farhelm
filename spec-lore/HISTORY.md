@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-MVW5B, R-FMMJV, R-YNKQ8, R-4PAGG) The maintainer chose fixed warnings above bulk Delete and Stop lists
+  in sidebar order. Bulk Delete starts on Cancel for any sandbox or container session, including connected ones whose
+  checkout loss can be buried in a batch. A single connected session's own Delete keeps focus on the confirming button.
+  Source: planning answers for `bulk-delete-fixed-warnings`.
 - 2026-12-26 (R-ESR6G, R-Q6EV7, R-3XDE5, R-75ND8) On the planning page for `claude-settings-flag-clash`, the maintainer
   chose to preserve the user's visible `--settings` in commands declared as Claude and older stored Claude launches.
   Farhelm skips its hooks and warns under the usual notification rules. The maintainer approved R-ESR6G, R-Q6EV7 and

@@ -3,8 +3,9 @@
 //! `e2e/tests/bulk-session-actions.spec.ts` cases about batches and the bulk question, and from the old
 //! `list/lifecycle.rs` tests' rules, at reference commit `24bc0580`.
 //!
-//! Rows are marked by real Ctrl-clicks and the bar's Stop and Delete by real clicks; the bulk question is the prompt's
-//! centered dialog (`prompt`, with `prompt-confirm` and `prompt-cancel`), and each of its rows is drawn under
+//! Small batches use real Ctrl-clicks. Overflow tests mark a range directly since the last row is off screen.
+//! Stop and Delete use real clicks on the bar. The bulk question is the prompt's centered dialog
+//! (`prompt`, with `prompt-confirm` and `prompt-cancel`), and each of its rows is drawn under
 //! `bulk-target-<key>`. The window sends one bulk request at a time per host. The tests observe that hold because
 //! the next request on the host appears only after the test answers the last one.
 
@@ -2633,9 +2634,10 @@ fn in_flight(cx: &mut VisualTestContext, key: &str) -> Option<Work> {
 /// one at a time; one whole-sandbox Delete would destroy sessions nobody marked. R-KZ5JW never skips an environment
 /// Delete, bulk included, since one outcome destroys the sandbox, and a "stays" count is true only until a later Delete
 /// on the same sandbox. Specified, Skip on, a and b ended with no tabs on a connected sandbox: Delete asks, though an
-/// ordinary batch would not; the question is "Delete 2 sessions?" answered "Delete sessions", helped by "Delete the
-/// sessions listed in this question; an environment goes too with its last session", each row stating the sandbox's
-/// session-lane consequence; nothing is sent before the answer; the answer sends a's
+/// ordinary batch would not. The question is "Delete 2 sessions?" answered "Delete sessions". Each row says
+/// what happens to the checkout. The fixed warning and button help say what goes with the last session.
+/// Focus starts on Cancel.
+/// Nothing is sent before the answer. The answer sends a's
 /// `?delete_environment_session=true` alone; its count of 1 shows "The sandbox stays: 1 other session is in it" and
 /// sends b's; b's sealing reply, with no count, retires the band; both marks are gone.
 #[gpui::test]
@@ -2652,6 +2654,8 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
         "asked, though skipped and nothing alive"
     );
     assert!(texts(cx).iter().any(|text| text == "Delete 2 sessions?"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_warnings(cx, &[LAST_SANDBOX]);
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Delete sessions")
@@ -3586,4 +3590,261 @@ fn a_reword_keeps_the_lane_the_question_was_asked_in(cx: &mut TestAppContext) {
         owned(&sent_deletes(&mut fake)),
         [delete("/api/sessions/a?delete_environment_session=true")]
     );
+}
+
+// ---- Warnings above the scrolling list ---------------------------------------------------------------------------
+
+const MAY_RUN: &str = "1 session may still be running.";
+const CLOSE_TABS: &str = "Open terminal tabs in 1 session will close.";
+const LAST_SANDBOX: &str = "Checkouts in sandboxes skip Trash. Deleting the last session permanently removes the \
+    entire sandbox and all its files.";
+const LAST_CONTAINER: &str = "Checkouts in containers skip Trash. Deleting the last session permanently removes the \
+    entire container and all its files.";
+
+/// Check what a screen reader gets *before* reaching the list. The same words in a row below the fold wouldn't
+/// help. Even when the last warning goes away the question itself must still be there.
+fn assert_warnings(cx: &mut VisualTestContext, expected: &[&str]) {
+    let nodes = frame(cx);
+    let index = |id: &str| {
+        nodes
+            .iter()
+            .position(|node| node.element_id.as_deref() == Some(id))
+    };
+    let body = index("prompt-body").expect("the question still shows its list");
+    if expected.is_empty() {
+        assert!(index("prompt-top-band").is_none());
+        return;
+    }
+    assert!(index("prompt-top-band").expect("the fixed warning") < body);
+    let spoken = super::tests::within(&nodes, "prompt-top-band")
+        .into_iter()
+        .filter_map(test_support::spoken)
+        .collect::<Vec<_>>();
+    assert_eq!(spoken, expected);
+    let band = test_support::bounds(cx, "prompt-top-band");
+    assert!(band.size.height > gpui::px(0.) && band.top() >= gpui::px(0.));
+    assert!(band.bottom() <= test_support::bounds(cx, "prompt-body").top());
+}
+
+const ORDER: [&str; 25] = [
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
+    "t", "u", "v", "w", "x", "y",
+];
+
+/// The last two sessions (x and y) carry all the risks. Keep the other 23 on an ordinary host so even a single
+/// environment session at the bottom has to change the initial focus.
+fn long_question<'a>(
+    cx: &'a mut TestAppContext,
+    action: &'static str,
+    tail: [(Fixture, usize); 2],
+    hosts: Option<CollectionState>,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let mut rows: Vec<_> = ORDER[..23]
+        .iter()
+        .map(|&key| (ended(key).host(1).unmanaged(), 0))
+        .collect();
+    rows.extend(tail);
+    let mut state = snapshot(&rows, false);
+    state.extend(hosts);
+    let (mut fake, list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the range anchor");
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            list.row_clicked("y", super::marking::Gesture::Range, cx)
+        })
+    });
+    test_support::settle(cx);
+    assert_eq!(count(cx).as_deref(), Some("25 marked"));
+    test_support::click(cx, action);
+    test_support::settle(cx);
+
+    let nodes = frame(cx);
+    let listed = super::tests::within(&nodes, "prompt-body")
+        .into_iter()
+        .filter_map(|node| {
+            node.element_id
+                .as_deref()?
+                .strip_prefix("bulk-target-title-")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed, ORDER,
+        "keep sidebar order even when the last rows carry the warnings"
+    );
+    assert!(
+        test_support::bounds(cx, "bulk-target-x").top()
+            >= test_support::bounds(cx, "prompt-body").bottom()
+    );
+    (fake, cx)
+}
+
+/// Delete has to warn about a shell and both kinds of Unknown even when the row says Waiting. A direct
+/// agent can outlive its protocol error. Only a listing that counts it as ended clears that warning.
+#[gpui::test]
+fn bulk_delete_tracks_hidden_programs_and_tabs(cx: &mut TestAppContext) {
+    let (mut fake, cx) = long_question(
+        cx,
+        DELETE_ID,
+        [
+            (ended("x"), 2),
+            (super::environment_tests::bash_session("y"), 0),
+        ],
+        None,
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_warnings(cx, &[MAY_RUN, CLOSE_TABS]);
+    push(&mut fake, &ORDER, &[(ended("x"), 0), (ended("y"), 0)], cx);
+    assert_warnings(cx, &[]);
+
+    push(
+        &mut fake,
+        &ORDER,
+        &[(session("y").status_lost().blocked(), 0)],
+        cx,
+    );
+    assert_eq!(
+        label_of(cx, "bulk-target-status-y").as_deref(),
+        Some("Waiting")
+    );
+    assert_warnings(cx, &[MAY_RUN]);
+    push(&mut fake, &ORDER, &[(ended("y"), 0)], cx);
+    assert_warnings(cx, &[]);
+
+    let run = "ab".repeat(16);
+    for row in [
+        session("y").status(json!({"state":"unknown"})),
+        session("y").failed_direct(&run),
+    ] {
+        push(&mut fake, &ORDER, &[(row, 0)], cx);
+        assert_warnings(cx, &[MAY_RUN]);
+        push(&mut fake, &ORDER, &[(ended("y"), 0)], cx);
+        assert_warnings(cx, &[]);
+    }
+    push(
+        &mut fake,
+        &ORDER,
+        &[(session("y").ended_failed_direct(&run), 1)],
+        cx,
+    );
+    assert_warnings(cx, &[CLOSE_TABS]);
+    push(
+        &mut fake,
+        &ORDER,
+        &[(session("y").ended_failed_direct(&run), 0)],
+        cx,
+    );
+    assert_warnings(cx, &[]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// Stop closes tabs even when every main program has exited. Scrolling to inspect the affected sessions
+/// must leave the warning in view. Count sessions with tabs once each, separately from live programs.
+#[gpui::test]
+fn bulk_stop_pins_tab_loss_even_when_every_session_has_ended(cx: &mut TestAppContext) {
+    use crate::test_support::bounds;
+    let (mut fake, cx) = long_question(cx, STOP_ID, [(ended("x"), 0), (ended("y"), 2)], None);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_warnings(cx, &[CLOSE_TABS]);
+    let fixed = bounds(cx, "prompt-top-band");
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    test_support::keys(cx, "end");
+    assert!(bounds(cx, "bulk-target-y").bottom() <= bounds(cx, "prompt-body").bottom());
+    assert_eq!(bounds(cx, "prompt-top-band"), fixed);
+
+    push(&mut fake, &ORDER, &[(session("x"), 1)], cx);
+    assert_warnings(
+        cx,
+        &[MAY_RUN, "Open terminal tabs in 2 sessions will close."],
+    );
+    push(&mut fake, &ORDER, &[(session("x"), 0), (ended("y"), 0)], cx);
+    assert_warnings(cx, &[MAY_RUN]);
+    push(&mut fake, &ORDER, &[(ended("x"), 0)], cx);
+    assert_warnings(cx, &[]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// The only environment session can be out of sight. Its checkout skips Trash even on a connected host.
+/// Losing that target removes the warning without moving focus onto the destructive answer.
+#[gpui::test]
+fn bulk_delete_starts_on_cancel_for_one_buried_connected_container(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = long_question(
+        cx,
+        DELETE_ID,
+        [(ended("x").host(1), 0), (ended("y"), 0)],
+        Some(registry(&host)),
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_warnings(cx, &[LAST_CONTAINER]);
+    fake.push(change(listing_meta(&ORDER[..24], 24, false), &[], &["y"]));
+    test_support::settle(cx);
+    assert!(drawn(cx, "bulk-target-x") && !drawn(cx, "bulk-target-y"));
+    assert_warnings(cx, &[]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(sent_deletes(&mut fake).is_empty());
+}
+
+/// Give each provider its own host so the two sessions can take different Delete paths in one batch.
+fn mixed_hosts(mut container: HostView) -> CollectionState {
+    let local = crate::hosts::tests::host(1, "local", connected());
+    let sandbox = environment_host(Provider::Sandbox, connected());
+    container.id = 3;
+    crate::hosts::tests::hosts(&[local, sandbox, container])
+}
+
+/// Both providers can lose files on the last session. The warning has to name both even when neither
+/// host is marked for full deletion.
+#[gpui::test]
+fn bulk_delete_names_both_connected_environments(cx: &mut TestAppContext) {
+    let hosts = mixed_hosts(environment_host(Provider::Container, connected()));
+    let (_fake, cx) = long_question(
+        cx,
+        DELETE_ID,
+        [(ended("x"), 0), (ended("y").host(3), 0)],
+        Some(hosts),
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_warnings(
+        cx,
+        &[
+            "Checkouts in sandboxes and containers skip Trash. Deleting the last session permanently removes the \
+             entire sandbox or container and all its files.",
+        ],
+    );
+}
+
+/// A connected sandbox goes away with its last session. A suspended container goes away in full even if
+/// it has unmarked sessions. The warning has to associate each loss with the right provider.
+#[gpui::test]
+fn bulk_delete_distinguishes_last_session_from_whole_resource_loss(cx: &mut TestAppContext) {
+    let hosts = mixed_hosts(environment_host(Provider::Container, suspended_at(0)));
+    let (mut fake, cx) = long_question(
+        cx,
+        DELETE_ID,
+        [(session("x"), 1), (ended("y").host(3), 0)],
+        Some(hosts),
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_warnings(
+        cx,
+        &[
+            "Farhelm will permanently delete each container listed for removal, including all its files and \
+             sessions. Its checkouts skip Trash.",
+            LAST_SANDBOX,
+            MAY_RUN,
+            CLOSE_TABS,
+        ],
+    );
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-x").as_deref(),
+        Some(SANDBOX_SESSION_LINE)
+    );
+    fake.push(change(listing_meta(&ORDER[..24], 24, false), &[], &["y"]));
+    test_support::settle(cx);
+    assert_warnings(cx, &[LAST_SANDBOX, MAY_RUN, CLOSE_TABS]);
+    assert!(sent_deletes(&mut fake).is_empty());
 }

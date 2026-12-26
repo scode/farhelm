@@ -95,14 +95,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
   `plans/queue/keep-typed-messages.md`.
 
-- **Keep a fixed permanent-loss warning visible in bulk Delete for connected sandbox or container sessions.** Above the
-  scrolling session list in bulk Delete (`session_list/bulk.rs`), always show a fixed warning summary whenever any
-  marked connected sandbox or container session is included—stating that its checkout skips Trash and deleting the last
-  session removes the whole environment—and start focus on Cancel whenever permanent non-Trash loss is possible. Keep
-  the summary accurate as sessions leave the open question, and coordinate with
-  `review_feedback_queue/bulk-delete-question-buries-running-session.md` so running-session and permanent-loss summaries
-  share one fixed area. From plan `warnings-name-the-loss`. Plan: `plans/queue/bulk-delete-fixed-warnings.md`.
-
 - **Move keyboard focus to a harmless control when "Keep sessions running" disappears.** When a focused **Keep sessions
   running** button vanishes after lingering turns on — and the user has not already moved focus elsewhere — move
   keyboard focus to a safe, non-launching, non-side-effecting control instead of falling back to the nearest button:

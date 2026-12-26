@@ -472,6 +472,44 @@ pub(crate) const BULK_START_HELP: &str = "Resume or start the sandboxes or conta
 /// Disabled bulk Stop must explain why even an ordinary host is ineligible while the registry is unavailable.
 pub(crate) const BULK_STOP_UNRESOLVED: &str = "Farhelm can't tell which marked sessions run in billed sandboxes. Check Hosts before stopping them.";
 
+/// Keep the button help conditional when every Delete targets an individual session (R-FMMJV).
+pub(crate) const BULK_DELETE_HELP: &str = "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too.";
+/// A single whole-environment Delete broadens what the confirming button authorizes.
+pub(crate) const BULK_DELETE_WHOLE_HELP: &str = "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and everything inside them";
+
+/// One fixed warning per nonempty Delete lane, regardless of how many rows carry it. In a batch that deletes a whole
+/// sandbox and one session in a container, each warning has to name just the environment it applies to.
+/// The rows spell out when a shared checkout or a recipe's base snapshot survives.
+pub(crate) fn bulk_delete_warning(
+    providers: impl Iterator<Item = ProviderUi>,
+    whole: bool,
+) -> Option<String> {
+    let (mut sandbox, mut container) = (false, false);
+    for provider in providers {
+        match provider.0 {
+            ProviderKind::Tensorlake => sandbox = true,
+            ProviderKind::Podman => container = true,
+        }
+    }
+    let (plural, singular) = match (sandbox, container) {
+        (false, false) => return None,
+        (true, false) => ("sandboxes", "sandbox"),
+        (false, true) => ("containers", "container"),
+        (true, true) => ("sandboxes and containers", "sandbox or container"),
+    };
+    Some(if whole {
+        format!(
+            "Farhelm will permanently delete each {singular} listed for removal, including all its files and \
+             sessions. Its checkouts skip Trash."
+        )
+    } else {
+        format!(
+            "Checkouts in {plural} skip Trash. Deleting the last session permanently removes the entire {singular} and \
+             all its files."
+        )
+    })
+}
+
 /// A sibling's Stop failed. This line belongs to a session that stopped successfully,
 /// so don't offer to retry Suspend while another selected session may still be running.
 pub(crate) const STOP_FAILED: &str =

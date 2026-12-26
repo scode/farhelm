@@ -59,10 +59,13 @@ bulk bar and marks in the session-list part.
   good (R-CR7XB) always ask. Resume never asks. Suspend and Stop and suspend ask once for skips, activity, uncertainty
   or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
-  including Delete's conditional managed-checkout consequence. Environment lifecycle questions group by host,
-  distinguishing what stops, what freezes and what is skipped.
+  including Delete's conditional managed-checkout consequence. Bulk Delete and Stop keep sidebar order and pin warnings
+  above the scrolling list (whole-frame fallback per R-GN61V). Warn of permanent environment loss (Delete) and count
+  sessions that may still be running separately from those whose open tabs will close. Warnings update or clear on
+  reword. Environment lifecycle questions group by host, distinguishing what stops, what freezes and what is skipped.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
-  once per resource (details).
+  once per resource (details). For either Delete, the fixed warning names the affected kinds of environment, says
+  checkouts skip Trash and explains when all files go with the sandbox or container.
 - R-X4PSX: Bulk Stop never suspends. It excludes session-owned billed environments and unresolved hosts at draw, press,
   confirmation and each dispatch. Skipped rows stay marked and explain why even with confirmations off. Rows name the
   agent and tabs ended and any container left running. Each target shown with no tabs carries a separate no-tabs
@@ -336,6 +339,12 @@ review
 
 ### R-MVW5B: The bulk question's rows
 
+Bulk Delete and Stop keep each row's details in sidebar order even when the only warning concerns the last row. Above
+the scrolling list, summarize the risks across the listed sessions. Count sessions that are or may still be running
+separately from sessions with open terminal tabs. A session whose program ended can still lose tabs. Include permanent
+loss for environment Deletes (R-FMMJV). Reword the warnings with the rows (R-G7ACS), removing the band when no warning
+applies. In a very short window the whole frame scrolls (R-GN61V).
+
 Repeat single Delete's conditional managed-checkout warning. A Restart/Replace question says for each row whether it
 restarts or is replaced, which open tabs a Replace closes, and whether an agent that may still be running is stopped.
 
@@ -343,7 +352,8 @@ For Suspend and Stop and suspend use one centered 620 px dialog. Per host list p
 freezing until Resume (including known unmarked sessions on quiet hosts), activity or uncertainty and billing or memory
 caveats. List skips separately with reasons and retained marks.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_pins_tab_loss_even_when_every_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::one_question_includes_quiet_hosts_and_skips,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete,
@@ -353,12 +363,18 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmat
 
 ### R-FMMJV: Environment rows in bulk Delete
 
+For any listed sandbox or container session, the fixed warning says that deleted checkouts skip Trash. Name only the
+kinds of environment affected by each Delete. Deleting the last session in a connected sandbox or container removes it
+and all its files. A whole-resource Delete removes it and all its files even if other sessions remain. Keep those cases
+distinct in mixed batches and never mention snapshots for containers alone.
+
 Rows of a sandbox or container the helm is connected to state both outcomes: the session and its checkout are deleted,
 the checkout permanently and not to the trash unless another session uses it, and if it is the last session there, the
 sandbox or container and all its files go too. Rows of one the helm could not ask when the question opened name the
 whole-resource Delete consequence, including when several marked sessions share it; that Delete runs once per resource.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_distinguishes_last_session_from_whole_resource_loss,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_connected_environments_marked_sessions_each_get_their_own_delete,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete
 
