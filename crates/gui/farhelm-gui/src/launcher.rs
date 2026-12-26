@@ -77,7 +77,7 @@ pub(crate) mod environment_tests;
 #[cfg(test)]
 mod environment_view_tests;
 #[cfg(test)]
-mod escalation_tests;
+pub(crate) mod escalation_tests;
 #[cfg(test)]
 mod field_list_tests;
 #[cfg(test)]

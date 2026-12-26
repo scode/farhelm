@@ -82037,3 +82037,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vzptppuloprk`, bookmark
   `plan/screen-readers-hear-changes/04-launch-and-upload-alerts`,
   [#6663](https://github.com/scode/farhelm/pull/6663/changes).
+
+## permission-warning-ending-moves-focus.md
+
+- Outcome: `fix code`
+- Assessment: You are using the keyboard on the permission options while the temporary red warning shows. When it goes
+  away by itself or you undo it, keyboard focus jumps to another control, so your next key press acts somewhere else.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/view/escalation.rs:291-314
+  adds and removes an animated wrapper with its own id (vendor/gpui/src/elements/animation.rs:411). A control's focus
+  handle is stored by element identity (focus.rs:2106-2114), so the permission option gets a new handle when the wrapper
+  changes and the old one loses focus. Recovery then picks the closest remaining control (focus.rs:1334), or the search
+  field when a template is applied (view.rs:1189). Corrected: which control the timer route lands on is not established.
+  Not verified: Not observed running; which control receives focus depends on the drawn layout. Bucket: `other`. `other`
+  fits: any changed option is visible before launch.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Keep one constant element identity around the permission options, drawing the outline inside it,
+  and test that focus survives the warning's start and end. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `uospopulnswv`, bookmark
+  `plan/screen-readers-hear-changes/05-outline-keeps-focus`,
+  [#6664](https://github.com/scode/farhelm/pull/6664/changes).

@@ -1351,10 +1351,6 @@ consequences.
   anything inside the sandbox, agents included, can use its tunnels is bare text for screen readers; Host settings
   exposes the same warning (`settings/recipes/editor.rs:1300`; `R-R6TZG`).
 
-- [`permission-warning-ending-moves-focus.md`](permission-warning-ending-moves-focus.md) — When the launcher's red
-  permission warning appears or goes, the focused permission choice loses focus, and a template shortcut then sends
-  focus to the search box (`launcher/view/escalation.rs:291`; `R-ESBSE`).
-
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
   still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).

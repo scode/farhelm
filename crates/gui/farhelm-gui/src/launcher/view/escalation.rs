@@ -307,29 +307,38 @@ impl Launcher {
 
     /// `control`, the permission control, with the banner's thick red outline around it while a banner shows: fading
     /// from the banner's start, or static under reduced motion (the transition's own rule). The outline is drawn
-    /// outside the control's edge, as the old `outline-offset: 0` drew it, by a border on a wrapper that takes as much
-    /// room as the outline, so the control does not move when it comes or goes.
+    /// outside the control's edge, as the old `outline-offset: 0` drew it, in room that the wrapper always keeps, so
+    /// the control does not move when it comes or goes.
+    ///
+    /// NOTE: The outline is a box of its own beside the control and never holds it. The fade needs an id that changes
+    /// with each banner, and an id around the control is part of the control's identity: every option would lose
+    /// keyboard focus when a banner came or went (R-ESBSE).
     pub(super) fn with_escalation_outline(
         &self,
         control: impl IntoElement,
         palette: &theme::Palette,
         cx: &App,
-    ) -> AnyElement {
-        let wrapper = div().p(px(OUTLINE)).m(px(-OUTLINE)).child(control);
-        let Some(banner) = &self.escalation else {
-            return wrapper.into_any_element();
-        };
+    ) -> impl IntoElement {
         let danger = theme::color(palette.danger);
-        outline_fade(
-            SharedString::from(format!("launcher-escalation-outline-{}", banner.generation)),
-            wrapper
-                .p(px(0.))
-                .border(px(OUTLINE))
-                .border_color(danger)
-                // Tests find the outline by where it is drawn; it is drawn only while a banner shows.
-                .debug_selector(|| "launcher-escalation-outline".into()),
-            danger,
-            cx,
-        )
+        let outline = self.escalation.as_ref().map(|banner| {
+            outline_fade(
+                SharedString::from(format!("launcher-escalation-outline-{}", banner.generation)),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border(px(OUTLINE))
+                    .border_color(danger)
+                    // Tests find the outline by where it is drawn; it is drawn only while a banner shows.
+                    .debug_selector(|| "launcher-escalation-outline".into()),
+                danger,
+                cx,
+            )
+        });
+        div()
+            .relative()
+            .p(px(OUTLINE))
+            .m(px(-OUTLINE))
+            .child(control)
+            .children(outline)
     }
 }

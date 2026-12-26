@@ -36,7 +36,7 @@ fn search(cx: &mut VisualTestContext, word: &str) {
 /// The banner's accessible name, if it shows. Its element id carries the banner's count
 /// (`launcher-escalation-<n>`), so each new banner is a new element to assistive technology; this finds whichever is
 /// drawn.
-pub(super) fn banner(cx: &mut VisualTestContext) -> Option<String> {
+pub(crate) fn banner(cx: &mut VisualTestContext) -> Option<String> {
     test_support::frame(cx)
         .into_iter()
         .find(|node| {

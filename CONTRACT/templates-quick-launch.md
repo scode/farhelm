@@ -255,6 +255,7 @@ it never leaves the launcher.
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_the_search,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_permission_option_keeps_focus_while_the_warning_comes_and_goes,
 review
 
 ### R-JAC03: Where a direct quick launch goes
