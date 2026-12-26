@@ -203,6 +203,12 @@ impl FakeHelm {
         self.disconnect(ChannelState::CannotConnect { status: 401 });
     }
 
+    /// The helm the embedder ran exited. The GUI sees `HelmEnded`, which is final: the real channel never reconnects
+    /// after it, so a test connects a new fake instead.
+    pub fn end(&mut self) {
+        self.disconnect(ChannelState::HelmEnded);
+    }
+
     /// The user decisions forwarded so far.
     pub fn decisions(&mut self) -> Vec<FakeDecision> {
         self.drain();

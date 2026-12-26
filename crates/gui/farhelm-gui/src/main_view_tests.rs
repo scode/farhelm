@@ -1,5 +1,5 @@
 //! Tests of the main window as a whole that no one view's tests can make: here, that a window left alone sends the helm
-//! nothing, and that a screen reader is told of the notices across its top.
+//! nothing, and that a screen reader is told of the notices across its top and of a lost connection to the helm.
 //!
 //! The windows are the real main view over the helm client's fake ([`test_support::open_main`]), whose command log
 //! records every command the window sends on the UI channel.
@@ -7,6 +7,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::{CollectionState, HostStateView};
 use gpui::accesskit::Live;
 use gpui::{TestAppContext, VisualTestContext};
@@ -14,8 +15,10 @@ use gpui::{TestAppContext, VisualTestContext};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::HostQuestion;
 use crate::hosts::tests::{connected, host, hosts};
-use crate::notices::InterruptedUploads;
-use crate::notices::{self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand};
+use crate::main_view::MainView;
+use crate::notices::{
+    self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand, InterruptedUploads,
+};
 use crate::notices::{KeptRecording, Notice, RefusedTabClose, SkippedSessions, SkippedWhy};
 use crate::session_list::menu_tests::snapshot;
 use crate::session_list::tests::{Fixture, session};
@@ -272,4 +275,48 @@ fn a_notice_still_posted_after_a_reconnection_is_announced(cx: &mut TestAppConte
         test_support::announced(main.cx, &lost),
         Some((Notice::ConnectionLost.text().to_string(), Live::Polite))
     );
+}
+
+/// Why this matters: these screens replace the whole window. Without an announcement someone using a screen reader only
+/// notices that nothing they press works any more, and if the words are not exposed either, cannot find out why.
+///
+/// Specified: in every state without a connection the screen's words are announced politely, from one element whose
+/// words change with the state, so each change is read out once and a redraw repeats nothing. Nothing else on the
+/// screen is live, Take back and Retry included. Connecting takes the words away.
+#[gpui::test]
+fn every_connection_screen_is_announced(cx: &mut TestAppContext) {
+    let (mut helm, _connection) = test_support::started(cx);
+    let (_, cx) = test_support::open_view(cx, MainView::new);
+    cx.simulate_accessibility_activation();
+    // The words the screen announces, with its element's id in the platform's tree.
+    let shown = |cx: &mut VisualTestContext| {
+        test_support::settle(cx);
+        let said = test_support::announced(cx, "connection-status");
+        let tree = test_support::accessibility_tree(cx);
+        let live = tree.iter().filter(|node| !node["aria"]["live"].is_null());
+        assert_eq!(live.count(), usize::from(said.is_some()), "only the words");
+        said.zip(test_support::accessible_node(cx, "connection-status"))
+    };
+    let (first, node) = shown(cx).unwrap();
+    assert_eq!(first, ("Connecting to the helm…".into(), Live::Polite));
+
+    helm.connect(fleet(&[], connected()));
+    assert_eq!(shown(cx), None);
+
+    type Enter = fn(&mut FakeHelm);
+    let states: [(Enter, &str); 4] = [
+        (FakeHelm::break_channel, "Reconnecting to the helm…"),
+        (FakeHelm::displace, "Another window took over this helm."),
+        (
+            FakeHelm::refuse_credential,
+            "Couldn't connect — the helm refused this window.",
+        ),
+        (FakeHelm::end, "The helm stopped."),
+    ];
+    for (enter, words) in states {
+        enter(&mut helm);
+        let expected = Some(((words.to_owned(), Live::Polite), node.clone()));
+        assert_eq!(shown(cx), expected);
+        assert_eq!(shown(cx), expected, "a redraw");
+    }
 }
