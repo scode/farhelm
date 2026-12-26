@@ -225,6 +225,8 @@ pub(super) fn start(sup: &Arc<Supervisor>, farhelm_exe: PathBuf) -> Handle {
 /// Positive clone completion comes from existing durable preparation evidence,
 /// fenced through the accepted origin and generation. Failed clone is eligible
 /// once too: the visible command has returned and released its cache guard.
+/// A root we can't verify rules out a spare, but the cache belongs to the
+/// state directory and the launch still owes it maintenance.
 pub(super) async fn next(sup: &Supervisor) -> Option<Desired> {
     let candidates: Vec<_> = sup
         .spare_builder
@@ -274,11 +276,12 @@ pub(super) async fn next(sup: &Supervisor) -> Option<Desired> {
             }
             let root = crate::working_copies::verified_root_dir(&origin)
                 .and_then(|root| Ok(crate::working_copies::DirectoryEvidence::capture(&root)?));
-            if let Ok(identity) = root {
-                desired.root_identity = Some(identity);
-                return Some(desired);
+            match root {
+                Ok(identity) => desired.root_identity = Some(identity),
+                Err(error) => warn!(repository = %key(&trigger.repo), %error,
+                    "could not verify checkout root for background spare"),
             }
-            sup.spare_builder.consume(&desired);
+            return Some(desired);
         } else if matches!(state, PreparationState::Failed { .. }) {
             sup.spare_builder.consume(&desired);
         }
@@ -311,10 +314,9 @@ async fn disk<T: Send + 'static>(
     .context("spare filesystem worker panicked")?
 }
 
-/// Each registration runs either a spare build or cache-only consolidation through
-/// the same guarded helper. A spare build's refresh already consolidates, so it
-/// needs no second cleanup command. Cancellation is a policy event, never a retry.
-/// Record writes happen outside the final publication gate.
+/// A successful build consolidates the cache during its fetch. If preparation
+/// or the build fails, the launch still owes one cache-only pass in what's
+/// left of the same attempt (R-YP1CQ). Only a successful build can publish.
 async fn attempt(
     sup: &Supervisor,
     farhelm_exe: &std::path::Path,
@@ -338,38 +340,38 @@ async fn attempt(
         let _lock = lock;
         clean_up_and_prepare(&cache_for_prepare, &trigger, root_identity)
     })
-    .await?;
+    .await
+    .unwrap_or_else(|error| {
+        warn!(repository = %key(&desired.trigger.repo), error = %format!("{error:#}"),
+            "spare preparation failed, continuing with cache maintenance");
+        None
+    });
     let result = async {
-        if *stopped.borrow() || !sup.spare_builder.current(desired) {
-            return Ok(false);
-        }
-        let directory = sup.state_dir.join("spare-builds");
-        tokio::fs::create_dir_all(&directory).await?;
-        let path = directory.join(format!("{}.json", uuid::Uuid::new_v4()));
-        let remaining = deadline
-            .checked_duration_since(tokio::time::Instant::now())
-            .context("spare build deadline exhausted before login")?;
-        let spec = crate::spare_build::BuildSpec {
-            cache: cache.clone(),
-            repo: desired.trigger.repo.clone(),
-            target: prepared.as_ref().map(|prepared| prepared.target.clone()),
-            shell: desired.trigger.shell.clone(),
-            farhelm_exe: farhelm_exe.to_owned(),
-            farhelm_bin_dir: sup.session_bin_dir().to_owned(),
-            deadline_millis: u64::try_from(remaining.as_millis())
-                .unwrap_or(600_000)
-                .clamp(1, 600_000),
-        };
-        crate::files::write_private_file(&path, &serde_json::to_vec(&spec)?).await?;
-        let run = run_guard(sup, farhelm_exe, &path, desired, stopped, deadline).await;
-        if !run? {
-            return Ok(false);
-        }
-        // A ready spare or disabled spares still owes consolidation. That mode
-        // has no building directory to publish and keeps the current ready slot.
         let Some(prepared) = prepared else {
+            run_pass(sup, farhelm_exe, desired, stopped, deadline, None).await?;
             return Ok(false);
         };
+        let build = run_pass(
+            sup,
+            farhelm_exe,
+            desired,
+            stopped,
+            deadline,
+            Some(prepared.target.clone()),
+        )
+        .await;
+        if !matches!(build, Ok(true)) {
+            // run_guard already logs a rejected completion. It also returns
+            // false on cancellation, so run_pass checks the policy again.
+            if let Err(error) = build {
+                warn!(repository = %key(&desired.trigger.repo), error = %format!("{error:#}"),
+                    "background spare build failed");
+            }
+            if tokio::time::Instant::now() < deadline {
+                run_pass(sup, farhelm_exe, desired, stopped, deadline, None).await?;
+            }
+            return Ok(false);
+        }
         let builder = sup.spare_builder.clone();
         let token = desired.token;
         let repository = key(&desired.trigger.repo);
@@ -415,9 +417,46 @@ async fn attempt(
     result.map(|_| ())
 }
 
+/// Each pass gets a fresh spec and receipt but shares the attempt's deadline.
+/// Recheck cancellation here because a failed build may have been stopped
+/// while waiting for Git. A cancelled pass returns false without spawning.
+async fn run_pass(
+    sup: &Supervisor,
+    farhelm_exe: &std::path::Path,
+    desired: &Desired,
+    stopped: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+    target: Option<crate::spare_checkouts::BuildTarget>,
+) -> anyhow::Result<bool> {
+    if *stopped.borrow() || !sup.spare_builder.current(desired) {
+        return Ok(false);
+    }
+    let remaining = deadline
+        .checked_duration_since(tokio::time::Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .context("spare build deadline exhausted before login")?;
+    let directory = sup.state_dir.join("spare-builds");
+    tokio::fs::create_dir_all(&directory).await?;
+    let path = directory.join(format!("{}.json", uuid::Uuid::new_v4()));
+    let spec = crate::spare_build::BuildSpec {
+        cache: crate::repo_cache::path(&sup.state_dir, &desired.trigger.repo),
+        repo: desired.trigger.repo.clone(),
+        target,
+        shell: desired.trigger.shell.clone(),
+        farhelm_exe: farhelm_exe.to_owned(),
+        farhelm_bin_dir: sup.session_bin_dir().to_owned(),
+        deadline_millis: u64::try_from(remaining.as_millis())
+            .unwrap_or(600_000)
+            .clamp(1, 600_000),
+    };
+    crate::files::write_private_file(&path, &serde_json::to_vec(&spec)?).await?;
+    run_guard(sup, farhelm_exe, &path, desired, stopped, deadline).await
+}
+
 /// Discard what this policy no longer wants, then prepare the next building
 /// folder, under the cache lock the caller holds. `None` leaves only the cache
-/// to consolidate: spares are off, or the ready slot is already filled.
+/// to consolidate. On error the caller logs why and does the same cache
+/// work, even when it couldn't verify the checkout root.
 ///
 /// A failed cleanup is logged and doesn't end the attempt (R-MYDGV). What it
 /// couldn't remove stays recorded, and it says nothing about whether the current
@@ -530,6 +569,12 @@ async fn run_guard(
     stopped: &mut watch::Receiver<bool>,
     deadline: tokio::time::Instant,
 ) -> anyhow::Result<bool> {
+    // A cancellation during the spec write should spare the user another
+    // login shell. A wake observed after spawn can only kill it after the fact.
+    if *stopped.borrow() || !sup.spare_builder.current(desired) {
+        remove_artifacts(path).await;
+        return Ok(false);
+    }
     if tokio::time::Instant::now() >= deadline {
         remove_artifacts(path).await;
         anyhow::bail!("spare build deadline exhausted before guard spawn");
@@ -920,6 +965,142 @@ mod tests {
                 Some("example/repo")
             );
         }
+    }
+
+    /// Register and claim an attempt at the boundary just past the clone gate.
+    /// Tests can then withhold the root identity without starting a terminal.
+    fn claimed(sup: &Supervisor, trigger: &Trigger) -> Desired {
+        sup.spare_builder.register(trigger.clone());
+        let mut desired = sup.spare_builder.desired.lock().unwrap()[&key(&trigger.repo)].clone();
+        assert!(sup.spare_builder.claim(&desired));
+        desired.root_identity =
+            Some(DirectoryEvidence::capture(&fs::File::open(&trigger.root).unwrap()).unwrap());
+        desired
+    }
+
+    /// A failed spare must leave exactly one cache-only pass (R-YP1CQ). A
+    /// successful receipt from that pass must never publish the failed build.
+    /// Capture the worker's actual specs at the guard boundary, then feed
+    /// the cache-only one to the helper with a recording Git executable.
+    #[farhelm_testtrace::test]
+    async fn failed_spare_still_consolidates_once_without_publishing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let capture = farhelm_testtrace::current_capture().unwrap();
+        for failure in ["root", "occupied", "build"] {
+            let fixture = Fixture::new();
+            let state = fixture.trigger.root.join("state");
+            let guard = state.join("guard");
+            let git = state.join("git");
+            fs::write(&git, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.argv\"\n").unwrap();
+            fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::create_dir(&fixture.cache).unwrap();
+            // Refuse a build, but give cache-only work the same hard-linked
+            // receipt and exit status that authorize a successful publication.
+            fs::write(
+                &guard,
+                r#"#!/bin/sh
+cat "$3" >> "$0.passes" || exit 1
+echo >> "$0.passes"
+grep -q '"target":null' "$3" || exit 2
+printf true > "${3%.json}.receipt" || exit 3
+ln "${3%.json}.receipt" "${3%.json}.result" || exit 4
+kill -KILL "$$"
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&guard, fs::Permissions::from_mode(0o700)).unwrap();
+            let sup = Supervisor::new_with_exe(&state, guard.clone())
+                .await
+                .unwrap();
+            let mut desired = claimed(&sup, &fixture.trigger);
+            let ready = fixture.ready();
+            assert!(!ready.exists());
+            match failure {
+                "root" => desired.root_identity = None,
+                "occupied" => {
+                    fs::create_dir(&ready).unwrap();
+                    fs::write(ready.join("original"), "untouched").unwrap();
+                }
+                "build" => {}
+                _ => unreachable!(),
+            }
+            let (_stop, mut stopped) = watch::channel(false);
+            attempt(&sup, &guard, &desired, &mut stopped).await.unwrap();
+            let passes = fs::read_to_string(guard.with_extension("passes")).unwrap();
+            let mut specs = passes
+                .lines()
+                .map(|line| serde_json::from_str::<crate::spare_build::BuildSpec>(line).unwrap());
+            if failure == "build" {
+                let build = specs.next().unwrap().target.expect("build before fallback");
+                assert!(!build.path().exists(), "failed building was left behind");
+            }
+            let maintenance = specs.next().expect("one consolidation");
+            assert_eq!(maintenance.cache, fixture.cache);
+            assert!(maintenance.target.is_none());
+            assert!(specs.next().is_none(), "{passes}");
+            assert_eq!(maintenance.farhelm_bin_dir, state);
+            let spec = state.join("maintenance.json");
+            fs::write(&spec, serde_json::to_vec(&maintenance).unwrap()).unwrap();
+            crate::spare_build::build_spare(&spec).unwrap();
+            let argv = fs::read_to_string(git.with_extension("argv")).unwrap();
+            assert_eq!(argv.lines().count(), 1, "{argv}");
+            assert!(argv.trim_end().ends_with(" gc --auto"), "{argv}");
+            if failure == "occupied" {
+                assert_eq!(fs::read(ready.join("original")).unwrap(), b"untouched");
+            } else {
+                assert!(!ready.exists());
+            }
+        }
+        assert_eq!(
+            capture.matching("spare preparation failed").unwrap().len(),
+            2
+        );
+        assert_eq!(
+            capture
+                .matching("spare guard did not produce")
+                .unwrap()
+                .len(),
+            1,
+            "only the build guard should fail, every cache pass must succeed"
+        );
+    }
+
+    /// The fallback uses the original token and deadline. A cancellation or
+    /// exhausted budget must refuse it before writing another spec, even if
+    /// nothing is holding the cache lock.
+    #[farhelm_testtrace::test]
+    async fn cache_pass_respects_stop_policy_and_deadline() {
+        let fixture = Fixture::new();
+        let state = fixture.trigger.root.join("state");
+        let guard = super::super::core::tests::dummy_exe();
+        let sup = Supervisor::new_with_exe(&state, guard.clone())
+            .await
+            .unwrap();
+        let desired = claimed(&sup, &fixture.trigger);
+        let (stop, mut stopped) = watch::channel(false);
+        let now = tokio::time::Instant::now();
+        let deadline = now + Duration::from_secs(600);
+        let expired = run_pass(&sup, &guard, &desired, &mut stopped, now, None)
+            .await
+            .unwrap_err();
+        assert!(expired.to_string().contains("deadline exhausted"));
+        stop.send(true).unwrap();
+        assert!(
+            !run_pass(&sup, &guard, &desired, &mut stopped, deadline, None)
+                .await
+                .unwrap()
+        );
+        stop.send(false).unwrap();
+        let mut off = fixture.trigger.clone();
+        off.enabled = false;
+        sup.spare_builder.register(off);
+        assert!(!sup.spare_builder.current(&desired));
+        assert!(
+            !run_pass(&sup, &guard, &desired, &mut stopped, deadline, None)
+                .await
+                .unwrap()
+        );
+        assert!(!state.join("spare-builds").try_exists().unwrap());
     }
 
     /// Off during record fsync must refuse the still-unpublished old token,

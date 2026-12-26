@@ -38915,6 +38915,45 @@ exit 1
         .await
     }
 
+    /// Losing the checkout folder after a clone rules out preparing a spare.
+    /// The cache lives elsewhere, so the gate still has to hand the worker
+    /// an attempt it can claim (R-YVD31).
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_missing_root_keeps_the_cache_attempt() {
+        let state = StateDir::new();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let mut checkout = checkout_fixture(&root);
+        checkout.keep_spare = true;
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            scopeless_seams(),
+        )
+        .await
+        .unwrap();
+        let session = fresh_create(&sup, &checkout, None).await.unwrap();
+        let origin = sup
+            .store
+            .origin_working_copy(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        crate::launch::write_preparation_state(
+            &crate::launch::preparation_state_path(state.path(), &origin.id),
+            &origin.id,
+            &crate::launch::PreparationState::Ready,
+            &crate::files::RealFs,
+        )
+        .unwrap();
+        assert!(crate::working_copies::verified_root_dir(&origin).is_ok());
+        std::fs::rename(&root, state.path().join("moved")).unwrap();
+        assert!(!root.try_exists().unwrap());
+        assert!(super::super::spare_builder::next(&sup).await.is_some());
+        assert!(sup.spare_builder.policy(&checkout.repo).is_some());
+    }
+
     /// Frozen spare policy belongs to physical fresh creates. An accepted-key
     /// replay or Restart of an older on launch cannot undo a later off/root event.
     /// Gate reads use real origin/generation and preparation files, not a mock.

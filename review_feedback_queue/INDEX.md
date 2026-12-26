@@ -819,10 +819,6 @@ consequences.
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
   forbid; no route for a sign-in answer was found (R-9AFPY).
 
-- [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `clean_up_and_prepare`
-  (`service/spare_builder.rs:443`) returns `prepare`'s error before the helper that consolidates the repository cache,
-  so where preparing always fails (Linux without `openat2`) the cache keeps growing (`R-3FFNQ`).
-
 - [`goose-conversations-call-uninstalled-farhelm.md`](goose-conversations-call-uninstalled-farhelm.md) — Goose saves
   Farhelm's reporter command with the conversation (`agent_kind/goose.rs:161`), so a manual resume after an uninstall
   still tries to run `farhelm`, and uninstall doesn't say so (`R-4XC14`; what Goose shows is unverified).

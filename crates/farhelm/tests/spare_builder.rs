@@ -526,10 +526,10 @@ async fn spare_builder_cache_only_uses_guarded_login_and_no_checkout() {
     );
 }
 
-/// A missing cache is an ordinary failed background attempt, not permission to
-/// invent a clone or certify cleanup. The guard's expected kill alone is no pass.
+/// A failed first clone can leave no cache. The guard must certify the
+/// no-op without invoking Git or creating a replacement repository.
 #[farhelm_testtrace::test]
-async fn spare_builder_cache_only_failure_has_no_completion() {
+async fn spare_builder_cache_only_succeeds_without_a_cache() {
     let fixture = Fixture::new("", 10_000);
     fixture.cache_only();
     assert!(
@@ -547,13 +547,41 @@ async fn spare_builder_cache_only_failure_has_no_completion() {
         matches!(ended, Ended::Exited(ref output) if output.status.signal() == Some(libc::SIGKILL)),
         "{ended:?}"
     );
-    assert!(!fixture.spec.with_extension("result").exists());
-    assert!(!fixture.spec.with_extension("receipt").exists());
+    assert_eq!(
+        fs::read(fixture.spec.with_extension("result")).unwrap(),
+        b"true"
+    );
+    assert!(!fixture.root.join("git-argv").exists());
     assert!(!fixture.cache.exists());
 }
 
+/// An existing but invalid cache still needs Git's diagnosis. Treating this
+/// like a missing cache would hide a real failure behind a successful receipt.
+#[farhelm_testtrace::test]
+async fn spare_builder_cache_only_failure_has_no_completion() {
+    let fixture = Fixture::new("", 10_000);
+    fixture.cache_only();
+    fs::create_dir(&fixture.cache).unwrap();
+    assert!(fixture.cache.read_dir().unwrap().next().is_none());
+    let mut child =
+        GroupChild::spawn_detached_tethered(&mut fixture.command("build-spare-guard").into(), CAPS)
+            .unwrap();
+    let ended = child
+        .finish(tokio::time::Instant::now() + Duration::from_secs(10), CAPS)
+        .await
+        .unwrap();
+    assert!(
+        matches!(ended, Ended::Exited(ref output) if output.status.signal() == Some(libc::SIGKILL)),
+        "{ended:?}"
+    );
+    let argv = fs::read_to_string(fixture.root.join("git-argv")).unwrap();
+    assert!(argv.trim_end().ends_with(" gc --auto"), "{argv}");
+    assert!(!fixture.spec.with_extension("result").exists());
+    assert!(!fixture.spec.with_extension("receipt").exists());
+}
+
 /// Shell success without reaching the helper must certify neither a clone nor
-/// consolidation. Both modes require the receipt from actual completed Git work.
+/// consolidation. Both modes need the helper's receipt, even when there's no cache to clean up.
 #[farhelm_testtrace::test]
 async fn spare_builder_rc_exit_zero_has_no_helper_receipt() {
     for cache_only in [false, true] {
