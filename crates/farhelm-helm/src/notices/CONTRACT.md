@@ -3,7 +3,7 @@ summary = "App-wide messages and alerts: persistent condition notices (stable ke
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -91,7 +91,11 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   host, session and action replaces the old one with a fresh unread ID. A timely failure adds nothing to the notice
   history.
 - R-T383X: Marking a notice about a finished event read also resolves it: a Delete's or Replace's cleanup notice, a late
-  Delete or Replace that failed or could not be confirmed, and a late plain Stop's notice.
+  Delete or Replace that failed or could not be confirmed, a late plain Stop's notice, and an agent's environment launch
+  that failed with nobody waiting.
+- R-PWMJ4: For a failed agent environment launch with nobody waiting (R-6Y7V6), save one app-wide notice per launch
+  (best effort). For a container, keep its host's name as it was at launch. Wake the notices feed on success and log a
+  failed save.
 - R-359X4: Historical login PATH notices remain readable with a fixed message. The helm stores no PATH values or failure
   details in them and never creates a new one.
 - R-GFYXA: `GET /api/notices` returns history newest first; `POST /api/notices/marks` needs an explicit action and exact
@@ -221,7 +225,18 @@ None of these has a later condition to resolve it, even when its outcome could n
 still arrives (R-5T0NE) is a notice of its own and resolves nothing; the read mark is what resolves it. The same holds
 for a late plain Stop's notice, since the helm does not follow the tabs it names.
 
-enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
+enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read,
+test:crates/farhelm-helm/src/notices.rs::failed_agent_launches_resolve_and_clear_by_run
+
+### R-PWMJ4: Storing the failed agent launch notice
+
+It is app-wide because the host row that would own it is already gone. It keeps the container host's name as it was at
+launch. A failed save is logged. The launch is over and host progress already holds its failure.
+
+enforced_by: test:crates/farhelm-helm/src/notices.rs::failed_agent_launches_resolve_and_clear_by_run,
+test:crates/farhelm-helm/src/notices.rs::agent_launch_migration_keeps_history_and_retired_rows,
+test:crates/farhelm-helm/src/agent_requests.rs::retiring_the_asking_connection_ends_the_wait_for_an_environment_launch,
+review
 
 ### R-359X4: The login PATH notice holds no paths
 

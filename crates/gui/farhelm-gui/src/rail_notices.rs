@@ -674,8 +674,8 @@ impl Actions {
     }
 }
 
-/// A cleanup notice or late problem gets a bold title, the session's title for one that did not do all
-/// that was asked, and the detail below, greyed once resolved.
+/// A finished operation gets a bold title and detail, greyed once resolved.
+/// Only a session problem adds the session's title between them.
 fn late_entry(
     notice: &Notice,
     title: HostSentence,
@@ -729,7 +729,7 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
 /// PATH notices offer Send feedback. A Delete carries the host’s cleanup details; one that did not succeed, or
 /// such a Replace, says so in its title and names its session above the reason, and so does a late Stop that could not
-/// close every tab.
+/// close every tab. A failed agent launch names its recipe and destination.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
 #[allow(
@@ -772,6 +772,19 @@ fn entry(
             );
         }
         NoticeContent::NewAnnouncement => return announcement_entry(notice, button, palette),
+        NoticeContent::AgentEnvironmentLaunchFailed {
+            recipe,
+            provider,
+            place_name,
+            reason,
+        } => {
+            let title = crate::environment_ui::ProviderUi(*provider).agent_launch_failed(
+                HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id)),
+                &HostText::from_host(recipe.as_str()),
+                place_name.as_deref().map(HostText::from_host).as_ref(),
+            );
+            return late_entry(notice, title, None, reason, palette);
+        }
         NoticeContent::LateDelete { detail, problem } => {
             let problem = problem.as_ref();
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))

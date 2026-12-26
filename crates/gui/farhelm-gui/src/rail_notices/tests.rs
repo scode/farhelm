@@ -454,6 +454,52 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
     }
 }
 
+/// The launch left no session or host to look up. The saved destination
+/// must distinguish a sandbox from a container, and all three values from
+/// the helm must show invisible characters even inside the title.
+#[gpui::test]
+fn failed_agent_launch_notices_name_the_destination_and_removal(cx: &mut TestAppContext) {
+    let launch = |id, provider: &str, place: Option<&str>| {
+        json!({
+            "id": id, "host": null, "raised_at": 10, "read": false, "resolved": false,
+            "content": {
+                "kind": "agent_environment_launch_failed", "provider": provider,
+                "recipe": "dev\u{202e}", "place_name": place, "reason": "Refused\u{202e}"
+            }
+        })
+    };
+    let (_fake, cx) = open(
+        cx,
+        &[
+            launch(1, "tensorlake", None),
+            launch(2, "podman", Some("builder\u{202e}")),
+        ],
+    );
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    test_support::settle(cx);
+    open_panel(cx);
+    let nodes = frame(cx);
+    for (id, title) in [
+        (
+            1,
+            "An agent couldn't launch a session from recipe dev<U+202E> on Tensorlake. Farhelm removed the sandbox.",
+        ),
+        (
+            2,
+            "An agent couldn't launch a session from recipe dev<U+202E> on builder<U+202E>. Farhelm removed the container.",
+        ),
+    ] {
+        assert_eq!(
+            node(&nodes, &format!("rail-notice-{id}-title")).and_then(|node| node.label.as_deref()),
+            Some(title)
+        );
+        assert!(node(&nodes, &format!("rail-notice-{id}-session")).is_none());
+    }
+    let texts = painted(&nodes).join(" ");
+    assert!(texts.contains("Refused<U+202E>"), "{texts}");
+    assert!(!texts.contains("Not launched."), "{texts}");
+}
+
 /// The old notice recorded a fallback but no cause. Even after resolution it should
 /// explain that earlier launch without guessing at a timeout and still open feedback.
 #[gpui::test]

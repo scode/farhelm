@@ -12,6 +12,31 @@ use crate::environment::recipes::Recipe as StoredRecipe;
 use crate::environment::{EnvironmentProvider, PreparationProgress};
 use crate::rest_harness::{FleetBuilder, Harness};
 
+impl ProvisioningService {
+    /// Arm before releasing the fixture's only launch. Run status and host
+    /// removal are both visible before the task tries to send its result.
+    /// To assert the absence of a notice, wait until after that decision.
+    pub(crate) fn observe_launch_end(&self) -> impl Future<Output = ()> + use<> {
+        let gate = Arc::new(TestBoundaryGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        assert!(
+            self.run_end_gate
+                .lock()
+                .unwrap()
+                .replace(gate.clone())
+                .is_none()
+        );
+        async move {
+            tokio::time::timeout(Duration::from_secs(20), gate.reached.notified())
+                .await
+                .expect("the held launch finished publishing its result");
+            gate.release.notify_one();
+        }
+    }
+}
+
 /// One real provider, registry, route cache and installer serve the whole
 /// fixture. The existing backend models remote install actions; Commands
 /// models only Podman's command results, not provider orchestration.
@@ -642,6 +667,7 @@ async fn the_environment_route_answers_202_and_a_refused_launch_ends_its_run() {
     let host = f.at_session_run().await;
     assert_eq!(body["host_id"], host, "the 202 names the launch's host");
     let peer = f.peer(host, true, false);
+    let ended = f.service.observe_launch_end();
     f.commands.release_session();
     let outcome = f
         .service
@@ -664,6 +690,9 @@ async fn the_environment_route_answers_202_and_a_refused_launch_ends_its_run() {
             .any(|row| row.id == host),
         "the failure is published once cleanup has removed the host"
     );
+    // A launcher always drops its result receiver. It still has progress.
+    ended.await;
+    assert!(f.store.notices().await.unwrap().notices.is_empty());
     f.commands.assert_ownership_accounted().await;
 }
 
@@ -784,6 +813,8 @@ async fn a_launch_task_that_panics_ends_its_run_without_a_result() {
         result.await.is_err(),
         "the task left no result for an in-process waiter"
     );
+    // A panic establishes neither a clean removal nor a known failure.
+    assert!(f.store.notices().await.unwrap().notices.is_empty());
 }
 
 /// A completed Podman refusal with confirmed absence settles the accepted
