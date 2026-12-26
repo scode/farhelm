@@ -1161,6 +1161,9 @@ struct ActorStatus {
     /// host's every re-probe would wake the window for a number nobody
     /// shows.
     refusal_attempt: u64,
+    /// Last prompted dial on this route. An ordinary redial must leave the original
+    /// completion time available even if Attach missed the entire question.
+    prompted_sign_in: Option<(u64, PromptedSignIn)>,
     /// The hold in force on this host, by its number, or `None`. Set and
     /// cleared only by the manager ([`ConnectionManager::hold_connection`],
     /// [`ConnectionManager::release_hold`]). While set, the actor dials
@@ -1192,6 +1195,13 @@ impl ActorStatus {
     /// The actor's own publication takes only the public client, since
     /// publishing Connected promotes the very connection being set up.
     fn withdraw_connection(&mut self) -> Option<Arc<SupervisorClient>> {
+        self.prompted_sign_in = None;
+        self.take_supervisor_client()
+    }
+
+    /// A tunnel edit can replace just the client on the same SSH route. In particular
+    /// it leaves a sign-in in flight and Attach's clock alone (R-4QT1V, R-SWJ9D).
+    fn take_supervisor_client(&mut self) -> Option<Arc<SupervisorClient>> {
         let pending = std::mem::take(&mut self.setting_up_tunnels);
         self.client.take().or_else(|| pending.upgrade())
     }
@@ -1266,6 +1276,17 @@ impl Nudge {
     fn preserves_sign_in(&self) -> bool {
         self.preserved_attempt.is_some()
     }
+
+    /// Attach can join while SSH is asking, while its failure settles or after the
+    /// actor has parked. In all three cases it needs the dial number, since an
+    /// ownership refusal can hide the sign-in stop from the public host state.
+    fn acknowledge_sign_in(&self, attempt: u64) -> bool {
+        let Some(receipt) = &self.preserved_attempt else {
+            return false;
+        };
+        receipt.store(attempt, Ordering::Release);
+        true
+    }
 }
 
 /// The receiver remembers the last request it read so a coalesced update cannot mask a pending interruption.
@@ -1309,6 +1330,17 @@ impl NudgeReceiver {
     }
 }
 
+/// Private timing for Attach (R-SWJ9D). The visible stage tracks only the question,
+/// which can close long before authentication finishes or be hidden by a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PromptedSignIn {
+    Authenticating,
+    /// SSH succeeded or an explicit Retry superseded the prompt. Either way,
+    /// Attach now needs a bounded wait for a usable supervisor connection.
+    Finished(tokio::time::Instant),
+    Failed,
+}
+
 /// The numbering fence for a provisioning dial, including a dial that was already asking when Attach requested it.
 pub(crate) struct ProvisioningRetry {
     after: u64,
@@ -1316,7 +1348,14 @@ pub(crate) struct ProvisioningRetry {
 }
 
 impl ProvisioningRetry {
-    pub(crate) fn sees_refusal(&self, attempt: u64) -> bool {
+    /// A completed sign-in from before this request says nothing about the new supervisor.
+    pub(crate) fn sign_in(&self, status: &HostStatus) -> Option<PromptedSignIn> {
+        let (attempt, sign_in) = status.prompted_sign_in?;
+        self.includes(attempt).then_some(sign_in)
+    }
+
+    /// Refusals and SSH progress have to belong to the same set of dials.
+    pub(crate) fn includes(&self, attempt: u64) -> bool {
         attempt > self.after || (attempt != 0 && attempt == self.preserved.load(Ordering::Acquire))
     }
 }
@@ -1713,6 +1752,7 @@ pub struct HostStatus {
     /// See [`ActorStatus::refusal_attempt`]: which dial a refusal `state`
     /// answers, from the same borrow as `state`.
     pub refusal_attempt: u64,
+    prompted_sign_in: Option<(u64, PromptedSignIn)>,
 }
 
 /// A manager operation refused for a reason a caller must act on rather
@@ -2165,7 +2205,7 @@ impl ConnectionManager {
                 if status.hold.is_some() || handle.nudge.is_closed() {
                     return false;
                 }
-                withdrawn = status.withdraw_connection();
+                withdrawn = status.take_supervisor_client();
                 if withdrawn.is_none() {
                     return false;
                 }
@@ -2521,6 +2561,7 @@ impl ConnectionManager {
             // because a claim is only made against a published client.
             incarnation: 0,
             refusal_attempt: 0,
+            prompted_sign_in: None,
             list_truncated: false,
             complete_list_of: None,
             hold: None,
@@ -2795,6 +2836,7 @@ impl ConnectionManager {
             list_complete: published.complete_list_of == Some(published.incarnation),
             incarnation: published.incarnation,
             refusal_attempt: published.refusal_attempt,
+            prompted_sign_in: published.prompted_sign_in,
         })
     }
 
@@ -4524,8 +4566,8 @@ enum FreezeWait {
 }
 
 /// A stopped SSH attempt needs a user retry or a registry change. Provisioning cannot start it again.
-async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver) {
-    while next_nudge(nudge).await.preserves_sign_in() {}
+async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver, attempt: u64) {
+    while next_nudge(nudge).await.acknowledge_sign_in(attempt) {}
 }
 
 /// Whether [`HostActor::publish_refresh`] writes unconditionally, or only
@@ -4918,6 +4960,7 @@ impl SshCapability {
 /// preserving the active-window request for the reload that follows.
 fn take_settled_outcome(
     outcome: AttemptOutcome,
+    attempt: u64,
     active: &mut bool,
     nudge: &mut NudgeReceiver,
 ) -> Option<AttemptOutcome> {
@@ -4931,7 +4974,7 @@ fn take_settled_outcome(
     let Some(request) = taken_nudge(nudge) else {
         return Some(outcome);
     };
-    if request.preserves_sign_in() && matches!(outcome, AttemptOutcome::SignInNeeded(_)) {
+    if matches!(outcome, AttemptOutcome::SignInNeeded(_)) && request.acknowledge_sign_in(attempt) {
         return Some(outcome);
     }
     *active |= request.fresh_window;
@@ -5058,7 +5101,8 @@ impl HostActor {
                 ),
             }
         }
-        wait_after_sign_in_stopped(nudge).await;
+        let attempt = self.status.borrow().refusal_attempt;
+        wait_after_sign_in_stopped(nudge, attempt).await;
         // Every withdrawal moves the token before it nudges, and nothing
         // else moves it while the actor waits here (the actor's own
         // publications are the only other movers).
@@ -5321,7 +5365,8 @@ impl HostActor {
                 .await;
             let running_seen_at = self.status.borrow().running_seen_at;
             self.retire_suspend_attribution(&row, running_seen_at);
-            let Some(outcome) = take_settled_outcome(outcome, &mut active, &mut nudge) else {
+            let Some(outcome) = take_settled_outcome(outcome, attempt, &mut active, &mut nudge)
+            else {
                 // The manager already published the retargeted row. Reload
                 // it before doing anything with the old dial's answer.
                 continue;
@@ -5859,20 +5904,30 @@ impl HostActor {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 + 1;
             let asked = std::sync::atomic::AtomicBool::new(false);
-            let dial =
-                self.deadlined_attempt(row, active, incarnation, startup && attempt == 0, &asked);
+            let dial = self.deadlined_attempt(
+                row,
+                active,
+                incarnation,
+                startup && attempt == 0,
+                number,
+                &asked,
+            );
             tokio::pin!(dial);
             let mut fresh_after_question = false;
             let outcome = loop {
                 tokio::select! {
                     request = next_nudge(nudge) => {
-                        if let Some(preserved) = request.preserved_attempt
-                            && asked.load(Ordering::Relaxed)
+                        if asked.load(Ordering::Relaxed) && request.acknowledge_sign_in(number)
                         {
-                            preserved.store(number, Ordering::Release);
                             fresh_after_question |= request.fresh_window;
                         } else {
-                            break AttemptOutcome::Interrupted { fresh_window: request.fresh_window };
+                            if asked.load(Ordering::Relaxed) {
+                                self.record_sign_in(incarnation, number, PromptedSignIn::Finished(tokio::time::Instant::now()));
+                            }
+                            // Attach may have joined this dial first. A plain Retry then must not cost it the retries it asked for.
+                            break AttemptOutcome::Interrupted {
+                                fresh_window: fresh_after_question || request.fresh_window,
+                            };
                         }
                     }
                     outcome = &mut dial => break outcome,
@@ -5911,6 +5966,17 @@ impl HostActor {
         )
     }
 
+    /// A withdrawal can race the last poll of the SSH future. Use the same guard as stage
+    /// publication, but keep these timestamps off the fleet feed. Attach polls the snapshot.
+    fn record_sign_in(&self, incarnation: u64, number: u64, progress: PromptedSignIn) {
+        self.status.send_if_modified(|status| {
+            if status.incarnation == incarnation && status.hold.is_none() {
+                status.prompted_sign_in = Some((number, progress));
+            }
+            false
+        });
+    }
+
     /// One attempt, bounded by [`Cadence::attempt_timeout`].
     ///
     /// Expiry is an ORDINARY failed attempt, not a state of its own: the
@@ -5926,6 +5992,7 @@ impl HostActor {
         active: bool,
         incarnation: u64,
         startup: bool,
+        number: u64,
         asked: &std::sync::atomic::AtomicBool,
     ) -> AttemptOutcome {
         let prior_marker_seen = {
@@ -5946,8 +6013,8 @@ impl HostActor {
         // Sign-in has its own bounded dial and a longer deadline while the user answers. The established
         // connection then gets the normal deadline for opening the supervisor stream and completing its hello.
         let mut waiting = |open| {
-            if open {
-                asked.store(true, std::sync::atomic::Ordering::Relaxed);
+            if open && !asked.swap(true, Ordering::Relaxed) {
+                self.record_sign_in(incarnation, number, PromptedSignIn::Authenticating);
             }
             self.publish_sign_in_stage(incarnation, open);
         };
@@ -5957,7 +6024,14 @@ impl HostActor {
             .await;
         // Only the interactive preflight is worth keeping. Once it has settled, an Attach can restart an
         // ordinary supervisor dial through the authenticated master, so an old hello cannot decide this run.
-        asked.store(false, Ordering::Relaxed);
+        if asked.swap(false, Ordering::Relaxed) {
+            let result = if sign_in.is_ok() {
+                PromptedSignIn::Finished(tokio::time::Instant::now())
+            } else {
+                PromptedSignIn::Failed
+            };
+            self.record_sign_in(incarnation, number, result);
+        }
         if let Err(error) = sign_in {
             let command = error.downcast_ref::<CommandFailure>().cloned();
             if error.is::<crate::ssh_sign_in::SignInNeeded>() {
@@ -10210,12 +10284,50 @@ mod tests {
             after: 42,
             preserved: Arc::clone(&preserved),
         };
-        assert!(!ticket.sees_refusal(0));
-        assert!(!ticket.sees_refusal(39));
-        assert!(ticket.sees_refusal(43));
+        assert!(!ticket.includes(0));
+        assert!(!ticket.includes(39));
+        assert!(ticket.includes(43));
         preserved.store(39, Ordering::Release);
-        assert!(ticket.sees_refusal(39));
-        assert!(!ticket.sees_refusal(38));
+        assert!(ticket.includes(39));
+        assert!(!ticket.includes(38));
+    }
+
+    /// When the dial wins the select, Attach can arrive on either side of
+    /// settlement. Both requests must learn which dial stopped, and neither
+    /// can lift the freeze. The visible row may still show another owner.
+    #[farhelm_testtrace::test]
+    async fn attach_recognizes_sign_in_failure_at_settlement_and_while_frozen() {
+        let (sender, receiver) = watch::channel(Nudge::default());
+        let mut nudge = NudgeReceiver::new(receiver);
+        let attach = || {
+            let preserved = Arc::new(AtomicU64::new(0));
+            Nudge::send(&sender, true, Some(Arc::clone(&preserved)));
+            ProvisioningRetry {
+                after: 42,
+                preserved,
+            }
+        };
+        let first = attach();
+        assert!(!first.includes(42));
+        let failure = CommandFailure::reason("SSH sign-in", true, "Cancelled").into_sign_in_view();
+        let mut active = false;
+        assert!(matches!(
+            take_settled_outcome(
+                AttemptOutcome::SignInNeeded(failure),
+                42,
+                &mut active,
+                &mut nudge
+            ),
+            Some(AttemptOutcome::SignInNeeded(_))
+        ));
+        assert!(first.includes(42));
+        let late = attach();
+        let wait = wait_after_sign_in_stopped(&mut nudge, 42);
+        tokio::pin!(wait);
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        assert!(late.includes(42));
+        Nudge::send(&sender, false, None);
+        assert!(futures_util::poll!(&mut wait).is_ready());
     }
 
     /// Install a one-shot gate in one of `manager`'s publication gate slots,
@@ -10281,7 +10393,7 @@ mod tests {
         };
         let mut active = false;
         let (_sender, mut nudge) = pending_nudge(true);
-        assert!(take_settled_outcome(outcome, &mut active, &mut nudge).is_none());
+        assert!(take_settled_outcome(outcome, 1, &mut active, &mut nudge).is_none());
         assert!(active, "a retarget must preserve its fresh active window");
 
         let outcome = AttemptOutcome::Mismatch {
@@ -10292,7 +10404,7 @@ mod tests {
         let (_sender, receiver) = watch::channel(Nudge::default());
         let mut no_nudge = NudgeReceiver::new(receiver);
         assert!(matches!(
-            take_settled_outcome(outcome, &mut active, &mut no_nudge),
+            take_settled_outcome(outcome, 1, &mut active, &mut no_nudge),
             Some(AttemptOutcome::Mismatch { .. })
         ));
         assert!(
@@ -10313,6 +10425,7 @@ mod tests {
                 AttemptOutcome::Unverified {
                     recorded: "known".to_string(),
                 },
+                1,
                 &mut active,
                 &mut unverified_nudge,
             )
@@ -10332,6 +10445,7 @@ mod tests {
                     cause: UnreachableCause::TransportFailure,
                     error: "old destination".to_string(),
                 },
+                1,
                 &mut active,
                 &mut failed_nudge,
             )
@@ -10349,6 +10463,7 @@ mod tests {
         let (_sender, mut nudge) = pending_nudge(false);
         let outcome = take_settled_outcome(
             AttemptOutcome::Interrupted { fresh_window: true },
+            1,
             &mut active,
             &mut nudge,
         )
@@ -10396,7 +10511,7 @@ mod tests {
         );
         let mut active = false;
         let (_sender, mut nudge) = pending_nudge(true);
-        assert!(take_settled_outcome(outcome, &mut active, &mut nudge).is_none());
+        assert!(take_settled_outcome(outcome, 1, &mut active, &mut nudge).is_none());
         assert_eq!(
             Arc::strong_count(&client),
             baseline,
@@ -10633,6 +10748,8 @@ mod tests {
         reachable: bool,
         /// The sessions sign-in stopped before a supervisor dial. A test can clear this and issue the ordinary Retry.
         sign_in_needed: bool,
+        /// An SSH notice that closes before the actor yields to any observer.
+        brief_notice: bool,
         /// A private error can change while the public refusal stays identical.
         sign_in_error: &'static str,
         protocol: u32,
@@ -10720,6 +10837,7 @@ mod tests {
             Script {
                 reachable: true,
                 sign_in_needed: false,
+                brief_notice: false,
                 sign_in_error: "private sign-in evidence",
                 protocol: PROTOCOL_VERSION,
                 build: "peer-build".to_string(),
@@ -10924,15 +11042,24 @@ mod tests {
             host: &'a HostRow,
             _deadline: Duration,
             _startup: bool,
-            _on_question: &'a mut (dyn FnMut(bool) + Send),
+            on_question: &'a mut (dyn FnMut(bool) + Send),
         ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
-            let sign_in_error = self
+            let script = self
                 .scripts
                 .lock()
                 .expect("script mutex")
                 .get(&host.id)
-                .filter(|script| script.sign_in_needed)
-                .map(|script| script.sign_in_error);
+                .map(|script| {
+                    (
+                        script.brief_notice,
+                        script.sign_in_needed.then_some(script.sign_in_error),
+                    )
+                });
+            let (notice, sign_in_error) = script.unwrap_or_default();
+            if notice {
+                on_question(true);
+                on_question(false);
+            }
             Box::pin(std::future::ready(if let Some(reason) = sign_in_error {
                 Err(anyhow::Error::new(crate::ssh_sign_in::SignInNeeded)
                     .context(CommandFailure::reason("SSH sign-in", true, reason)))
@@ -12846,6 +12973,76 @@ mod tests {
             Some(KnownManager::Other("ab12".into()))
         );
         fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// An ownership refusal hides the question from the host row. Even a notice
+    /// that ends between reads must leave its completion for Attach, but only
+    /// until the host changes destination.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn attach_sees_a_brief_notice_behind_an_ownership_refusal_until_retarget() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("owned.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    owner_refusal: Some(farhelm_proto::HelmOwnerRefusal {
+                        tag: "ab12".into(),
+                        owner_revision: "owner-1".into(),
+                        connected: true,
+                        last_connected_at: 42,
+                    }),
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            manager.wait_for_state(host, |state| {
+                matches!(state, HostState::OwnedElsewhere { .. })
+            }),
+        )
+        .await
+        .expect("the first hello must refuse ownership")
+        .unwrap();
+        fixture.transport.edit(host, |script| {
+            script.brief_notice = true;
+            script.silent_hello = true;
+        });
+        let ticket = manager
+            .retry_for_provisioning(host, true)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            fixture.transport.wait_for_attempts(host, 2),
+        )
+        .await
+        .expect("the retry must finish SSH and start its hello");
+        let status = manager.status(host).unwrap();
+        assert!(matches!(status.state, HostState::OwnedElsewhere { .. }));
+        assert!(!ticket.includes(status.refusal_attempt));
+        assert!(matches!(
+            ticket.sign_in(&status),
+            Some(PromptedSignIn::Finished(_))
+        ));
+        fixture
+            .transport
+            .edit(host, |script| script.brief_notice = false);
+        fixture
+            .store
+            .update_ssh_destination(host, "new.example")
+            .await
+            .unwrap();
+        manager.sync_registry().await.unwrap();
+        assert_eq!(ticket.sign_in(&manager.status(host).unwrap()), None);
+        manager.shutdown_and_wait().await;
     }
 
     /// Who `host`'s row says manages it.

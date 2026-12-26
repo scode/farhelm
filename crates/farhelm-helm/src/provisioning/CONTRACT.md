@@ -281,8 +281,10 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-RF83A: Closing Add before a question appears cancels its setup check by attempt id, and so does giving up a
   container host's address change (R-S6JK2) while its sign-in waits; removing a host cancels its detached setup, Update,
   Uninstall and address-change checks after the row deletion commits.
-- R-SWJ9D: A sessions sign-in question open during provisioning's Attach keeps its own deadline: Attach waits for it,
-  then gives the supervisor its ordinary 30 seconds; a cancelled or expired question ends the run with Sign-in needed.
+- R-SWJ9D: Provisioning's Attach waits without interrupting a prompted sessions SSH sign-in, even if it was already
+  underway and its question has closed. SSH keeps its own deadlines. The supervisor gets its full 30 seconds once
+  sign-in succeeds. Cancellation, expiry or sign-in failure after a question or notice ends the run with Sign-in needed.
+  Ordinary retries keep their limits.
 - R-XERNH: A confirmed manual run signs in again before revalidating or changing its host; automatic Update revalidates
   in batch mode and may fail on an expired master without a second question.
 - R-NS3AP: A Tailscale mode edit waits up to five seconds for the host's route guard, retiring automatic-only checks
@@ -629,13 +631,17 @@ test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned
 test:tests/new_address.rs::giving_up_the_sign_in_leaves_the_address_as_it_was,
 test:tests/new_address.rs::removing_the_host_ends_the_sign_in_and_saves_nothing, review
 
-### R-SWJ9D: Attach and an open sessions question
+### R-SWJ9D: Attach and sessions sign-in
 
-Attach waits without interrupting that dial, and uses its ordinary 30-second window for the supervisor once sign-in
-finishes.
+Attach waits through authentication, including between questions and after the last answer (R-CGPVE). A question or
+notice counts even if it opens and closes between checks or the host still shows an ownership refusal. The 30 seconds
+start when that sign-in succeeds. If the user's Retry interrupts it, they start at the Retry, unless the new attempt
+asks again. An unprompted attempt, reuse of a shared connection, an ordinary redial or a change in reported progress
+does not restart the clock.
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning.rs::attach_waits_for_the_sessions_question_instead_of_retrying_it, review
+test:/crates/farhelm-helm/src/provisioning.rs::attach_waits_for_the_sessions_question_instead_of_retrying_it,
+test:/crates/farhelm-helm/src/manager.rs::attach_sees_a_brief_notice_behind_an_ownership_refusal_until_retarget, review
 
 ### R-XERNH: A confirmed run signs in again
 

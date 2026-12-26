@@ -218,11 +218,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
 
-- **Give the host service its full 30 seconds after SSH finishes signing in.** Closing the sign-in question can leave
-  SSH still authenticating. Start the final setup connection wait only once sign-in finishes, including when it was
-  already underway on reaching that step (R-SWJ9D). Keep SSH's own deadlines and the ordinary connection retry limits.
-  From plan `ssh-sign-in-completes`. Plan: `plans/queue/ssh-signin-service-wait.md`.
-
 - **Keep installed Grok and Antigravity hooks quiet after uninstall.** The agent keeps running the hook command even
   after the program it calls has gone (R-VH2PB, `review_feedback_queue/uninstall-leaves-grok-and-antigravity-hooks.md`).
   - Check for the executable in the installed commands, including custom Grok locations. When absent, exit quietly with

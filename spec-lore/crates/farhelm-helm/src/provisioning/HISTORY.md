@@ -10,6 +10,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Setup sign-in
 
+- 2026-12-26 (R-SWJ9D): The maintainer chose to give the supervisor 30 seconds from successful SSH sign-in. An answer
+  can leave SSH authenticating for longer than that. A failed setup or Update can now take until SSH's own deadline.
+  Source is Q2 of the product council's review of `ssh-sign-in-completes`.
+
 - 2026-12-24 (R-X5NMP, R-V13MW, R-RF83A): the setup sign-in was made to serve a container host's new address too
   (R-S6JK2). Neither existing kind of attempt fitted: one tied to a host failed because its address was not the stored
   one, and an Add draft's outlived the host's removal. The maintainer approved R-X5NMP's wording; source: the

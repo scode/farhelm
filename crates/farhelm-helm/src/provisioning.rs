@@ -8930,7 +8930,9 @@ mod tests {
 
     /// A refusal and then Attach reach the host while the sessions connection is already asking.
     /// The refusal must preserve the question so that attachment can still use
-    /// that dial, wait past its normal 30-second budget and distinguish answering from cancelling the question.
+    /// that dial. Neither the answer nor a brief second notice proves SSH has finished.
+    /// Start the service clock at authentication even if Attach joined after the answer.
+    /// The controls never ask, so even a failed preflight gets only the original window.
     #[farhelm_testtrace::test]
     async fn attach_waits_for_the_sessions_question_instead_of_retrying_it() {
         use crate::manager::{ConnectionStage, HostState};
@@ -8939,12 +8941,25 @@ mod tests {
         use std::pin::Pin;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
+        #[derive(Clone, Copy, PartialEq)]
+        enum SignIn {
+            Cancel,
+            Answer,
+            Retry,
+            Silent,
+            BeforeQuestion,
+        }
+
         struct Asking {
             host: HostId,
             fleet: Arc<crate::rest_harness::ScriptedFleet>,
             release: tokio::sync::Notify,
+            answered: tokio::sync::Notify,
+            authenticate: tokio::sync::Notify,
+            opening: tokio::sync::Notify,
+            ready: tokio::sync::Notify,
             attempts: AtomicUsize,
-            answer: bool,
+            sign_in: SignIn,
             fail_first_hello: bool,
         }
 
@@ -8960,14 +8975,27 @@ mod tests {
                     if host.id != self.host {
                         return Ok(());
                     }
-                    if self.attempts.fetch_add(1, Ordering::Relaxed) != 0 {
+                    let previous = self.attempts.fetch_add(1, Ordering::Relaxed);
+                    if self.sign_in == SignIn::BeforeQuestion {
+                        return Err(crate::ssh_sign_in::BeforeQuestion {
+                            snapshot: crate::transport::SshObservation::new().snapshot(),
+                            timed_out: true,
+                        }
+                        .into());
+                    }
+                    if previous != 0 || self.sign_in == SignIn::Silent {
                         // Once the test has answered, the master is live even if the supervisor is not ready yet.
                         return Ok(());
                     }
                     question(true);
                     self.release.notified().await;
                     question(false);
-                    if self.answer {
+                    if self.sign_in != SignIn::Cancel {
+                        self.answered.notify_one();
+                        self.authenticate.notified().await;
+                        // A second notice opens and closes within a single poll of sign_in.
+                        question(true);
+                        question(false);
                         Ok(())
                     } else {
                         Err(crate::ssh_sign_in::SignInNeeded.into())
@@ -8988,12 +9016,28 @@ mod tests {
                         "supervisor still starting"
                     ))));
                 }
-                self.fleet.connect(host)
+                Box::pin(async move {
+                    if host.id == self.host {
+                        self.opening.notify_one();
+                        self.ready.notified().await;
+                    }
+                    self.fleet.connect(host).await
+                })
             }
         }
 
         tokio::time::pause();
-        for (answer, fail_first_hello) in [(true, false), (false, false), (true, true)] {
+        for (sign_in, join_late, fail_first_hello, timeout) in [
+            (SignIn::Cancel, false, false, false),
+            (SignIn::Answer, false, false, false),
+            (SignIn::Answer, true, true, false),
+            (SignIn::Answer, false, true, true),
+            (SignIn::Answer, true, false, true),
+            (SignIn::Retry, false, false, false),
+            (SignIn::Silent, false, false, true),
+            (SignIn::BeforeQuestion, false, false, true),
+        ] {
+            let answer = sign_in != SignIn::Cancel;
             let mut harness = harness().await;
             harness.manager.shutdown();
             let host = harness
@@ -9005,8 +9049,12 @@ mod tests {
                 host,
                 fleet: Arc::clone(&harness.fleet),
                 release: tokio::sync::Notify::new(),
+                answered: tokio::sync::Notify::new(),
+                authenticate: tokio::sync::Notify::new(),
+                opening: tokio::sync::Notify::new(),
+                ready: tokio::sync::Notify::new(),
                 attempts: AtomicUsize::new(0),
-                answer,
+                sign_in,
                 fail_first_hello,
             });
             harness.manager = ConnectionManager::start(
@@ -9014,11 +9062,63 @@ mod tests {
                 transport.clone(),
                 crate::manager::Cadence {
                     connect_backoff: vec![],
+                    // Isolate the service deadline from the individual dial's timeout.
+                    attempt_timeout: Duration::from_secs(45),
                     ..Default::default()
                 },
             )
             .await
             .unwrap();
+            let root = super::ssh_stand_in::control_root();
+            let backend = FakeBackend::supervisor(root.path().into());
+            let mut service = service(&harness, backend.clone(), root.path());
+            let login = Arc::new(crate::ssh_sign_in::SignIn::new(
+                root.path().into(),
+                "/bin/true".into(),
+                Arc::default(),
+            ));
+            Arc::get_mut(&mut service).unwrap().setup_sign_in = Some(Arc::new(
+                super::setup_sign_in::SetupSignIn::new(login, "/bin/true".into()),
+            ));
+            let target = ProvisioningTarget::remote(crate::access::RemoteRoute::Ssh {
+                destination: "setup.example".into(),
+                access: crate::ssh::SshAccessKind::UserConfig,
+            });
+            if matches!(sign_in, SignIn::Silent | SignIn::BeforeQuestion) {
+                // Verify the first attempt reached the service or exhausted its ladder
+                // before counting the new attempt requested by Attach.
+                if sign_in == SignIn::Silent {
+                    tokio::time::timeout(Duration::from_secs(5), transport.opening.notified())
+                        .await
+                        .unwrap();
+                } else {
+                    tokio::time::timeout(
+                        Duration::from_secs(5),
+                        harness.manager.wait_for_state(host, |state| {
+                            matches!(state, HostState::Unreachable { .. })
+                        }),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                }
+                assert_eq!(transport.attempts.load(Ordering::Relaxed), 1);
+                let start = tokio::time::Instant::now();
+                let failure = tokio::time::timeout(
+                    Duration::from_secs(31),
+                    service.attach_supervisor(host, &target),
+                )
+                .await
+                .expect("ordinary retries must not extend Attach")
+                .unwrap_err();
+                assert_eq!(
+                    failure.rendered(),
+                    "timed out waiting for the supervisor to connect"
+                );
+                assert!(start.elapsed() >= Duration::from_secs(30));
+                assert_eq!(transport.attempts.load(Ordering::Relaxed), 2);
+                continue;
+            }
             tokio::time::timeout(
                 Duration::from_secs(5),
                 harness.manager.wait_for_state(host, |state| {
@@ -9035,39 +9135,75 @@ mod tests {
             .expect("premise: the first dial asks")
             .unwrap();
 
-            let root = super::ssh_stand_in::control_root();
-            let backend = FakeBackend::supervisor(root.path().into());
-            let mut service = service(&harness, backend.clone(), root.path());
-            let sign_in = Arc::new(crate::ssh_sign_in::SignIn::new(
-                root.path().into(),
-                "/bin/true".into(),
-                Arc::default(),
-            ));
-            Arc::get_mut(&mut service).unwrap().setup_sign_in = Some(Arc::new(
-                super::setup_sign_in::SetupSignIn::new(sign_in, "/bin/true".into()),
-            ));
             report_supervisor_owner(&backend, root.path(), None);
             let before = harness.manager.nudge_revision(host);
             assert!(
                 refused_update(service.plan_update(host).await.unwrap_err()).contains("Take over")
             );
             assert_eq!(harness.manager.nudge_revision(host), before + 1);
-            let target = ProvisioningTarget::remote(crate::access::RemoteRoute::Ssh {
-                destination: "setup.example".into(),
-                access: crate::ssh::SshAccessKind::UserConfig,
-            });
+            let close_question = async {
+                transport.release.notify_one();
+                if answer {
+                    tokio::time::timeout(Duration::from_secs(2), transport.answered.notified())
+                        .await
+                        .expect("SSH must still own the answered dial");
+                    assert!(matches!(
+                        harness.manager.status(host).unwrap().state,
+                        HostState::Connecting {
+                            stage: ConnectionStage::ConnectingToHost,
+                            ..
+                        }
+                    ));
+                }
+            };
+            tokio::pin!(close_question);
+            if join_late {
+                close_question.as_mut().await;
+            }
             let attach = service.attach_supervisor(host, &target);
             tokio::pin!(attach);
             assert!(futures_util::poll!(&mut attach).is_pending());
-            // sleep-ok: cross the old attach deadline while the still-live sign-in holds its question.
-            tokio::time::advance(Duration::from_secs(31)).await;
-            assert!(futures_util::poll!(&mut attach).is_pending());
+            if !join_late {
+                // sleep-ok: cross the old attach deadline while the still-live sign-in holds its question.
+                tokio::time::advance(Duration::from_secs(31)).await;
+                assert!(futures_util::poll!(&mut attach).is_pending());
+                close_question.await;
+            }
             assert_eq!(transport.attempts.load(Ordering::Relaxed), 1);
-            transport.release.notify_one();
+            if answer {
+                // sleep-ok: let Attach see the closed question before crossing another full window.
+                tokio::time::advance(Duration::from_millis(25)).await;
+                assert!(futures_util::poll!(&mut attach).is_pending());
+                // sleep-ok: authentication alone would exhaust the service budget.
+                tokio::time::advance(Duration::from_secs(31)).await;
+                harness.manager.host_tunnels_changed(host);
+                assert!(futures_util::poll!(&mut attach).is_pending());
+                assert_eq!(transport.attempts.load(Ordering::Relaxed), 1);
+                if sign_in == SignIn::Retry {
+                    assert!(harness.manager.retry_now(host).await.unwrap());
+                } else {
+                    transport.authenticate.notify_one();
+                }
+                tokio::time::timeout(Duration::from_secs(2), transport.opening.notified())
+                    .await
+                    .expect("the signed-in dial or its retry must reach the service");
+                // sleep-ok: first observe the completed sign-in near the end of the service window.
+                tokio::time::advance(Duration::from_secs(29)).await;
+                harness.manager.host_tunnels_changed(host);
+                assert!(futures_util::poll!(&mut attach).is_pending());
+                if !timeout {
+                    transport.ready.notify_one();
+                }
+            }
             let result = tokio::time::timeout(Duration::from_secs(5), attach)
                 .await
-                .expect("attachment settles after the answer");
-            if answer {
+                .expect("attachment settles within the original service window");
+            if timeout {
+                assert_eq!(
+                    result.unwrap_err().rendered(),
+                    "timed out waiting for the supervisor to connect"
+                );
+            } else if answer {
                 assert!(matches!(result, Ok(ActionOutcome::Completed)));
                 assert!(harness.manager.status(host).unwrap().state.is_connected());
             } else {
@@ -9076,7 +9212,7 @@ mod tests {
             }
             assert_eq!(
                 transport.attempts.load(Ordering::Relaxed),
-                1 + usize::from(fail_first_hello)
+                1 + usize::from(fail_first_hello || sign_in == SignIn::Retry)
             );
         }
     }
