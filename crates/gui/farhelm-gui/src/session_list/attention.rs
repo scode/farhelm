@@ -268,8 +268,8 @@ pub(super) fn classify<'a>(
                 delete_failure,
                 steps,
                 cue,
-                // Live progress or a required update owns the visible text. The edge and accessible name also report
-                // the unresolved warning.
+                // Live progress, a sign-in or a required update owns the visible text. The edge and accessible name
+                // also report the unresolved warning.
                 warning: status.warned,
             })
         })
@@ -279,9 +279,8 @@ pub(super) fn classify<'a>(
     rows
 }
 
-/// The warning is named both on a problem row and alongside the accessible status of a working row or a required
-/// update row, whose words leave it out. A sign-in row draws the warning's edge without naming it; that gap predates the
-/// required update rows.
+/// The words for an unacknowledged setup or Update warning. A problem row shows them. A working or required update
+/// row shows only the warning's edge, and a sign-in row's edge is amber anyway, so their accessible names add them.
 const SETUP_WARNING: &str = "Setup or update needs attention";
 
 /// What is wrong with `host`, or `None` when nothing is (R-JPHQX): its phase's words for a phase that waits for someone
@@ -898,17 +897,19 @@ fn row_element(
     if let Some(step) = current {
         sentence = sentence.text(" · ").host(step);
     }
-    let sentence = sentence.text("; open Hosts for details");
-    let mut label = sentence.accessible_name();
-    // A problem row's words already name the warning. On a working row or a required update row the words leave it out
-    // while the edge shows it, so the name must carry it (R-R6TZG). An optional update row never carries the warning (a
-    // warned host is a problem first).
-    if row.warning && matches!(row.kind, Kind::Working | Kind::Update { required: true }) {
-        label = sentence
-            .clone()
-            .text(format!("; {SETUP_WARNING}"))
-            .accessible_name();
+    // What the row shows beside its words goes into the name for a screen reader (R-R6TZG), before what a click does. A
+    // problem row's words already name the warning. On any other row only the edge shows it, and an optional update row
+    // never carries it (a warned host is a problem first). A required update draws its consequence under the state.
+    let mut name = sentence.clone();
+    let required = row.kind == Kind::Update { required: true };
+    if required {
+        name = name.text(" — sessions stay unreachable until this host is updated");
     }
+    if row.warning && row.kind != Kind::Problem {
+        name = name.text(format!("; {SETUP_WARNING}"));
+    }
+    let click = "; open Hosts for details";
+    let (sentence, label) = (sentence.text(click), name.text(click).accessible_name());
     // A working row with a run's steps shows the progress card, made only while it shows; before the steps arrive it
     // shares the plain hover help.
     let help = match (&row.kind, &row.steps) {

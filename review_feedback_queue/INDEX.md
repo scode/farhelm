@@ -1408,10 +1408,6 @@ consequences.
   (`session_list/rename.rs:358`) keeps sending its original list, so one session deleted while the dialog is open makes
   every Create fail without naming it, and the marks are already cleared.
 
-- [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
-  (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
-  so screen readers never get it (`R-R6TZG`).
-
 - [`narrow-row-test-cannot-see-age-pushed-out.md`](narrow-row-test-cannot-see-age-pushed-out.md) — Test gap:
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.

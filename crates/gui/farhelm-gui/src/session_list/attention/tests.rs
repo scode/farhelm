@@ -998,7 +998,8 @@ fn the_layout_key_follows_copy_and_buttons_but_not_progress() {
 /// remote, a host on a newer build, an optional update, an unreachable host, a setup going on and a required update,
 /// the list sits above the order title, says "4 hosts need attention", and draws the unreachable host, the setup, then
 /// the two updates, each named "<identity>: <state>...; open Hosts for details"; the problem row offers Details only,
-/// the working row no button and a bar, the update rows Update, and the required one says sessions stay unreachable.
+/// the working row no button and a bar, the update rows Update, and the required one says sessions stay unreachable, in
+/// its name too.
 #[gpui::test]
 fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppContext) {
     let listed = [
@@ -1049,7 +1050,10 @@ fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppCon
     );
     assert_eq!(
         label(&nodes, "host-attention-open-6"),
-        name("skewed", "Update required")
+        name(
+            "skewed",
+            "Update required — sessions stay unreachable until this host is updated"
+        )
     );
     let present = |id: &str| node(&nodes, id).is_some();
     assert!(present("host-attention-details-4"));
@@ -1067,12 +1071,12 @@ fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppCon
     assert!(!required("host-attention-row-3"));
 }
 
-/// Why this matters: a required Update row is drawn in place of the problem row a skewed host's undelivered
-/// credentials and failed Update would otherwise have, and its words no longer name the setup or Update warning, so
-/// the row must keep its Update (R-X9NQB) and still give the warning to assistive technology, as its amber edge shows
-/// it (R-JPHQX, R-R6TZG). Specified: a skewed host with undelivered credentials whose Update failed while Hosts was
-/// closed draws one row, offering Update and no Details, saying its sessions stay unreachable, and named "<identity>:
-/// Update required; open Hosts for details; Setup or update needs attention".
+/// Why this matters: a required Update row is drawn in place of the problem row a skewed host's undelivered credentials
+/// and failed Update would otherwise have, and its words no longer name the setup or Update warning, so the row must
+/// keep its Update (R-X9NQB) and still give the warning to assistive technology, as its amber edge shows it (R-JPHQX,
+/// R-R6TZG). Specified: a skewed host with undelivered credentials whose Update failed while Hosts was closed draws one
+/// row, offering Update and no Details, saying its sessions stay unreachable, and named "<identity>: Update required —
+/// sessions stay unreachable until this host is updated; Setup or update needs attention; open Hosts for details".
 #[gpui::test]
 fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestAppContext) {
     use farhelm_proto::provisioning::ProvisioningOperation::Update;
@@ -1094,8 +1098,8 @@ fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestApp
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "host-attention-open-6"),
-        "skewed (ops@skewed.example.invalid): Update required; open Hosts for details; \
-         Setup or update needs attention"
+        "skewed (ops@skewed.example.invalid): Update required — sessions stay unreachable until this host is updated; \
+         Setup or update needs attention; open Hosts for details"
     );
     assert!(node(&nodes, "host-attention-update-6").is_some());
     assert!(node(&nodes, "host-attention-details-6").is_none());
@@ -1106,6 +1110,26 @@ fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestApp
                 REQUIRED.starts_with(text.text.as_ref()) && text.text.starts_with("Sessions stay")
             }),
         "the row says its sessions stay unreachable"
+    );
+}
+
+/// Why this matters: a sign-in row takes precedence over a failed Update and its edge is amber anyway, so its
+/// name is where a screen reader hears of the failure (R-JPHQX, R-R6TZG). Specified: a host that needs a sign-in and
+/// whose Update failed while Hosts was closed is named "<identity>: Sign-in needed; Setup or update needs attention;
+/// open Hosts for details".
+#[gpui::test]
+fn a_sign_in_row_names_its_warning(cx: &mut TestAppContext) {
+    use farhelm_proto::provisioning::ProvisioningOperation::Update;
+    let listed = [
+        host(1, "local", connected()),
+        remote(6, "locked", HostStateView::SignInNeeded),
+    ];
+    let failed = run(6, Update, RunStatus::Failed);
+    let (_fake, cx) = open(cx, &listed, &[failed], &[session("a")], false);
+    assert_eq!(
+        label(&frame(cx), "host-attention-open-6"),
+        "locked (ops@locked.example.invalid): Sign-in needed; \
+         Setup or update needs attention; open Hosts for details"
     );
 }
 
@@ -1181,7 +1205,7 @@ fn a_working_row_names_its_step_and_fills_its_bar(cx: &mut TestAppContext) {
         "the warning survives the start of a new run"
     );
     assert!(label(&frame(cx), "host-attention-open-5").ends_with(
-        "Setting up · Connect; open Hosts for details; Setup or update needs attention"
+        "Setting up · Connect; Setup or update needs attention; open Hosts for details"
     ));
 }
 
