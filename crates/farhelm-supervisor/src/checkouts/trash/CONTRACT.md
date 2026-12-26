@@ -1,6 +1,6 @@
 +++
 summary = "Archived-checkout trash: .farhelm-trash namespace and legacy migration, opened-handle identity, no symlink or mount crossing, journaled .rm: retirement, one remover queue, bounded disk-usage reads."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/store"]
 implements = ["checkouts-trash","sessions-delete"]
 
 [[owns]]
@@ -63,7 +63,8 @@ user-visible trash is the checkouts-trash part; the rules below add what the sup
 - R-3BW9M: The default-false `reports_retired` field tells a capable supervisor's empty list from an older peer's;
   missing additive fields keep the old decode behavior.
 - R-M2PHD: A list whose snapshot predates a removal's completion keeps the poll alive until a later list sees the row
-  gone; a stable journal this run never queued reports unavailable.
+  gone. Record a failed move aside before releasing the retirement marker. A stable journal this run neither queued nor
+  recorded a failure for reports unavailable.
 - R-RJ914: Disk usage sums allocated 512-byte blocks through no-follow descriptor-relative metadata, counting a hardlink
   once per checkout; a mount boundary has unknown size; a list without sizes walks no tree.
 - R-VE242: Per-record bookkeeping failures go in the batch's issues; one two-second deadline and one 100,000-entry
@@ -170,11 +171,14 @@ enforced_by: review
 ### R-KVBZ1: Failed removals stay listed
 
 Beyond R-M3446: failed removal attempts warn and retain their records. The remover keeps their short reason and UTC
-failure time in memory, including failures of startup's interrupted-rename recovery. The trash listing exposes those
-rows even when their folder cannot be opened, with unknown size where necessary. A cleanup failure is an entry state,
-not a listing issue that makes otherwise known totals partial.
+failure time in memory, including failures of startup's interrupted-rename recovery and of a Delete's own attempt to
+move a discarded checkout aside. A later failed Retry replaces them. The trash listing exposes those rows even when
+their folder cannot be opened, with unknown size where necessary. A cleanup failure is an entry state, not a listing
+issue that makes otherwise known totals partial.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::a_failed_discard_move_and_retry_each_show_their_own_reason,
+test:crates/farhelm-supervisor/src/service/teardown.rs::a_failed_session_path_read_is_listed_on_the_discarded_checkout,
 test:crates/farhelm-supervisor/src/service/trash_remover.rs::permission_failure_is_listed_and_explicit_retry_frees_the_folder,
 test:crates/farhelm-supervisor/src/checkout_trash.rs::failed_background_removal_retains_the_journal_until_next_startup
 
@@ -212,13 +216,16 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::checkout_trash_old_entries_de
 An async list whose row snapshot predates a removal's completion must keep the existing poll alive until a later list
 can observe the row gone. A short process-local marker spans the admission-owned retirement closure through enqueue, so
 a concurrent listing cannot mistake its journal-to-queue handoff for a failed attempt. The marker's lifetime is
-serialized by directory admission; passive reads inspect only remover state. A stable journal that this run never queued
-reports unavailable instead of keeping the poll alive forever.
+serialized by directory admission; passive reads inspect only remover state. A stable journal that this run neither
+queued nor recorded a failure for reports unavailable instead of keeping the poll alive forever. So a failed move aside
+is recorded before the marker is released.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::a_failed_move_is_visible_before_the_retirement_marker_drops,
 test:crates/farhelm-supervisor/src/service/trash_remover.rs::retirement_handoff_and_drop_preserve_provisional_snapshots,
 test:crates/farhelm-supervisor/src/service/trash_remover.rs::an_untracked_retirement_reports_unavailable_without_polling,
-test:crates/farhelm-supervisor/src/service/trash_remover.rs::queued_snapshot_and_ended_worker_have_truthful_listing_states
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::queued_snapshot_and_ended_worker_have_truthful_listing_states,
+review
 
 ### R-RJ914: How disk usage is counted
 
