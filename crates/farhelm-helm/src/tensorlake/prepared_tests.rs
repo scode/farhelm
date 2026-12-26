@@ -367,6 +367,37 @@ async fn preparation_uses_source_disk_and_replacement_retains_current_snapshots(
     assert!(f.state().await.retired_snapshots.is_empty());
 }
 
+/// A user snapshot of a running preparer can be a recipe's only base.
+/// Both a successful install and one that fails before checkpointing must
+/// leave that snapshot alone and retire the preparer.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn preparer_cleanup_keeps_a_base_on_success_and_failure() {
+    for fails in [false, true] {
+        let (f, preparer, frozen) = preparation_fixture().await;
+        preparer.hold.send_replace(true);
+        preparer.copied_state.store(fails, Ordering::SeqCst);
+        let waiter = ensure(&f, &frozen);
+        preparer.entered(1).await;
+        let id = f.state().await.preparer_sandbox_id.unwrap();
+        let base = f.save_machine_snapshot_as_base(&id).await;
+        preparer.hold.send_replace(false);
+        let result = waiter.await.unwrap();
+        assert_eq!(result.is_err(), fails, "{result:?}");
+        let state = f.state().await;
+        assert_eq!(state.prepared.is_some(), !fails);
+        assert_eq!(
+            state.last_prepare_failure.map(|failure| failure.step),
+            fails.then_some(PrepareStep::Installing)
+        );
+        assert!(state.preparer_sandbox_id.is_none());
+        assert_eq!(
+            f.api.model().get(&id).unwrap().status,
+            SandboxStatus::Terminated
+        );
+        assert!(f.snapshot_ids().contains(&base));
+    }
+}
+
 /// A copied-state refusal must prevent checkpoint creation, retain the prior
 /// stale metadata, and expose a lazy retry rather than returning that old record.
 #[farhelm_testtrace::test(start_paused = true)]

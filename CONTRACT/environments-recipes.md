@@ -131,13 +131,20 @@ Tensorlake hosts in the tensorlake-hosts part.
   rebuild.
 - R-9JRSS: A rebuild replaces the snapshot only once the new one is recorded, then deletes the old one; hosts already
   started from it keep running.
-- R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
-- R-0JKHE: Every builder and snapshot is recorded before anything else happens; leftovers are deleted by the next build
-  or recipe deletion, never at helm start, except that one the saved Tensorlake key cannot confirm stays recorded
-  (detail); the row says when something awaits deletion.
+- R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots,
+  except any snapshot a recipe on this helm uses as its base.
+- R-0JKHE: Every builder and snapshot is recorded before anything else happens. The next build or recipe deletion cleans
+  up leftovers, never helm startup. A snapshot a recipe on this helm uses as its base is kept. What the saved Tensorlake
+  key cannot confirm stays recorded (detail). The row says when something awaits deletion.
 - R-8T4SM: Changing a recipe's base keeps the built snapshot until a successful rebuild replaces it.
-- R-9ANMT: A recipe cannot use any recorded snapshot Farhelm built for a recipe (its own included) as its base; that
-  save is refused (known gap in detail).
+- R-9ANMT: Farhelm refuses to save a recipe that uses any recorded snapshot Farhelm built for a recipe (its own
+  included) as its base (unrecorded builder and preparer snapshots and a known gap in detail).
+- R-NEGBF: Sandbox cleanup checks for recipe saves on this helm before deleting each snapshot. A recipe saved first
+  keeps its base. With no snapshots, skip the base check. If required recipe data is unreadable, stop and keep the
+  cleanup listed for retry (columns in detail). While deletion is in flight or remembered as confirmed or unconfirmed,
+  Farhelm refuses saves using that base, explains why and keeps the user's edits. Unrelated saves never wait for
+  deletion. The helm remembers a limited number of outcomes until it restarts (conflicts and configuration import in
+  detail).
 - R-YTTP7: A sandbox at a recipe's build name is adopted only from an outstanding create request; a recorded sandbox ID
   permits cleaning up that sandbox alone.
 - R-EVWJS: An unrelated sandbox at the build name and its snapshots are left alone; the build fails while the name stays
@@ -147,10 +154,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 
 **Deleting a recipe**
 
-- R-G6YCY: Deleting a recipe first cancels its build and deletes its builder and snapshots; if any of that is refused or
-  a recent build sandbox may still appear, the recipe stays with the reason. What no saved Tensorlake key can confirm is
-  forgotten only if the user agrees after a warning that it may still exist and cost money. Attribute remaining cleanup
-  to its provider.
+- R-G6YCY: Deleting a recipe first cancels its build and deletes its builder and snapshots, except any snapshot a recipe
+  on this helm uses as its base. If any of that is refused or a recent build sandbox may still appear, the recipe stays
+  with the reason. What no saved Tensorlake key can confirm is forgotten only if the user agrees after a warning that it
+  may still exist and cost money. Attribute remaining cleanup to its provider.
 - R-KF51V: A recipe deletion still running after 20 seconds says it carries on; a later failure keeps the recipe and
   logs the reason only to the helm's log.
 - R-6ZTX0: Until a recipe deletion ends, saving or building that recipe is refused.
@@ -174,7 +181,7 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-N4FQN: Saving a recipe prepares nothing; there is no Prepare button or background renewal, and Rebuild still
   rebuilds the software snapshot.
 - R-TE2SD: Preparation records the new snapshot before retiring and deleting its predecessor, then terminates its
-  preparer and deletes its other snapshots.
+  preparer and deletes its other snapshots, except any snapshot a recipe on this helm uses as its base.
 - R-YT976: Failed or interrupted preparation cleanup keeps ownership recorded; recipe deletion cancels and cleans both
   build and preparation.
 - R-VY8PB: A failed preparation retains the previous prepared snapshot's record but never reuses a stale one.
@@ -631,10 +638,12 @@ it bills while it runs. The build then, in order:
 5. empties /etc/machine-id so each host gets its own;
 6. takes a filesystem snapshot and waits until Tensorlake reports it completed;
 7. records it;
-8. terminates the builder and deletes the builder's other snapshots.
+8. terminates the builder and deletes the builder's other snapshots, except any snapshot a recipe on this helm uses as
+   its base.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_records_its_snapshot_and_leaves_nothing_else_billing,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_names_fit_tensorlakes_rules_and_stay_out_of_the_harness_namespace,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::agents_come_from_downloaded_official_installers,
@@ -684,16 +693,23 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_deletes_the_ol
 ### R-ZT96Z: A failed build
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_and_keeps_the_previous_snapshot
 
 ### R-0JKHE: Everything billed is recorded first
 
 Whatever a failed deletion or a helm stopping mid-build leaves behind is therefore deleted by the next build or by
-deleting the recipe, as long as the saved Tensorlake key can confirm it. A build or preparation machine that this key
-cannot confirm stays recorded without stopping a build or preparation. So does a request for one whose outcome is still
-unknown after 15 minutes, and so does a retired snapshot. Later builds and the recipe's deletion try them again.
+deleting the recipe, as long as the saved Tensorlake key can confirm it, except a snapshot that a recipe on this helm
+uses as its base. A build or preparation machine that this key cannot confirm stays recorded without stopping a build or
+preparation. So does a request for one whose outcome is still unknown after 15 minutes, and so does a retired snapshot.
+Later builds and the recipe's deletion try them again.
+
+A builder or preparer snapshot kept as a recipe's base still costs money. Once its machine is cleaned up, Farhelm no
+longer tracks it and doesn't delete it later.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparer_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_found_by_name_is_recorded_before_it_is_terminated,
@@ -710,12 +726,42 @@ test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::base_changes_keep_the_
 
 This covers any recipe's current or retired snapshot.
 
-Known gap: a snapshot a builder took that no recipe records yet (the helm stopped between taking and recording it) can
-be selected as a base, and the next sweep of that builder then deletes it (R-6982A).
+A snapshot a builder or preparer took that no recipe records yet (it is still being completed, or the helm stopped
+before recording it) can still be selected as a base until its cleanup claims it. Once saved, that cleanup spares it
+like any other base (R-6982A). One gap remains. If the build or preparation goes on to record that snapshot as its own,
+a later rebuild, preparation or deletion of that recipe deletes it.
 
 Why: Farhelm deletes those snapshots when their recipe moves on.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::reusing_a_snapshot_farhelm_built_is_refused
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::reusing_a_snapshot_farhelm_built_is_refused,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::a_claimed_retired_snapshot_still_names_its_owner,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparer_cleanup_keeps_a_base_on_success_and_failure
+
+### R-NEGBF: Snapshot deletion and recipe saves
+
+This covers every deletion of a sandbox that has a host entry (from Hosts, with its last session, or after a failed
+launch), deleting a leftover under **Sandboxes not on this helm**, and automatic cleanup of temporary build and
+preparation sandboxes. A sandbox without snapshots is cleaned up without checking recipes for bases. When it has
+snapshots and any recipe's settings cannot be read (for a build or preparation sandbox, any recipe's settings or build
+record), Farhelm deletes no further snapshot and keeps the host, leftover or machine listed for a retry.
+
+A deletion Tensorlake definitely refused does not block later saves, unless an earlier attempt ended unconfirmed. A
+conflict counts as unconfirmed because it can mean another deletion is under way. The helm remembers only a limited
+number of finished deletions, and only until it restarts. Once forgotten, a deletion no longer blocks saves.
+
+Configuration import bypasses this check. An import during a leftover's deletion can bring in a recipe based on a
+snapshot that is then deleted. A host's or recipe's own cleanup already blocks the import (R-CC2S1).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::interrupted_snapshot_deletions_refuse_saves_as_unconfirmed,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::snapshot_delete_answers_decide_which_bases_can_be_saved,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::cleanup_reads_only_the_recipe_columns_its_snapshots_need,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_snapshot_deletion_refusal_keeps_the_edited_recipe,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_snapshot_deletion_refusal_keeps_the_new_recipe_in_add_host,
+review
 
 ### R-YTTP7: What establishes ownership of a builder
 
@@ -748,13 +794,15 @@ enforced_by: review
 
 ### R-G6YCY: Deleting a recipe cleans up first
 
-Deleting a recipe cancels its running build and deletes its builder and snapshots first. If cleanup fails, name the
-provider or providers with work left and keep the recipe with the reason for retry. Keep it too if a build sandbox
-requested within the last 15 minutes may still appear. If the only work left is what no saved Tensorlake key can
-confirm, a second question names it and warns that it may still exist and cost money. The recipe is deleted only if the
-user then agrees to forget it. An outage never leads to that question. For late failures see R-KF51V.
+Deleting a recipe cancels its running build and deletes its builder and snapshots first, sparing any builder or preparer
+snapshot a recipe on this helm uses as its base. If cleanup fails, name the provider or providers with work left and
+keep the recipe with the reason for retry. Keep it too if a build sandbox requested within the last 15 minutes may still
+appear. If the only work left is what no saved Tensorlake key can confirm, a second question names it and warns that it
+may still exist and cost money. The recipe is deleted only if the user then agrees to forget it. An outage never leads
+to that question. For late failures see R-KF51V.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
 test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::final_recipe_delete_names_remaining_providers,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window,
@@ -834,6 +882,7 @@ enforced_by: review
 ### R-TE2SD: Preparation replaces safely
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparer_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_uses_source_disk_and_replacement_retains_current_snapshots,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup
 

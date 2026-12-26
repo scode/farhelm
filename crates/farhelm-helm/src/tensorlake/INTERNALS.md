@@ -87,8 +87,9 @@ their own records.
 - R-01QBK: Only after the hold does removal close the host's shared masters and terminate a recorded sandbox.
 - R-QPNYR: Without a saved sandbox id only an outstanding create allows recovery by name (the id saved before
   terminating); with neither, removal forgets the entry with no API calls.
-- R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots that no recipe uses
-  as its base, then forgets the row; each call is bounded at 20 seconds and every step is idempotent.
+- R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots that no recipe on
+  this helm uses as its base, claiming each against recipe saves first, then forgets the row. Each call is bounded at 20
+  seconds and every step is idempotent.
 - R-YER9T: The `SandboxDeleted` proof does not show that the account has no legacy or power-loss leftover sandbox.
 - R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten,
   unless the user chooses to forget the sandbox (R-ZSN74); a failure keeps the resource and reason.
@@ -180,7 +181,8 @@ their own records.
 - R-B0VDK: A snapshot build runs fixed steps with fixed bounds: cleaning, creating, starting, connecting, packages,
   agents, snapshotting, finishing (list in detail).
 - R-D6B9J: Sweeping a builder terminates it, waits for the termination and deletes the snapshots sourced from it, except
-  any a recipe records as current; a failure keeps the builder recorded.
+  any a recipe on this helm records as current or uses as its base, claiming each against recipe saves first. A failure
+  keeps the builder recorded.
 - R-DKE2D: After a failed build step a recorded builder is swept (two-minute bound), an unrecorded one is left under its
   pending create, the failure is recorded and the old snapshot kept.
 - R-3C4T1: Deleting a recipe marks it deleting, cancels and awaits its build, reconciles, deletes current and retired
@@ -219,10 +221,11 @@ their own records.
 - R-301NF: The preparer follows the builder's record-before-acting ownership contract (list in detail).
 - R-TDXFR: The engine takes a filesystem checkpoint of the prepared sandbox and waits for Completed, never only
   LocalReady.
-- R-NX86K: Current and retired built and prepared snapshot IDs are protected from sweeps and refused as recipe bases.
+- R-NX86K: Current built and prepared snapshot IDs are protected from sweeps, and current and retired ones are refused
+  as recipe bases.
 - R-RKA57: The new prepared ID and the retirement of the old one land in one state write.
-- R-CBBM5: Preparer cleanup terminates it, waits for the termination, deletes its other snapshots and retries retired
-  deletions; failures keep ownership recorded.
+- R-CBBM5: Preparer cleanup terminates it, waits for the termination, deletes its other snapshots under R-D6B9J's
+  exceptions and retries retired deletions. Failures keep ownership recorded.
 - R-TBEXT: Recipe deletion cancels and awaits both build and preparation, without holding their source mutex, cleans
   both resource roles, then forgets the row; what no saved key can confirm needs the user's consent to forget (R-G6YCY).
 - R-2AHN9: A per-recipe async mutex keeps source selection and create, up to first Running, apart from snapshot
@@ -535,16 +538,19 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_
 Beyond R-ZSN74 (removal terminates the sandbox and deletes every snapshot taken from it, except a recipe's base,
 forgetting the entry only after both succeed): removal polls until Tensorlake reports the sandbox terminated, at most 30
 seconds, so a snapshot a suspend was still writing exists before the sweep. It then lists the namespace's snapshots and
-deletes those whose `sandbox_id` is the sandbox's (a missing one counts as deleted, since the key is known to reach the
-sandbox) and that no stored recipe names as its base. If the recipes cannot be read, no snapshot is deleted and the
-removal fails, although the sandbox is already terminated; the entry stays listed. Under a key known to reach the
-sandbox, every step accepts that its work was already done, so removing again after a failure finishes the job. Under
-any other key, a missing sandbox is not confirmed gone (R-ZSN74).
+keeps those whose `sandbox_id` is the sandbox's. With none, it reads no recipes. Otherwise it claims and deletes them
+one at a time (a missing one counts as deleted, since the key is known to reach the sandbox). Taking a claim reads only
+the settings of every recipe in the same store call. A snapshot a recipe uses as its base is spared. Settings that
+cannot be read stop the removal before that snapshot is claimed, leaving the entry listed although the sandbox is
+already terminated. Neither the store's connection nor the claims' own lock is held across a Tensorlake call.
 
-Accepted gap: the recipes are read once, after the snapshots are listed and just before the first is deleted. The base
-of a recipe saved after that read is not protected.
+Under a key known to reach the sandbox, every step accepts that its work was already done, so removing again after a
+failure finishes the job. Under any other key, a missing sandbox is not confirmed gone (R-ZSN74).
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_waits_for_termination_before_sweeping,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::cleanup_reads_only_the_recipe_columns_its_snapshots_need,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::unreadable_settings_after_the_first_delete_stop_the_rest,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::termination_deadline_cuts_off_a_late_status_poll,
@@ -907,14 +913,22 @@ review
 
 ### R-D6B9J: Sweeping a builder
 
-Sweeping lists every snapshot and deletes those whose `sandbox_id` is the builder's. The wait lasts at most 30 seconds,
-as for a host (R-PEHDG), so that a snapshot a suspend was still writing exists before the sweep. A leftover machine in
-the recipe's own place that is still terminating then fails the build or preparation that was cleaning it up; one set
-aside (R-BXWM2) stays recorded and does not. A recipe's deletion allows less: 15 seconds for the whole sweep of all its
-machines together, set-aside ones and snapshot deletions included, so that its reason can arrive within the reply bound
-(R-KF51V).
+Sweeping lists every snapshot and keeps those whose `sandbox_id` is the builder's. With none, it checks no recipe for
+bases or recorded snapshots. Otherwise each is claimed as in R-PEHDG, except that the claim also reads every recipe's
+build state and spares the snapshots recorded as current there. The sweep's own recipe is still read and rewritten to
+settle its record.
+
+The wait lasts at most 30 seconds, as for a host (R-PEHDG), so that a snapshot a suspend was still writing exists before
+the sweep. A leftover machine in the recipe's own place that is still terminating then fails the build or preparation
+that was cleaning it up; one set aside (R-BXWM2) stays recorded and does not. A recipe's deletion allows less: 15
+seconds for the whole sweep of all its machines together, set-aside ones and snapshot deletions included, so that its
+reason can arrive within the reply bound (R-KF51V).
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_sweep_continues_after_failure_and_deletes_retired_snapshots,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::cleanup_reads_only_the_recipe_columns_its_snapshots_need,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_sweep_waits_for_a_snapshot_that_appears_at_termination,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded,
@@ -922,11 +936,13 @@ test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_delete_says_why_a_m
 
 ### R-DKE2D: After a failed step
 
-Beyond R-ZT96Z (a failed build keeps the previous snapshot and deletes its builder and the builder's snapshots): a
-builder whose ID could not be recorded is left running under the pending create, for the next build or the delete to
-find by name and record before terminating it. The failure is recorded with its step.
+R-ZT96Z (a failed build keeps the previous snapshot and deletes its builder and the builder's snapshots, except a
+recipe's base) assumes a recorded builder ID. A builder whose ID could not be recorded is left running under the pending
+create, for the next build or the delete to find by name and record before terminating it. The failure is recorded with
+its step.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_and_keeps_the_previous_snapshot,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_builder_record_leaves_the_builder_for_reconciliation,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded
@@ -1083,6 +1099,8 @@ enforced_by: review
 ### R-NX86K: Protected snapshot IDs
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_sweep_continues_after_failure_and_deletes_retired_snapshots,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::a_claimed_retired_snapshot_still_names_its_owner,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::prepared_snapshot_is_protected_by_sweeps_and_owned_base_refusal
 
 ### R-RKA57: Publishing a prepared snapshot
@@ -1094,10 +1112,11 @@ test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_uses_sour
 
 ### R-CBBM5: Preparer cleanup
 
-Beyond R-TE2SD (preparation terminates its preparer and deletes its other snapshots): cleanup also retries retired
-deletions.
+Beyond R-TE2SD (preparation terminates its preparer and deletes its other snapshots, except a recipe's base), cleanup
+also retries retired deletions.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparer_cleanup_keeps_a_base_on_success_and_failure,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_sweep_waits_for_a_snapshot_that_appears_at_termination,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded, review

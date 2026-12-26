@@ -696,6 +696,35 @@ fn a_refused_save_keeps_the_draft_and_leaves_no_refusal_under_the_row(cx: &mut T
     );
 }
 
+/// A sandbox deletion can claim the chosen snapshot while the editor is open. The refusal must explain why the
+/// user needs another base and leave the entire edit intact, including changes unrelated to the snapshot.
+#[gpui::test]
+fn a_snapshot_deletion_refusal_keeps_the_edited_recipe(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, one_recipe());
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    fill(cx, "recipe-disk", "30");
+    choose(cx, "recipe-base-Your snapshot");
+    type_into(cx, "recipe-snapshot-id", "snapshot1");
+    let edited = draft(cx);
+    click(cx, "recipe-save");
+    let save = one_command(&mut helm);
+    assert_eq!(
+        (save.method, save.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+    let body = save.body.unwrap();
+    assert_eq!(body["base"]["snapshot_id"], "snapshot1");
+    assert_eq!(body["size"]["disk_gb"], 30);
+    let reason =
+        "Farhelm is deleting this snapshot along with its sandbox. Choose a different base.";
+    helm.reply(save.id, 409, Some(json!(reason)));
+    settle(cx);
+
+    assert_eq!(label_of(cx, "recipe-editor-error").as_deref(), Some(reason));
+    assert_eq!(draft(cx), edited);
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// A press the key cannot take must say why where it was pressed, not look lost: the recipe's key admits one request
 /// at a time, and a build of the same recipe holds it. Specified: with the recipe's build out, Save sends nothing and
 /// the line under the answers reads [`Refused::WORDS`]; the editor stays editable.

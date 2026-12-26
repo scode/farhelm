@@ -54,6 +54,10 @@ struct MemoryApi {
     create_reply: StdMutex<Option<TensorlakeError>>,
     hold_create: watch::Sender<bool>,
     create_committed: watch::Sender<bool>,
+    /// A held deletion has reached the provider. Saves can now race the
+    /// request without relying on the scheduler to interrupt the sweep.
+    hold_delete: watch::Sender<bool>,
+    deleting: tokio::sync::Notify,
     /// While set, no lookup of a sandbox or snapshot ever answers.
     hang: std::sync::atomic::AtomicBool,
     /// Inspect durable replacement at the actual deletion boundary, not just
@@ -84,6 +88,8 @@ impl Default for MemoryApi {
             create_reply: StdMutex::default(),
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
+            hold_delete: watch::channel(false).0,
+            deleting: tokio::sync::Notify::new(),
             hang: Default::default(),
             verify_retirement: StdMutex::new(None),
         }
@@ -308,6 +314,12 @@ impl TensorlakeApi for MemoryApi {
             assert!(state.retired_snapshots.contains(&expected.retired));
         }
         self.call("delete_snapshot", id)?;
+        self.deleting.notify_one();
+        self.hold_delete
+            .subscribe()
+            .wait_for(|held| !*held)
+            .await
+            .unwrap();
         self.model().delete_snapshot(id)
     }
 }
@@ -418,6 +430,9 @@ const RECIPE: &str = "rust-dev";
 
 #[path = "prepared_tests.rs"]
 mod prepared_tests;
+
+#[path = "snapshot_cleanup_tests.rs"]
+mod snapshot_cleanup_tests;
 
 #[path = "build_key_tests.rs"]
 mod key_tests;
@@ -839,6 +854,15 @@ impl Fixture {
             .build
     }
 
+    /// Give the still-running machine an extra snapshot that Farhelm
+    /// hasn't recorded as its own, and let another recipe depend on it.
+    async fn save_machine_snapshot_as_base(&self, id: &str) -> String {
+        assert!(self.api.model().is_running(id));
+        let base = self.api.model().plant_snapshot(id);
+        tests_support::create_on_snapshot(&self.store, "from-machine", &base).await;
+        base
+    }
+
     /// The sandbox IDs the model has under the builder's name.
     fn builder_ids(&self) -> Vec<String> {
         self.api
@@ -1217,6 +1241,73 @@ async fn a_failed_step_cleans_up_and_keeps_the_previous_snapshot() {
             ..
         }
     ));
+}
+
+/// A builder can have snapshots besides the output Farhelm records.
+/// Whether the build succeeds or fails, a base chosen while the builder
+/// was running survives cleanup without keeping the machine listed.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn builder_cleanup_keeps_a_base_on_success_and_failure() {
+    for fails in [false, true] {
+        let f = fixture().await;
+        f.shell.hold.send_replace(true);
+        if fails {
+            f.shell.answer(
+                "packages",
+                Err(ShellFailure::Exited {
+                    code: 1,
+                    stderr: "package unavailable".into(),
+                }),
+            );
+        }
+        f.start().await;
+        tokio::time::timeout(FINISH_WINDOW, f.shell.started(1))
+            .await
+            .unwrap_or_else(|_| panic!("builder never reached the shell: {:?}", f.api.ops()));
+        let id = f.state().await.builder_sandbox_id.unwrap();
+        let base = f.save_machine_snapshot_as_base(&id).await;
+        f.shell.hold.send_replace(false);
+        f.finish().await;
+        let state = f.state().await;
+        assert_eq!(state.snapshot.is_some(), !fails);
+        assert_eq!(
+            state.last_failure.map(|failure| failure.step),
+            fails.then_some(BuildStep::Packages)
+        );
+        assert!(state.builder_sandbox_id.is_none());
+        assert_eq!(
+            f.api.model().get(&id).unwrap().status,
+            SandboxStatus::Terminated
+        );
+        assert!(f.snapshot_ids().contains(&base));
+    }
+}
+
+/// A retired snapshot is still owned, so it cannot be a new base. It must
+/// nevertheless go with its builder even if an earlier deletion failed.
+/// The first failure keeps the machine recorded for a retry.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_builder_sweep_continues_after_failure_and_deletes_retired_snapshots() {
+    let f = fixture().await;
+    let id = "oldbuilder00000000001";
+    seed_sandbox(&mut f.api.model(), id, &f.builder, "running");
+    let first = f.api.model().plant_snapshot(id);
+    let retired = f.api.model().plant_snapshot(id);
+    f.set_state(move |state| {
+        state.builder_sandbox_id = Some(id.into());
+        state.retired_snapshots = vec![retired];
+    })
+    .await;
+    let error = TensorlakeError::Transport("lost answer".into());
+    f.api
+        .fail_once(&format!("delete_snapshot {first}"), error.clone());
+    let key = ApiKey::new("test-key".into());
+    assert_eq!(
+        f.builds.sweep_owned_sandbox(RECIPE, &key, id, None).await,
+        Err(Unsettled::Failed(error))
+    );
+    assert_eq!(f.snapshot_ids(), [first]);
+    assert_eq!(f.state().await.builder_sandbox_id.as_deref(), Some(id));
 }
 
 /// Spec: a build first sweeps a builder the state records but that cannot
@@ -2616,17 +2707,16 @@ const PAST_THE_BOUND: Duration = Duration::from_secs(10);
 /// fails at once, when the clock jumps straight here.
 const FINISH_WINDOW: Duration = Duration::from_secs(300);
 
-/// A harness whose Tensorlake is a [`MemoryApi`] that holds every create, with
-/// the API key and Farhelm's ssh key saved, the managed recipe [`RECIPE`]
-/// created, and its build started and parked inside its sandbox create, all
-/// through the routes.
+/// The recipe routes and sandbox cleanup must see the same Tensorlake
+/// service, including its build registry and in-flight snapshot deletions.
 struct DeleteFixture {
     harness: crate::rest_harness::Harness,
     api: Arc<MemoryApi>,
 }
 
 impl DeleteFixture {
-    async fn new() -> Self {
+    /// An empty helm for tests that supply their own billed resources.
+    async fn idle() -> Self {
         let api = Arc::new(MemoryApi::default());
         let harness = crate::rest_harness::FleetBuilder::new()
             .await
@@ -2634,7 +2724,13 @@ impl DeleteFixture {
             .tensorlake_shell(ScriptedShell::new(Arc::clone(&api)))
             .start()
             .await;
-        let fixture = Self { harness, api };
+        Self { harness, api }
+    }
+
+    /// Save the keys and recipe through the routes, then park its build
+    /// inside the sandbox create so Delete has admitted work to wait for.
+    async fn new() -> Self {
+        let fixture = Self::idle().await;
         let create = serde_json::json!({ "name": RECIPE, "recipe": tests_support::save() });
         for (method, path, body) in [
             (

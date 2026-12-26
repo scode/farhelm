@@ -121,6 +121,11 @@ tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
 
 [[owns]]
+path = "crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/tensorlake"
+
+[[owns]]
 path = "crates/farhelm-helm/src/tensorlake/ssh_key.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src/tensorlake"
@@ -271,8 +276,12 @@ bound, counted from the handler's start.
   the definition differs.
 - R-REK0H: A recipe save that selects any Farhelm-built snapshot (any recipe's current or retired) as its base is
   refused, naming the owning recipe.
-- R-6982A: A snapshot a builder took but no recipe records yet can be chosen as a base and is then deleted by the next
-  sweep of that builder (known gap).
+- R-F9EQ8: Recipe `POST` and `PUT` answer 409 with an explanation when sandbox cleanup on this helm has claimed the
+  chosen base snapshot (deletion in flight, unconfirmed or confirmed) and no recipe records it (R-REK0H refuses those).
+  Saves on other bases never wait for deletion.
+- R-6982A: A snapshot a builder or preparer took that no recipe records yet can still be chosen as a base. The next
+  sweep of that machine spares it if the recipe was saved before the sweep claimed it. A save is refused while a claim
+  stands.
 - R-4PAYJ: A recipe Delete answers within the host reply bound: local refusals come at once; a running deletion replies
   it carries on, and a failed cleanup leaves the recipe listed until deleted again.
 - R-YY269: A name lookup that finds nothing settles a pending builder create only 15 minutes after it was sent and only
@@ -293,7 +302,8 @@ bound, counted from the handler's start.
 - R-ZY79T: In-flight and failed leftover cleanups are kept in memory; the list route returns tagged discovery success or
   failure plus the current cleanup snapshot.
 - R-BY75T: A leftover's DELETE rechecks the prefix, refuses sandboxes this helm owns and concurrent cleanup of the same
-  ID, then terminates it and deletes its snapshots, except any that a stored recipe names as its base.
+  ID, then terminates it and deletes its snapshots, except any that a recipe on this helm uses as its base, coordinating
+  each deletion with recipe saves.
 - R-7XK88: Leftover cleanup runs on a helm-owned task and replies within the host reply bound; a cleanup still running
   gets a 504 saying it carries on and to press Refresh to see how it ended.
 - R-8FHSN: The sandbox lookup before a leftover cleanup is recorded is cut off after 10 s with its own 502, not a 504.
@@ -691,15 +701,33 @@ names the owning recipe.
 
 Why: Farhelm deletes those snapshots when their recipe moves on.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::reusing_a_snapshot_farhelm_built_is_refused
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::reusing_a_snapshot_farhelm_built_is_refused,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::a_claimed_retired_snapshot_still_names_its_owner
+
+### R-F9EQ8: Saves on a claimed snapshot
+
+The explanation tells the three cases apart. The stored recipe is unchanged. Tensorlake rejecting the key or the request
+itself (R-BXTG1's auth and refused classes) releases the claim, unless an earlier attempt left it unconfirmed. "Not
+found" counts as deleted, since the same key had just listed the snapshot. Any other failure, a conflict included, and a
+deletion that was cut off count as unconfirmed. Claims are kept in memory and bounded, so the oldest settled ones are
+eventually forgotten (R-0EC3Q).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::interrupted_snapshot_deletions_refuse_saves_as_unconfirmed,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::snapshot_delete_answers_decide_which_bases_can_be_saved,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::a_claimed_retired_snapshot_still_names_its_owner
 
 ### R-6982A: An unrecorded builder snapshot
 
-Not covered: a snapshot a builder took that no recipe records yet (the helm stopped between taking it and recording it)
-can be named as a snapshot base, and the next sweep of that builder then deletes it. Finding its ID takes listing the
-account's snapshots by hand.
+R-REK0H does not catch such a snapshot. One exists while Tensorlake is still completing it, and is left behind when the
+helm stops before recording it. Finding its ID takes listing the account's snapshots by hand. Sweeps of builders and
+preparers follow R-D6B9J and R-CBBM5. For one that its build records after it was chosen, see R-9ANMT.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparer_cleanup_keeps_a_base_on_success_and_failure,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves
 
 ### R-4PAYJ: A recipe Delete's reply
 
@@ -771,13 +799,17 @@ test:crates/farhelm-helm/src/tensorlake/tests.rs::the_leftover_list_answers_at_t
 ### R-BY75T: Deleting a leftover
 
 `/api/tensorlake/orphans/{id}` DELETE rechecks the reserved name prefix and refuses a sandbox whose name belongs to a
-current host or recipe on this helm, and concurrent cleanup of the same canonical sandbox ID. It terminates the sandbox,
-waits for termination, and deletes snapshots by source sandbox ID, except any that a stored recipe names as its base,
-using the existing bounded removal calls. While the recipes cannot be read, the delete is refused before the sandbox is
-terminated; when that shows only afterwards, no snapshot is deleted and the cleanup stays listed as unfinished. The
-accepted gap in R-PEHDG applies here too: the base of a recipe saved after the recipes are read is not protected.
+current host or recipe on this helm, and concurrent cleanup of the same canonical sandbox ID. That ownership check reads
+host rows and recipe names only, and refuses before the sandbox is terminated when it cannot read them. The cleanup then
+terminates the sandbox, waits for termination, and deletes its snapshots by source sandbox ID under R-PEHDG's rules,
+using the existing bounded removal calls. When the sandbox has snapshots and a recipe's settings cannot be read, it
+deletes no further snapshot and stays listed as unfinished. The configuration import gap in R-NEGBF applies here. An
+import bypasses these claims.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::cleanup_reads_only_the_recipe_columns_its_snapshots_need,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::unreadable_settings_after_the_first_delete_stop_the_rest,
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names,
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read
 

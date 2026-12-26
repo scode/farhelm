@@ -6,16 +6,17 @@
 //! checks the base's requirements ([`build_script::ready`]), installs its apt
 //! packages and the two agents (the scripts are in `build_script.rs`),
 //! empties `/etc/machine-id`, takes a filesystem snapshot and waits for it
-//! to complete, records the snapshot ID, terminates the builder and deletes
-//! the snapshots whose source is the builder (its suspend snapshots). A
-//! rebuild does the same and then deletes the recipe's previous snapshot;
-//! sandboxes already started from it keep working (checked live).
+//! to complete, records the snapshot ID, terminates the builder and sweeps
+//! the builder's other snapshots under R-D6B9J. A rebuild does the same
+//! and then deletes the recipe's previous snapshot. Sandboxes already
+//! started from it keep working (checked live).
 //!
 //! # Billing is the invariant
 //!
-//! Every builder and snapshot bills until deleted, so the engine's rule is
-//! that a durable record of each exists from the moment Tensorlake has it
-//! until it is gone, in the recipe's `state_json` ([`crate::environment::recipes::RecipeState`]).
+//! Every builder and snapshot bills until deleted. The engine tracks what
+//! it still has to clean up in the recipe's `state_json`
+//! ([`crate::environment::recipes::RecipeState`]). Once the sweep succeeds,
+//! Farhelm stops tracking snapshots it spared as recipe bases (R-0JKHE).
 //!
 //! The shared state also holds Podman artifacts by place. Every Tensorlake
 //! read-modify-write preserves those fields in the same immediate transaction.
@@ -67,7 +68,6 @@
 //! failure/retry behavior when source retirement overlaps them.
 
 use std::{
-    collections::HashSet,
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
@@ -94,7 +94,7 @@ use super::ssh::TensorlakeSshAccess;
 use super::ssh_key::SshKeyStore;
 use crate::AppState;
 use crate::environment::{
-    build::{CONFIG_IMPORT_OVERLAP, DeleteGuard, RecipeBuilds},
+    build::{CONFIG_IMPORT_OVERLAP, DeleteGuard, RecipeBuilds, SnapshotClaim, SnapshotProtection},
     recipes::{
         Recipe as StoredRecipe, RecipeState, Refusal, now_secs, refusal_response, storage_failure,
         view_response,
@@ -249,25 +249,6 @@ pub(crate) struct FailureRecord {
     pub(crate) step: BuildStep,
     pub(crate) message: String,
     pub(crate) at: i64,
-}
-
-impl HelmStore {
-    /// Both current snapshot layers are protected, whatever sandbox produced
-    /// them. A builder sweep must not erase a separately recorded installation.
-    async fn recorded_tensorlake_snapshots(&self) -> anyhow::Result<HashSet<String>> {
-        Ok(self
-            .tensorlake_recipe_rows()
-            .await?
-            .into_iter()
-            .flat_map(|(_, _, state)| {
-                state
-                    .snapshot
-                    .map(|snapshot| snapshot.id)
-                    .into_iter()
-                    .chain(state.prepared.map(|snapshot| snapshot.id))
-            })
-            .collect())
-    }
 }
 
 /// A running build's progress, as the GET reports it.
@@ -1438,9 +1419,8 @@ impl RecipeBuilds {
     /// once; only the status reads after it may fail in passing
     /// ([`StatusPolls`]).
     ///
-    /// The snapshot's ID is not recorded until it completes; a build that
-    /// stops before then leaves it attributable by its source, the builder,
-    /// whose sweep deletes it.
+    /// A build interrupted before completion has no record of the ID.
+    /// The builder's sweep finds the snapshot by its source (R-6982A).
     async fn take_snapshot(&self, ctx: &BuildContext, id: &str) -> Result<String, Stop> {
         let step = BuildStep::Snapshotting;
         let snapshot = self
@@ -1481,12 +1461,11 @@ impl RecipeBuilds {
         }
     }
 
-    /// Terminate machine `id`, of either role, wait until that is done, delete
-    /// every snapshot taken from it except the ones a recipe records, then clear
-    /// the recipe's record of it. "Not found" to the termination counts only
-    /// under a key known to reach the machine; after that it counts as done
-    /// everywhere (R-2665F). On any failure the record stays, so the next job
-    /// or the delete tries again.
+    /// Clear a builder or preparer's record only after terminating it and
+    /// sweeping its snapshots under R-D6B9J and R-CBBM5. "Not found" on
+    /// termination counts only under a key known to reach the machine
+    /// (R-2665F). On any failure the record stays, so the next job or
+    /// the delete tries again.
     ///
     /// The same source exclusion used by creates prevents a sweep from retiring
     /// a source mid-boot. With `sweep_by`, it gives up then.
@@ -1544,22 +1523,38 @@ impl RecipeBuilds {
             super::hosts::wait_until_terminated(self.snapshots.api.as_ref(), key, id, id)
                 .await
                 .map_err(TensorlakeError::from)?;
-            let keep = self
-                .store
-                .recorded_tensorlake_snapshots()
-                .await
-                .map_err(|error| {
-                    tracing::warn!("Tensorlake snapshot sweep: storage failed: {error:#}");
-                    TensorlakeError::Transport(
-                        "Farhelm could not read its recorded snapshots".into(),
-                    )
-                })?;
             let snapshots = self.snapshots.api.list_snapshots(key).await?;
             let mut first_error = None;
-            for snapshot in snapshots.snapshots.iter().filter(|snapshot| {
-                snapshot.sandbox_id.as_deref() == Some(id) && !keep.contains(&snapshot.id)
-            }) {
-                match self.snapshots.api.delete_snapshot(key, &snapshot.id).await {
+            for snapshot in snapshots
+                .snapshots
+                .into_iter()
+                .filter(|snapshot| snapshot.sandbox_id.as_deref() == Some(id))
+            {
+                // A failed delete still lets us clean up the next snapshot.
+                // An unreadable recipe makes every remaining one suspect.
+                let guard = match self
+                    .store
+                    .claim_tensorlake_snapshot_for_delete(
+                        &self.snapshot_claims,
+                        &snapshot.id,
+                        SnapshotProtection::BasesAndCurrent,
+                    )
+                    .await
+                {
+                    Ok(SnapshotClaim::Spared) => continue,
+                    Ok(SnapshotClaim::Claimed(guard)) => guard,
+                    Err(error) => {
+                        tracing::warn!("Tensorlake snapshot sweep: storage failed: {error:#}");
+                        first_error.get_or_insert(TensorlakeError::Transport(
+                            "Farhelm could not check which snapshots its recipes use".into(),
+                        ));
+                        break;
+                    }
+                };
+                let result = self.snapshots.api.delete_snapshot(key, &snapshot.id).await;
+                guard.settle(&result);
+                match result {
+                    // The key that saw it in the listing now confirms it's gone.
                     Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                     Err(error) => {
                         first_error.get_or_insert(error);

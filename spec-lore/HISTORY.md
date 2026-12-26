@@ -20,6 +20,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   like Update when no supervisor answers. That check prevents a downgrade. It leaves the upgrade floor and the accepted
   gap in checking ownership unchanged.
 
+- 2026-12-26 (R-9ANMT, R-ZT96Z, R-ZK4YA, R-0JKHE, R-TE2SD, R-G6YCY, R-NEGBF) In
+  `tensorlake-snapshot-and-setup-follow-ups`, the maintainer chose to protect a recipe's base even during builder and
+  preparer cleanup. A save that comes too late to prevent deletion is refused while the helm remembers the deletion. The
+  maintainer accepted two gaps. A configuration import can race a leftover's deletion. A build that records its snapshot
+  after a recipe has chosen it as a base can leave that base subject to later deletion.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

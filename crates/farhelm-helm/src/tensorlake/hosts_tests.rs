@@ -922,7 +922,7 @@ async fn a_removal_that_cannot_read_the_recipes_deletes_no_snapshot() {
     assert_eq!(refusal.kind(), ErrorKind::Unavailable);
     let message = error.to_string();
     for part in [
-        "didn't delete any of its snapshots",
+        "left the remaining snapshots alone",
         "from-dev",
         "Once Farhelm can read its recipes, use Delete sandbox in Hosts to finish.",
     ] {

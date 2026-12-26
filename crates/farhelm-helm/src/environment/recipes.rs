@@ -8,7 +8,9 @@
 //! write `state_json` independently, so a concurrent save cannot discard
 //! ownership records. Delete keeps the row until every provider has cleaned up.
 
-use super::build::DeleteAdmissionRefusal;
+use super::build::{
+    DeleteAdmissionRefusal, SnapshotClaim, SnapshotDeletionClaims, SnapshotProtection,
+};
 use anyhow::Context as _;
 use axum::{
     Json,
@@ -861,6 +863,8 @@ pub(crate) enum Refusal {
     Missing,
     /// The name or definition fails validation; the message says why.
     Invalid(String),
+    /// Sandbox cleanup has claimed this base on the running helm.
+    SnapshotDeleting(&'static str),
     /// Delete: these hosts use the recipe, all of them, from one read.
     InUse(Vec<RecipeHost>),
     /// The final transaction still sees ownership on these providers.
@@ -918,24 +922,44 @@ fn hosts_using_recipe(conn: &Connection, name: &str) -> anyhow::Result<Vec<Recip
         .collect()
 }
 
-impl RecipeState {
-    /// Refuse a base that is a snapshot Farhelm built for a recipe
-    /// (current or retired), inside the caller's transaction.
-    ///
-    /// Farhelm deletes those snapshots on its own: when their recipe is
-    /// rebuilt or deleted. A recipe built on one would lose its base when the
-    /// owning recipe moves on. Until snapshots can have several owners, using
-    /// one as a base is refused, including a recipe's own snapshot.
+impl Recipe {
+    /// Only an explicit snapshot base depends on an existing snapshot ID.
+    /// Saves and cleanup must agree on which ID that is.
     #[warn(clippy::wildcard_enum_match_arm)]
-    fn refuse_owned_snapshot(
-        conn: &Connection,
-        base: &RecipeBase,
-    ) -> anyhow::Result<Option<Refusal>> {
-        let snapshot_id = match base {
-            RecipeBase::TensorlakeSnapshot { snapshot_id } => snapshot_id,
+    fn snapshot_base(&self) -> Option<&str> {
+        match &self.base {
+            RecipeBase::TensorlakeSnapshot { snapshot_id } => Some(snapshot_id),
             RecipeBase::ManagedUbuntu
             | RecipeBase::TensorlakeImage { .. }
-            | RecipeBase::ContainerImage { .. } => return Ok(None),
+            | RecipeBase::ContainerImage { .. } => None,
+        }
+    }
+}
+
+impl RecipeState {
+    /// A sweep needs to keep both layers. A retired layer still has an
+    /// owner but can be deleted (R-NX86K).
+    fn is_current_snapshot(&self, id: &str) -> bool {
+        self.snapshot.as_ref().is_some_and(|built| built.id == id)
+            || self
+                .prepared
+                .as_ref()
+                .is_some_and(|prepared| prepared.id == id)
+    }
+
+    /// Refuse a snapshot owned by a recipe or claimed by sandbox cleanup
+    /// inside the save transaction. If both apply, name the owner (R-REK0H).
+    ///
+    /// Rebuilding or deleting a recipe can delete any of its snapshots,
+    /// including a retired one. A recipe built on one would lose its base
+    /// when the owner moves on. That includes the owner's own recipe.
+    fn snapshot_refusal(
+        conn: &Connection,
+        spec: &Recipe,
+        claims: &SnapshotDeletionClaims,
+    ) -> anyhow::Result<Option<Refusal>> {
+        let Some(snapshot_id) = spec.snapshot_base() else {
+            return Ok(None);
         };
         let mut stmt = conn
             .prepare("SELECT name, state_json FROM tensorlake_recipes ORDER BY name")
@@ -949,21 +973,15 @@ impl RecipeState {
             .context("reading Tensorlake build state")?;
         for (owner, json) in rows {
             let state = decode_state(&owner, &json)?;
-            let current = state
-                .snapshot
-                .as_ref()
-                .is_some_and(|built| &built.id == snapshot_id);
-            let prepared = state
-                .prepared
-                .as_ref()
-                .is_some_and(|prepared| &prepared.id == snapshot_id);
-            if current || prepared || state.retired_snapshots.contains(snapshot_id) {
+            if state.is_current_snapshot(snapshot_id)
+                || state.retired_snapshots.iter().any(|id| id == snapshot_id)
+            {
                 return Ok(Some(Refusal::Invalid(format!(
                     "snapshot {snapshot_id} is the one Farhelm built for recipe {owner}, and Farhelm deletes it when that recipe is rebuilt or deleted; use recipe {owner} for these hosts, or a snapshot of your own"
                 ))));
             }
         }
-        Ok(None)
+        Ok(claims.refusal(snapshot_id).map(Refusal::SnapshotDeleting))
     }
 }
 
@@ -1043,14 +1061,77 @@ impl HelmStore {
             .await
     }
 
-    /// Store a new recipe named `name`, refusing a name that is invalid or
-    /// already taken. Writes `spec_json` only; `state_json` takes its empty
-    /// default.
+    /// Decide on one listed snapshot and claim it before releasing the store
+    /// connection. A concurrent save can't slip between this read and the
+    /// claim. For the configuration import gap, see R-NEGBF.
+    ///
+    /// Construct the guard in the closure. The blocking read can outlive
+    /// its caller, in which case dropping its result must settle the claim.
+    pub(crate) async fn claim_tensorlake_snapshot_for_delete(
+        &self,
+        claims: &SnapshotDeletionClaims,
+        id: &str,
+        protection: SnapshotProtection,
+    ) -> anyhow::Result<SnapshotClaim> {
+        let claims = claims.clone();
+        let id = id.to_owned();
+        self.conn()
+            .call("Tensorlake snapshot claim task panicked", move |conn| {
+                let context = "reading recipes for snapshot cleanup";
+                let mut stmt = conn
+                    .prepare(match protection {
+                        SnapshotProtection::Bases => {
+                            "SELECT name, spec_json FROM tensorlake_recipes"
+                        }
+                        SnapshotProtection::BasesAndCurrent => {
+                            "SELECT name, spec_json, state_json FROM tensorlake_recipes"
+                        }
+                    })
+                    .context(context)?;
+                let mut rows = stmt.query([]).context(context)?;
+                let mut spare = false;
+                // Even a match doesn't end the read. Any unreadable row
+                // must stop the sweep and leave it listed for a retry.
+                while let Some(row) = rows.next().context(context)? {
+                    let name: String = row.get(0).context(context)?;
+                    let recipe = decode_spec(&name, &row.get::<_, String>(1).context(context)?)?;
+                    spare |= recipe.snapshot_base() == Some(id.as_str());
+                    if let SnapshotProtection::BasesAndCurrent = protection {
+                        let state =
+                            decode_state(&name, &row.get::<_, String>(2).context(context)?)?;
+                        spare |= state.is_current_snapshot(&id);
+                    }
+                }
+                Ok(if spare {
+                    SnapshotClaim::Spared
+                } else {
+                    SnapshotClaim::Claimed(claims.claim(id))
+                })
+            })
+            .await
+    }
+
+    /// Fixture setup without a running helm or competing cleanup.
+    #[cfg(test)]
     pub(crate) async fn create_tensorlake_recipe(
         &self,
         name: String,
         save: RecipeSave,
     ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        self.create_tensorlake_recipe_with_claims(name, save, &SnapshotDeletionClaims::default())
+            .await
+    }
+
+    /// Store a new recipe named `name`, refusing a name that is invalid or
+    /// already taken. Writes `spec_json` only; `state_json` takes its empty
+    /// default.
+    async fn create_tensorlake_recipe_with_claims(
+        &self,
+        name: String,
+        save: RecipeSave,
+        claims: &SnapshotDeletionClaims,
+    ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        let claims = claims.clone();
         if let Err(reason) = check_recipe_name(&name) {
             return Ok(Err(Refusal::Invalid(reason.to_string())));
         }
@@ -1067,7 +1148,7 @@ impl HelmStore {
                 if let Some(refusal) = check_credentials(&tx, &spec)? {
                     return Ok(Err(refusal));
                 }
-                if let Some(refusal) = RecipeState::refuse_owned_snapshot(&tx, &spec.base)? {
+                if let Some(refusal) = RecipeState::snapshot_refusal(&tx, &spec, &claims)? {
                     return Ok(Err(refusal));
                 }
                 let inserted = tx
@@ -1089,17 +1170,31 @@ impl HelmStore {
             .await
     }
 
+    /// Fixture edit without competing cleanup. Tests racing a save against
+    /// deletion need the claims from that helm instead.
+    #[cfg(test)]
+    pub(crate) async fn update_tensorlake_recipe(
+        &self,
+        name: String,
+        save: RecipeSave,
+    ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        self.update_tensorlake_recipe_with_claims(name, save, &SnapshotDeletionClaims::default())
+            .await
+    }
+
     /// Replace the definition of the existing recipe `name` with `save`.
     /// An omitted size on a container-only base keeps the last saved size.
     ///
     /// Credential references are admitted in the same immediate transaction as
     /// the write. Only `spec_json` and `updated_at` change; the build state in `state_json`
     /// is never part of this statement, so an edit cannot clobber it.
-    pub(crate) async fn update_tensorlake_recipe(
+    async fn update_tensorlake_recipe_with_claims(
         &self,
         name: String,
         save: RecipeSave,
+        claims: &SnapshotDeletionClaims,
     ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        let claims = claims.clone();
         let now = now_secs();
         self.conn()
             .call("Tensorlake recipe update task panicked", move |conn| {
@@ -1128,7 +1223,7 @@ impl HelmStore {
                 if let Some(refusal) = check_credentials(&tx, &spec)? {
                     return Ok(Err(refusal));
                 }
-                if let Some(refusal) = RecipeState::refuse_owned_snapshot(&tx, &spec.base)? {
+                if let Some(refusal) = RecipeState::snapshot_refusal(&tx, &spec, &claims)? {
                     return Ok(Err(refusal));
                 }
                 let json = serde_json::to_string(&spec).context("encoding a Tensorlake recipe")?;
@@ -1261,6 +1356,7 @@ pub(crate) fn refusal_response(name: &str, refusal: Refusal) -> Response {
             .into_response(),
         Refusal::Missing => (StatusCode::NOT_FOUND, "no recipe has that name").into_response(),
         Refusal::Invalid(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
+        Refusal::SnapshotDeleting(reason) => (StatusCode::CONFLICT, reason).into_response(),
         Refusal::InUse(hosts) => (
             StatusCode::CONFLICT,
             [(
@@ -1346,9 +1442,9 @@ pub(crate) async fn list_recipes(State(state): State<Arc<AppState>>) -> Response
 }
 
 /// `POST /api/tensorlake/recipes`: create a recipe. 409 when the name is
-/// taken, 400 when it or the definition is invalid. Answers with the stored
-/// recipe's view and bumps the invalidation feed so the UI channel pushes
-/// the new catalog. Saving never starts a snapshot build.
+/// taken or cleanup has claimed the base, 400 for an invalid name or definition.
+/// On success, return the stored recipe's view and bump the invalidation
+/// feed so the UI channel pushes the new catalog. Saving never starts a build.
 pub(crate) async fn create_recipe(
     State(state): State<Arc<AppState>>,
     body: Result<Json<CreateRecipe>, JsonRejection>,
@@ -1359,7 +1455,11 @@ pub(crate) async fn create_recipe(
     };
     match state
         .store
-        .create_tensorlake_recipe(name.clone(), recipe)
+        .create_tensorlake_recipe_with_claims(
+            name.clone(),
+            recipe,
+            &state.recipe_builds().snapshot_claims,
+        )
         .await
     {
         Ok(Ok(spec)) => {
@@ -1372,7 +1472,8 @@ pub(crate) async fn create_recipe(
 }
 
 /// `PUT /api/tensorlake/recipes/{name}`: replace an existing recipe's
-/// definition. 404 when no recipe has the name; a PUT never creates.
+/// definition. 404 when no recipe has the name, 409 for a base claimed by
+/// sandbox cleanup. A PUT never creates.
 ///
 /// Saves only change the definition. Current snapshots remain usable until
 /// their replacement build succeeds, and already-retired snapshots wait for
@@ -1400,7 +1501,11 @@ pub(crate) async fn update_recipe(
     }
     match state
         .store
-        .update_tensorlake_recipe(name.clone(), save)
+        .update_tensorlake_recipe_with_claims(
+            name.clone(),
+            save,
+            &state.recipe_builds().snapshot_claims,
+        )
         .await
     {
         Ok(Ok(_)) => {

@@ -1342,6 +1342,8 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
 /// Drive the owned setup task through a live scripted supervisor, rather than
 /// calling the session helper directly. Success retains its resource and clears
 /// admission; a post-attach refusal uses the same host teardown as explicit Delete.
+/// Even a snapshot taken before the session existed must then be refused as a
+/// recipe base. Otherwise the cleanup can leave a recipe that can never build.
 ///
 /// Success also leaves the environment's provisioning lock free by the time
 /// the launch's end is published, while the task is parked right after it
@@ -1378,6 +1380,29 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
             f.model().live_sandboxes().len() == 1,
             "premise: one fresh resource waits for setup"
         );
+        let snapshot = if fails {
+            use crate::tensorlake::api::{ApiKey, SnapshotType};
+            let id = &f.model().live_sandboxes()[0].id;
+            let created = f
+                .tensorlake
+                .api()
+                .create_snapshot(
+                    &ApiKey::new("fixture-key".into()),
+                    id,
+                    SnapshotType::Filesystem,
+                )
+                .await
+                .unwrap();
+            assert!(
+                f.model()
+                    .snapshots
+                    .iter()
+                    .any(|s| s.id == created.snapshot_id && &s.sandbox_id == id)
+            );
+            Some(created.snapshot_id)
+        } else {
+            None
+        };
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let (done, mut finished) = tokio::sync::oneshot::channel();
         let responder = tokio::spawn(async move {
@@ -1434,6 +1459,26 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
                 "{error}"
             );
             assert!(f.model().live_sandboxes().is_empty());
+            let snapshot_id = snapshot.unwrap();
+            assert!(!f.model().snapshots.iter().any(|s| s.id == snapshot_id));
+            let mut save = crate::environment::recipes::tests_support::save();
+            save.base = RecipeBase::TensorlakeSnapshot { snapshot_id };
+            let response = crate::environment::recipes::update_recipe(
+                axum::extract::State(f.harness.state.clone()),
+                axum::extract::Path("test-recipe".into()),
+                Ok(axum::Json(save)),
+            )
+            .await;
+            assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+            let text = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert!(
+                std::str::from_utf8(&text)
+                    .unwrap()
+                    .contains("deleted this snapshot"),
+                "{text:?}"
+            );
             assert!(
                 !f.harness
                     .store
