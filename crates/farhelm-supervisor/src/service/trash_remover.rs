@@ -76,9 +76,10 @@ impl Drop for Retirement<'_> {
 }
 
 impl Remover {
-    /// Mark owned retirement only after it acquires directory admission. Keep
-    /// the returned guard through enqueue and drop it before releasing admission;
-    /// starting it before admission would invalidate the single-owner bool.
+    /// Call only after acquiring directory admission, which gives the
+    /// marker a single owner. Keep the guard through enqueue or recording
+    /// failure and drop it before releasing admission. A late drop could
+    /// clear the next retirement's marker.
     pub(super) fn retiring(&self) -> Retirement<'_> {
         self.pending.lock().expect("trash queue poisoned").retiring = true;
         Retirement(self)
@@ -200,7 +201,7 @@ impl Remover {
     /// Merge worker state with a filesystem snapshot without losing polling's
     /// completion edge. A captured journal with no current state might have
     /// completed during the read; keep it running if state changed or an owned
-    /// retirement still owes its enqueue. Only a stable untracked row or task
+    /// retirement still owes its outcome. Only a stable untracked row or task
     /// death is unavailable until an explicit Retry. The retirement marker
     /// alone does not turn an empty listing into removal activity.
     pub(super) fn annotate(&self, listing: &mut CheckoutTrashListing, revision: u64) {
@@ -238,8 +239,9 @@ impl Remover {
         }
     }
 
-    /// Record failures before releasing an attempt's in-flight identity.
-    /// Listing and a new Retry therefore observe one consistent outcome.
+    /// Publish the failure while the attempt still owns the ID. For a
+    /// failed move during Delete, the retirement marker covers the gap.
+    /// For a queued removal, the in-flight ID does the same job.
     pub(super) fn failed(&self, id: &str, error: &anyhow::Error) {
         let reason = if error.chain().any(|cause| {
             cause
@@ -249,7 +251,7 @@ impl Remover {
                     .downcast_ref::<rustix::io::Errno>()
                     .is_some_and(|error| matches!(error.raw_os_error(), libc::EACCES | libc::EPERM))
         }) {
-            "permission denied while removing files; check ownership and directory permissions"
+            "Permission denied while moving or removing files. Check ownership and folder permissions."
                 .to_string()
         } else {
             format!("{error:#}").chars().take(512).collect()
@@ -493,12 +495,7 @@ mod tests {
         remover.enqueue(vec!["id".into(), "id".into()]).unwrap();
         assert!(remover.removing());
         assert_eq!(remover.pending.lock().unwrap().ids.len(), 1);
-        let mut captured: CheckoutTrashListing = serde_json::from_value(serde_json::json!({
-            "checkouts":[{"id":"id", "name":"repo", "repository":"fixture/repo",
-                "path":"/checkouts/.farhelm-trash/.rm:repo", "archived_at":null,
-                "bytes":null, "removing":true}], "issues":[], "reports_retired":true
-        }))
-        .unwrap();
+        let mut captured = journal_snapshot();
         let revision = remover.revision();
         assert_eq!(remover.next().as_deref(), Some("id"));
         remover.succeeded("id");
@@ -528,12 +525,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn an_untracked_retirement_reports_unavailable_without_polling() {
         let remover = Arc::new(Remover::default());
-        let mut listing: CheckoutTrashListing = serde_json::from_value(serde_json::json!({
-            "checkouts":[{"id":"id", "name":"repo", "repository":"fixture/repo",
-                "path":"/checkouts/.farhelm-trash/.rm:repo", "archived_at":null,
-                "bytes":null, "removing":true}], "issues":[], "reports_retired":true
-        }))
-        .unwrap();
+        let mut listing = journal_snapshot();
         remover.annotate(&mut listing, remover.revision());
         assert!(!listing.removing && !listing.checkouts[0].removing);
         assert!(
@@ -564,18 +556,46 @@ mod tests {
         );
     }
 
+    /// The passive read sees only the journal. Its caller still has to
+    /// merge any work or failure the remover knows about.
+    fn journal_snapshot() -> CheckoutTrashListing {
+        serde_json::from_value(serde_json::json!({
+            "checkouts":[{"id":"id", "name":"repo", "repository":"fixture/repo",
+                "path":"/checkouts/.farhelm-trash/.rm:repo", "archived_at":null,
+                "bytes":null, "removing":true}], "issues":[], "reports_retired":true
+        }))
+        .unwrap()
+    }
+
+    /// A failure settles even a read started before the move. Waiting for
+    /// the marker to drop would report work in progress after it failed.
+    #[farhelm_testtrace::test]
+    fn a_failed_move_is_visible_before_the_retirement_marker_drops() {
+        let remover = Remover::default();
+        let retirement = remover.retiring();
+        let revision = remover.revision();
+        let mut captured = journal_snapshot();
+        assert!(captured.checkouts[0].removing);
+        remover.failed("id", &anyhow::anyhow!("move refused"));
+        remover.annotate(&mut captured, revision);
+        assert!(!captured.removing && !captured.checkouts[0].removing);
+        assert_eq!(
+            captured.checkouts[0].stuck.as_ref().unwrap().reason,
+            "move refused"
+        );
+        drop(retirement);
+        let mut stable = journal_snapshot();
+        remover.annotate(&mut stable, remover.revision());
+        assert_eq!(stable.checkouts[0].stuck, captured.checkouts[0].stuck);
+    }
+
     /// A journal seen before enqueue has not failed. The marker and its drop
     /// revision preserve the final poll, but a later stable unqueued read must
     /// settle. Unwinding must clear the marker without poisoning the mutex.
     #[farhelm_testtrace::test]
     fn retirement_handoff_and_drop_preserve_provisional_snapshots() {
         let remover = Remover::default();
-        let mut captured: CheckoutTrashListing = serde_json::from_value(serde_json::json!({
-            "checkouts":[{"id":"id", "name":"repo", "repository":"fixture/repo",
-                "path":"/checkouts/.farhelm-trash/.rm:repo", "archived_at":null,
-                "bytes":null, "removing":true}], "issues":[], "reports_retired":true
-        }))
-        .unwrap();
+        let mut captured = journal_snapshot();
         let retirement = remover.retiring();
         let revision = remover.revision();
         let mut empty = CheckoutTrashListing::default();
@@ -817,7 +837,7 @@ mod tests {
         assert!(entry.path.contains("/.rm:"));
         assert!(entry.archived_at.is_some() && entry.bytes.is_some());
         let stuck = entry.stuck.as_ref().unwrap();
-        assert!(stuck.reason.contains("permission denied"));
+        assert!(stuck.reason.contains("Permission denied"));
         assert!(stuck.at >= before && stuck.at <= now());
         assert!(!entry.removing);
         assert_eq!(
@@ -906,7 +926,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .reason
-                .contains("permission denied")
+                .contains("Permission denied")
         );
         assert!(entry.stuck.as_ref().unwrap().at >= before);
         assert!(!entry.removing && !listing.removing);
@@ -1350,7 +1370,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .reason
-                .contains("permission denied")
+                .contains("Permission denied")
         );
         let failed = working_copies::get_working_copy(&sup.store.conn.lock(), "failed")
             .unwrap()

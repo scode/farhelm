@@ -823,10 +823,9 @@ impl Supervisor {
         // transaction journals their removal, and the rename and queueing
         // finish right after it, still under directory admission.
         let mut discard: Vec<String> = Vec::new();
-        // Held from just before the transaction that journals a discard until
-        // the trash remover has it. A trash listing in between would find a
-        // journaled folder that nothing is removing, record that as a failed
-        // removal, and leave the user a notice about it (R-M2PHD).
+        // Hold this from before the transaction that journals a discard
+        // until the remover has the ID or its failure. Otherwise a listing
+        // could mistake the handoff for a failed removal (R-M2PHD).
         let mut retirement = None;
         // Only a confirmed archive/missing decision authorizes trust cleanup;
         // releasing an unarchived checkout must retain its vendor entry.
@@ -1033,13 +1032,11 @@ impl Supervisor {
                     ));
                 }
                 if !discard.is_empty() {
-                    // The removal journal committed with the row above; finish
-                    // its rename and queue it now, while this Delete still
-                    // holds directory admission and before the unbounded
-                    // cleanup below. Problems are the user's to know about,
-                    // not a reason to fail a Delete whose row is already
-                    // gone, and the journal keeps them for the next startup.
-                    let ids = std::mem::take(&mut discard);
+                    // The session is gone. The journal keeps the work for
+                    // startup, but only this attempt knows why it failed.
+                    // Keep the IDs so we can publish the reason even if the
+                    // worker fails before it returns individual outcomes.
+                    let ids = discard.clone();
                     if let Some(gate) = self.seams.faults.delete_discard_gate() {
                         gate().await;
                     }
@@ -1051,15 +1048,23 @@ impl Supervisor {
                     .await
                     .map_err(anyhow::Error::from)
                     .and_then(|result| result);
+                    let record_failure = |id: &str, error: &anyhow::Error| {
+                        self.trash_remover.failed(id, error);
+                        warn!(session = %session_id, working_copy = %id, error = %format!("{error:#}"),
+                            "could not move discarded checkout aside for background removal");
+                    };
                     match resumed {
                         Ok((queued, failed)) => {
+                            // An ended remover reports its own failure through
+                            // annotate. Only the failed moves need a reason here.
                             if let Err(error) = self.trash_remover.enqueue(queued) {
                                 notices.push(format!(
                                     "The session's checkout is marked for removal, which finishes \
                                      at the next start of Farhelm here: {error:#}"
                                 ));
                             }
-                            for (_, error) in failed {
+                            for (id, error) in failed {
+                                record_failure(&id, &error);
                                 notices.push(format!(
                                     "The session's checkout is marked for removal but could not be \
                                      moved out of the way yet; the next start of Farhelm here \
@@ -1067,10 +1072,15 @@ impl Supervisor {
                                 ));
                             }
                         }
-                        Err(error) => notices.push(format!(
-                            "The session's checkout is marked for removal, which finishes at the \
-                             next start of Farhelm here: {error:#}"
-                        )),
+                        Err(error) => {
+                            for id in &discard {
+                                record_failure(id, &error);
+                            }
+                            notices.push(format!(
+                                "The session's checkout is marked for removal, which finishes at the \
+                                 next start of Farhelm here: {error:#}"
+                            ));
+                        }
                     }
                 }
                 // Before directory admission can go to the cleanup worker
@@ -3572,6 +3582,152 @@ mod tests {
             archive.is_none_or(|archive| archive.stuck.is_none()),
             "nothing recorded a failed removal: {listing:?}"
         );
+    }
+
+    /// Fail the move only after Delete has journaled it. An earlier
+    /// refusal could leave an ordinary archive or even a live session,
+    /// neither of which exercises the handoff to the remover.
+    async fn discard_with_fault(
+        state: &StateDir,
+        root: &std::path::Path,
+        fault: impl Fn() + Send + Sync + 'static,
+    ) -> (Arc<Supervisor>, String, String) {
+        std::fs::create_dir(root).unwrap();
+        let mut seams = host_seams();
+        seams.faults.delete_discard_gate = Some(Arc::new(move || {
+            fault();
+            Box::pin(async {})
+        }));
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            seams,
+        )
+        .await
+        .unwrap();
+        let checkout = planted_checkout(&sup, root, "repo", &["s-a"]);
+        let entry = seeded_session(&sup, "s-a", root.join("repo").to_str().unwrap()).await;
+        let admission = test_admission(&sup).await;
+        let prepared = sup
+            .prepare_teardown(&entry, "s-a", None)
+            .await
+            .unwrap_or_else(|_| panic!("prepare the delete"));
+        let deleted = sup
+            .finish_teardown(
+                &entry,
+                "s-a",
+                admission,
+                prepared,
+                CheckoutDisposition::Discard,
+            )
+            .await
+            .unwrap_or_else(|_| panic!("finish the delete"));
+        (
+            sup,
+            checkout,
+            deleted.notice.expect("discard failure notice"),
+        )
+    }
+
+    /// A failed read of the retained sessions prevents the whole batch
+    /// from starting. Even without an individual move result, Trash must
+    /// give the same reason as Delete on the very first listing.
+    #[farhelm_testtrace::test]
+    async fn a_failed_session_path_read_is_listed_on_the_discarded_checkout() {
+        let state = StateDir::new();
+        let db = state.path().join("supervisor.db");
+        let (sup, checkout, notice) =
+            discard_with_fault(&state, &state.path().join("workroot"), move || {
+                // Leave the checkout registry readable so that only the
+                // prerequisite read fails, independently of the trash listing.
+                let conn = rusqlite::Connection::open(&db).unwrap();
+                conn.execute_batch(
+                    "ALTER TABLE sessions RENAME COLUMN canonical_cwd TO hidden_cwd",
+                )
+                .unwrap();
+                let error = crate::store::session_directory_paths(&conn).unwrap_err();
+                assert!(format!("{error:#}").contains("canonical_cwd"), "{error:#}");
+            })
+            .await;
+        let listing = sup.list_checkout_trash(false).await.unwrap();
+        assert!(
+            listing.issues.is_empty() && !listing.removing,
+            "{listing:?}"
+        );
+        assert_eq!(listing.checkouts.len(), 1);
+        let row = &listing.checkouts[0];
+        assert_eq!(row.id, checkout);
+        assert!(!row.removing);
+        let failure = row.stuck.as_ref().unwrap();
+        assert!(failure.reason.contains("canonical_cwd"), "{failure:?}");
+        assert!(notice.contains(&failure.reason), "{notice}");
+    }
+
+    /// The Delete has committed by the time the move fails. The first
+    /// listing must have the reason even though nothing was queued. A
+    /// refused Retry must replace that reason on the same checkout.
+    #[farhelm_testtrace::test]
+    async fn a_failed_discard_move_and_retry_each_show_their_own_reason() {
+        let state = StateDir::new();
+        let root = state.path().join("workroot");
+        let parked = state.path().join("parked");
+        // Swap out the root after journaling. Unlike chmod, this refuses
+        // the move even when the test has permission to write anywhere.
+        let (sup, checkout, notice) = discard_with_fault(&state, &root, {
+            let root = root.clone();
+            let parked = parked.clone();
+            move || {
+                std::fs::rename(&root, &parked).unwrap();
+                std::fs::create_dir(&root).unwrap();
+            }
+        })
+        .await;
+        let first = sup.list_checkout_trash(false).await.unwrap();
+        assert!(first.issues.is_empty() && !first.removing, "{first:?}");
+        assert_eq!(first.checkouts.len(), 1);
+        let row = &first.checkouts[0];
+        assert_eq!(row.id, checkout);
+        assert!(!row.removing);
+        let failure = row.stuck.as_ref().unwrap();
+        assert!(failure.reason.contains("identity mismatch"), "{failure:?}");
+        assert!(notice.contains(&failure.reason));
+        assert!(failure.at > 0);
+
+        // Restore the real root, then exercise a different refusal by
+        // protecting the original archive with a retained session.
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&parked, &root).unwrap();
+        let archive = root
+            .join(crate::working_copies::ARCHIVE_DIR_NAME)
+            .join(&row.name);
+        assert!(archive.join("file.txt").is_file());
+        seeded_session(&sup, "s-b", archive.to_str().unwrap()).await;
+        let paths = crate::store::session_directory_paths(&sup.store.conn.lock()).unwrap();
+        assert!(paths.contains(&archive));
+        // No worker runs in this fixture. An erroneously accepted Retry
+        // would wait forever for the worker to pick up the checkout.
+        let retry = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            sup.delete_checkout_trash(vec![checkout.clone()]),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("Retry stalled, archive exists={}", archive.exists()))
+        .unwrap();
+        assert!(retry.removed.is_empty());
+        assert_eq!(retry.issues.len(), 1);
+        assert!(
+            retry.issues[0]
+                .message
+                .contains("a session uses this archive")
+        );
+        let second = sup.list_checkout_trash(false).await.unwrap();
+        assert!(second.issues.is_empty() && !second.removing, "{second:?}");
+        assert_eq!(second.checkouts.len(), 1);
+        let row = &second.checkouts[0];
+        assert_eq!(row.id, checkout);
+        assert!(!row.removing);
+        assert_eq!(row.stuck.as_ref().unwrap().reason, retry.issues[0].message);
     }
 
     /// Why: a crash right after the environment Delete's final transaction
