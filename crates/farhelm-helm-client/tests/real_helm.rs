@@ -390,7 +390,8 @@ fn a_wrong_credential_is_not_retried_until_the_user_asks() {
 /// handler runs, with other words), and each comes back as the helm's refusal with its status and words: no such
 /// session for stat, download of bytes (which asks for no save, so it gets past the Downloads check to the session
 /// lookup) and upload (whose `Content-Length` check comes first, and whose refusal the helm marks as definitely not
-/// published), and for download the missing native save, because
+/// published). Repeat the upload with a sparse file larger than the loopback buffers, since a broken pipe
+/// used to hide this refusal intermittently. For download expect the missing native save, because
 /// the client always asks for one and this helm was given no Downloads directory. A wrong credential is refused before
 /// any route, and its JSON body is replaced by a sentence the GUI can show.
 #[test]
@@ -423,12 +424,32 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
             Err(refused(404, "no such session on this host entry"))
         );
         assert_eq!(
-            within_step(transfers.upload(&session, file, "a.txt")).await,
+            within_step(transfers.upload(&session, file.clone(), "a.txt")).await,
             Err(TransferError::UnpublishedUpload {
                 status: 404,
                 message: "no such session on this host entry".into(),
             })
         );
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(2 * 1024 * 1024 * 1024)
+            .unwrap();
+        for _ in 0..20 {
+            let error = within_step(transfers.upload(&session, file.clone(), "a.txt"))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.upload_outcome(),
+                farhelm_helm_client::UploadOutcome::NotPublished
+            );
+            assert_eq!(
+                error,
+                TransferError::UnpublishedUpload {
+                    status: 404,
+                    message: "no such session on this host entry".into(),
+                }
+            );
+        }
         let error = within_step(stranger.transfers().stat(&session, "a.txt"))
             .await
             .unwrap_err();

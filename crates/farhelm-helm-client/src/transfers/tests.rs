@@ -419,8 +419,8 @@ async fn download_bytes_stops_reading_at_the_cap() {
 /// words: a plain-text refusal arrives as its status and trimmed words, one with no words as an empty message (for
 /// the GUI's own fallback), and a refused credential as the fixed sentence rather than the 401's JSON. A chunked body
 /// whose connection closes before its terminating chunk, which is how the helm reports a host read failing after its
-/// headers, is a lost connection, never a short file passed off as the whole one. Its words say that the answer ended
-/// early, without the internal address it came from.
+/// headers, is a cut-short file. Only a connection lost before the answer blames the helm. Keep the underlying
+/// cause for the log, without the internal address it came from.
 #[tokio::test]
 async fn download_bytes_reports_refusals_and_a_cut_short_body() {
     bounded(async {
@@ -453,8 +453,16 @@ async fn download_bytes_reports_refusals_and_a_cut_short_body() {
             .download_bytes("s1", "a.txt", 1024)
             .await
             .unwrap_err();
-        assert!(matches!(error, TransferError::Lost(_)), "{error:?}");
+        assert!(matches!(error, TransferError::BodyCutShort(_)), "{error:?}");
         assert_says(&error, "unexpected EOF", stub.addr);
+        stub.request().await;
+
+        let stub = Stub::start(Script::Drop).await;
+        let error = spawn(endpoint(stub.addr))
+            .download_bytes("s1", "a.txt", 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TransferError::Lost(_)), "{error:?}");
         stub.request().await;
     })
     .await;
@@ -878,46 +886,59 @@ async fn an_oversized_answer_is_refused_at_the_cap() {
     .await;
 }
 
-/// When the helm refuses a large upload right after its head (no such session, a disconnected host), it answers and
-/// closes with the body unread. Depending on timing, hyper may then hand over the 404 or may report the failed send
-/// as `Lost`; both have been seen on the same machine. Either way the failure must arrive within the bound and say
-/// something true: the 404 that nothing was published (with the helm's words, or none if the body was lost after the
-/// status), and `Lost` that the outcome is unknown, as `TransferError::upload_outcome` documents.
+/// A host's refusal can race the client's writes. Both at admission and partway, the client must get the exact
+/// refusal and stop reading the file. Keep draining even after answering, like the helm (R-Y217D). Closing from
+/// the server side could both lose the answer and stop the body even if the client never asked it to stop.
 #[tokio::test]
-async fn an_early_refusal_of_a_large_upload_fails_truthfully_either_way() {
-    const SIZE: usize = 32 * 1024 * 1024;
+async fn a_refused_large_upload_keeps_the_reason_and_stops_sending() {
+    const SIZE: u64 = 2 * 1024 * 1024 * 1024;
     bounded(async {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("big.bin");
-        std::fs::write(&file, vec![b'x'; SIZE]).unwrap();
+        // Sparse file, far larger than loopback buffers. FileBody reads one chunk at a time as hyper asks for it.
+        std::fs::File::create(&file).unwrap().set_len(SIZE).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            read_head(&mut socket).await;
-            socket
-                .write_all(&answer(404, b"no such session on this host entry\n"))
-                .await
-                .unwrap();
-        });
-        let error = spawn(endpoint(addr))
-            .upload("s1", file, "big.bin")
-            .await
-            .unwrap_err();
-        server.await.unwrap();
-        match &error {
-            TransferError::Lost(_) => assert_eq!(error.upload_outcome(), UploadOutcome::Unknown),
-            TransferError::Refused {
-                status: 404,
-                message,
-            } => {
+        let transfers = spawn(endpoint(listener.local_addr().unwrap()));
+        for _ in 0..20 {
+            for (prefix, status, message) in [
+                (0, 404, "no such session on this host entry"),
+                (1024 * 1024, 500, "disk full"),
+            ] {
+                let upload = transfers.upload("s1", file.clone(), "big.bin");
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let head = read_head(&mut socket).await;
                 assert!(
-                    message.is_empty() || message == "no such session on this host entry",
-                    "{message:?}"
+                    head.to_ascii_lowercase()
+                        .contains(&format!("content-length: {SIZE}\r\n"))
                 );
+                socket.read_exact(&mut vec![0; prefix]).await.unwrap();
+                // HTTP/1.1 keep-alive. Connection: close would let the HTTP library end the send on its own.
+                let answer = format!(
+                    "HTTP/1.1 {status} X\r\n\
+                     Content-Length: {}\r\n\
+                     x-farhelm-upload-outcome: definitely-unpublished\r\n\r\n\
+                     {message}",
+                    message.len(),
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                let mut rest = socket.take(SIZE / 2);
+                let drain = async {
+                    if let Err(error) = tokio::io::copy(&mut rest, &mut tokio::io::sink()).await {
+                        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+                    }
+                    assert!(rest.limit() > 0, "client kept uploading after {message}");
+                };
+                let (answer, ()) = tokio::join!(upload, drain);
+                let error = answer.unwrap_err();
                 assert_eq!(error.upload_outcome(), UploadOutcome::NotPublished);
+                assert_eq!(
+                    error,
+                    TransferError::UnpublishedUpload {
+                        status,
+                        message: message.into()
+                    }
+                );
             }
-            other => panic!("neither the refusal nor a lost answer: {other:?}"),
         }
     })
     .await;
@@ -1018,7 +1039,8 @@ async fn an_export_is_written_whole_and_private() {
 /// Why: a partial bundle written to the user's chosen path would look like a configuration file and fail only at
 /// import, or worse, replace a good export (R-BX66A).
 /// Opting into tunnels alone must leave credentials out of the request. A refusal, short answer or dropped
-/// connection must leave the destination's earlier contents intact and no temporary file behind.
+/// connection must leave the destination's earlier contents intact and no temporary file behind. Unlike a file
+/// copy relayed from the host, the export comes straight from the helm, so a short body still means Lost.
 #[tokio::test]
 async fn a_failed_export_leaves_the_destination_alone() {
     bounded(async {
@@ -1030,18 +1052,17 @@ async fn a_failed_export_leaves_the_destination_alone() {
             Script::CutShort(vec![7; 40_000]),
             Script::Drop,
         ] {
+            let refused = matches!(script, Script::Answer(..));
             let stub = Stub::start(script).await;
             let error = spawn(endpoint(stub.addr))
                 .export_config(false, true, destination.clone())
                 .await
                 .unwrap_err();
-            assert!(
-                matches!(
-                    error,
-                    TransferError::Refused { .. } | TransferError::Lost(_)
-                ),
-                "{error:?}"
-            );
+            if refused {
+                assert!(matches!(error, TransferError::Refused { .. }), "{error:?}");
+            } else {
+                assert!(matches!(error, TransferError::Lost(_)), "{error:?}");
+            }
             assert_eq!(
                 stub.request().await.body,
                 br#"{"include_credentials":false,"include_ssh_host_tunnels":true}"#

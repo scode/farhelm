@@ -81,7 +81,8 @@ ideographic and full-width marks that end a printed path or web address.
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
   next click). A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
   R-FAJVX) says it cannot copy. A cancelled one says it was skipped without falsely claiming a newer copy succeeded
-  (R-1JGRX).
+  (R-1JGRX). If the file stops arriving partway, say it could not be read to the end and the host may have disconnected,
+  without blaming the helm.
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
@@ -449,7 +450,11 @@ it was skipped and fades like a success, using wording that stays truthful even 
 fails (R-1JGRX). The copy shares the terminal's one status line with its saves (R-GJ3JZ), so a copy's success or skipped
 notice that finishes while a failure shows is not shown.
 
+A copy whose file stops arriving partway says that the file could not be read to the end and that the host may have
+disconnected, never that the connection to the helm was lost.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,

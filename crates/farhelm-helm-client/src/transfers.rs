@@ -37,9 +37,9 @@
 //! itself, and this client writes it to the path the user picked, privately and atomically (R-BX66A).
 //!
 //! [`TransferError`] keeps apart the facts the GUI's wording needs: the helm answered with a refusal, the request never
-//! reached the helm, or the request went out and its answer was lost. For an upload, [`TransferError::upload_outcome`]
-//! turns those into the distinction R-632BV requires every failure to state: definitely not published, or publication
-//! unknown.
+//! reached the helm, the answer was lost, or a file copy's body ended early after a success status.
+//! For an upload, [`TransferError::upload_outcome`] turns those into the distinction R-632BV requires every failure to
+//! state: definitely not published, or publication unknown.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -120,6 +120,10 @@ pub enum TransferError {
     /// The request went out and no complete answer came back: the connection died, or this crate's runtime stopped.
     #[error("the connection to the helm was lost: {0}")]
     Lost(String),
+    /// A file copy got a success status but no complete file. A read on the host may have failed. Keep the HTTP
+    /// cause for the log, since it can't say which end of the relay failed.
+    #[error("the file could not be read to the end: {0}")]
+    BodyCutShort(String),
     /// The helm answered success with a body that is not the route's answer.
     #[error("the helm's answer could not be read: {0}")]
     BadReply(String),
@@ -158,13 +162,7 @@ impl TransferError {
     /// ([`TransferError::UnpublishedUpload`]), and then the status doesn't matter. Any other status is not one the helm
     /// sends, so it is unknown.
     ///
-    /// NOTE: A large upload that the helm answers before reading the whole body (no session, a disconnected host, a
-    /// disk that fills up partway) may come back as [`TransferError::Lost`] instead of the refusal, marked or not,
-    /// depending on timing. The helm answers and closes with the rest of the body unread, and hyper may report the
-    /// failed send rather than the answer. That reads as unknown: truthful, but without the helm's words.
-    ///
-    /// [`TransferError::TooLarge`] belongs to downloads of bytes and [`TransferError::NotSaved`] to exports, and no
-    /// upload ends with either. They read as unknown, the reading that never promises more than is known.
+    /// Errors specific to file copies and configuration transfers read as unknown, the conservative answer.
     pub fn upload_outcome(&self) -> UploadOutcome {
         match self {
             TransferError::NotSent(_)
@@ -175,6 +173,7 @@ impl TransferError {
             }
             TransferError::Refused { .. }
             | TransferError::Lost(_)
+            | TransferError::BodyCutShort(_)
             | TransferError::BadReply(_)
             | TransferError::TooLarge { .. }
             | TransferError::NotSaved(_) => UploadOutcome::Unknown,
@@ -224,7 +223,7 @@ impl Transfers {
     /// stops, and the connection is dropped, at the first chunk that would pass `max_bytes`, which ends the transfer
     /// with [`TransferError::TooLarge`] having held no more than `max_bytes` here. The helm promises no length up front
     /// (the file may change while it is read), so the cap cannot be checked before reading. A host read that fails
-    /// after the helm sent its headers ends the body early and comes back as [`TransferError::Lost`].
+    /// after the helm sent its headers ends the body early and comes back as [`TransferError::BodyCutShort`].
     pub fn download_bytes(&self, session: &str, path: &str, max_bytes: usize) -> Transfer<Vec<u8>> {
         self.send(|reply| Request::DownloadBytes {
             session: session.to_owned(),
@@ -503,6 +502,12 @@ async fn run(
                     max_bytes,
                 })
                 .await
+                // Only here has a successful answer already started relaying the host's file. Losing its body
+                // can mean the host stopped sending, even with the helm still running (R-2G1PC, R-R73TB).
+                .map_err(|error| match error {
+                    TransferError::Lost(cause) => TransferError::BodyCutShort(cause),
+                    other => other,
+                })
             })
             .await;
         }
@@ -728,11 +733,17 @@ async fn upload(
     source: UploadSource,
     filename: &str,
 ) -> Result<String, TransferError> {
+    use futures_util::StreamExt;
+
     let path = ApiPath::api(&["sessions", session, "attachments"])
         .and_then(|path| path.with_query(&[("filename", filename)]))
         .map_err(invalid_path)?;
     // Set only when a file's read fails mid-body, which is the one failure reqwest cannot name.
     let failure = Arc::new(OnceLock::new());
+    // R-Y217D. hyper can keep polling the body after an early answer. Keep the sender through read_answer so
+    // ending a short request can't cost us the refusal's words or its publication outcome (R-632BV). Dropping
+    // this future also drops the sender, so abandoning a transfer stops the same reads.
+    let (_stop, stopped) = oneshot::channel::<()>();
     let (body, size) = match source {
         UploadSource::Bytes(bytes) => {
             let size = bytes.len() as u64;
@@ -741,7 +752,7 @@ async fn upload(
             let body = if bytes.is_empty() {
                 reqwest::Body::from(Vec::new())
             } else {
-                reqwest::Body::wrap_stream(memory_chunks(bytes))
+                reqwest::Body::wrap_stream(memory_chunks(bytes).take_until(stopped))
             };
             (body, size)
         }
@@ -754,7 +765,7 @@ async fn upload(
             let body = if size == 0 {
                 reqwest::Body::from(Vec::new())
             } else {
-                reqwest::Body::wrap_stream(body.into_stream())
+                reqwest::Body::wrap_stream(body.into_stream().take_until(stopped))
             };
             (body, size)
         }

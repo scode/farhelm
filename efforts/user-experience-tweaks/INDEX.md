@@ -9,7 +9,7 @@
 - [Conversations and agent activity](#conversations-and-agent-activity) (43)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
-- [Files and attachments](#files-and-attachments) (12)
+- [Files and attachments](#files-and-attachments) (11)
 - [Host setup and connections](#host-setup-and-connections) (52)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
@@ -658,10 +658,6 @@
 - [`unlisted-file-type-hides-setting.md`](unlisted-file-type-hides-setting.md) — Cmd-clicking a file such as a PDF says
   "this file type can't be opened automatically", although the user can add the type in Settings; the message never
   mentions that.
-
-- [`refused-large-upload-hides-reason.md`](refused-large-upload-hides-reason.md) — When a host refuses a large upload
-  partway, for example because its disk is full, Farhelm may say that "the connection to the helm" was lost instead of
-  giving the reason.
 
 - [`local-save-error-omits-computer.md`](local-save-error-omits-computer.md) — When a download fails because the user's
   own disk is full or Downloads is not writable, the message is a bare system error that reads as a problem on the

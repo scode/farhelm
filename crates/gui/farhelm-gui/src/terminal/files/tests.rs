@@ -2246,7 +2246,8 @@ impl Files<'_> {
 /// for no save; the line says "Copying…"; once the bytes arrive the clipboard holds them as text and the line says
 /// "Copied to clipboard", gone at five seconds as a save's success is; a refusal without words reads "Copy failed: Copy
 /// refused", and stays past that; one with words shows them; a file found over the cap reads "the file is larger than
-/// 10 MB"; and bytes that are neither text nor a listed image are refused with words, leaving the clipboard as it was.
+/// 10 MB". A cut-short body leaves the clipboard alone and names a possible host disconnect. Only losing the
+/// connection before the answer names the helm. Bytes that are neither text nor a listed image are refused too.
 #[gpui::test]
 fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2289,11 +2290,20 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
             },
             "Copy failed: the file is larger than 10 MB",
         ),
+        (
+            TransferError::BodyCutShort("unexpected EOF".into()),
+            "Copy failed: the file could not be read to the end — the host may have disconnected. Try again.",
+        ),
+        (
+            TransferError::Lost("connection reset".into()),
+            "Copy failed: the connection to the helm was lost: connection reset",
+        ),
     ] {
         h.click_with(on, copy_chord(Platform::Mac));
         h.read_back(Err(error));
         advance(h.cx, Duration::from_secs(10));
         assert_eq!(h.status().as_deref(), Some(line), "a failure stays");
+        assert_eq!(h.clipboard().as_deref(), Some("hello\n"));
     }
 
     h.click_with(on, copy_chord(Platform::Mac));

@@ -50,7 +50,7 @@ side of the UI channel is the helm's.
 - R-NBRS5: Neither terminal streams nor file transfers use the UI channel's command path, so a large upload never delays
   a click.
 - R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
-  that ends early is a lost connection, never a short file.
+  that ends early after a success status is reported as cut short, never as a short file.
 - R-BX66A: Configuration export, inspection and import are plain-HTTP transfers that refuse a path that is not valid
   UTF-8; an export is written privately and atomically (mode 0600; its temporary file is removed on error and when the
   app quits) and a cut-short body is never published.
@@ -146,8 +146,9 @@ enforced_by: review
 
 Beyond R-S05N7: The copy reads through the helm client (`Transfers::download_bytes`) into memory up to the caller's cap,
 10,000,000 bytes for a copy. The client refuses the first chunk that would pass the cap before copying it and drops the
-connection, so the host stops sending. A file over the cap is `TransferError::TooLarge`, and a body that ends early is a
-lost connection, never a short file.
+connection, so the host stops sending. A file over the cap is `TransferError::TooLarge`. A body that ends early after a
+success status is `TransferError::BodyCutShort`, never a short file, and a connection lost before the answer stays
+`TransferError::Lost`.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exactly_the_cap_and_refuses_one_byte_more,
