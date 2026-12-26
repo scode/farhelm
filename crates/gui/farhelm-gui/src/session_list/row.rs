@@ -40,10 +40,12 @@
 //! details in accessible text and a tooltip". So an ended status draws its mark in the status column
 //! ([`status::EndedGlyph`], named and helped by the complete wording, with no mark-read action: R-EFWC2's "Ended-state
 //! icons do not have the live dot's mark-read action"), and a stale row draws a clock after its title, named by its
-//! cause and helped as the cause is on a noncompact row. The row's hover help is the same summary card as a noncompact
-//! row's, which shows the full working directory (the compact menu item says "with the folder shown on hover"), and its
-//! description says what the hidden lines said ([`compact_help`]): the complete ended wording, the cause and the full
-//! working directory, which the old row kept in hidden text inside its button.
+//! cause and helped as the cause is on a noncompact row. While the session's environment is being deleted, the
+//! deletion's words and help take the cause's place there too (R-4S0RT, R-HH78C, [`CauseWords`]). The row's hover help
+//! is the same summary card as a noncompact row's, which shows the full working directory (the compact menu item says
+//! "with the folder shown on hover"), and its description says what the hidden lines said ([`compact_help`]): the
+//! complete ended wording, the clock's name and the full working directory, which the old row kept in hidden text inside
+//! its button.
 //!
 //! **Hover help beside the sidebar.** The row's own hover help is its summary card ([`super::summary`]), shown from the
 //! title or any part of the open control no mark covers, and every mark's help asks to sit beside the sidebar too
@@ -81,11 +83,12 @@
 //! host mark (named `Sandbox` or `Container`, [`row_marks::environment_mark`]), and its last line names the host by its
 //! environment ("dev sandbox", "dev container on Build machine"). While its environment is suspended the pause-marked
 //! Suspended badge stands where a stale row's cause would ("Host suspended"), on the ended line or, compact, after the
-//! title; a stopped one keeps its cause ("Environment stopped"). While its environment is being deleted, the host's
+//! title; a stopped one keeps its cause ("Host stopped"). While its environment is being deleted, the host's
 //! phase words ("Deleting…" or "Delete failed") stand in the cause's place on the ended line, helped by why every
-//! action is unavailable ([`row_marks::deleting_mark`]); a compact row keeps its stale clock and cause there, as the old
-//! compact row did, since it had no being-deleted mark. A pending Suspend, Resume or Stop and suspend, or the
-//! provider's change it asked for, shows its spinner and words before the title, as a pending Stop does.
+//! action is unavailable ([`row_marks::deleting_mark`]). A compact row has no room for the words, so its clock takes
+//! them as its name, with the same help; the cause alone would still say "Host being deleted" after a failure. A pending
+//! Suspend, Resume or Stop and suspend, or the provider's change it asked for, shows its spinner and words before the
+//! title, as a pending Stop does.
 //!
 //! NOTE: The locality column keeps its width when a session's host cannot be placed and it draws no mark, so titles
 //! start where they did in the old app. The managed checkout's form of the last line (and its compact mark after the
@@ -304,11 +307,12 @@ pub(crate) fn row(
     let place = HelpPlace::Row { selected };
     // A session in its own environment draws its provider's mark in the locality slot, and a suspended one the
     // Suspended badge where a stale row's cause would be ([`super::environment`]), as one being deleted draws its
-    // phase there on a noncompact row.
+    // phase there, or on a compact row gives it to the clock.
     let environment = Environment::of(row, collections);
     let suspended = environment.is_some_and(|environment| environment.suspended());
     let deleting = environment.and_then(Environment::deleting);
     let cause = status::stale_cause(row, collections).filter(|_| !suspended);
+    let clock = CauseWords::of(cause, deleting).filter(|_| compact);
     let slot_mark = match environment {
         Some(environment) => row_marks::environment_mark(
             &id,
@@ -346,7 +350,8 @@ pub(crate) fn row(
     let item_label = label.clone();
     let muted = super::mute::label(row, steps.now, steps.zone);
     let words: Line = if compact {
-        compact_help(&id, row, cause, muted.as_deref()).into()
+        let clock = clock.as_ref().map(|clock| clock.name);
+        compact_help(&id, row, clock, muted.as_deref()).into()
     } else {
         match (Badge::word(badge.as_ref()), muted.as_deref()) {
             (Some(word), Some(muted)) => format!("{word} · {muted} — open this session"),
@@ -481,11 +486,7 @@ pub(crate) fn row(
         }))
         // A compact stale row's clock, after the title, which gives way to it (`.compact-qualifier`), or a compact
         // suspended row's pause mark in its place.
-        .children(
-            cause
-                .filter(|_| compact)
-                .map(|cause| stale_mark(&id, cause, palette, selected)),
-        )
+        .children(clock.map(|clock| stale_mark(&id, clock, palette, selected)))
         .children((compact && suspended).then(|| suspended_mark(&id, false, selected, inks)))
         .child(row_marks::agent_track(&id, &marks, place))
         .child(age_track(
@@ -840,16 +841,46 @@ fn ended_mark(
     )
 }
 
-/// A compact stale row's clock after its title (`.compact-qualifier`), named by the row's cause and helped as the cause
-/// is on a noncompact row (`Waiting for supervisor: this is the session's last-known state`). Its id is the cause's on a
-/// noncompact row, so either is found the same way. Its help shows beside the sidebar, as every row hover's.
+/// What the mark in the cause's place says, its name and its hover help: a stale row's cause, or on a compact row its
+/// environment's deletion.
+struct CauseWords {
+    name: &'static str,
+    help: SharedString,
+}
+
+impl CauseWords {
+    /// The words of a compact row's clock, or `None` for a row that draws none. A deletion's words win over the stale
+    /// `cause`, as they do on a noncompact row: "Host being deleted" is all the cause says, also after the deletion
+    /// failed, when the user has to retry it in Hosts (R-4S0RT).
+    fn of(cause: Option<&'static str>, deleting: Option<environment::Deleting>) -> Option<Self> {
+        match deleting {
+            Some(deleting) => Some(Self {
+                name: deleting.label,
+                help: deleting.help.into(),
+            }),
+            None => cause.map(Self::cause),
+        }
+    }
+
+    /// A stale row's `cause`, helped by what it means for the row.
+    fn cause(cause: &'static str) -> Self {
+        Self {
+            name: cause,
+            help: status::cause_help(cause).into(),
+        }
+    }
+}
+
+/// A compact row's clock after its title (`.compact-qualifier`), named and helped by `words` ([`CauseWords::of`]). Its
+/// id is the cause's on a noncompact row, so either is found the same way, and it keeps that id during a deletion. Its
+/// help shows beside the sidebar, as every row hover's.
 fn stale_mark(
     row_id: &SharedString,
-    cause: &'static str,
+    words: CauseWords,
     palette: &Palette,
     selected: bool,
 ) -> impl IntoElement + use<> {
-    let (mark, id) = stale_cause_mark(row_id, cause, selected);
+    let (mark, id) = stale_cause_mark(row_id, words, selected);
     div().flex_none().child(mark.content(row_marks::cell(
         id,
         Icon::Stale,
@@ -857,35 +888,32 @@ fn stale_mark(
     )))
 }
 
-/// Both densities anchor the cause's hover help beside the sidebar and give it the same accessible name.
+/// Both densities anchor the mark's hover help beside the sidebar and name it by its words.
 /// Return the mark's stable id for the compact clock cell, which also uses it for its picture.
-fn stale_cause_mark(
-    row_id: &str,
-    cause: &'static str,
-    selected: bool,
-) -> (StatusMark, SharedString) {
+fn stale_cause_mark(row_id: &str, words: CauseWords, selected: bool) -> (StatusMark, SharedString) {
     let id = SharedString::from(format!("{row_id}{CAUSE_ID_SUFFIX}"));
     let mark = StatusMark::new(
         id.clone(),
-        cause,
-        HelpPlace::Row { selected }.place(HoverHelp::tooltip(status::cause_help(cause))),
+        words.name,
+        HelpPlace::Row { selected }.place(HoverHelp::tooltip(words.help)),
         Role::Status,
-        cause,
+        words.name,
     );
     (mark, id)
 }
 
 /// A compact row's words for its summary card, which are its accessible description and what the tooltip reports: what
 /// its hidden lines would have said, then what a click does. The card itself shows the folder; these words keep the
-/// complete ended wording and the cause for assistive technology, as R-Q77HK and R-MYHGM ask of compact rows. Its
-/// parts, each only when the row has it, joined by ` · `: the status (the complete ended wording, or the live word), a
-/// stale row's cause, and the full working directory (unabbreviated, as the old row's hidden copy gave it); then ` —
-/// open this session`. For example `Exited (code 17) · Waiting for supervisor · /home/user/src/a — open this session`.
+/// complete ended wording and the clock's name for assistive technology, as R-Q77HK, R-MYHGM and R-4S0RT ask of compact
+/// rows. Its parts, each only when the row has it, joined by ` · `: the status (the complete ended wording, or the live
+/// word), the name of the row's clock (`clock`, a stale row's cause or its environment's deletion), and the full working
+/// directory (unabbreviated, as the old row's hidden copy gave it); then ` — open this session`. For example `Exited
+/// (code 17) · Waiting for supervisor · /home/user/src/a — open this session`.
 /// A sentence, since the wording and the directory are host text.
 fn compact_help(
     row_id: &SharedString,
     row: &SessionRow,
-    cause: Option<&'static str>,
+    clock: Option<&'static str>,
     muted: Option<&str>,
 ) -> HostSentence {
     let mut help = HostSentence::new(SharedString::from(format!("{row_id}-help")));
@@ -910,8 +938,8 @@ fn compact_help(
     if let Some(muted) = muted {
         help = separate(help).text(muted);
     }
-    if let Some(cause) = cause {
-        help = separate(help).text(cause);
+    if let Some(clock) = clock {
+        help = separate(help).text(clock);
     }
     if !row.info.cwd.is_empty() {
         help = separate(help).mono(&HostText::from_host(row.info.cwd.as_str()));
@@ -979,7 +1007,7 @@ fn detail_line(
             }),
         )
         .children(cause.map(|cause| {
-            let (mark, _) = stale_cause_mark(row_id, cause, selected);
+            let (mark, _) = stale_cause_mark(row_id, CauseWords::cause(cause), selected);
             div().flex_none().child(mark.ink(inks.secondary))
         }))
         .children(suspended.then(|| suspended_mark(row_id, true, selected, inks)))

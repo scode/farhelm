@@ -321,7 +321,7 @@ fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppCont
 /// promise that Resume continues its processes, which a start does not. Specified: a session on a suspended sandbox
 /// draws the badge named "Suspended" with its help "Suspended: this session's environment is frozen; Resume continues
 /// its processes" in place of the stale cause; once the host is a stopped container, no badge is drawn and the cause
-/// reads "Environment stopped".
+/// reads "Host stopped".
 #[gpui::test]
 fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
@@ -2192,7 +2192,7 @@ const SANDBOX_DELETING: &str =
 /// put the host's phase in its place with why as its help. Specified: a stale session on a sandbox being deleted draws,
 /// in place of its cause, a mark named "Deleting…" helped by "This session's sandbox is being deleted, so its actions
 /// are unavailable"; with the host a container whose deletion failed, the mark is named "Delete failed" and helped by
-/// "Deleting this session's container failed, so its actions are unavailable. Retry in Hosts finishes the deletion";
+/// "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting it.";
 /// with the host connected again, no mark is drawn and the cause ("Refreshing session") is back.
 #[gpui::test]
 fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppContext) {

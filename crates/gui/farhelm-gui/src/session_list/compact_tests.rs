@@ -17,6 +17,7 @@ use farhelm_proto::ui_channel::{
 use gpui::{Role, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+use super::environment_tests::{Provider, deleting, environment_host};
 use super::host_rail::tests::{hosts, local, remote};
 use super::row::ITEM_ID_PREFIX;
 use super::row_tests::{help_after_crossing, help_at, node, texts_within};
@@ -58,13 +59,23 @@ fn open_rows<'a>(
     rows: &[Fixture],
     compact: Option<bool>,
 ) -> (FakeHelm, &'a mut VisualTestContext) {
+    open_rows_on(cx, rows, compact, registry())
+}
+
+/// [`open_rows`] with `registry` as the hosts, for rows whose host is in a state [`registry`] does not have.
+fn open_rows_on<'a>(
+    cx: &'a mut TestAppContext,
+    rows: &[Fixture],
+    compact: Option<bool>,
+    registry: CollectionState,
+) -> (FakeHelm, &'a mut VisualTestContext) {
     let order: Vec<&str> = rows.iter().map(|row| row.key).collect();
     open_main(
         cx,
         vec![
             listing(&order, rows),
             preferences_state(compact_preferences(compact, order[0])),
-            registry(),
+            registry,
         ],
     )
 }
@@ -308,6 +319,65 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     assert_eq!(
         help_after_crossing(cx, "session-row-s", "session-row-s-cause").as_deref(),
         Some("Waiting for supervisor: this is the session's last-known state")
+    );
+}
+
+/// Assert what a compact row whose environment is being deleted shows: over a stale running session on host 2, the
+/// environment `provider` made, whose deletion runs or failed with `failure`, the same clock as any stale row's, named
+/// `name` and helped by `help`, and the row's description with `name` where the cause goes.
+#[track_caller]
+fn assert_deletion_clock(
+    cx: &mut TestAppContext,
+    provider: Provider,
+    failure: Option<&str>,
+    name: &str,
+    help: &str,
+) {
+    let host = environment_host(provider, deleting(failure));
+    let registry = super::environment_tests::registry(&host);
+    let (_fake, cx) = open_rows_on(cx, &[quiet("a").stale()], Some(true), registry);
+    let nodes = frame(cx);
+    let clock = node(&nodes, "session-row-a-cause").expect("the row draws its clock");
+    assert_eq!(clock.label.as_deref(), Some(name));
+    assert_eq!(clock.role, Some(Role::Status));
+    assert!(
+        cx.debug_bounds("session-row-a-cause:icons/stale.svg")
+            .is_some()
+    );
+    assert_eq!(
+        help_after_crossing(cx, "session-row-a", "session-row-a-cause").as_deref(),
+        Some(help)
+    );
+    let words = format!("Running · {name} · /home/user/src/a — open this session");
+    assert_eq!(row_help(cx, "a").as_deref(), Some(words.as_str()));
+}
+
+/// R-4S0RT: a session's row says that its sandbox is being deleted, compact rows included, since every action on it is
+/// unavailable meanwhile. Specified: the clock of a compact row on a sandbox being deleted is named "Deleting…" and
+/// helped by why the actions are unavailable, and the row's description says "Deleting…".
+#[gpui::test]
+fn a_compact_row_says_its_sandbox_is_being_deleted(cx: &mut TestAppContext) {
+    assert_deletion_clock(
+        cx,
+        Provider::Sandbox,
+        None,
+        "Deleting…",
+        "This session's sandbox is being deleted, so its actions are unavailable",
+    );
+}
+
+/// R-4S0RT and R-HH78C: a failed deletion waits for the user to retry it in Hosts, so a compact row that said only "Host
+/// being deleted" would leave them waiting for nothing. Specified: the clock of a compact row on a container whose
+/// deletion failed is named "Delete failed" and helped by a sentence that points to Hosts, and the row's description
+/// says "Delete failed".
+#[gpui::test]
+fn a_compact_row_says_its_containers_delete_failed(cx: &mut TestAppContext) {
+    assert_deletion_clock(
+        cx,
+        Provider::Container,
+        Some("podman rm failed"),
+        "Delete failed",
+        "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting it.",
     );
 }
 

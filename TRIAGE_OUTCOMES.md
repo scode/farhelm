@@ -1383,25 +1383,6 @@
   to the maintainer.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## compact-row-hides-failed-environment-delete.md
-
-- Outcome: `fix code`
-- Assessment: With compact rows on, you delete a session's sandbox or container and the deletion fails. The session's
-  row still says the host is being deleted, while the normal-size row says the deletion failed and sends you to Hosts to
-  retry. You could wait for something that will not happen, unless you notice the attention list. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. row.rs:310 computes the deletion state, but only the
-  non-compact branch draws it (row.rs:505-512). The compact branch draws the clock with the general cause (row.rs,
-  '.children(cause.filter(|_| compact)'), and status.rs:541 maps every deleting state to 'Host being deleted'.
-  compact_help uses the same cause. The attention list still shows the failure (R-4S0RT). Not verified: Not run. Bucket:
-  `other`. 'other' is right: a wrong label, with the failure also shown in the attention list.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: In compact mode, name and explain the clock with the deletion's own words when there is one, and
-  use them in the compact row's description. About 40 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
 ## narrow-row-test-cannot-see-age-pushed-out.md
 
 - Outcome: `fix code`

@@ -995,6 +995,12 @@ retired: R-CVE73
   the whole Settings opening, so it stayed beside a list that no longer had the container. Dropping it on Refresh was
   the simpler alternative not taken: a refused container has no other sign in the list; source: triage outcome
   `leftover-cleanup-message-never-clears.md`, "Fix them all".
+- 2026-12-24 (R-4S0RT): the maintainer decided that a compact session row also says that its environment is being
+  deleted or that the deletion failed, and approved the wording the same day. It adds to the text approved on
+  2026-12-13. Until then a compact row said only "Host being deleted", also after a failure that waits for Retry;
+  source: triage outcome `compact-row-hides-failed-environment-delete.md`, "Fix them all".
+- 2026-12-24 (R-HH78C): the same decision for containers, whose session rows now have this in their own rule; source:
+  triage outcome `compact-row-hides-failed-environment-delete.md`, "Fix them all".
 - 2026-12-24 (R-1Q83D): the maintainer decided that a container host's recipe line and the launcher warn when the
   recipe's base or packages changed since that host's image was built. Stating in the spec that containers give no such
   warning was the alternative not taken. The maintainer approved the wording the same day; source: triage outcome
