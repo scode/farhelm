@@ -113,13 +113,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Minimize responsive. Share the 0.4-second timing and redraw guard with permission requests so the two copies stop
   drifting apart. From plan `permission-request-blocked-reason`.
 
-- **Verify and fix Linux fractional-scaling preview placement so visible previews at the window edge are not refused.**
-  On Linux at 125% or 150% scaling, rounding and device-pixel snapping after `popover_origin` in `layers.rs` can push a
-  visibly whole link or file preview past `content_area.right()` by a fraction of a pixel, making every click fail with
-  no recovery on re-hover (`review_feedback_queue/fractional-scaling-refuses-links-at-edge.md`). Verify under fractional
-  scaling and keep clamped previews inside the content area after rounding/snapping while preserving the strict
-  full-visibility check. From plan `link-preview-refusal-advice`.
-
 - **Give file-path click refusals accurate hover-again advice and keep repeat clicks from clearing the explanation
   silently.** Cover download, open, and copy in terminals and conversations: when no preview was open (`Hidden::Absent`
   in `terminal/disclosure.rs`), advise moving the pointer away and hovering again instead of enlarging the window
