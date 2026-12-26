@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [held] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
-- [complete] `terminal-links-open-whole.md` — Open printed web addresses and file paths whole, and make a click in the terminal do only one thing.
+- [landing b656d3] `terminal-links-open-whole.md` — Open printed web addresses and file paths whole, and make a click in the terminal do only one thing.
 - [complete] `launcher-environments-explain.md` — Make the launcher explain failed saves and unavailable recipes, ignore outdated presses, and find sessions by "local".
 - [complete] `recipes-and-containers-settings.md` — Show the current state of recipe builds, leftover containers and failed deletions, and guard paid build buttons. (after `host-commands-do-not-wait.md`, `containers-leave-nothing-behind.md`)
 - [complete] `session-pane-cards-offer-help.md` — Show the action that helps on session cards and questions, and make small sidebar controls do what they say.
