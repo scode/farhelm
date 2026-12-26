@@ -17,9 +17,9 @@ guards around closing layers, how the keystroke interceptor orders its work, and
   control.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
   when the platform reports them.
-- R-B6QNX: After Escape closes the last dialog or menu (a direct agent's slash menu included, a link display not) or
-  cancels voice dictation, the interceptor swallows a second Escape within 500 ms inclusive. A fresh Escape can still
-  dismiss a layer that takes focus and stayed open or opened in the meantime.
+- R-B6QNX: Through 500 ms guard Escape after it closes the last menu or dialog or cancels dictation, and plain session
+  Escape/Enter after opted-in auto-close. The latter count as moving on. Holds stay caught past 500 ms. Other fresh
+  keys, IME text or clicks end it. Focus-taking layers get fresh presses at once.
 - R-TJPYT: A held key counts only where it was first pressed: once focus has moved, its repeats do nothing until a fresh
   press or a click, except for keys that walk through controls and shortcuts that repeat across tabs (detail).
 - R-WDPFA: A key press is recorded before anything acts on it.
@@ -123,18 +123,29 @@ R-R42A3 lists.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on, review
 
-### R-B6QNX: The after-close Escape guard
+### R-B6QNX: The after-close guard
 
-When Escape cancels active dictation (opening or listening), arm the same guard as when it closes the last dialog or
-menu. A direct agent's slash menu counts as a menu although it takes no focus. After any other layer that takes no
-focus, such as a link display, only the held key is swallowed (R-6V6DF).
+The keystroke interceptor uses one after-close slot (R-REG31). Both intervals include the 500 ms endpoint
+(`CLOSING_REPEAT`). A new focus-taking layer ends either guard for fresh presses.
 
-Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
-(`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one that takes focus stayed
-open or opened in the meantime.
+After Escape closes the last dialog or menu or cancels dictation (opening or listening), swallow a second tap. A direct
+agent's slash menu counts despite taking no focus. Other layers that take no focus, such as a link display, stop only
+the held key (R-6V6DF). A fresh Escape can still dismiss a focus-taking layer left open.
+
+When a menu closes itself (R-7W585), time from the close. With no focus-taking layer, swallow unmodified Escape and
+Enter headed into a terminal or direct-agent context. Each counts as moving on (R-X3YRT), leaves the guard armed and
+stays caught while held, even past 500 ms. Any other fresh press (including modified Escape or Enter), input-method text
+or a click clears the guard. As on other closes, also stop repeats of the last key pressed before the close, even
+walking keys R-TJPYT would let through.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_second_escape_right_after_the_command_menu_stops_nothing,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_the_terminal_through_half_a_second,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_a_direct_agent_through_half_a_second,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::other_input_ends_the_auto_close_guard,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_new_layer_ends_auto_close_for_fresh_keys_only,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_stops_a_held_arrow,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_caught_after_auto_close_stays_caught_while_held,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
@@ -155,8 +166,8 @@ press, a key an input method takes or a click ends the guard.
 Known gap: the check sees only repeats the platform marks as held. Text an input method commits is not among them: it
 arrives without a key-down (R-52JBW) or, for a single ASCII character on Wayland, as a key-down never marked held
 (R-K1HWE), so a held letter can still type after focus has moved. On Wayland an input method's key is known only by its
-text, so composition text or a commit longer than one byte ends this guard, and the after-close Escape guard (R-B6QNX)
-with it, even when it is sent again without a key press (R-R42A3).
+text, so composition text or a commit longer than one byte ends this guard, and the after-close guard (R-B6QNX) with it,
+even when it is sent again without a key press (R-R42A3).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_closed_without_a_key_swallows_only_a_key_still_held,

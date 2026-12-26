@@ -61,6 +61,97 @@ fn mark(cx: &mut VisualTestContext, rows: &[&'static str]) {
     }
 }
 
+/// Even where a click focuses a control, a right press leaves focus in the terminal when the menu goes away.
+#[gpui::test]
+fn auto_close_on_linux_click_focus_rule(cx: &mut TestAppContext) {
+    assert_sidebar_menu_guards(cx, true);
+}
+
+/// Under the macOS button rule a click can leave focus in the terminal too. Check the same handoff there.
+#[gpui::test]
+fn auto_close_on_macos_click_focus_rule(cx: &mut TestAppContext) {
+    assert_sidebar_menu_guards(cx, false);
+}
+
+/// Exercise an offer change and a lost subject for each kind of sidebar menu. Give each click rule its own
+/// listing, since reintroducing deleted rows while the pointer is over the list can leave its order held.
+fn assert_sidebar_menu_guards(cx: &mut TestAppContext, focuses: bool) {
+    use super::tests::{change, listing_meta};
+    let groups = vec![group(10, "Project", 1, false), group(20, "Other", 1, false)];
+    let state = grouped_snapshot(
+        &[
+            session("a"),
+            session("b").grouped(10),
+            session("c").grouped(20),
+        ],
+        groups.clone(),
+    );
+    let mut main = test_support::open_main(cx, state);
+    main.terminal_live();
+    let terminal = test_support::focused_handle(main.cx);
+    main.cx
+        .update(|_, cx| focus::set_click_focuses_controls(focuses, cx));
+    let order = ["a", "b", "c"];
+    let mut meta = listing_meta(&order, 3, false);
+    meta.session_groups = groups;
+    for row in [session("c"), session("b")] {
+        super::pins_tests::away(main.cx);
+        let at = test_support::center(main.cx, "session-group-10-toggle");
+        right_press(main.cx, at);
+        assert_eq!(
+            label_of(main.cx, "session-group-menu-items").as_deref(),
+            Some("Group actions")
+        );
+        // The last group going takes Move down away, then Project itself goes.
+        meta.session_groups.pop();
+        main.helm.push(change(meta.clone(), &[row], &[]));
+        test_support::settle(main.cx);
+        main.assert_menu_guard();
+    }
+
+    super::pins_tests::away(main.cx);
+    mark(main.cx, &["session-row-b", "session-row-c"]);
+    assert_eq!(count(main.cx).as_deref(), Some("2 marked"));
+    test_support::request_focus(main.cx, &terminal);
+    for remove in [false, true] {
+        super::pins_tests::away(main.cx);
+        let at = on_row(main.cx, "b");
+        right_press(main.cx, at);
+        assert!(drawn(main.cx, MENU_ID));
+        if remove {
+            main.helm
+                .push(change(listing_meta(&["a", "b"], 2, false), &[], &["c"]));
+        } else {
+            main.helm.push(change(
+                meta.clone(),
+                &[session("b").pinned(1), session("c").pinned(2)],
+                &[],
+            ));
+        }
+        test_support::settle(main.cx);
+        main.assert_menu_guard();
+    }
+
+    for remove in [false, true] {
+        super::pins_tests::away(main.cx);
+        let at = on_row(main.cx, "b");
+        right_press(main.cx, at);
+        assert!(row_menu(main.cx).is_some());
+        if remove {
+            main.helm
+                .push(change(listing_meta(&["a"], 1, false), &[], &["b"]));
+        } else {
+            main.helm.push(change(
+                listing_meta(&["a", "b"], 2, false),
+                &[ended("b")],
+                &[],
+            ));
+        }
+        test_support::settle(main.cx);
+        main.assert_menu_guard();
+    }
+}
+
 // ---- One row -------------------------------------------------------------------------------------------------------
 
 /// R-0R196: "A right press anywhere on a session row opens its actions menu at the pointer, inside the window, with
@@ -208,6 +299,61 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 }
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
+
+/// A host probe holds Restart and Replace back without removing the action. Closing on every change of help
+/// would throw away a menu the user is still navigating.
+#[gpui::test]
+fn a_changed_description_leaves_the_marked_menu_open(cx: &mut TestAppContext) {
+    use super::tests::texts_within;
+    use crate::launcher::launch::HOST_CHANGE_IN_FLIGHT;
+    use crate::launcher::launch_tests::{HostChange, start_host_change};
+    let state = snapshot(
+        &[
+            (session("a"), 0),
+            (session("b").terminal_missing(), 0),
+            (session("c").terminal_missing(), 0),
+        ],
+        false,
+    );
+    let (mut fake, cx) = open_main(cx, state);
+    mark(cx, &["session-row-b", "session-row-c"]);
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    let explains_wait = |cx: &mut VisualTestContext| {
+        let nodes = test_support::frame(cx);
+        let words = texts_within(&nodes, MENU_START_ID);
+        assert!(!words.is_empty());
+        words
+            .iter()
+            .any(|text| text.text.as_ref() == HOST_CHANGE_IN_FLIGHT)
+    };
+    assert!(!explains_wait(cx));
+    let path = start_host_change(cx, HostChange::Probe);
+    assert!(fake.commands().iter().any(|command| command.path == path));
+    test_support::settle(cx);
+    assert!(drawn(cx, MENU_ID));
+    assert!(explains_wait(cx));
+}
+
+/// Suspend disappears altogether while a launch holds the host. Its return changes the set of actions, so the old
+/// menu must go before a press can land on the newly inserted action.
+#[gpui::test]
+fn suspend_returning_after_a_launch_closes_the_marked_menu(cx: &mut TestAppContext) {
+    use super::environment_tests::{Provider, connected, environment_host, open};
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0), (session("b"), 0)], true, &host);
+    let create = crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(drawn(cx, MENU_ID));
+    assert!(!drawn(cx, "session-marked-menu-suspend"));
+    assert!(!drawn(cx, "session-marked-suspend"));
+    fake.reply(create.id, 409, Some(serde_json::json!("Launch refused.")));
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-marked-suspend"));
+    assert!(!drawn(cx, MENU_ID));
+}
 
 /// A billed sandbox has no plain Stop. Both surfaces must warn about the other sessions before a quiet Stop and
 /// suspend can run unasked. Once the host suspends the old menu must close and a new one must focus Resume,

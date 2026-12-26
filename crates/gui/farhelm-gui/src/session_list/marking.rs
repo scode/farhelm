@@ -791,7 +791,7 @@ impl SessionList {
         if (changed || lifecycle_changed)
             && let Some(menu) = self.marked_menu_open(window, cx)
         {
-            window.defer(cx, move |window, cx| layers::close(menu, window, cx));
+            window.defer(cx, move |window, cx| layers::close_auto(menu, window, cx));
         }
         // A button that disappears has to present its action again when it returns.
         for item in &mut self.marking.environment {
@@ -1105,8 +1105,9 @@ impl SessionList {
 // ---- The marked menu -------------------------------------------------------------------------------------------------
 
 impl SessionList {
-    /// The marked menu, if it is open.
-    fn marked_menu_open(&mut self, window: &Window, cx: &App) -> Option<LayerId> {
+    /// Both an update and a command may need to close the marked menu. Only the update guards the handoff
+    /// (R-7W585), so give each caller the open layer and let it choose the close.
+    pub(super) fn marked_menu_open(&mut self, window: &Window, cx: &App) -> Option<LayerId> {
         self.current
             .current(cx)
             .marked_menu
@@ -1115,9 +1116,8 @@ impl SessionList {
 
     /// Close the marked menu if it is open, which returns focus where it was as the menu opened (R-DK175): the bar's ⋯
     /// toggle when that held focus (a keyboard opening, or a click under Linux's rule), and otherwise what did, as
-    /// after a right press or a macOS click. The Hosts attention list closes it when it moves the bar
-    /// it opened from ([`super::attention`]), and a right press or a chosen lifecycle item closes it before what comes
-    /// next. Reopened, it opens where its opener is drawn then.
+    /// after a right press or a macOS click. A right press or a chosen lifecycle item closes it before what comes
+    /// next. The Hosts attention list uses [`layers::close_auto`] when it moves the bar.
     pub(super) fn close_marked_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.marked_menu_open(window, cx) {
             layers::close(menu, window, cx);
@@ -1241,7 +1241,9 @@ impl SessionList {
             scroll: ScrollHandle::new(),
         });
         let opened = layers::open_popover(
-            Popover::menu(view, cx.focus_handle(), anchor, start.clone()).returns_to(returns_to),
+            Popover::menu(view, cx.focus_handle(), anchor, start.clone())
+                .guards_auto_close()
+                .returns_to(returns_to),
             &mark,
             window,
             cx,

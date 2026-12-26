@@ -1,6 +1,6 @@
 +++
 summary = "Keyboard and focus: the focus coordinator (the only code that moves focus; homes, traps, opener records, press-to-focus, reveal) and actions and keymap (actions declared once, the terminal pass-through table, physical keys, the one keystroke interceptor and capture slot)."
-depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/session_list","vendor"]
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/session_list","vendor","crates/gui/farhelm-gui/src/session_pane"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments","templates-quick-launch","direct-agents","helm-connection","open-url-and-tunnels"]
 implements_rules = ["R-6VHWT","R-EF4P7","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH","R-SD38R","R-2743Q"]
 

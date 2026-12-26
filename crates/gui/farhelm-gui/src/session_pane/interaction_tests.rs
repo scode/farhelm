@@ -110,6 +110,69 @@ fn acting_inside_a_waiting_open_session_tells_the_helm(cx: &mut TestAppContext) 
     assert_eq!(interactions(&mut fake), ["/api/sessions/a/attention"]);
 }
 
+/// A key aimed at a vanished menu still counts as attention inside the waiting pane, even though it must never
+/// reach the program. A second signal after the throttle gap would mean a held repeat counted too, or one press
+/// went through both the interceptor and the pane listener.
+#[gpui::test]
+fn auto_close_reports_only_fresh_presses_in_a_waiting_pane(cx: &mut TestAppContext) {
+    use crate::session_list::menu_tests::{ended, push};
+    let mut main =
+        test_support::open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    main.cx.update(|_, cx| {
+        ticker::set_active_override(Some(true), cx);
+        crate::focus::set_click_focuses_controls(false, cx);
+    });
+    main.terminal_live();
+    acknowledge_commands(&mut main.helm);
+    for (waiting, key) in [(false, "enter"), (true, "enter"), (true, "escape")] {
+        let a = if waiting {
+            session("a").blocked()
+        } else {
+            session("a")
+        };
+        push(
+            &mut main.helm,
+            &["a", "b"],
+            &[(a, 0), (session("b"), 0)],
+            main.cx,
+        );
+        test_support::click(main.cx, "session-menu-b");
+        assert!(test_support::any_open(main.cx));
+        push(&mut main.helm, &["a", "b"], &[(ended("b"), 0)], main.cx);
+        assert!(!test_support::any_open(main.cx));
+        assert!(test_support::terminal_focused(main.cx));
+        assert_eq!(
+            main.cx.update(|_, cx| super::reads_waiting("a", cx)),
+            waiting
+        );
+        assert!(interactions(&mut main.helm).is_empty());
+        test_support::press(main.cx, key, false);
+        let signals = interactions(&mut main.helm);
+        if waiting {
+            assert_eq!(signals, ["/api/sessions/a/attention"]);
+        } else {
+            assert!(signals.is_empty());
+        }
+        test_support::press(main.cx, key, true);
+        test_support::release(main.cx, key);
+        test_support::advance(main.cx, INTERACTION_GAP);
+        assert!(aged(&mut main.helm).is_empty());
+        assert_eq!(main.program_input(), 0);
+    }
+
+    // Escape closing the menu and the quick second tap are the same gesture, which began outside the pane.
+    test_support::click(main.cx, "session-menu-b");
+    assert!(test_support::any_open(main.cx));
+    test_support::keys(main.cx, "escape escape");
+    assert!(test_support::terminal_focused(main.cx));
+    assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+    assert!(interactions(&mut main.helm).is_empty());
+    assert_eq!(main.program_input(), 0);
+    test_support::keys(main.cx, "x");
+    assert_eq!(main.program_input(), 1);
+    assert_eq!(interactions(&mut main.helm), ["/api/sessions/a/attention"]);
+}
+
 /// The signal withdraws an alert, so it must not come from anything that is not the user looking at a waiting
 /// session. Specified: a click and a wheel step inside an open session that does not read as waiting send nothing; a
 /// wheel step over the session list, outside the pane, sends nothing while blocked `b` is open; and in a window that

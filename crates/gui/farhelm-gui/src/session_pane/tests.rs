@@ -486,6 +486,45 @@ fn a_removal_pushed_from_elsewhere_selects_the_next_session_whose_terminal_takes
     assert_eq!(fleet.input(1), [letter("y", 89)]);
 }
 
+/// A deletion elsewhere can change both the menu and the terminal underneath it. An Enter aimed at a sidebar
+/// menu must not submit to the next agent. The header's Restart menu shares the same anchor-loss path but opts out.
+#[gpui::test]
+fn only_the_sidebar_menu_guards_the_next_session(cx: &mut TestAppContext) {
+    let mut fleet = open_main(
+        cx,
+        vec![
+            listing(
+                &["a", "b", "c"],
+                &[session("a"), session("b"), session("c")],
+            ),
+            preferences(&["a"], None),
+        ],
+    );
+    fleet
+        .cx
+        .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    fleet.go_live(0);
+    for (menu, gone, remaining, index) in [
+        ("session-menu-a", "a", &["b", "c"][..], 1),
+        ("session-header-restart-options", "b", &["c"][..], 2),
+    ] {
+        assert_eq!(fleet.selected().as_deref(), Some(gone));
+        assert!(terminal_focused(fleet.cx));
+        click(fleet.cx, menu);
+        assert!(test_support::any_open(fleet.cx));
+        fleet.helm.push(change(meta(remaining), &[], &[gone]));
+        settle(fleet.cx);
+        assert!(!test_support::any_open(fleet.cx));
+        assert_eq!(fleet.selected().as_deref(), Some(remaining[0]));
+        fleet.go_live(index);
+        assert!(terminal_focused(fleet.cx));
+        keys(fleet.cx, "enter");
+        assert_eq!(fleet.input(index).len(), usize::from(gone == "b"), "{menu}");
+        keys(fleet.cx, "y");
+        assert_eq!(fleet.input(index), [letter("y", 89)]);
+    }
+}
+
 impl Fleet<'_> {
     /// The paths of the Deletes and Replaces the window sent since the last call. Every other command (the open
     /// session's seen mark, the remembered selection) is answered with success at once, as [`Fleet::deletes`] does.
@@ -3185,6 +3224,61 @@ mod voice {
         (cx, view, mic, agent, helm, transfers)
     }
 
+    /// When another session disappears, Escape and Enter aimed at its menu must neither stop the current turn nor
+    /// send the draft. Keep the real prompt editor and the fake agent stream in the dispatch path so both outcomes
+    /// would be observable even though the editor keeps focus after sending.
+    #[gpui::test]
+    fn auto_close_protects_the_live_prompt_and_turn(cx: &mut TestAppContext) {
+        let (cx, view, _mic, mut agent, mut helm) = live_editor(cx, None, vec![]);
+        cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("b")],
+            &[],
+        ));
+        agent.output(
+            farhelm_proto::direct_agent::DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 0,
+            },
+        );
+        settle(cx);
+        cx.simulate_input("next step");
+        test_support::show_next_frame(cx);
+        assert!(cx.update(|_, cx| view.read(cx).transcript().turn().is_some()));
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+            Some("next step")
+        );
+        click(cx, "session-menu-b");
+        assert!(test_support::any_open(cx));
+        helm.push(change(listing_meta(&["a"], 1, false), &[], &["b"]));
+        settle(cx);
+        assert!(!test_support::any_open(cx));
+        assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+        agent.received();
+        advance(cx, Duration::from_millis(500));
+        keys(cx, "escape enter");
+        assert!(agent.received().is_empty());
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+            Some("next step")
+        );
+        advance(cx, Duration::from_millis(1));
+        keys(cx, "enter");
+        let sent = agent.received();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [FakeDirectAgentRequest::Input {
+                    input: DirectAgentInput::SendPrompt { text, .. },
+                    delivered: true,
+                }] if text == "next step"
+            ),
+            "{sent:?}"
+        );
+    }
+
     /// The slash menu leaves focus in the editor. Escape must discard
     /// dictation without dismissing that menu, which a later press can
     /// still close once the double-Escape guard expires.
@@ -3212,6 +3306,32 @@ mod voice {
             cx.update(|_, cx| view.read(cx).draft(cx)),
             Some("/mo".into())
         );
+    }
+
+    /// Hands-free dictation keeps listening through an Escape aimed at the vanished menu. A deliberate later
+    /// Escape must still cancel it before it reaches the program.
+    #[gpui::test]
+    fn auto_close_keeps_dictation_listening(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        click(fleet.cx, "session-menu-b");
+        assert!(test_support::any_open(fleet.cx));
+        fleet.helm.push(change(meta(&["a"]), &[], &["b"]));
+        settle(fleet.cx);
+        assert!(!test_support::any_open(fleet.cx));
+        assert!(terminal_focused(fleet.cx));
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        keys(fleet.cx, "escape");
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        test_support::advance(fleet.cx, Duration::from_millis(501));
+        keys(fleet.cx, "escape");
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(fleet.input(0).is_empty());
     }
 
     /// A focus-taking menu owns the first Escape. After it closes, Escape discards

@@ -628,9 +628,9 @@ fn install_interceptor(cx: &mut App) {
 /// key it cancels on is judged by the rest as it would be with nothing armed (a held repeat stays a repeat).
 ///
 /// Before all of that, the focus coordinator records the key for "the user moved on" (`focus::note_press`), so that a
-/// layer the capture or a row's action closes is taken as closed by this press. A key it swallows, a repeat of a press
-/// that closed a layer, still goes to an armed capture first, which decides what a repeat does, and is then stopped
-/// before any row or binding acts on it.
+/// layer the capture or a row's action closes is taken as closed by this press. A key the closing guard takes still
+/// goes to an armed capture first, then stops before any row or binding acts on it. R-0Y33Y still counts a fresh key
+/// stopped after a menu disappeared.
 ///
 /// A key that finds focus outside an open layer that keeps Tab in, where a screen reader's request can put it, is
 /// swallowed the same way, and focus goes back (`focus::undo_stray_focus`). GPUI draws a changed window before it hands
@@ -641,18 +641,28 @@ fn install_interceptor(cx: &mut App) {
 /// GPUI's replay of a held-back chord key, which never reaches an interceptor, and on macOS the press of an accent key
 /// (a dead key). Dropping a listed shortcut's repeat is what R-QG05J wants for such a press too.
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    use crate::focus::PressGuard;
     let Some(down) = &event.key_down else {
         // GPUI synthesizes a logical modifier tap before delivering the
         // release to on_modifiers_changed. Leave that event alone.
         return;
     };
-    let (repeat, at) = crate::focus::note_press(down, window, cx);
+    // The whole direct-agent surface owns session keys, including a form's answer buttons (R-REG31).
+    let into_session = event.context_stack.iter().any(|context| {
+        context.contains(TERMINAL_CONTEXT) || context.contains(DIRECT_AGENT_CONTEXT)
+    }) && !crate::layers::focus_layer_open(window, cx);
+    let (guard, at) = crate::focus::note_press(down, into_session, window, cx);
     // After the press is recorded where focus was, so that its repeats count as held from elsewhere (R-TJPYT).
     let strayed = crate::focus::undo_stray_focus(window, cx);
-    let swallowed = repeat || strayed;
+    let swallowed = guard != PressGuard::Pass || strayed;
     let consumed = captured(down, window, cx);
     let cancelled = voice_cancellation(down, at, consumed, window, cx);
     if (consumed || swallowed) && !cancelled {
+        // A cancellation reports through the dictation branch below. The same press must never leave a second,
+        // trailing signal behind the first one (R-11XY6).
+        if guard == PressGuard::AutoClosed {
+            intercepted_interaction(&event.context_stack, window, cx);
+        }
         cx.stop_propagation();
         return;
     }
@@ -665,7 +675,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         // Holding a shortcut from before the session began waiting
         // gives no new evidence that the user saw it start waiting.
         if !down.is_held {
-            voice_interaction(&event.context_stack, window, cx);
+            intercepted_interaction(&event.context_stack, window, cx);
         }
         cx.stop_propagation();
     } else if down.is_held
@@ -704,12 +714,10 @@ fn stray_repeat(
     agent_takes_it || !WALKING_KEYS.contains(&keystroke.key.as_str())
 }
 
-// ---- Voice dictation ------------------------------------------------------------------------------------------------
-
-/// The pane's capture listener misses intercepted keys and never sees a
-/// modifier press. Use focus at the press, since the user can cancel
-/// dictation with Escape after moving elsewhere in the window.
-fn voice_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
+/// The pane's capture listener misses keys taken by the guard or dictation, and never sees a lone modifier.
+/// Reuse dictation's route to the pane for these presses. The key context at the press decides whether it counts
+/// there (R-0Y33Y), even when the recording started elsewhere.
+fn intercepted_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
     if path
         .iter()
         .any(|context| context.contains(SESSION_PANE_CONTEXT))
@@ -717,6 +725,8 @@ fn voice_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
         controller::interacted(window, cx);
     }
 }
+
+// ---- Voice dictation ------------------------------------------------------------------------------------------------
 
 /// The press accepted in the session window. Match its release even if the
 /// preference changed in the meantime or a menu has since taken focus.
@@ -971,7 +981,7 @@ pub(crate) fn voice_modifiers(
                 controller::press_modifier(window, cx).then_some(LonePress::Started)
             };
             if press.is_some() {
-                voice_interaction(&path, window, cx);
+                intercepted_interaction(&path, window, cx);
             }
             // A press during Send counts as interaction, but its
             // release must never send a later recording.
@@ -993,7 +1003,7 @@ pub(crate) fn voice_modifiers(
         ModifierEdge::Cancelled => {
             let path = window.context_stack();
             if discard_lone_press(cx) {
-                voice_interaction(&path, window, cx);
+                intercepted_interaction(&path, window, cx);
             }
         }
         _ => {}

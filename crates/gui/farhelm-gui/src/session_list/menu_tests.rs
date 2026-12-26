@@ -927,6 +927,53 @@ fn a_closing_menu_takes_its_open_submenu_with_it(cx: &mut TestAppContext) {
     push(&mut fake, &["a", "b"], &[(ended("b"), 0)], cx);
     assert!(!any_layer(cx));
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+    test_support::keys(cx, "enter");
+    assert!(
+        drawn(cx, "session-menu"),
+        "Enter still opens the focused button"
+    );
+}
+
+impl test_support::MainWindow<'_> {
+    /// Check the session really has focus and accepts input, so a missing stream or a focus leak cannot pass for
+    /// protecting the user from an accidental submit or interrupt.
+    pub(crate) fn assert_menu_guard(&mut self) {
+        assert!(!any_layer(self.cx));
+        assert!(test_support::terminal_focused(self.cx));
+        test_support::keys(self.cx, "enter escape");
+        assert_eq!(self.program_input(), 0);
+        test_support::keys(self.cx, "x");
+        assert_eq!(self.program_input(), 1);
+    }
+}
+
+/// Clicking into the durations leaves no opening key to guard. Even so, a key pressed just as both menus disappear
+/// must stay caught for the whole hold, however long the program underneath has had focus.
+#[gpui::test]
+fn a_press_caught_after_auto_close_stays_caught_while_held(cx: &mut TestAppContext) {
+    let mut main =
+        test_support::open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    main.terminal_live();
+    main.cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    for key in ["enter", "escape"] {
+        push(&mut main.helm, &["a", "b"], &[(session("b"), 0)], main.cx);
+        test_support::click(main.cx, "session-menu-b");
+        test_support::click(main.cx, "session-menu-mute");
+        assert_eq!(
+            focused_id(main.cx).as_deref(),
+            Some("session-menu-mute-hour")
+        );
+        push(&mut main.helm, &["a", "b"], &[(ended("b"), 0)], main.cx);
+        assert!(!any_layer(main.cx));
+        assert!(test_support::terminal_focused(main.cx));
+        test_support::keys(main.cx, key);
+        test_support::advance(main.cx, std::time::Duration::from_millis(501));
+        crate::focus_tests::held(main.cx, key);
+        assert_eq!(main.program_input(), 0, "{key}");
+        test_support::keys(main.cx, "enter");
+        assert_eq!(main.program_input(), 1);
+    }
 }
 
 /// Why this matters: a session's menu and its Delete question lie over the page with the terminal beside them. A screen

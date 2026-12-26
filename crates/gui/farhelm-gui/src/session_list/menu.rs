@@ -534,7 +534,9 @@ impl SessionList {
             Opening::Context(_) => focus::ReturnTo::Opener,
         };
         let opened = layers::open_popover(
-            Popover::menu(view, cx.focus_handle(), anchor, start.clone()).returns_to(returns_to),
+            Popover::menu(view, cx.focus_handle(), anchor, start.clone())
+                .guards_auto_close()
+                .returns_to(returns_to),
             &mark,
             window,
             cx,
@@ -558,6 +560,18 @@ impl SessionList {
     /// "Right-click" for a context menu). What every command chosen from the menu does first, at acceptance rather than
     /// at a reply. It closes the marked menu a right press on this row opened too, which is recorded as the row's menu.
     pub(super) fn close_menu(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = self.open_row_menu(key, window, cx) {
+            layers::close(menu, window, cx);
+        }
+    }
+
+    /// Both a command and an update can retire this menu, but neither may close a question that replaced it.
+    pub(super) fn open_row_menu(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &App,
+    ) -> Option<LayerId> {
         let open = self
             .current
             .current(cx)
@@ -565,7 +579,9 @@ impl SessionList {
             .borrow_mut()
             .still_open(key, window, cx);
         if let Some((menu, Opened::Menu)) = open {
-            layers::close(menu, window, cx);
+            Some(menu)
+        } else {
+            None
         }
     }
 
@@ -1052,8 +1068,8 @@ impl RowMenu {
     ///
     /// The close waits until the frame is done ([`RowMenu::close_after_drawing`]), as the marked menu's does
     /// ([`SessionList::marks_projected`]). The empty frame covers the time until then: it has no items, so none of
-    /// their handlers needs a check of its own. The close is the one a chosen command makes, and it takes an open
-    /// submenu with it and returns focus as usual (R-DK175).
+    /// their handlers needs a check of its own. The close takes an open submenu with it (R-9B0KF) and guards
+    /// the return to a session (R-7W585).
     fn unchanged(
         &mut self,
         groups: &[Vec<MenuEntry>],
@@ -1077,7 +1093,11 @@ impl RowMenu {
         let (list, key) = (self.list.clone(), self.key.clone());
         window.defer(cx, move |window, cx| {
             // The list may be gone with its window, and the menu with it.
-            let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
+            let _ = list.update(cx, |list, cx| {
+                if let Some(menu) = list.open_row_menu(&key, window, cx) {
+                    layers::close_auto(menu, window, cx);
+                }
+            });
         });
     }
 
