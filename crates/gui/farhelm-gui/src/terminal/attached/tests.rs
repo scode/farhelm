@@ -550,6 +550,28 @@ fn update(rev: u64, cols: u16, rows: u16, text: &str) -> [GridOutput; 2] {
     ]
 }
 
+/// Apply `rows`, committed as revision `rev` of a [`FITTED`] screen, to `owner`'s view inside the caller's window update,
+/// and return the address of the link now under the resting pointer.
+///
+/// Output sent through the fake stream is applied in an update of its own, and the test context draws a dirty window
+/// when an update returns, so a click that follows always meets the new frame. A test of the moment before that frame
+/// calls this and then [`test_support::click_before_redraw`] in one update.
+pub(in crate::terminal) fn output_before_redraw(
+    owner: &Entity<AttachedTerminal>,
+    rows: serde_json::Value,
+    rev: u64,
+    cx: &mut App,
+) -> Option<String> {
+    let rows = serde_json::from_value(serde_json::json!({"t":"rows","rows":rows})).unwrap();
+    let commit = serde_json::from_value(frame(rev, FITTED.0, FITTED.1)).unwrap();
+    let view = owner.read(cx).committed.clone();
+    let view = view.expect("the premise: the terminal shows its first screen");
+    view.update(cx, |view, cx| {
+        view.apply([rows, commit], cx).1.unwrap();
+        view.hovered_link().map(|link| link.uri.clone())
+    })
+}
+
 /// The size the old app's fit gives the test pane: 816 by 496 less 8 pixels of padding a side is 800 by 480; less the
 /// 14-pixel scrollbar column that is 786 pixels of 10-pixel cells and 480 pixels of 22-pixel rows.
 pub(in crate::terminal) const FITTED: (u16, u16) = (78, 21);
@@ -5922,7 +5944,7 @@ fn hostile_hyperlink_text_and_targets_stay_data(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_printed_address_extended_on_the_next_row_opens_its_new_address(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let (cols, rows) = FITTED;
+    let (cols, _) = FITTED;
     let pad = "x ".repeat(((cols as usize) - 15) / 2);
     let pad = format!(
         "{pad}{}",
@@ -5958,17 +5980,10 @@ fn a_printed_address_extended_on_the_next_row_opens_its_new_address(cx: &mut Tes
     });
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://bank.co/"));
 
-    let extend: GridOutput = serde_json::from_value(serde_json::json!({
-        "t":"rows","rows":[[1, {"w":false,"r":[[0,1,"m",[0,-1,-1]]]}]]
-    }))
-    .unwrap();
+    let extend = serde_json::json!([[1, {"w":false,"r":[[0,1,"m",[0,-1,-1]]]}]]);
     h.cx.update(|window, cx| {
-        let view = owner.read(cx).committed.clone().unwrap();
-        view.update(cx, |view, cx| {
-            let commit = serde_json::from_value(frame(2, cols, rows)).unwrap();
-            view.apply([extend, commit], cx).1.unwrap();
-            assert_eq!(view.hovered_link().unwrap().uri, "https://bank.com");
-        });
+        let hovered = output_before_redraw(&owner, extend, 2, cx);
+        assert_eq!(hovered.as_deref(), Some("https://bank.com"));
         test_support::click_before_redraw(on, window, cx);
     });
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://bank.co/"));

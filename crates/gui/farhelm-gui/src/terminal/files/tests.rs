@@ -27,7 +27,9 @@ use super::*;
 use crate::notices::{self, Notice};
 use crate::session;
 use crate::terminal::attached;
-use crate::terminal::attached::tests::{FITTED, Harness, frame, mouse_mode, resizes};
+use crate::terminal::attached::tests::{
+    FITTED, Harness, frame, mouse_mode, output_before_redraw, resizes,
+};
 use crate::test_support::{self, advance, redraw, settle};
 use crate::theme;
 
@@ -1403,25 +1405,45 @@ fn a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_chan
 }
 
 /// The press and release find the link again from the live text, so output that changes the path between the last
-/// frame and the click must decide the click, not the display still on screen. Specified: over a checked printed path,
-/// output rewriting its cells with another path is delivered and a click follows at once, with no frame asked for in
-/// between; the click is not admitted.
+/// frame and the click must decide the click, not the display still on screen. Otherwise the click would download a
+/// file whose name is no longer there. Specified: over a checked printed path with its display painted, output rewrites
+/// its cells with another path and a click follows before the next frame, while the old path's display is still held.
+/// Nothing is downloaded and no refusal shows, and the new path gets a check of its own.
+///
+/// NOTE: four checks each stop this click. The press compares the display's link with the one under the pointer, both
+/// when it records whether the display was visible and when it decides whether the click is about the file. The press
+/// also asks whether that link's own check is ready, and [`FileLinks::clicked`] asks again at the release. The test
+/// fails only once all four are gone.
 #[gpui::test]
 fn a_click_right_after_output_changed_the_path_is_judged_on_the_new_text(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.show(vec![row(0, "notes.txt", false)], None);
     let on = h.at_cell(2, 0);
     h.checked(on, "notes.txt", 10);
-    let rows = serde_json::json!({"t":"rows","rows":[row(0, "plans.txt", false)],"links":[]});
-    h.fake().output(serde_json::from_value(rows).unwrap());
-    let frame = frame(2, FITTED.0, FITTED.1);
-    h.fake().output(serde_json::from_value(frame).unwrap());
-    h.cx.run_until_parked();
-    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+    assert!(
+        h.display_counts(),
+        "the premise: a click on the old path would count"
+    );
+    let owner = h.owner.clone();
+    h.cx.update(|window, cx| {
+        let rows = serde_json::json!([row(0, "plans.txt", false)]);
+        let hovered = output_before_redraw(&owner, rows, 2, cx);
+        assert_eq!(
+            hovered.as_deref(),
+            Some("plans.txt"),
+            "the premise: the pointer is over the new path"
+        );
+        let drawn = owner.read(cx).disclosure_drawn();
+        assert!(
+            drawn.is_some_and(|drawn| drawn.get().is_some()),
+            "the premise: the old path's painted display is still held"
+        );
+        test_support::click_before_redraw(on, window, cx);
+    });
     settle(h.cx);
     let _fresh = h.check("plans.txt");
     assert_eq!(h.admitted(), Vec::<String>::new());
+    assert_eq!(h.refusal(), None);
 }
 
 /// The host can answer before the first disclosure frame. A click in that interval stays silent because the user

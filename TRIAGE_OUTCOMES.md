@@ -441,26 +441,6 @@
   same change as the card's wording fixes. About 80 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## changed-path-click-test-draws-first.md
-
-- Outcome: `fix code`
-- Assessment: If the text under your mouse changes just as you click a file path, Farhelm must not open the wrong file.
-  It behaves correctly today, but the test lets the screen refresh first, so a later mistake in that protection could go
-  unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/terminal/files/tests.rs:1373-1388 settles all work before the press, and GPUI's test mode
-  redraws changed windows then (vendor/gpui/src/app.rs ~2495-2509). The product code is right: the press compares the
-  shown link and requires the hover to be ready. The helper for clicking before a redraw (test_support.rs:907) is used
-  in that file only for another case (1497-1498); terminal/attached/tests.rs:5631 shows the technique. R-M5XPE lists
-  this test as its enforcement. Not verified: Not shown by breaking the guard and running the test. Bucket: `other`.
-  Other fits: no user effect today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Click before the redraw using the existing helper, and check that nothing opens. About 35 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-gui-sessions.md`
-
 ## closed-run-carry-test-never-closes.md
 
 - Outcome: `fix code`
