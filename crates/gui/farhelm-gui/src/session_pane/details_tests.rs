@@ -266,7 +266,7 @@ fn an_exit_without_a_code_reads_plain_exited_in_the_bar(cx: &mut TestAppContext)
     let exited = active("a", 120).status(json!({"state": "exited", "exit_code": null}));
     let collections = collections(snapshot(std::slice::from_ref(&exited), Vec::new()));
     let row: &SessionRow = collections.get::<SessionRow>("a").unwrap();
-    match Details::of(row, &collections, Some(TEST_NOW), Zone::UTC).status {
+    match Details::of(row, &collections, Some(TEST_NOW), Zone::UTC, None).status {
         Some(Status::Ended(ended)) => {
             assert_eq!((ended.words.as_str(), ended.host), ("Exited", None))
         }
@@ -326,7 +326,7 @@ fn a_stale_session_draws_no_badge_and_no_age(cx: &mut TestAppContext) {
     let decided = |fixture: &Fixture| {
         let collections = collections_of(fixture);
         let row: &SessionRow = collections.get::<SessionRow>(fixture.key).unwrap();
-        Details::of(row, &collections, Some(TEST_NOW), Zone::UTC)
+        Details::of(row, &collections, Some(TEST_NOW), Zone::UTC, None)
     };
     let fresh = decided(&active("a", 120));
     assert_eq!(

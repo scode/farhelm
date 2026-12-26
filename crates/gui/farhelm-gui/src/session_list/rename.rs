@@ -816,9 +816,9 @@ fn session_context(subject: &Subject, palette: &Palette, cx: &App) -> Option<Any
         Some(name) => format!("{}:{directory}", name.raw()),
         None => directory,
     });
-    let badge = status::badge(row, "rename-context-status".into());
+    let badge = status::badge_for(row, "rename-context-status".into(), cx);
     let status = Badge::word(badge.as_ref()).map(|word| {
-        let mark = status::live(row)
+        let mark = status::live_for(row, cx)
             .map(|live| live.mark(palette, false, row.stale, 0).into_any_element())
             .or_else(|| {
                 EndedGlyph::of(row).map(|ended| {

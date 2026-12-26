@@ -1577,7 +1577,7 @@ fn a_session_without_a_host_name_is_still_named_and_a_name_is_escaped() {
 #[test]
 fn the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only() {
     let now = Some(TEST_NOW);
-    let running = Band::of(&row_of(a(true)), now, Zone::UTC).expect("a band");
+    let running = Band::of(&row_of(a(true)), now, Zone::UTC, None).expect("a band");
     assert_eq!(
         running.status,
         Some(Status::Live(crate::session_list::status::Live::Running))
@@ -1587,6 +1587,7 @@ fn the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only() {
         &row_of(a(true).status(json!({"state": "exited", "exit_code": 0}))),
         now,
         Zone::UTC,
+        None,
     )
     .expect("a band");
     let Some(Status::Ended(ended)) = exited.status else {
@@ -1597,8 +1598,9 @@ fn the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only() {
         &row_of(a(true).status(json!({"state": "unknown"}))),
         now,
         Zone::UTC,
+        None,
     )
     .expect("a band");
     assert!(unknown.status.is_none() && unknown.age.is_some());
-    assert_eq!(Band::of(&row_of(a(false)), now, Zone::UTC), None);
+    assert_eq!(Band::of(&row_of(a(false)), now, Zone::UTC, None), None);
 }

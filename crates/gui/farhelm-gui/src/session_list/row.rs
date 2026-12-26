@@ -301,7 +301,7 @@ pub(crate) fn row(
     let compact = steps.compact;
     let id: SharedString = format!("{ROW_ID_PREFIX}{}", session.key).into();
     let title = HostText::from_host(row.info.title.as_str());
-    let badge = status::row_badge(row, format!("{id}-status").into());
+    let badge = status::row_badge_for(row, format!("{id}-status").into(), cx);
     let inks = Inks::of(palette, selected, row.stale);
     let marks = RowMarks::of(row, collections, selected, palette);
     let place = HelpPlace::Row { selected };
@@ -351,7 +351,7 @@ pub(crate) fn row(
     let muted = super::mute::label(row, steps.now, steps.zone);
     let words: Line = if compact {
         let clock = clock.as_ref().map(|clock| clock.name);
-        compact_help(&id, row, clock, muted.as_deref()).into()
+        compact_help(&id, row, clock, muted.as_deref(), cx).into()
     } else {
         match (Badge::word(badge.as_ref()), muted.as_deref()) {
             (Some(word), Some(muted)) => format!("{word} · {muted} — open this session"),
@@ -915,6 +915,7 @@ fn compact_help(
     row: &SessionRow,
     clock: Option<&'static str>,
     muted: Option<&str>,
+    cx: &App,
 ) -> HostSentence {
     let mut help = HostSentence::new(SharedString::from(format!("{row_id}-help")));
     let mut first = true;
@@ -930,7 +931,7 @@ fn compact_help(
         if let Some(host) = &ended.host {
             help = help.host(host);
         }
-    } else if let Some(live) = status::live(row) {
+    } else if let Some(live) = status::live_for(row, cx) {
         help = separate(help).text(live.word());
     } else if muted.is_some() {
         help = separate(help).text("Unclassified");

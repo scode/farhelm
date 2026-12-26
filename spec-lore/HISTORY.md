@@ -2465,6 +2465,10 @@ retired: R-ZP6WB
 - 2026-12-24 (R-CYJQ1, R-XDAA9): the promise of a warning about an unsupported filter was removed. It answered an old
   helm that ignored a filter; today's helm applies the list's query or refuses it; source: triage outcome
   `cut-session-list-wording-differs-from-spec.md`.
+- 2026-12-26 (R-G6GBH, R-S6QD9, R-ZYMSN): the window shows the open session's activity as read while its automatic mark
+  is in flight. New output used to turn the session unread briefly and close its menu. A manual Mark unread leaves the
+  pending mark in place because the helm applies the automatic mark first. Otherwise the session could turn unread, read
+  and unread again. Source was the maintainer's `TODO.md` entry for plan `sidebar-width-drag-and-read-state`.
 
 ## Deleting sessions
 

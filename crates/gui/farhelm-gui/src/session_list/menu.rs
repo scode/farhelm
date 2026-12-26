@@ -1191,9 +1191,9 @@ impl RowMenu {
                 list.rename_from_menu(&key, &mark, window, cx)
             });
         });
-        // Mark read or Mark unread, as the row's seen state reads now, for a live row only. The open session's own
-        // new output reads unread until its automatic mark comes back (R-G6GBH), so its menu can close on it.
-        let seen_item = seen::offered(row).map(|toggle| {
+        // New output on the open session leaves the label alone while the automatic
+        // mark is pending. A refusal can change it and close this menu (R-2805S).
+        let seen_item = seen::offered_for(row, cx).map(|toggle| {
             let (list, key) = (self.list.clone(), self.key.clone());
             MenuItem::new(
                 "session-menu-seen",
@@ -1351,7 +1351,13 @@ impl RowMenu {
         let agent = agent_name(row, Some(collections));
         let header = MenuHeader::new(
             &title,
-            summary(&self.key, row, environment.map(Environment::label), agent),
+            summary(
+                &self.key,
+                row,
+                environment.map(Environment::label),
+                agent,
+                cx,
+            ),
         );
         let actions = actions_label(&row.info.title);
         let mute = muted.map(|muted| self.mute_item(muted, busy, window, cx));
@@ -1711,6 +1717,7 @@ fn summary(
     row: &SessionRow,
     environment: Option<String>,
     agent: AgentName,
+    cx: &App,
 ) -> HostSentence {
     let mut summary = HostSentence::new(SharedString::from(format!("session-menu-summary-{key}")));
     summary = match agent {
@@ -1719,9 +1726,10 @@ fn summary(
         AgentName::Program(program) => summary.mono(&program),
     };
     if let Some(word) = status::Badge::word(
-        status::badge(
+        status::badge_for(
             row,
             SharedString::from(format!("session-menu-status-{key}")),
+            cx,
         )
         .as_ref(),
     ) {

@@ -280,7 +280,7 @@ fn the_last_lines_parts_are_none_when_empty() {
 /// explicit unknown otherwise — never a guess", and the noncompact row keeps the complete ended wording visible. The old
 /// app said so on the sidebar alone, keeping plain `Exited` elsewhere. Specified: an exit with no code paints
 /// `Exited (code unknown)`; with a stop annotation its sentence is named `Exited (code unknown) — stopped by user`; an
-/// exit with code 17 paints `Exited (code 17)`; and `status::badge`, which the quick switcher and the menu header draw
+/// exit with code 17 paints `Exited (code 17)`; and `status::badge_for`, which the quick switcher and the menu header draw
 /// from, still says plain `Exited` for the exit with no code (which surfaces call it is not checked here).
 #[gpui::test]
 fn an_exit_without_a_code_says_the_code_is_unknown_on_the_row(cx: &mut TestAppContext) {
@@ -301,7 +301,7 @@ fn an_exit_without_a_code_says_the_code_is_unknown_on_the_row(cx: &mut TestAppCo
     );
     assert!(row_texts(&nodes, "c").contains(&"Exited (code 17)".to_owned()));
 
-    let elsewhere = status::badge(&rows[0].row(), "elsewhere".into());
+    let elsewhere = cx.update(|_, cx| status::badge_for(&rows[0].row(), "elsewhere".into(), cx));
     match elsewhere {
         Some(status::Badge::Ended { line, .. }) => assert_eq!(line.accessible_text(), "Exited"),
         _ => panic!("an exit is an ended badge"),

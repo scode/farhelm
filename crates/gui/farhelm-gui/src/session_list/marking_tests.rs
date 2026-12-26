@@ -197,11 +197,11 @@ fn each_metadata_action_takes_the_rows_its_own_menu_would() {
     let exited = session("e")
         .status(json!({"state": "exited", "exit_code": 0}))
         .row();
-    let takes = |action: MetadataAction, row| action.target("k", row).is_some();
+    let takes = |action: MetadataAction, row| action.target("k", row, None).is_some();
     assert!(takes(MetadataAction::Pin, &unpinned) && !takes(MetadataAction::Pin, &pinned));
     assert!(takes(MetadataAction::Unpin, &pinned) && !takes(MetadataAction::Unpin, &unpinned));
     assert_eq!(
-        MetadataAction::Read.target("c", &unseen),
+        MetadataAction::Read.target("c", &unseen, None),
         Some(Target {
             key: "c".into(),
             write: Write::Seen(Toggle::Read(200)),
@@ -209,7 +209,7 @@ fn each_metadata_action_takes_the_rows_its_own_menu_would() {
     );
     assert_eq!(
         MetadataAction::Unpin
-            .target("b", &pinned)
+            .target("b", &pinned, None)
             .map(|target| target.write),
         Some(Write::Pin(false))
     );
@@ -247,7 +247,8 @@ fn an_action_keeps_its_drawn_targets_still_shown_and_marked_and_gains_none() {
 /// not, so some action always applies while any mark is shown, and the ⋯-omitted case of the old app (marks that only
 /// retired containers held) has no rows to reach it yet. Specified: of a (unpinned), b (pinned, unseen) and c (marked
 /// but not shown), with a and b shown, the frame shows a and b and offers Pin (a), Unpin (b), Mark read (b, at the
-/// activity its row shows), Mute (both), and Mark unread (a). With a alone,
+/// activity its row shows), Mute (both), and Mark unread (a). While b's automatic read is pending,
+/// the marked menu must agree with b's own menu and offer Mark unread for both rows. With a alone,
 /// only its Pin, Mute and Mark unread remain.
 /// (While marks do not count, with Hosts shown or a failed listing, the list projects nothing at all; the running tests
 /// cover that.)
@@ -284,7 +285,7 @@ fn a_frame_counts_and_offers_only_the_marks_it_shows() {
             })
             .collect()
     }
-    let all = project(&listed, &marks);
+    let all = project(&listed, &marks, |_| None);
     assert_eq!(&all.shown[..], ["a", "b"]);
     assert_eq!(
         offered(&all),
@@ -308,7 +309,16 @@ fn a_frame_counts_and_offers_only_the_marks_it_shows() {
         "Mark read carries the activity drawn"
     );
 
-    let one = project(&listed, &marked(&["a"]));
+    let pending = project(&listed, &marks, |row| {
+        (row.info.id == "b").then(|| row.info.effective_activity())
+    });
+    let toggles: Vec<_> = offered(&pending)
+        .into_iter()
+        .filter(|(action, _)| matches!(action, MetadataAction::Read | MetadataAction::Unread))
+        .collect();
+    assert_eq!(toggles, [(MetadataAction::Unread, vec!["a", "b"])]);
+
+    let one = project(&listed, &marked(&["a"]), |_| None);
     assert_eq!(&one.shown[..], ["a"]);
     assert_eq!(
         offered(&one),

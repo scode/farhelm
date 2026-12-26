@@ -139,7 +139,7 @@ impl Row {
             host: row.host,
             host_name: bulk::host_name(row, collections),
             title: HostText::from_host(row.info.title.as_str()),
-            status: Status::of(row),
+            status: Status::of(row, super::seen::pending(row, cx)),
             guard: stop::guard(row),
             consequence: stop::consequence(row),
             eligibility,

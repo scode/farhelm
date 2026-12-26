@@ -2271,6 +2271,47 @@ fn a_status_word_change_rewords_the_question_in_place(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
 }
 
+/// Only a change to the displayed status should reword a bulk question. A refusal
+/// brings back the unread status without a store push, and the user's old answer
+/// must then wait for a frame showing the new words (R-G7ACS, R-45WFZ).
+#[gpui::test]
+fn only_a_refused_read_mark_rewords_the_bulk_question(cx: &mut TestAppContext) {
+    let idle = || session("a").status(json!({"state": "idle"}));
+    let (mut fake, _list, cx) = open_list(cx, rows(vec![idle(), session("b")]));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(status_words(cx, "a").contains(&"Idle".to_owned()));
+
+    push(&mut fake, &["a", "b"], &[(idle().activity(250), 0)], cx);
+    let commands = fake.commands();
+    let [mark] = &commands[..] else {
+        panic!("expected one automatic read, got {commands:?}");
+    };
+    assert_eq!(mark.path, "/api/sessions/a/seen");
+    assert_eq!(mark.body, Some(json!({"seen_activity_at": 250})));
+    assert!(status_words(cx, "a").contains(&"Idle".to_owned()));
+    show_next_frame(cx);
+    fake.reply(mark.id, 500, None);
+    test_support::settle(cx);
+
+    // A raw key skips the frame that the normal keys helper presents before input.
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::press(cx, "enter", false);
+    test_support::release(cx, "enter");
+    assert!(fake.commands().is_empty());
+    assert!(status_words(cx, "a").contains(&"Idle — new output".to_owned()));
+    test_support::keys(cx, "enter");
+    test_support::settle(cx);
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/a?refuse_if_tabs_open=true")]
+    );
+}
+
 /// Why this matters: the bulk question can stay open while agents work, so a listing can reword it after the user has
 /// moved focus inside it, onto Cancel to back out, say. Closing it and asking again, as this port once did, put focus
 /// back on a starting answer each time; a reword in place must leave it on the control the user chose, and the answers

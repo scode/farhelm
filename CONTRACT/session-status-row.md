@@ -133,12 +133,16 @@ part; each harness's own status reading is in its harness part.
 **Seen and unseen**
 
 - R-S6QD9: Seen state is one helm-stored seen record per session (activity stamp plus the helm time it was marked; no
-  new mark time while its host is unreachable, R-ZYMSN), shared by every client; no client keeps its own copy.
+  new mark time while its host is unreachable, R-ZYMSN), shared by every client. No client keeps its own copy beyond the
+  temporary display of an automatic read mark in flight (R-G6GBH).
 - R-ZYMSN: A session is unseen when no seen record exists or its latest activity is newer than both its recorded
-  activity stamp and the helm time it was marked seen; otherwise seen (clock-skew and unreachable-host gaps in detail).
+  activity stamp and the helm time it was marked seen (clock-skew and unreachable-host gaps in detail). Otherwise it is
+  seen. This window also treats activity covered by the open session's pending automatic mark as seen (R-G6GBH).
 - R-G6GBH: Opening a session records its activity as seen (one marked unread that a reconnect or an app start shows
   again aside, R-91S3P), activity advancing while it stays open re-records it, and leaving an open seen running session
-  refreshes its seen mark, regardless of window focus.
+  refreshes its seen mark, regardless of window focus. From dispatch of an opening or activity-advance mark, every
+  status surface in this window shows that activity as seen until the helm replies to the latest mark or the UI session
+  resets (R-51HMW). Refusal restores the helm's state.
 - R-PB3GC: Opening and activity-advance marking apply to every session, stale or ended included, and the on-leave
   refresh only to a seen, unmuted running one; the helm refuses to mark retired containerized sessions seen.
 - R-X848T: A live row's actions menu offers a Mark read / Mark unread toggle, also reachable by clicking the status dot,
@@ -656,8 +660,11 @@ The record holds the activity stamp current when the session was last marked see
 time of the latest mark taken while the session's host was reachable (connected, with its latest session list fetched),
 or nothing at all if no client has marked it (or after Mark unread). A session without a record that an app start or a
 reconnect brings back as the open one stays unread (R-91S3P). The helm keeps it and shares it with every client the same
-way as the list order and the last-selected session (the session-list part), so a window shows the same colour after a
-restart or reconnect as before it.
+way as the list order and the last-selected session (the session-list part), so the same recorded state shows the same
+colour after a restart or reconnect.
+
+The helm remains authoritative. The window shows activity as read while an automatic mark for the open session is in
+flight. A restart or reconnect discards that temporary state and uses the helm's record (R-G6GBH, R-51HMW).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mark_seen_route_records_and_clears_the_stamp,
 test:crates/farhelm-helm/src/store.rs::the_seen_mark_time_only_moves_forward_and_alone_is_no_change,
@@ -669,7 +676,8 @@ Comparing latest activity against the helm's mark time keeps held supervisor act
 turning the session unseen when published later. Accepted gap: on a remote host whose clock differs from the helm's,
 cross-machine clock skew can briefly keep post-mark activity reading as seen (host clock behind) or let pre-mark
 activity still read as unseen (host clock ahead): held-back activity after any mark, and any activity shortly before the
-end of a mute that ended by its timer.
+end of a mute that ended by its timer. The window also treats the activity covered by a pending automatic mark for the
+open session as seen (R-G6GBH).
 
 Accepted gap: a mark taken while the session's host is not reachable (not connected, or connected but its latest session
 list not yet fetched), whether by opening it, Mark read, leaving it, or a mute ending, records no new mark time, because
@@ -688,8 +696,25 @@ A session open in a window behind other apps is recorded as seen the same way as
 open session that was manually marked unread does not refresh it, and a reconnect or an app start that shows it again
 does not count as opening it (R-91S3P).
 
+As soon as the window sends an automatic mark on opening or new output, every status surface treats that activity as
+read (R-51HMW). This includes the dot, open menu, details bar, stale band, collapsed group, quick switcher and bulk
+questions. A refresh on leaving has no such effect. Only the latest opening or activity-advance mark's reply for that
+session or a UI-session reset ends this local display. If the helm refuses, the window goes back to what the helm
+reports.
+
+Mark unread pressed meanwhile waits its turn after the automatic mark (R-17MA0). It leaves the pending mark in place so
+the session turns unread once and stays unread as R-91S3P says.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_click_opens_a_session_remembers_it_and_marks_it_seen_once,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::the_open_menu_and_dot_stay_read_until_the_latest_mark_is_refused,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_collapsed_group_and_the_switcher_follow_an_automatic_mark,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::the_stale_band_follows_the_dot_through_a_refusal,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::opening_marks_read_immediately_and_a_reset_forgets_the_write,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_leave_refresh_and_an_unsent_mark_create_no_pending_read,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_refused_read_mark_rewords_the_suspend_question,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_frame_counts_and_offers_only_the_marks_it_shows,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_manual_unread_during_an_automatic_mark_turns_the_row_unread_once,
 test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_carried_open_session_is_marked_seen_as_its_output_arrives,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::leaving_an_open_running_session_that_reads_seen_marks_it_once_more,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_app_start_leaves_a_session_marked_unread_unread,
@@ -728,6 +753,7 @@ connects for example, counts as new output.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_manual_unread_of_the_open_session_sticks_until_the_user_returns_or_output_arrives,
+test:crates/gui/farhelm-gui/src/session_list/seen_tests.rs::a_manual_unread_during_an_automatic_mark_turns_the_row_unread_once,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_app_start_leaves_a_session_marked_unread_unread,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_session_brought_back_after_an_empty_first_list_stays_unread,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_notice,

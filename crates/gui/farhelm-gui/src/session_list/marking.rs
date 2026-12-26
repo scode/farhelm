@@ -315,7 +315,12 @@ impl MetadataAction {
     /// retired containerized session is no target of any of them, since it supports Delete only
     /// ([`super::retired`]); answering here keeps the bar's offers, its ⋯ and the targets in agreement, as the old
     /// `applies` did by refusing such a row first.
-    pub(super) fn target(self, key: &str, row: &SessionRow) -> Option<Target> {
+    pub(super) fn target(
+        self,
+        key: &str,
+        row: &SessionRow,
+        pending: Option<i64>,
+    ) -> Option<Target> {
         if super::retired::is(row) {
             return None;
         }
@@ -325,10 +330,10 @@ impl MetadataAction {
             MetadataAction::Mute => (!status::muted(row)).then_some(Write::Mute),
             MetadataAction::Unmute => status::muted(row).then_some(Write::Unmute),
             MetadataAction::MoveGroup => Some(Write::Group),
-            MetadataAction::Read => seen::offered(row)
+            MetadataAction::Read => seen::offered(row, pending)
                 .filter(|toggle| matches!(toggle, Toggle::Read(_)))
                 .map(Write::Seen),
-            MetadataAction::Unread => seen::offered(row)
+            MetadataAction::Unread => seen::offered(row, pending)
                 .filter(|toggle| matches!(toggle, Toggle::Unread))
                 .map(Write::Seen),
         }?;
@@ -418,9 +423,14 @@ pub(super) struct Offer {
 
 /// What one frame shows of `marks` over `listed`, the rows the list shows in their order ([`Projection`]). The list
 /// projects nothing while marks do not count (the Hosts panel shows, or its listing is not available: R-PTEYX, "a
-/// failed listing exposes no targets"); the stored marks are kept either way. This projects row facts
-/// only. Call [`Projection::project_hosts`] before using Stop or the environment actions.
-pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
+/// failed listing exposes no targets"); the stored marks are kept either way. The pending mark matters here too,
+/// since a bulk action can only target rows that offer the same toggle. Call [`Projection::project_hosts`] before
+/// using Stop or the environment actions.
+pub(super) fn project(
+    listed: &[Listed],
+    marks: &Marks,
+    pending: impl Fn(&SessionRow) -> Option<i64>,
+) -> Projection {
     let displayed: Vec<&str> = listed.iter().map(|session| session.key).collect();
     let shown = effective(&displayed, marks);
     let offers = MetadataAction::ALL
@@ -429,7 +439,7 @@ pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
             let targets: Vec<Target> = listed
                 .iter()
                 .filter(|session| marks.contains(session.key))
-                .filter_map(|session| action.target(session.key, session.row))
+                .filter_map(|session| action.target(session.key, session.row, pending(session.row)))
                 .collect();
             (!targets.is_empty()).then_some(Offer { action, targets })
         })
@@ -964,7 +974,8 @@ impl SessionList {
         .into_iter()
         .filter(|(action, ..)| offers_stop || *action != bulk::Lifecycle::Stop)
         .map(|(action, id, help, tier, focus, frame)| {
-            let drawn = bulk::DrawnAction::capture(action, &shown, store.entity_id(), collections);
+            let drawn =
+                bulk::DrawnAction::capture(action, &shown, store.entity_id(), collections, cx);
             let unavailable = drawn.unavailable();
             let drawn = frame.capture(drawn, unavailable.is_some(), window);
             let list = cx.weak_entity();
@@ -990,7 +1001,7 @@ impl SessionList {
         // While no marked session could start from here, it is drawn unavailable and says why, as Stop and Delete do
         // while every environment they would act on is being deleted.
         let start = self.marking.offers_start().then(|| {
-            let drawn = bulk::DrawnStart::capture(&shown, store.entity_id(), collections);
+            let drawn = bulk::DrawnStart::capture(&shown, store.entity_id(), collections, cx);
             let wait = menu::launch_wait(cx);
             let unavailable = wait.or_else(|| drawn.unavailable());
             let drawn = self
@@ -1437,7 +1448,8 @@ impl MarkedMenu {
         let store_id = store.entity_id();
         let mut drawn = Vec::new();
         if offers_start {
-            let start = bulk::DrawnStart::capture(&shown, store_id, store.read(cx).collections());
+            let start =
+                bulk::DrawnStart::capture(&shown, store_id, store.read(cx).collections(), cx);
             let wait = menu::launch_wait(cx);
             let unavailable = wait.or_else(|| start.unavailable());
             let start = items
@@ -1487,8 +1499,13 @@ impl MarkedMenu {
                 bulk::Lifecycle::Stop => (&items.stop, &mut items.stop_frame),
                 bulk::Lifecycle::Delete => (&items.delete, &mut items.delete_frame),
             };
-            let captured =
-                bulk::DrawnAction::capture(action, &shown, store_id, store.read(cx).collections());
+            let captured = bulk::DrawnAction::capture(
+                action,
+                &shown,
+                store_id,
+                store.read(cx).collections(),
+                cx,
+            );
             let unavailable = captured.unavailable();
             let captured = frame.capture(captured, unavailable.is_some(), window);
             let words = unavailable.unwrap_or(help);

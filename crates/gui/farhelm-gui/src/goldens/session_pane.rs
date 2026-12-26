@@ -513,7 +513,7 @@ pub(super) fn session_details_bars(state: &SceneState, _: &mut Window, cx: &mut 
         .unwrap_or_default()
         .iter()
         .filter_map(|key| collections.get::<SessionRow>(key))
-        .map(|row| Details::of(row, collections, now, local_time::zone(cx)))
+        .map(|row| Details::of(row, collections, now, local_time::zone(cx), None))
         .collect();
     let narrow = shown.first().cloned();
     div()
@@ -571,7 +571,7 @@ pub(super) fn session_details_copy_warning(
     let collections = store.read(cx).collections();
     let shown = collections
         .get::<SessionRow>("a")
-        .map(|row| Details::of(row, collections, now, local_time::zone(cx)));
+        .map(|row| Details::of(row, collections, now, local_time::zone(cx), None));
     div()
         .w(px(620.))
         .pt(px(48.))
@@ -826,7 +826,7 @@ fn draw_unavailable_cards(
             |_| None,
             zone,
         );
-        let band = Band::of(&row, now, zone).map(|band| band.draw(theme::palette(cx)));
+        let band = Band::of(&row, now, zone, None).map(|band| band.draw(theme::palette(cx)));
         let card = draw(
             Drawn {
                 key,

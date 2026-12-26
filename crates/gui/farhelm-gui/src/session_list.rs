@@ -337,6 +337,8 @@ pub struct SessionList {
     /// Redraws the list when the Delete notice band changes ([`delete_notice::observe`]): Dismiss changes nothing else
     /// the list reads.
     _delete_notice: Subscription,
+    /// A refusal changes both the drawn rows and the wording of an open bulk question.
+    _pending_seen: Subscription,
     /// The pulse's ticks (see the module docs), held exactly while the window is active and some listed row pulses.
     /// Taken and dropped at the top of each frame, before the frame reads its step, as the terminal cursor's blink
     /// is: everything that decides it (the store, the connection, the window's activation) redraws the list when it
@@ -519,6 +521,10 @@ impl SessionList {
             _selection: selection,
             _host_status: crate::hosts::status::observe_changes(cx),
             _delete_notice: delete_notice::observe(cx),
+            _pending_seen: seen::observe(cx, |list: &mut Self, cx| {
+                list.reconcile_bulk_question(cx);
+                cx.notify();
+            }),
             pulse: None,
             spinner: None,
             clock: None,
@@ -682,12 +688,12 @@ impl SessionList {
         self.name_open_session(cx);
         self.reconcile_bulk_question(cx);
         if let Some((key, activity)) = left {
-            selection::mark_seen(&key, activity, cx);
+            selection::refresh_on_leave(&key, activity, cx);
         }
         if let Some((stamped, send)) = seen {
             self.current.current(cx).stamped = stamped;
             if let Some((key, activity)) = send {
-                selection::mark_seen(&key, activity, cx);
+                seen::mark_open(&key, activity, cx);
             }
         }
     }
@@ -1084,7 +1090,8 @@ impl Render for SessionList {
                     drag_state.sweep_may_go_back();
                 }
             }
-            let projection = exposed.then(|| marking::project(&listed, &current.marks));
+            let projection = exposed
+                .then(|| marking::project(&listed, &current.marks, |row| seen::pending(row, cx)));
             self.moves = if exposed { moves } else { HashMap::new() };
             // The rows a drag may land beside, and whose grips may drag them: the movable pins, in the order drawn, and
             // none while the rows are not shown or the listing is unavailable (`pin_drag`'s "The list cancels too"). A

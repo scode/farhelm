@@ -632,6 +632,7 @@ impl SessionPane {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::voice::controller::register(window, cx);
         let mut observing = vec![
+            session_list::seen::observe(cx, |_, cx| cx.notify()),
             cx.observe_global_in::<LocalState>(window, Self::sync),
             cx.observe_global_in::<Chosen>(window, Self::sync),
             // A hidden session's successful Delete or Replace can follow a filtered push with no further
@@ -1288,9 +1289,9 @@ impl Render for SessionPane {
         // The stale band, from the store's row too, with the viewer's clock.
         let now = age::seconds(ticker::wall_now(cx));
         let zone = local_time::zone(cx);
-        let band = stored
-            .as_ref()
-            .and_then(|row| unavailable::Band::of(row, now, zone));
+        let band = stored.as_ref().and_then(|row| {
+            unavailable::Band::of(row, now, zone, session_list::seen::pending(row, cx))
+        });
         let deleting = delete::in_flight(&key, cx);
         // The unavailable card's heading turns the spinner too, as the old card's did.
         let spins = (deleting.is_some() || outcome::spins(&key, cx) || notice.is_some())
@@ -1483,9 +1484,15 @@ impl SessionPane {
         let zone = local_time::zone(cx);
         let shown = session::current_store(cx).and_then(|store| {
             let collections = store.read(cx).collections();
-            collections
-                .get::<SessionRow>(key)
-                .map(|row| details::Details::of(row, collections, now, zone))
+            collections.get::<SessionRow>(key).map(|row| {
+                details::Details::of(
+                    row,
+                    collections,
+                    now,
+                    zone,
+                    session_list::seen::pending(row, cx),
+                )
+            })
         });
         let pulses =
             shown.as_ref().is_some_and(details::Details::pulses) && ticker::is_active(window, cx);

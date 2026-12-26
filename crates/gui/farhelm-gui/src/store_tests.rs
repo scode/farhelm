@@ -218,7 +218,7 @@ fn a_staged_session_shows_the_scenarios_age_and_folder_and_another_is_untouched(
     assert_eq!(staged.info.cwd, "~/src/farhelm");
     let store = current_store(cx).unwrap();
     let collections = cx.update(|cx| store.read(cx).collections().clone());
-    let details = Details::of(&staged, &collections, Some(anchor), Zone::UTC);
+    let details = Details::of(&staged, &collections, Some(anchor), Zone::UTC, None);
     assert_eq!(details.age.map(|age| age.short), Some("2m".to_owned()));
     assert_eq!(
         details.directory.shown,

@@ -422,8 +422,10 @@ A Restart/Replace question (R-4B1FS) does not share this gap: a session whose li
 runs again, or that can no longer be started leaves the question with a line on its row.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_reword_replaces_the_failed_run,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_refused_read_mark_rewords_the_suspend_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_question_narrows_and_closes_without_regaining_hosts,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_changed_target_rewords_the_question_which_never_gains_one,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::only_a_refused_read_mark_rewords_the_bulk_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_outlives_the_tab_it_was_asked_about,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_confirmation_rechecks_the_host_before_reword,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
