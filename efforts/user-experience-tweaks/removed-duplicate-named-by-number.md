@@ -30,3 +30,8 @@ The plan `host-settings-keep-edits` says that "an entry that isn't listed" keeps
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.
+
+Keep Retry explicit. Check both the explanation and the remedy in Hosts, the session card and setup progress.
+`duplicate_remedy` still handles SSH before checking whether the other row is gone. Give SSH the same Retry-only advice
+as setup and Update once that row is gone, and align R-JWFRY. Check this alongside
+`helm-refusal-names-destination-of-environments.md`.

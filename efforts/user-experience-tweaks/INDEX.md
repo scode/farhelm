@@ -5,21 +5,21 @@
 - [Agent commands](#agent-commands) (20)
 - [Agent setup and restart](#agent-setup-and-restart) (16)
 - [Checkouts and trash](#checkouts-and-trash) (14)
-- [Containers and sandboxes](#containers-and-sandboxes) (35)
+- [Containers and sandboxes](#containers-and-sandboxes) (36)
 - [Conversations and agent activity](#conversations-and-agent-activity) (43)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (9)
-- [Host setup and connections](#host-setup-and-connections) (52)
-- [Installation and updates](#installation-and-updates) (24)
+- [Host setup and connections](#host-setup-and-connections) (54)
+- [Installation and updates](#installation-and-updates) (26)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (26)
 - [Launch templates](#launch-templates) (21)
-- [Launcher](#launcher) (50)
+- [Launcher](#launcher) (52)
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
 - [Sessions and window controls](#sessions-and-window-controls) (72)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (16)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (17)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
 - [Tunnels](#tunnels) (7)
 
@@ -232,6 +232,9 @@
   (`direct_agent/view.rs:541`), with no progress or time, so a slow clone looks hung.
 
 ## Containers and sandboxes
+
+- [`snapshot-disk-advice-for-existing-host.md`](snapshot-disk-advice-for-existing-host.md) — Snapshot preparation
+  suggests enlarging a disk that cannot grow.
 
 - [`mistyped-container-user-gives-no-reason.md`](mistyped-container-user-gives-no-reason.md) — If a container recipe
   names a login user that its image lacks, the build fails with 'container setup failed (exit status 2): no error
@@ -660,6 +663,12 @@
 
 ## Host setup and connections
 
+- [`version-mismatch-advice-in-hosts.md`](version-mismatch-advice-in-hosts.md) — Version mismatch advice sends users
+  away from Update in Hosts.
+
+- [`keep-connection-edits-between-sections.md`](keep-connection-edits-between-sections.md) — Host settings loses an
+  unsaved SSH address or alias on a section switch.
+
 - [`host-errors-show-line-break-codes.md`](host-errors-show-line-break-codes.md) — When a recipe build or a
   leftover-container request fails with several lines of output, Settings joins them into one block with the literal
   text '<U+000A>' between the lines.
@@ -868,6 +877,12 @@
   sections.
 
 ## Installation and updates
+
+- [`linux-uninstall-names-missing-menu.md`](linux-uninstall-names-missing-menu.md) — Linux uninstall sends sandbox users
+  to a menu item that does not exist.
+
+- [`update-ready-announcement-lingers.md`](update-ready-announcement-lingers.md) — A screen reader can repeat an old
+  Update ready announcement.
 
 - [`reinstall-command-only-in-hover.md`](reinstall-command-only-in-hover.md) — When the app can no longer update itself,
   the steps and the terminal command are shown only while hovering the version. They can't be selected or copied, and
@@ -1146,6 +1161,12 @@
   the whole sequence away.
 
 ## Launcher
+
+- [`launch-wait-looks-like-folder-lookup.md`](launch-wait-looks-like-folder-lookup.md) — A queued launch looks like an
+  ordinary checkout folder lookup.
+
+- [`model-change-moves-restart-controls.md`](model-change-moves-restart-controls.md) — The Changed marker moves controls
+  under a click in **Restart with…**.
 
 - [`no-recipes-launcher-dead-end.md`](no-recipes-launcher-dead-end.md) — A first-time user picks New container or New
   sandbox, the Recipe list does not open, Launch says "Choose a recipe before launching", and nothing says that recipes
@@ -1839,6 +1860,9 @@
   session does not have.
 
 ## Settings and configuration transfer
+
+- [`settings-scrolls-past-refused-save.md`](settings-scrolls-past-refused-save.md) — When a switch fails to save on
+  close, Settings can scroll the explanation out of view.
 
 - [`refused-settings-save-shows-no-reason.md`](refused-settings-save-shows-no-reason.md) — Turning on ntfy alerts
   without a topic and pressing Save looks like nothing happened: the refusal is drawn at the bottom of the long
