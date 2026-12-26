@@ -493,17 +493,27 @@ fn a_bad_answer_is_refused_and_the_form_still_waits() {
 /// own schema has (R-650Q4, R-AE47K).
 ///
 /// Specified: a driver restored from what the one that took the form saved
-/// lists the same form, unchanged, and an answer given to it is sent under
-/// the original ID and names. The next form gets an ID of its own.
+/// lists the same form, including the blank line in its suggestion. Taking
+/// that suggestion sends the displayed text under the original ID and names.
+/// The next form gets an ID of its own.
 #[test]
 fn a_restored_driver_answers_the_form_the_saved_one_held() {
     let mut agent = mid_turn();
     agent.line(form(
         json!("call/7"),
-        json!({ "q1_other": { "type": "string", "title": "Other" } }),
+        json!({ "q1_other": { "type": "string", "title": "Other",
+            "default": "Subject\r\n\r\nBody", "maxLength": 13 } }),
     ));
     let before = agent.driver.view().pending_questions;
     assert_eq!(before.len(), 1, "premise");
+    let QuestionFieldKind::Text {
+        default: Some(suggestion),
+        ..
+    } = &before[0].fields[0].kind
+    else {
+        panic!("expected a suggested answer");
+    };
+    assert_eq!(suggestion, "Subject\n\nBody");
     agent.driver = AcpDriver::restore(
         &ADAPTER,
         agent.driver.save(),
@@ -516,13 +526,13 @@ fn a_restored_driver_answers_the_form_the_saved_one_held() {
         .input(respond(
             &question(0),
             QuestionAction::Submit,
-            vec![("f1", text("Cocoa"))],
+            vec![("f1", text(suggestion))],
         ))
         .expect("taken");
     assert_eq!(
         agent.sent[sent..],
         [json!({ "jsonrpc": "2.0", "id": "call/7",
-                 "result": { "action": "accept", "content": { "q1_other": "Cocoa" } } })]
+                 "result": { "action": "accept", "content": { "q1_other": "Subject\n\nBody" } } })]
     );
     agent.line(note_form(json!(8)));
     assert_eq!(waiting(&agent), [question(1)]);
@@ -859,6 +869,46 @@ fn an_unreadable_form_is_not_quoted() {
     let mut agent = mid_turn();
     let (_, events) = step_raw(&mut agent, b"Loading plugins");
     assert!(only_warning(&events, "a banner").contains("Loading plugins"));
+}
+
+/// A default can go straight back to the agent. Only ordinary line breaks
+/// in a multi-line field are safe to leave in it, and a CRLF mustn't let
+/// a short suggestion pass the minimum length (R-FW5K0).
+#[test]
+fn only_plain_text_defaults_take_line_breaks() {
+    let mut agent = mid_turn();
+    agent.line(form(
+        json!(1),
+        json!({"note": {"type": "string", "default": "Subject\n\nBody"}}),
+    ));
+    assert_eq!(waiting(&agent), [question(0)]);
+
+    let decline = |property: Value, why: &str| {
+        let mut agent = mid_turn();
+        let (sent, events) = step(&mut agent, form(json!(2), json!({"note": property})));
+        assert_eq!(sent, [refused(json!(2), "decline")], "{property}");
+        let warning = only_warning(&events, "unsafe or short default");
+        assert!(warning.contains(why), "{property}: {warning}");
+        assert!(waiting(&agent).is_empty());
+    };
+    decline(
+        json!({"type": "string", "default": "a\r\nb", "minLength": 4}),
+        "breaks its own rules",
+    );
+    for ch in ["\t", "\r", "\r\r\n", "\u{2028}", "\u{2029}"] {
+        decline(
+            json!({"type": "string", "default": format!("a{ch}b")}),
+            "hidden characters",
+        );
+    }
+    for format in ["date", "date-time", "email", "uri"] {
+        for ch in ["\n", "\r\n", "\r"] {
+            decline(
+                json!({"type": "string", "format": format, "default": format!("a{ch}b")}),
+                "hidden characters",
+            );
+        }
+    }
 }
 
 /// Why: a form Farhelm can only partly show would have the user answer

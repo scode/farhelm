@@ -481,7 +481,14 @@ macro_rules! known {
     ($($name:literal),*) => { &["type", "title", "description", "default", $($name),*] };
 }
 
-/// A string property the user writes freely.
+/// Only a multi-line editor can show a line break in a suggested answer.
+/// Keep that exception local to forms (R-FW5K0, R-YC4WY).
+fn has_unsafe_default_char(text: &str, multiline: bool) -> bool {
+    text.chars()
+        .any(|ch| is_presentation_unsafe(ch) && !(multiline && ch == '\n'))
+}
+
+/// Read a free-text property with the same line endings the user will submit.
 fn read_text(
     key: &str,
     title: Option<&str>,
@@ -509,14 +516,15 @@ fn read_text(
         Some("uri") => Some(WaitTextFormat::Uri),
         Some(_) => return Err(Unsupported(UNKNOWN_CONSTRAINT)),
     };
-    // The default goes into an editor, which shows such a character as
-    // nothing or lets it reorder what is around it, so the user would send
-    // text they could not see. The further characters the app spells out,
-    // variation selectors among them, don't refuse the form: the app shows
-    // such a default spelled out above its editor (R-FW5K0, R-YC4WY).
+    // Count each CRLF once when checking length. Replace pairs in one pass
+    // so a stray CR before a pair still fails the check (R-FW5K0, R-YC4WY).
+    let default = match default {
+        Some(text) if format.is_none() && text.contains('\r') => Some(text.replace("\r\n", "\n")),
+        other => other,
+    };
     if default
         .as_deref()
-        .is_some_and(|text| text.chars().any(is_presentation_unsafe))
+        .is_some_and(|text| has_unsafe_default_char(text, format.is_none()))
     {
         return Err(Unsupported(UNSAFE_DEFAULT));
     }
@@ -1037,6 +1045,8 @@ impl QuestionWait {
 ///
 /// A restore holds the list to this because a checkpoint is untrusted input
 /// (R-HADPJ), and every form in it is listed whole in each snapshot.
+/// Defaults must already have passed through read_text. A CR here, even
+/// in a CRLF pair, means the saved answer couldn't have come from it (R-FW5K0).
 pub(super) fn questions_fit(waits: &[QuestionWait]) -> Result<(), String> {
     if waits.len() > MAX_PENDING_QUESTIONS {
         return Err(format!(
@@ -1057,10 +1067,11 @@ pub(super) fn questions_fit(waits: &[QuestionWait]) -> Result<(), String> {
         let mut keys = HashSet::new();
         for field in &wait.fields {
             if let WaitFieldKind::Text {
+                format,
                 default: Some(default),
                 ..
             } = &field.kind
-                && default.chars().any(is_presentation_unsafe)
+                && has_unsafe_default_char(default, format.is_none())
             {
                 return Err("a pending question whose default holds hidden characters".to_string());
             }

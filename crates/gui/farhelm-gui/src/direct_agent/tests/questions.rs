@@ -1713,6 +1713,26 @@ fn suggested(request_id: &str, answer: &str) -> QuestionRequest {
     request(request_id, vec![field])
 }
 
+/// A blank line in a suggestion is visible in the box. It must survive
+/// Submit unchanged without triggering the warning for hidden characters.
+#[gpui::test]
+fn a_suggested_answer_keeps_its_blank_line(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let suggestion = "Subject\n\nBody";
+    h.ask_open(suggested("q1", suggestion));
+    assert!(!h.has_element("direct-agent-question-hidden-0"));
+    // Opening the form leaves the keyboard in the prompt. Tab into the
+    // answer before asking for its input state, without changing its text.
+    h.tab_to_text_box();
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    assert_eq!(h.cx.update(|_, cx| state.text(cx).to_string()), suggestion);
+    h.click_control(&Harness::act("submit"));
+    assert_eq!(
+        h.responses().0,
+        [submitted("q1", vec![answer("command", wrote(suggestion))])]
+    );
+}
+
 /// Why: the text box holds the raw answer, and an agent's suggestion can carry a character that draws as nothing. A
 /// form of one screen has no review, so without a second, escaped drawing the user would send what nothing showed.
 ///

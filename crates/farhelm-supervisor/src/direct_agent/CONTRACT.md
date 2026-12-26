@@ -1585,9 +1585,13 @@ strings, or several of one, each with an optional title, description and default
 the form unsupported, because the user could then send what the agent refuses; ACP's `_meta` is ignored. So do limits
 nothing can meet, a choice listed twice, a field or choice with no name to show, a default the field's own rules refuse,
 and a text default with control, direction-changing or invisible formatting characters, which the user would send
-without having seen them. The further characters that R-07RYQ spells out, variation selectors among them, don't make a
-form unsupported: the app shows such a default spelled out above its text box (R-YC4WY). An unsupported form is declined
-whole. Showing part of it would ask the user something the agent did not.
+without having seen them—except ordinary line breaks in an unformatted free-text field, which its multi-line box shows
+as line breaks. Incoming `\r\n` line breaks in an unformatted default are normalized to `\n` before length limits are
+checked; tabs, standalone carriage returns, line and paragraph separators (U+2028, U+2029), all other control or
+invisible characters, and line breaks in a formatted field (`date`, `date-time`, `email`, `uri`) still decline the form,
+and restored checkpoints refuse any `\r`. The further characters that R-07RYQ spells out, variation selectors among
+them, don't make a form unsupported: the app shows such a default spelled out above its text box (R-YC4WY). An
+unsupported form is declined whole. Showing part of it would ask the user something the agent did not.
 
 A free text field that is marked as a password, or whose name or short title is what a credential is called, has the
 form declined. Only names are judged: a longer sentence that mentions a password is ordinary work. A request for a
@@ -1633,6 +1637,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_malfor
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_may_leave_out_what_acp_gives_a_default,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::an_unreadable_form_is_not_quoted,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_farhelm_cannot_show_as_meant_is_declined,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::only_plain_text_defaults_take_line_breaks,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::saved_suggestions_must_already_have_normalized_line_breaks,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_suggested_answer_keeps_its_blank_line,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_that_plainly_asks_for_a_credential_is_declined,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::forms_past_the_count_or_the_shared_size_are_declined,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_outside_the_conversations_open_turn_is_cancelled,

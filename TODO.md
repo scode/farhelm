@@ -49,13 +49,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms.** In
-  `crates/farhelm-supervisor/src/direct_agent/acp/elicitation.rs` (`read_text` and `questions_inconsistent`), allow
-  ordinary line breaks in suggested default answers for multi-line plain-text fields (`format: None`), while keeping
-  tabs, standalone carriage returns, and other invisible characters rejected everywhere and line breaks rejected on
-  single-line formatted fields (dates, emails, URIs). Cover incoming forms, restored checkpoints, tests, and the
-  supervisor contract. From plan `direct-agent-antigravity-questions`. Plan: `plans/queue/form-multiline-defaults.md`.
-
 - **Make the three host install, update, and uninstall tests fail loudly instead of silently skipping when `farhelm` is
   not built.** Commit `d827e57d0` (`#6196`) already fixed `debug_farhelm()` in `crates/farhelm-helm/src/provisioning.rs`
   to walk up five ancestors for Rust 1.100+'s test binary layout, but its callers still print `SKIPPED` and return green
