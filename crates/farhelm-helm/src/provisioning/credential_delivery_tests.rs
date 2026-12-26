@@ -4046,8 +4046,8 @@ async fn ssh_hosts_receive_only_their_two_state_files_over_the_connection() {
 /// Wait until `done` holds, checking every 10 ms, and fail naming
 /// `premise` if it still does not hold after five seconds.
 ///
-/// Only for progress that has no notification of its own: the attempt
-/// number a push takes just before it waits for the host's lock. A published
+/// For progress with no signal the test can subscribe to, such as a new
+/// attempt waiting on the host's delivery lock. A published
 /// warning has one, the host feed's bump; wait for it with
 /// [`SshFixture::await_warning`] instead.
 ///
@@ -5825,6 +5825,9 @@ async fn forgetting_a_host_starts_its_delivery_orders_from_the_clock() {
 struct CountingSocket {
     supervisor: Arc<farhelm_supervisor::service::Supervisor>,
     host: HostId,
+    /// Take-over can wait on the delivery lock before the dial counter
+    /// moves. Each attempt runs the preflight once, before it can wait.
+    preflights: std::sync::atomic::AtomicUsize,
     dials: watch::Sender<usize>,
 }
 
@@ -5833,12 +5836,13 @@ impl CountingSocket {
         Arc::new(Self {
             supervisor,
             host,
+            preflights: Default::default(),
             dials: watch::channel(0).0,
         })
     }
 
-    /// Retry starts from Connected. Wait for a new dial first so a check of
-    /// Connected cannot mistake the old connection for the one being tested.
+    /// Retry can start from Connected. Wait for a new dial first so a check
+    /// of Connected cannot mistake the old connection for the one being tested.
     async fn reconnect(&self, manager: &crate::manager::ConnectionManager) {
         let mut dials = self.dials.subscribe();
         assert!(manager.retry_now(self.host).await.unwrap());
@@ -5857,6 +5861,29 @@ impl CountingSocket {
 }
 
 impl crate::transport::HostTransport for CountingSocket {
+    fn sign_in<'a>(
+        &'a self,
+        row: &'a HostRow,
+        _deadline: Duration,
+        _startup: bool,
+        _on_question: &'a mut (dyn FnMut(bool) + Send),
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
+        if row.id == self.host {
+            self.preflights.fetch_add(1, Ordering::Relaxed);
+        }
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    /// Model the batch-only SSH path. Its explanation belongs on a failed
+    /// dial, never on a failed write in the helm before the dial.
+    fn sign_in_unavailable(&self, row: &HostRow) -> Option<String> {
+        row.ssh_access()?;
+        crate::ssh::sign_in_unavailable(
+            Path::new(&"x".repeat(256)),
+            crate::ssh::SharedConnection::Supervisor,
+        )
+    }
+
     fn connect<'a>(
         &'a self,
         row: &'a HostRow,
@@ -6126,24 +6153,39 @@ async fn a_take_over_settles_credential_files_whatever_the_stamps_say() {
     f.shutdown().await;
 }
 
-/// Why it matters: a take-over the helm could not record the cleanup for
-/// must not happen at all. The supervisor would have a new owner while this
-/// helm's stamps still said the old owner's files were its own, and after a
-/// restart nothing would correct that (R-VFXDK). The user has already
-/// confirmed the take-over, so a passing storage failure must not cost them
-/// that answer either.
-///
-/// Specified, from the take-over fixture: with writes to the delivery record
-/// refused, an approved take-over's attempt fails, the other helm keeps the
-/// supervisor on the connection it had, and no token is delivered. Once the
-/// record can be written, a plain Retry, with no second approval, takes the
-/// host over and delivers this helm's token.
-#[farhelm_testtrace::test]
-async fn no_take_over_is_sent_while_its_cleanup_cannot_be_recorded() {
-    let f = TakeOverFixture::new().await;
-    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
-    let host = f.host;
-    f.ours_store
+/// The ownership refusal stays visible throughout Take over. Wait for
+/// its new attempt number before reading the diagnostic Hosts receives.
+async fn take_over_failure(
+    manager: &crate::manager::ConnectionManager,
+    host: HostId,
+    attempt: u64,
+) -> String {
+    wait_until("the approved attempt fails", || {
+        manager.status(host).unwrap().refusal_attempt > attempt
+    })
+    .await;
+    owned_elsewhere(manager, host).await;
+    manager
+        .snapshots()
+        .into_iter()
+        .find(|row| row.id == host)
+        .unwrap()
+        .connection_failure
+        .expect("Hosts must explain why this attempt stopped")
+        .detail
+}
+
+/// Refuse the local write on either helm. The two host kinds record
+/// cleanup differently but both have to stop before dialing and explain
+/// what Retry will do with the user's existing confirmation.
+async fn refuse_take_over_note(
+    manager: &crate::manager::ConnectionManager,
+    socket: &CountingSocket,
+) {
+    let host = socket.host;
+    let (identity, revision) = owned_elsewhere(manager, host).await;
+    let store = &manager.credential_delivery().unwrap().store;
+    store
         .conn()
         .call("refuse delivery record writes", move |conn| {
             conn.execute_batch(
@@ -6161,16 +6203,58 @@ async fn no_take_over_is_sent_while_its_cleanup_cannot_be_recorded() {
         })
         .await
         .unwrap();
+    let attempt = manager.status(host).unwrap().refusal_attempt;
+    let dials = *socket.dials.borrow();
+    manager.take_over(host, &identity, &revision).unwrap();
+    let detail = take_over_failure(manager, host, attempt).await;
+    assert_eq!(*socket.dials.borrow(), dials, "no supervisor connection");
+    for expected in [
+        "Recording credential cleanup · SSH started: no",
+        "couldn't record locally that credentials need cleanup",
+        "this take-over attempt stopped before contacting this host's supervisor",
+        "Retry or the next connection attempt will continue the take-over",
+        "without asking you again",
+        "unless Farhelm restarts or this host's connection settings change",
+    ] {
+        assert!(detail.contains(expected), "{detail}");
+    }
+    assert!(!detail.contains("SSH socket"), "{detail}");
+    assert!(!detail.contains("fixture refusal"), "{detail}");
+    store
+        .conn()
+        .call("allow delivery record writes", |conn| {
+            conn.execute_batch("DROP TRIGGER refuse_reset")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Taking over without remembering cleanup could leave the other helm's
+/// credentials in place after a restart. A failed save leaves the owner
+/// connected and the confirmation good for Retry, both for an ordinary SSH
+/// host and when the other helm takes it back as its local host (R-VFXDK).
+#[farhelm_testtrace::test]
+async fn no_take_over_is_sent_while_its_cleanup_cannot_be_recorded() {
+    use crate::transport::HostTransport;
+    let f = TakeOverFixture::new().await;
+    let row = f
+        .ours_store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == f.host)
+        .unwrap();
+    assert!(
+        f.socket
+            .sign_in_unavailable(&row)
+            .expect("the SSH row's socket path must be too long")
+            .contains("SSH socket")
+    );
     let local = f.other_socket.host;
     let other_client = f.other.status(local).unwrap().client.expect("premise");
-    let attempt = f.ours.status(host).unwrap().refusal_attempt;
-
-    f.ours.take_over(host, &identity, &revision).unwrap();
-    wait_until("the approved attempt fails", || {
-        f.ours.status(host).unwrap().refusal_attempt > attempt
-    })
-    .await;
-    owned_elsewhere(&f.ours, host).await;
+    refuse_take_over_note(&f.ours, &f.socket).await;
     let still = f
         .other
         .status(local)
@@ -6183,20 +6267,50 @@ async fn no_take_over_is_sent_while_its_cleanup_cannot_be_recorded() {
     );
     assert_eq!(f.token(), None);
 
-    f.ours_store
-        .conn()
-        .call("allow delivery record writes", |conn| {
-            conn.execute_batch("DROP TRIGGER refuse_reset")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
     f.socket.reconnect(&f.ours).await;
     assert_eq!(
         f.token().as_deref(),
         Some("fictional-github-token"),
         "Retry uses the approval that the failed attempt kept"
     );
+    refuse_take_over_note(&f.other, &f.other_socket).await;
+    assert_eq!(f.token().as_deref(), Some("fictional-github-token"));
+    f.other_socket.reconnect(&f.other).await;
+    assert!(!f.token_file.try_exists().unwrap());
+    f.shutdown().await;
+}
+
+/// Waiting for the delivery lock spends the connection budget. No write
+/// has failed and no dial has started, so neither is a truthful diagnosis.
+#[farhelm_testtrace::test]
+async fn a_take_over_deadline_reports_the_unfinished_cleanup_note() {
+    let f = TakeOverFixture::new().await;
+    let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
+    let (lock, held, idle) = f.hold_delivery_lock().await;
+    let attempt = f.ours.status(f.host).unwrap().refusal_attempt;
+    let dials = *f.socket.dials.borrow();
+    f.ours.take_over(f.host, &identity, &revision).unwrap();
+    wait_until("the take-over waits for the delivery lock", || {
+        Arc::strong_count(&lock) > idle
+    })
+    .await;
+    tokio::time::pause();
+    tokio::time::advance(crate::manager::Cadence::default().attempt_timeout).await;
+    tokio::time::resume();
+    let detail = take_over_failure(&f.ours, f.host, attempt).await;
+    assert!(
+        detail.contains("Recording credential cleanup · SSH started: no"),
+        "{detail}"
+    );
+    assert!(detail.contains("did not complete"), "{detail}");
+    assert!(
+        detail.contains("waiting to record credential cleanup before taking over"),
+        "{detail}"
+    );
+    assert!(!detail.contains("couldn't record"), "{detail}");
+    assert!(!detail.contains("SSH socket"), "{detail}");
+    assert_eq!(*f.socket.dials.borrow(), dials);
+    drop(held);
     f.shutdown().await;
 }
 
@@ -6240,7 +6354,7 @@ async fn a_failed_take_over_removal_retries_locally_without_a_warning() {
 }
 
 /// Why it matters: recording the cleanup can have to wait for the host's
-/// delivery lock, and a Retry, an edit or a lost connection can end the
+/// delivery lock, and a Retry or an edit can end the
 /// attempt meanwhile. If the attempt had already asked for the take-over, or
 /// had spent the approval, the user would get either stale stamps on a host
 /// that is theirs or a confirmation they have to give again.
@@ -6248,15 +6362,15 @@ async fn a_failed_take_over_removal_retries_locally_without_a_warning() {
 /// Specified, from the take-over fixture: "ours" takes the host back while
 /// its delivery lock is held, so the attempt is seen waiting for the lock
 /// (premise), with the other helm still the owner. A Retry then ends that
-/// attempt, and the actor's next dial is observed before the lock is
-/// released. That next attempt still has the approval: by the time the host
-/// shows connected, the token file holds this helm's token again although
-/// the stamps had matched throughout.
+/// attempt, and its replacement waits on the same lock before dialing.
+/// That next attempt still has the approval. By the time the host
+/// shows connected, the token file holds this helm's token again.
 #[farhelm_testtrace::test]
 async fn a_take_over_attempt_cut_short_before_its_hello_keeps_the_approval() {
     let f = TakeOverFixture::new().await;
     let (identity, revision) = owned_elsewhere(&f.ours, f.host).await;
     let (lock, held, idle) = f.hold_delivery_lock().await;
+    let dials = *f.socket.dials.borrow();
     f.ours.take_over(f.host, &identity, &revision).unwrap();
     wait_until("the take-over's attempt waits for the host's lock", || {
         Arc::strong_count(&lock) > idle
@@ -6268,19 +6382,18 @@ async fn a_take_over_attempt_cut_short_before_its_hello_keeps_the_approval() {
             .is_some_and(|state| state.is_connected()),
         "no take-over may be sent before its cleanup is recorded"
     );
-    let mut dialed = f.socket.dials.subscribe();
-    let dials_before = *dialed.borrow_and_update();
+    let preflights = f.socket.preflights.load(Ordering::Relaxed);
     assert!(
         f.ours.retry_now(f.host).await.unwrap(),
         "premise: Retry reached the actor"
     );
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        dialed.wait_for(|dials| *dials > dials_before),
-    )
-    .await
-    .expect("the Retry should end the waiting attempt and start the next dial")
-    .expect("the fixture holds the transport");
+    // The actor drops the first waiter before running the next preflight.
+    // A lock reference alone could still belong to the first attempt.
+    wait_until("Retry waits on the same delivery lock", || {
+        f.socket.preflights.load(Ordering::Relaxed) > preflights && Arc::strong_count(&lock) > idle
+    })
+    .await;
+    assert_eq!(*f.socket.dials.borrow(), dials);
     drop(held);
 
     connected(&f.ours, f.host, "the next connection should come up").await;

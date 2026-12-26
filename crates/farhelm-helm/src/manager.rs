@@ -4706,13 +4706,23 @@ struct AttemptProgress {
     /// Malformed hello data outranks any exit observed while we wait for
     /// the command's remaining output, even if the deadline wins that wait.
     protocol_error: Option<anyhow::Error>,
-    /// A status lookup can be waiting for a probe before any command has
-    /// started. Keep the boundary independent of observed child evidence.
-    checking_status: bool,
+    /// A status check or a take-over can stall before the supervisor dial.
+    /// Neither the host's usual route nor an earlier SSH sign-in tells us
+    /// whether this step has started a command (R-FNM4N).
+    before_dial: Option<BeforeDial>,
     status_command: Option<CommandFailure>,
     /// The first dial ended the way a helper too old for the input deadline
     /// ends it, so [`HostActor::dial`] still owes the dial without it.
     deadline_refused: bool,
+}
+
+/// The pending step survives cancellation so a timeout can name it without
+/// implying the local database write failed. It may even commit afterwards.
+#[derive(Clone, Copy)]
+enum BeforeDial {
+    CheckingStatus,
+    CheckingDuplicate,
+    SavingCleanupNote,
 }
 
 impl AttemptProgress {
@@ -4737,8 +4747,15 @@ impl AttemptProgress {
     /// After cancellation only the evidence already in hand counts. A
     /// natural exit can explain silence, but cannot explain away a bad frame.
     fn timeout_detail(&self, row: &HostRow, snapshot: Option<SshSnapshot>) -> String {
-        if self.checking_status {
-            return "checking host status".into();
+        if let Some(step) = self.before_dial {
+            return match step {
+                BeforeDial::CheckingStatus => "checking host status",
+                BeforeDial::CheckingDuplicate => "waiting to check for a duplicate host",
+                BeforeDial::SavingCleanupNote => {
+                    "waiting to record credential cleanup before taking over"
+                }
+            }
+            .into();
         }
         match snapshot {
             Some(snapshot) => ssh_failure_detail(
@@ -5833,7 +5850,7 @@ impl HostActor {
             ssh: None,
             prior_marker_seen,
             protocol_error: None,
-            checking_status: false,
+            before_dial: None,
             status_command: None,
             deadline_refused: false,
         };
@@ -5910,17 +5927,25 @@ impl HostActor {
             error, diagnostic, ..
         } = &mut outcome
         {
-            if progress.checking_status {
-                self.record_environment_status(incarnation, None);
-                // The public deadline identifies the step even if we were
-                // still waiting for a status check to start. Only an observed
-                // command can say whether SSH ran.
-                *diagnostic = Some(ConnectionFailure {
-                    sign_in: None,
-                    detail: progress.status_command.as_ref().map_or_else(
-                        || error.clone(),
-                        |command| format!("{} · {error}", command.detail()),
-                    ),
+            if let Some(step) = progress.before_dial {
+                *diagnostic = Some(match step {
+                    BeforeDial::CheckingStatus => {
+                        self.record_environment_status(incarnation, None);
+                        // Only an observed status command can say whether SSH ran.
+                        ConnectionFailure {
+                            sign_in: None,
+                            detail: progress.status_command.as_ref().map_or_else(
+                                || error.clone(),
+                                |command| format!("{} · {error}", command.detail()),
+                            ),
+                        }
+                    }
+                    BeforeDial::CheckingDuplicate => {
+                        failure_summary("Checking for a duplicate host", false, error)
+                    }
+                    BeforeDial::SavingCleanupNote => {
+                        failure_summary("Recording credential cleanup", false, error)
+                    }
                 });
                 return outcome;
             }
@@ -6075,9 +6100,9 @@ impl HostActor {
         }
     }
 
-    /// One connection attempt, from opening the transport through identity
-    /// recording and acknowledged browser-link setup — everything that has
-    /// to succeed before a host counts as connected.
+    /// One connection attempt after sign-in. Status checks and take-over
+    /// preparation share the dial's deadline with identity recording and
+    /// acknowledged browser-link setup.
     ///
     /// Identity is settled HERE, on the connect path, and not on a later
     /// refresh, because the hello is the only place an identity crosses
@@ -6117,7 +6142,7 @@ impl HostActor {
         {
             return setup_refusal(&binding);
         }
-        progress.checking_status = true;
+        progress.before_dial = Some(BeforeDial::CheckingStatus);
         let observed = match self.providers.get(binding.provider()) {
             Ok(provider) => {
                 crate::environment::observe_status_command(
@@ -6128,7 +6153,7 @@ impl HostActor {
             }
             Err(reason) => Err(reason),
         };
-        progress.checking_status = false;
+        progress.before_dial = None;
         if !installed {
             return self.unfinished_outcome(progress.incarnation, &binding, observed);
         }
@@ -6165,14 +6190,14 @@ impl HostActor {
             EnvironmentGate::Dial {
                 unanswered: Some(reason),
             } => match self.dial(row, progress).await {
-                // The dial is what failed, but the user also needs to know
-                // the status check could not tell whether the sandbox was
-                // even running.
+                // An unanswered status check helps explain a failed dial
+                // (R-3RFY3). A local take-over check or save can fail before
+                // that dial starts, regardless of whether the host is up.
                 AttemptOutcome::Failed {
                     cause,
                     error,
                     diagnostic,
-                } => AttemptOutcome::Failed {
+                } if progress.before_dial.is_none() => AttemptOutcome::Failed {
                     cause,
                     diagnostic,
                     error: format!("{error} ({})", peer_text(&reason)),
@@ -6401,7 +6426,8 @@ impl HostActor {
         self.dial_once(row, progress, Some(refused)).await
     }
 
-    /// Open the transport, say hello, and settle identity and browser links.
+    /// Prepare any approved take-over before opening the transport. Only a
+    /// real dial may change the delivery record or spend the approval.
     ///
     /// `refused` is the failure of a first dial whose input deadline the host
     /// refused. With it, this dial leaves the deadline out and only asks for
@@ -6420,6 +6446,49 @@ impl HostActor {
         // connections, all for a connection closed right after.
         let claims = refused.is_none();
         let dialed = DialedAs::of(row);
+        // A dial that only asks for the version leaves the approval for the
+        // next real one.
+        let takeover = self
+            .status
+            .borrow()
+            .takeover
+            .as_ref()
+            .filter(|approval| claims && approval.dialed == dialed)
+            .cloned();
+        if row.host_identity.is_none()
+            && let Some(approved) = &takeover
+        {
+            progress.before_dial = Some(BeforeDial::CheckingDuplicate);
+            match self
+                .store
+                .host_identity_claimant(self.id, &approved.host_identity)
+                .await
+            {
+                Ok(Some(twin)) => {
+                    self.consume_takeover(approved);
+                    return AttemptOutcome::Duplicate {
+                        twin,
+                        identity: approved.host_identity.clone(),
+                    };
+                }
+                Ok(None) => progress.before_dial = None,
+                Err(error) => return failure(row, error),
+            }
+        }
+        // The supervisor commits the new owner before it answers, so the
+        // cleanup a take-over calls for is recorded before asking (R-VFXDK).
+        // A failure, or this attempt's budget ending first, keeps the approval
+        // for the next attempt. Saved before the supervisor connection opens,
+        // so a failure here is not shown as an SSH failure (R-FNM4N).
+        if takeover.is_some()
+            && let Some(delivery) = &self.credential_delivery
+        {
+            progress.before_dial = Some(BeforeDial::SavingCleanupNote);
+            if let Err(reason) = delivery.prepare_take_over(row).await {
+                return failure(row, anyhow::Error::msg(reason));
+            }
+            progress.before_dial = None;
+        }
         let connecting = if claims {
             self.transport.connect(row)
         } else {
@@ -6463,44 +6532,6 @@ impl HostActor {
             Ok(identity) => identity,
             Err(error) => return failure(row, error.context("reading the helm's identity")),
         };
-        // A dial that only asks for the version leaves the approval for the
-        // next real one.
-        let takeover = self
-            .status
-            .borrow()
-            .takeover
-            .as_ref()
-            .filter(|approval| claims && approval.dialed == dialed)
-            .cloned();
-        if row.host_identity.is_none()
-            && let Some(approved) = &takeover
-        {
-            match self
-                .store
-                .host_identity_claimant(self.id, &approved.host_identity)
-                .await
-            {
-                Ok(Some(twin)) => {
-                    self.consume_takeover(approved);
-                    return AttemptOutcome::Duplicate {
-                        twin,
-                        identity: approved.host_identity.clone(),
-                    };
-                }
-                Ok(None) => {}
-                Err(error) => return failure(row, error),
-            }
-        }
-        // The supervisor commits the new owner before it answers, so the
-        // cleanup a take-over calls for is recorded before asking (R-VFXDK).
-        // A failure, or this attempt's budget ending first, keeps the approval
-        // for the next attempt.
-        if takeover.is_some()
-            && let Some(delivery) = &self.credential_delivery
-            && let Err(reason) = delivery.prepare_take_over(row).await
-        {
-            return failure(row, anyhow::Error::msg(reason));
-        }
         let hello = SupervisorClient::start_for_host_with_heartbeat(
             reader,
             writer,
@@ -8589,7 +8620,7 @@ mod tests {
             ssh: None,
             prior_marker_seen: false,
             protocol_error: None,
-            checking_status: false,
+            before_dial: None,
             status_command: None,
             deadline_refused: false,
         };
@@ -15352,6 +15383,165 @@ mod tests {
     }
 
     // ---- Duplicates ---------------------------------------------------
+
+    /// A failed save keeps the approval, but another entry can claim the
+    /// identity before Retry. Check again before changing the delivery
+    /// record, or a duplicate could cause a needless credential update.
+    /// Even when the sandbox status is unknown, the local save must be
+    /// diagnosed on its own. The actor hasn't tried to reach the supervisor.
+    #[farhelm_testtrace::test]
+    async fn a_failed_take_over_save_keeps_approval_but_retry_checks_for_duplicates() {
+        use crate::provisioning::credential_delivery::CredentialDelivery;
+        const STAMPS: &str = r#"{"claude_environment":"Cleared","github":"Absent"}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = crate::tensorlake::hosts::test_support::plant(
+            &store,
+            "gpu dev",
+            "farhelm-host-k7q2-gpu-dev-m3x9",
+            "gpu-dev",
+            Some("sbx-1"),
+        )
+        .await;
+        store
+            .admit_tensorlake_install(host, "/fixture/farhelm", "/fixture/state")
+            .await
+            .unwrap();
+        let sandboxes = ScriptedEnvironments::new(Err(crate::tensorlake::hosts::unanswered(
+            "fixture status outage".into(),
+        )));
+        let transport = ScriptedTransport::new();
+        transport.edit(local_id(&store).await, |script| script.reachable = false);
+        transport.edit(host, |script| {
+            script.owner_refusal = Some(farhelm_proto::HelmOwnerRefusal {
+                tag: "ab12".into(),
+                owner_revision: "owner-1".into(),
+                connected: true,
+                last_connected_at: 42,
+            });
+        });
+        let manager = ConnectionManager::start_with_providers(
+            store.clone(),
+            transport.clone(),
+            // Stop at the failed save so the test controls the next attempt.
+            Cadence {
+                connect_backoff: Vec::new(),
+                ..Cadence::default()
+            },
+            Providers::with_tensorlake(sandboxes.clone()),
+            Some(CredentialDelivery::detached(store.clone())),
+        )
+        .await
+        .unwrap();
+        let HostState::OwnedElsewhere {
+            host_identity,
+            owner,
+            ..
+        } = tokio::time::timeout(
+            Duration::from_secs(5),
+            manager.wait_for_state(host, |state| {
+                matches!(state, HostState::OwnedElsewhere { .. })
+            }),
+        )
+        .await
+        .expect("the first hello should ask for Take over")
+        .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(recorded_identity(&store, host).await, None);
+        store
+            .conn()
+            .call("seed delivery stamps", move |conn| {
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE hosts SET tensorlake_credential_delivery = ?1 WHERE id = ?2",
+                        rusqlite::params![STAMPS, host],
+                    )?,
+                    1
+                );
+                conn.execute_batch(
+                    "CREATE TRIGGER refuse_note BEFORE UPDATE OF tensorlake_credential_delivery
+                     ON hosts BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(transport.attempts(host).len(), 1);
+
+        let mut published = status_receiver(&manager, host);
+        let prior = published.borrow().refusal_attempt;
+        manager
+            .take_over(host, &host_identity, &owner.owner_revision)
+            .unwrap();
+        {
+            let failed = tokio::time::timeout(
+                Duration::from_secs(5),
+                published.wait_for(|s| s.refusal_attempt > prior),
+            )
+            .await
+            .expect("the failed save should settle")
+            .unwrap();
+            assert!(failed.takeover.is_some());
+            let detail = &failed.connection_failure.as_ref().unwrap().detail;
+            assert!(detail.contains("SSH started: no"), "{detail}");
+            assert!(detail.contains("couldn't record locally"), "{detail}");
+            assert_eq!(
+                sandboxes.checks().len(),
+                2,
+                "both attempts asked for status"
+            );
+            assert!(!detail.contains("fixture status outage"), "{detail}");
+        }
+        assert_eq!(transport.attempts(host).len(), 1);
+
+        // A second successful check of the database now has to find the
+        // twin. Let the write succeed so its effects would be visible.
+        store
+            .conn()
+            .call("allow delivery stamps", |conn| {
+                conn.execute_batch("DROP TRIGGER refuse_note")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let twin = store
+            .add_ssh_host("twin.example", None, None)
+            .await
+            .unwrap();
+        record_contact(&store, twin, &host_identity).await;
+        assert!(manager.retry_now(host).await.unwrap());
+        let state = tokio::time::timeout(
+            Duration::from_secs(5),
+            manager.wait_for_state(host, |state| matches!(state, HostState::Duplicate { .. })),
+        )
+        .await
+        .expect("the approved attempt should find the new claimant")
+        .unwrap();
+        assert_eq!(
+            state,
+            HostState::Duplicate {
+                twin,
+                identity: host_identity
+            }
+        );
+        assert_eq!(transport.attempts(host).len(), 1);
+        store
+            .conn()
+            .call("read delivery stamps", move |conn| {
+                let stamps: String = conn.query_row(
+                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                    [host],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(stamps, STAMPS);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        manager.shutdown_and_wait().await;
+    }
 
     /// Two registry entries reaching one host: the second must connect
     /// NOTHING and record nothing, so the host appears exactly once (under

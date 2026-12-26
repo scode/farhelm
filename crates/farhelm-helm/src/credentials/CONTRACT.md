@@ -105,9 +105,9 @@ R-..." adds only what this module does past that product rule.
   host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
   at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
   nonfatal warnings.
-- R-VFXDK: Before a hello that carries a take-over, durably record that cleanup is due: make both of a managed host's
-  credential files unknown (clear its Claude launch and GitHub stamps; Codex's stays, for Setup), or mark the local
-  host. Without that no take-over is sent. The local host gets both removals at each connection until both are
+- R-VFXDK: Before opening the supervisor connection for a take-over, durably record that cleanup is due: make both of a
+  managed host's credential files unknown (clear its Claude launch and GitHub stamps; Codex's stays, for Setup), or mark
+  the local host. Without that no take-over is sent. The local host gets both removals at each connection until both are
   confirmed, best effort and logged only. A restart cannot lose the cleanup.
 - R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
   providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
@@ -387,15 +387,15 @@ review
 
 ### R-VFXDK: Take over reconciles the state files
 
-Before a connection sends a hello that carries a take-over, the helm drops the `claude_environment` and `github` stamps
+Before the helm opens the supervisor connection for a take-over, it drops the `claude_environment` and `github` stamps
 from the host's delivery record and commits that, under the host's delivery lock and within the connection attempt's
 budget (R-D77PC). Both files being unknown is the record that cleanup is due, so it survives a lost reply, an edit or a
 restart, and the next connection's pass writes or removes both files. `codex_environment` stays: Setup reads it to leave
 an installed combined file alone (R-WPGZ2), and Claude's unknown stamp already makes a connection send that file for
-both agents. Identity adoption still drops all three (R-KYHFQ). If the write fails, the attempt fails, no take-over is
-sent and the approval stays for the next attempt. If the take-over does not go through, the cost is one repeated
-delivery, or one needless removal on the local host. After a power loss the write can be lost like any other recent one
-(R-ZVRRD).
+both agents. Identity adoption still drops all three (R-KYHFQ). If the write fails, the attempt fails before it opens
+the supervisor connection, no take-over is sent and the approval stays for the next attempt. If the take-over does not
+go through, or the host cannot be reached, the cost is one repeated delivery, or one needless removal on the local host.
+After a power loss the write can be lost like any other recent one (R-ZVRRD).
 
 The local host has no managed credentials and no stamps. The same step commits a "cleanup due" mark in its row instead.
 While the mark is set, each connection sends removals of both files (R-QXX9C) before the host is shown connected, side
@@ -415,6 +415,7 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::refused
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unanswered_local_removals_give_up_together_and_stay_due,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::forgetting_stamps_keeps_the_local_cleanup_mark,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::no_take_over_is_sent_while_its_cleanup_cannot_be_recorded,
+test:/crates/farhelm-helm/src/manager.rs::a_failed_take_over_save_keeps_approval_but_retry_checks_for_duplicates,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_attempt_cut_short_before_its_hello_keeps_the_approval,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_cleanups_after_a_take_over_still_remove_the_launch_file,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
