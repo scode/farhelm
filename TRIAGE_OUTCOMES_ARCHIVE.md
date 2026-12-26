@@ -84246,3 +84246,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   settings can still interfere. Allow launch. Leave manual terminal commands alone.
 - Execution: change `xnsrpvmtqpnzxvpuprvqykmnoonyxtry`, bookmark `plan/claude-endpoint/01-outcome`
   [#6907](https://github.com/scode/farhelm/pull/6907/changes)
+
+## sign-in-question-vanishes-unannounced.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. The form closes at two minutes with no countdown. Focus
+  can return to a terminal while the user types. No actual password disclosure was observed. No live reproduction during
+  triage.
+- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
+  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
+  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
+  large change.” A sign-in timeout must not redirect password typing. Update R-K0SBY, R-S0XCJ.
+- Completion criteria: Keep the expired sign-in question visible until explicitly dismissed. Prevent subsequent typing
+  from reaching the terminal. Keep the timeout and reject expired responses.
+- Execution: change `rrtyyvkkwpnvtsyzqprtmurpkyywynoo`, bookmark `plan/expired-signin/01-outcome`,
+  [#6916](https://github.com/scode/farhelm/pull/6916/changes).

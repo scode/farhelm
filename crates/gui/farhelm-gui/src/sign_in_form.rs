@@ -1,9 +1,11 @@
 //! One SSH question's form, shared by the attention popover, Add host and the Destination field in Host settings. It also
 //! shows the two notices that take no answer: a security-key touch and Tailscale's browser check.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use farhelm_proto::ui_channel::{ApiPath, Method, SshQuestion};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Role, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
@@ -11,7 +13,7 @@ use gpui::{
 use serde_json::json;
 
 use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::theme::{self, metrics};
 
@@ -21,7 +23,8 @@ pub(crate) type PrepareHandoff = Rc<dyn Fn(Mark, &Window, &App) -> Handoff>;
 
 pub(crate) type Handoff = Box<dyn FnOnce(bool, &mut App)>;
 
-/// The form holds the secret only while this exact question is drawn. Its callback captures the reply id once.
+/// A pending question owns one editor. When the helm expires it, only the local notice and its focus stop
+/// survive. A late receipt cannot restore the editor or transfer focus to the next question.
 pub(crate) struct SignInForm {
     question: SshQuestion,
     field: Option<TextInputState>,
@@ -31,12 +34,47 @@ pub(crate) struct SignInForm {
     problem: Option<HostText>,
     prepare_handoff: PrepareHandoff,
     _input: Option<Subscription>,
+    timed_out: Rc<Cell<bool>>,
+    _removal: Option<Subscription>,
+    expired: Option<FocusHandle>,
+    dismiss: Dismiss,
+    session: Option<gpui::EntityId>,
 }
 
+type Dismiss = Box<dyn Fn(&mut Window, &mut App)>;
+
 impl SignInForm {
+    /// Both inline owners can already be updating when Escape reaches the form. Wait for that update to finish
+    /// and identify the exact form so a queued dismissal cannot cancel a newer attempt.
+    pub(crate) fn inline<T: 'static>(
+        question: SshQuestion,
+        handoff: PrepareHandoff,
+        owner: gpui::WeakEntity<T>,
+        dismiss: fn(&mut T, gpui::EntityId, &mut Context<T>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let id = cx.entity_id();
+
+        Self::new(
+            question,
+            handoff,
+            move |_, cx| {
+                let owner = owner.clone();
+
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |owner, cx| dismiss(owner, id, cx));
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
     pub(crate) fn new(
         question: SshQuestion,
         prepare_handoff: PrepareHandoff,
+        dismiss: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -45,6 +83,22 @@ impl SignInForm {
             field.subscribe(window, cx, |this, event, window, cx| {
                 if matches!(event, TextInputEvent::Submitted { held: false }) {
                     this.submit(false, window, cx);
+                }
+            })
+        });
+        // A clock adjustment can put the display timestamp on either side of a successful answer. Only
+        // the helm knows which event retired the ID. Observe the store even when the editor is off screen.
+        let store = crate::session::current_store(cx).filter(|_| field.is_some());
+        let timed_out = store
+            .as_ref()
+            .map(|store| store.update(cx, |store, _| store.ssh_expiry(&question.id)))
+            .unwrap_or_default();
+        let removal = store.map(|store| {
+            let handle = window.window_handle();
+            cx.observe(&store, move |form: &mut Self, _, cx| {
+                if form.field.is_some() && form.expired(cx) {
+                    let _ = handle.update(cx, |_, window, app| form.expire(window, app));
+                    cx.notify();
                 }
             })
         });
@@ -57,19 +111,51 @@ impl SignInForm {
             problem: None,
             prepare_handoff,
             _input: input,
+            timed_out,
+            _removal: removal,
+            expired: None,
+            dismiss: Box::new(dismiss),
+            session: crate::session::current_ui_session(cx),
         }
+    }
+
+    /// The local notice survives later collection changes, but never a reset of the UI session.
+    pub(crate) fn expired(&self, cx: &App) -> bool {
+        self.timed_out.get() && self.session == crate::session::current_ui_session(cx)
+    }
+
+    /// Transfer only the keyboard stop to the message. In particular, a final Enter typed with the password must
+    /// neither press Dismiss nor reach a terminal. Clear the old editor even if the previous frame still holds it.
+    fn expire(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(field) = self.field.take() else {
+            return;
+        };
+        self._input = None;
+        let stop = field.focus_handle(cx).tab_stop(true);
+        focus::recover_in_layer_to(&stop, &Mark::take(cx), window, cx);
+        self.expired = Some(stop);
+        field.set_text("", window, cx);
+        field.set_read_only(true, cx);
+        self.problem = None;
     }
 
     /// A question starts in its answer field. A notice starts on Cancel, also when it has a link to open: opening one a
     /// host sent is never the key press that happens to come next (R-DJG9G).
     pub(crate) fn first_stop(&self, cx: &App) -> FocusHandle {
+        if let Some(stop) = &self.expired {
+            return stop.clone();
+        }
         self.field
             .as_ref()
             .map_or_else(|| self.cancel.clone(), |field| field.focus_handle(cx))
     }
 
-    /// Dialog-level dismissal shares the same exact-question cancel as the form's own button.
+    /// Escape and the button cancel a pending question by ID. Dismissing a timeout changes only the local view.
     pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.expired.is_some() {
+            (self.dismiss)(window, cx);
+            return;
+        }
         self.submit(true, window, cx);
     }
 
@@ -84,7 +170,13 @@ impl SignInForm {
 
     /// Use the exact reply id, even if the host asked something else before the click reached the helm.
     fn submit(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending || crate::session::current_ui_session(cx).is_none() {
+        if self.expired(cx) {
+            return;
+        }
+        if self.sending
+            || self.session.is_none()
+            || self.session != crate::session::current_ui_session(cx)
+        {
             return;
         }
         let Ok(path) = ApiPath::api(&["ssh-questions", &self.question.id]) else {
@@ -126,6 +218,9 @@ impl SignInForm {
                     handoff(result.is_ok(), cx);
                 }
                 let _ = weak.update(cx, |this, cx| {
+                    if this.expired(cx) {
+                        return;
+                    }
                     this.sending = false;
                     if let Some(field) = &this.field {
                         field.set_read_only(false, cx);
@@ -152,17 +247,41 @@ impl SignInForm {
 }
 
 impl Render for SignInForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
+        let expired = self.expired.as_ref().map(|stop| {
+            let words = "This sign-in prompt expired. Dismiss it and try again.";
+            let id = "ssh-sign-in-expired";
+            crate::components::focus_stop(
+                div().id(id).child(words),
+                id,
+                stop,
+                Role::Status,
+                words.into(),
+                crate::components::Ring {
+                    ink: None,
+                    inset_x: px(-3.),
+                    inset_y: px(-3.),
+                    radius: metrics::RADIUS_SM,
+                },
+                window,
+                cx,
+            )
+        });
         let weak = cx.weak_entity();
+        let (label, help) = if expired.is_some() {
+            ("Dismiss", "Dismiss this expired sign-in prompt")
+        } else {
+            ("Cancel", "Cancel this SSH sign-in")
+        };
         let cancel = Button::new(
             "ssh-sign-in-cancel",
-            "Cancel",
-            HoverHelp::tooltip("Cancel this SSH sign-in"),
+            label,
+            HoverHelp::tooltip(help),
             Role::Button,
         )
         .focus(&self.cancel)
-        .disabled(self.sending)
+        .disabled(self.sending && expired.is_none())
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |this, cx| this.cancel(window, cx));
         });
@@ -249,13 +368,15 @@ impl Render for SignInForm {
                     })),
             )
             .children(field)
+            .children(expired)
             .children(self.problem.as_ref().map(|problem| {
                 host_text::element(problem).text_color(theme::color(palette.danger_strong))
             }))
             .child(
+                // Dismiss must not take the place of Send under a pointer already headed there.
                 div()
                     .flex()
-                    .justify_end()
+                    .when(self.expired.is_none(), |row| row.justify_end())
                     .gap(px(8.))
                     .child(cancel)
                     .children(send)

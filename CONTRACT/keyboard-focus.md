@@ -72,7 +72,8 @@ the test in R-8E0C9.
 
 - R-S0XCJ: On the main screen with no dialog, menu or popup list open, whenever nothing holds focus it goes to the
   selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit, a
-  focused approval card going away (R-613A0) and accepted gap in detail).
+  focused approval card going away (R-613A0) and accepted gap in detail). If an SSH question expires with its answer
+  field open, the notice stays in place until explicitly dismissed. Typing there never reaches the terminal.
 - R-QTNR6: The terminal never takes focus from a control that holds it, such as the session filter or a header button.
 - R-R9CNH: With no terminal on screen and an empty fleet, focus rests on Welcome's Start a session in the main pane;
   while it is disabled the window has no home control.
@@ -484,6 +485,9 @@ a directly integrated agent's session, its surface is home in place of the termi
 that holds focus goes away, or a layer opened from a focused card control closes after that card has gone, focus goes
 where R-613A0 and R-EN4P4 say instead.
 
+When an SSH question expires while the user types a password, focus stays in the question (R-K0SBY). Expiry gives no
+other waiting question permission to take it (R-AMC9A).
+
 Accepted gap: because focus returns home on its own, a key the user presses then can occasionally land in a terminal
 unexpectedly. That is accepted in exchange for never having to click back into the terminal. It covers new presses only,
 which count at once except where R-REG31's after-close guard takes them. Unless the user clicks in between, the repeats
@@ -491,6 +495,7 @@ of a key held since before focus went home reach neither a terminal nor a direct
 (R-Y35VV). A short delay before the terminal takes focus back is a possible later mitigation, not a rule.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::denying_in_add_host_returns_to_the_page_even_with_another_card_waiting,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_never_returns_to_the_interrupted_sessions_replace_answer,

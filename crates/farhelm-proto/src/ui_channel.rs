@@ -17,7 +17,8 @@
 //!   A reply carries the routed response's status and body, and the helm-only
 //!   headers among its headers as [`HelmMarker`]s; no other header crosses.
 //! - State arrives as collections keyed by id: a [`ServerMessage::Snapshot`]
-//!   when the channel opens, then [`ServerMessage::Changes`] per collection,
+//!   when the channel opens, then [`ServerMessage::Changes`] per collection
+//!   ([`ServerMessage::SshQuestionsExpired`] when an answer timed out),
 //!   each entry replaced whole. Every entry travels with its key
 //!   ([`KeyedEntry`]), the one the helm diffs by, and the GUI applies both
 //!   with one generic piece of code under that key, never per kind.
@@ -187,6 +188,13 @@ pub enum ServerMessage {
     Snapshot { collections: Vec<CollectionState> },
     /// What changed in one collection since the last message about it.
     Changes(CollectionChanges),
+    /// The same change as [`Self::Changes`], with the nonempty subset of SSH question removals
+    /// that expired. The window needs the cause in the same message as the removal. Otherwise it
+    /// could give the keyboard back to a terminal before learning it must keep the question open.
+    SshQuestionsExpired {
+        changes: CollectionChanges,
+        expired: Vec<String>,
+    },
     /// The answer to one command. Ordered replies keep their relative order.
     Reply(Reply),
     /// The answer to a [`ClientMessage::Ping`].

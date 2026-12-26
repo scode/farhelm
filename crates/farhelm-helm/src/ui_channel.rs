@@ -276,6 +276,8 @@ pub(crate) fn production_collections() -> Vec<CollectionSpec> {
             split: |body| split_keyed_array(body, "approvals", "id"),
             selected: None,
         },
+        // SSH questions stay before sign-in completions: an inline form must learn that its question expired before the
+        // attempt's failure can remove it (R-K0SBY).
         CollectionSpec {
             collection: Collection::SshQuestions,
             path: |_| "/api/ssh-questions".to_string(),
@@ -637,6 +639,8 @@ pub(crate) struct Channel {
     sort_follows_preference: bool,
     sent: BTreeMap<Collection, Sent>,
     rename: Arc<Mutex<RenameSlot>>,
+    /// Only this channel's displayed SSH prompts can need an expiry notice on removal.
+    question_expiries: crate::askpass::QuestionExpiries,
 }
 
 /// The list order a channel uses when the helm has none stored, or has one
@@ -680,6 +684,7 @@ impl Channel {
             sort_follows_preference: true,
             sent: BTreeMap::new(),
             rename: Arc::default(),
+            question_expiries: Default::default(),
         }
     }
 
@@ -739,9 +744,10 @@ impl Channel {
     /// whole (a host filter naming another host), and its counts say only
     /// what happened to it. Without the flag, that whole list missing the
     /// open session would read to the GUI as proof that it was deleted.
-    async fn read(&self, spec: &CollectionSpec, query: &SessionQuery) -> Result<Projected, String> {
-        let mut projected = self.read_path(spec, &(spec.path)(query)).await?;
-        if let (Some(selected_path), Some(key)) = (spec.selected, selected_key(query))
+    async fn read(&mut self, spec: &CollectionSpec) -> Result<Projected, String> {
+        let path = (spec.path)(&self.query);
+        let mut projected = self.read_path(spec, &path).await?;
+        if let (Some(selected_path), Some(key)) = (spec.selected, selected_key(&self.query))
             && !projected.entries.iter().any(|(listed, _)| listed == key)
         {
             match self.read_selected(spec, &selected_path(key), key).await? {
@@ -755,12 +761,18 @@ impl Channel {
         Ok(projected)
     }
 
-    /// One GET of `path`, split as `spec` splits its collection.
-    async fn read_path(&self, spec: &CollectionSpec, path: &str) -> Result<Projected, String> {
+    /// One GET of `path`, split as `spec` splits its collection. A failed read leaves the prior questions on
+    /// screen, so their expiry flags have to survive it too.
+    async fn read_path(&mut self, spec: &CollectionSpec, path: &str) -> Result<Projected, String> {
         let request = self
             .request(Method::GET, path, None)
             .map_err(|error| format!("this list's read could not be built: {error}"))?;
-        let Routed { status, body, .. } = route(self.router.clone(), request).await;
+        let Routed {
+            status,
+            body,
+            question_expiries,
+            ..
+        } = route(self.router.clone(), request).await;
         if !status.is_success() {
             return Err(format!(
                 "reading this list failed ({status}): {}",
@@ -769,7 +781,11 @@ impl Channel {
         }
         let body: Value = serde_json::from_slice(&body)
             .map_err(|error| format!("this list's reply was not JSON: {error}"))?;
-        (spec.split)(body)
+        let projected = (spec.split)(body)?;
+        if let Some(flags) = question_expiries {
+            self.question_expiries.include(flags);
+        }
+        Ok(projected)
     }
 
     /// The selected entry's own read: the entry, or `None` when the helm
@@ -870,7 +886,7 @@ impl Channel {
         let mut collections = Vec::new();
         for spec in self.collections.clone() {
             let late_rename = self.late_rename(spec.collection);
-            let read = self.read(&spec, &self.query).await;
+            let read = self.read(&spec).await;
             let empty = Sent {
                 meta: CollectionMeta {
                     availability: Availability::Available,
@@ -912,7 +928,7 @@ impl Channel {
         let mut messages = Vec::new();
         for spec in self.collections.clone() {
             let late_rename = self.late_rename(spec.collection);
-            let read = self.read(&spec, &self.query).await;
+            let read = self.read(&spec).await;
             // Taken out of the record, not copied (see `diff`). Nothing
             // between this take and the insert below awaits or can fail, so
             // neither a cancelled future nor an error can leave the record
@@ -931,7 +947,17 @@ impl Channel {
             });
             let (changes, sent) = diff(spec.collection, previous, read, late_rename);
             self.sent.insert(spec.collection, sent);
-            messages.extend(changes.map(ServerMessage::Changes));
+            if let Some(changes) = changes {
+                // A separate expiry event would let the window return focus to the terminal between messages.
+                if spec.collection == Collection::SshQuestions {
+                    let expired = self.question_expiries.take_expired(&changes.remove);
+                    if !expired.is_empty() {
+                        messages.push(ServerMessage::SshQuestionsExpired { changes, expired });
+                        continue;
+                    }
+                }
+                messages.push(ServerMessage::Changes(changes));
+            }
         }
         messages
     }
@@ -1016,10 +1042,12 @@ impl Channel {
     }
 }
 
-/// What the router answered one request with: everything of the response
-/// that a [`Reply`] relays. Its other headers stay behind.
+/// What the channel needs from the routed response. Only a collection read uses the question expiry flags.
+/// Command replies relay the status, body and helm-only markers.
 struct Routed {
     status: StatusCode,
+    /// In-process response data from the question list. Never serialized into the HTTP body or a command reply.
+    question_expiries: Option<crate::askpass::QuestionExpiries>,
     /// The helm-only markers among the response's headers ([`markers`]).
     markers: Vec<HelmMarker>,
     body: Bytes,
@@ -1042,20 +1070,25 @@ impl Routed {
 /// A body too large to relay turns the reply into a 500 of the channel's own,
 /// which carries no markers: they described the response that was dropped.
 async fn route(router: axum::Router, request: Request<Body>) -> Routed {
-    let response = match router.oneshot(request).await {
+    let mut response = match router.oneshot(request).await {
         Ok(response) => response,
         Err(infallible) => match infallible {},
     };
     let status = response.status();
     let markers = markers(response.headers());
+    let question_expiries = response
+        .extensions_mut()
+        .remove::<crate::askpass::QuestionExpiries>();
     match to_bytes(response.into_body(), MAX_REPLY_BODY).await {
         Ok(body) => Routed {
             status,
+            question_expiries,
             markers,
             body,
         },
         Err(error) => Routed {
             status: StatusCode::INTERNAL_SERVER_ERROR,
+            question_expiries: None,
             markers: Vec::new(),
             body: Bytes::from(format!("the reply could not be relayed: {error}")),
         },

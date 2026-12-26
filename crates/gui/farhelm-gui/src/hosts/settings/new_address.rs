@@ -140,18 +140,39 @@ impl HostSettingsDialog {
             .into_iter()
             .find(|question| question.attempt == sign_in.attempt)
             .cloned();
-        if sign_in.form.as_ref().map(|(id, _)| id) == question.as_ref().map(|question| &question.id)
+        if sign_in
+            .form
+            .as_ref()
+            .is_some_and(|(_, form)| form.read(cx).expired(cx))
+            || sign_in.form.as_ref().map(|(id, _)| id)
+                == question.as_ref().map(|question| &question.id)
         {
             return;
         }
         let handoff = Self::hand_focus_on(&sign_in.attempt, &sign_in.waiting, cx);
         sign_in.form = question.map(|question| {
             let id = question.id.clone();
-            let form = cx.new(|cx| SignInForm::new(question, handoff, window, cx));
+            let dialog = cx.weak_entity();
+            let form = cx.new(|cx| {
+                SignInForm::inline(question, handoff, dialog, Self::dismiss_expired, window, cx)
+            });
             focus::focus_in_layer(&form.read(cx).first_stop(cx), &sign_in.mark, window, cx);
             (id, form)
         });
         cx.notify();
+    }
+
+    /// A dismissal belongs to the form the user saw, even if the attempt has since been replaced.
+    fn dismiss_expired(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        if self
+            .sign_in
+            .as_ref()
+            .and_then(|sign_in| sign_in.form.as_ref())
+            .is_some_and(|(_, form)| form.entity_id() == id)
+        {
+            self.sign_in = None;
+            cx.notify();
+        }
     }
 
     /// What an answer sent from the form's field does once the helm took it: its press becomes the save's mark, and
@@ -219,6 +240,14 @@ impl HostSettingsDialog {
         else {
             return;
         };
+        // Expiry leaves only a local notice. A late completion cannot resume this save.
+        if sign_in
+            .form
+            .as_ref()
+            .is_some_and(|(_, form)| form.read(cx).expired(cx))
+        {
+            return;
+        }
         sign_in.mark = mark;
         match result {
             Ok(()) if asking => {
@@ -269,8 +298,8 @@ impl HostSettingsDialog {
         }
     }
 
-    /// Drop the sign-in and tell the helm to stop asking, which closes the question on every surface. Nothing is saved
-    /// for it later. Also runs as the dialog goes, whatever closed it.
+    /// Drop the sign-in and tell the helm to stop asking if the attempt is live. The expired notice belongs
+    /// only to this dialog. Closing the editor must not issue a second cancellation for it.
     ///
     /// NOTE: A 202 that arrives after the dialog closed is not cancelled from here. A close waits for a save that is
     /// out, so the dialog can go then only with its host, whose removal ends the sign-in in the helm, with its window or
@@ -278,6 +307,10 @@ impl HostSettingsDialog {
     pub(super) fn end_sign_in(&mut self, cx: &mut gpui::App) {
         if let Some(sign_in) = self.sign_in.take()
             && !sign_in.ready
+            && !sign_in
+                .form
+                .as_ref()
+                .is_some_and(|(_, form)| form.read(cx).expired(cx))
         {
             setup_sign_in::cancel_draft(&sign_in.attempt, cx);
         }

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream as BlockingStream;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::Bytes;
@@ -48,6 +49,32 @@ struct Pending {
     view: SshQuestion,
     answer: oneshot::Sender<Answer>,
     deadline: Instant,
+    expired: Arc<AtomicBool>,
+}
+
+/// A channel that showed a question needs to know why it went away. The flag outlives the question only until
+/// that channel reports its removal. No answer, prompt or history of expired IDs needs to survive in the helm.
+#[derive(Clone, Default)]
+pub(crate) struct QuestionExpiries(BTreeMap<String, Arc<AtomicBool>>);
+
+impl QuestionExpiries {
+    /// A new read can add questions while older ones are still on screen. Keep the old flags through the diff.
+    pub(crate) fn include(&mut self, shown: Self) {
+        self.0.extend(shown.0);
+    }
+
+    /// Forget every removed question, reporting only the ones that reached the SSH timeout.
+    pub(crate) fn take_expired(&mut self, removed: &[String]) -> Vec<String> {
+        removed
+            .iter()
+            .filter(|id| {
+                self.0
+                    .remove(*id)
+                    .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// Each helm owns one pending list. Its short-lived entries never hold the registry mutex across network I/O.
@@ -69,14 +96,29 @@ impl Questions {
         }
     }
 
+    /// Tests playing the part of a user only need the prompts to choose what to answer.
+    #[cfg(test)]
     pub(crate) fn list(&self) -> Vec<SshQuestion> {
+        self.snapshot().0
+    }
+
+    /// Take each flag under the same lock as its question. SSH can time out before the GET even returns.
+    pub(crate) fn snapshot(&self) -> (Vec<SshQuestion>, QuestionExpiries) {
         let pending = self.pending.lock().expect("SSH questions mutex");
+        let mut flags = QuestionExpiries::default();
         let mut shown = pending
             .values()
-            .map(|entry| entry.view.clone())
+            .map(|entry| {
+                if !entry.view.notice {
+                    flags
+                        .0
+                        .insert(entry.view.id.clone(), Arc::clone(&entry.expired));
+                }
+                entry.view.clone()
+            })
             .collect::<Vec<_>>();
         shown.sort_by(|a, b| (a.expires_at, &a.id).cmp(&(b.expires_at, &b.id)));
-        shown
+        (shown, flags)
     }
 
     /// The lease clears the question when the caller is interrupted, even if no reply ever reaches ssh.
@@ -89,6 +131,7 @@ impl Questions {
                 view,
                 answer,
                 deadline,
+                expired: Arc::default(),
             },
         );
         self.changed();
@@ -96,12 +139,17 @@ impl Questions {
             questions: self,
             id,
             reply,
+            expired: false,
         }
     }
 
-    fn close(&self, id: &str) {
-        let removed = self.pending.lock().expect("SSH questions mutex").remove(id);
-        if removed.is_some() {
+    /// An ordinary teardown and a timeout both revoke an open question. Only a timeout leaves a notice behind.
+    fn close(&self, id: &str, expired: bool) {
+        let mut pending = self.pending.lock().expect("SSH questions mutex");
+        if let Some(entry) = pending.remove(id) {
+            // A read proving the removal must see its cause. The same mutex orders both reads and this write.
+            entry.expired.store(expired, Ordering::Relaxed);
+            drop(pending);
             self.changed();
         }
     }
@@ -137,16 +185,30 @@ pub(crate) struct QuestionLease<'a> {
     questions: &'a Questions,
     id: String,
     pub(crate) reply: oneshot::Receiver<Answer>,
+    expired: bool,
+}
+
+impl QuestionLease<'_> {
+    /// Only the timeout branch retires an unanswered prompt as expired. An accepted reply has already removed
+    /// its entry, so even a racing timeout cannot label it as expired.
+    pub(crate) fn expire(mut self) {
+        self.expired = true;
+    }
 }
 
 impl Drop for QuestionLease<'_> {
     fn drop(&mut self) {
-        self.questions.close(&self.id);
+        self.questions.close(&self.id, self.expired);
     }
 }
 
+/// An in-process UI channel gets the flags with the list. HTTP clients see only the ordinary question body.
 pub(crate) async fn list(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    Json(serde_json::json!({ "questions": state.ssh_questions.list() }))
+    let (questions, flags) = state.ssh_questions.snapshot();
+    (
+        axum::Extension(flags),
+        Json(serde_json::json!({ "questions": questions })),
+    )
 }
 
 #[derive(Deserialize)]

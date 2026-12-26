@@ -39,3 +39,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   ("Fix them all") and approved the wording; holding the close rather than posting a notice was the planner's choice,
   because Settings already does it that way (R-NR1D5). Source: triage outcome
   `host-switch-refusal-after-settings-close.md`, plan `host-settings-keep-edits`.
+- 2026-12-26 (R-D7K2G) The maintainer chose to keep expired SSH questions open until dismissal so typing cannot spill
+  into a terminal. Only the notice survives expiry. The answer still goes away with its question ID. See triage outcome
+  `sign-in-question-vanishes-unannounced.md`, plan `expired-signin`.

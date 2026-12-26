@@ -141,7 +141,7 @@ impl Followup {
 
 pub(crate) struct SignIn {
     intent: Option<(Intent, Mark)>,
-    open: Option<(String, LayerId)>,
+    open: Option<(String, LayerId, WeakEntity<SignInForm>)>,
     setup: HashMap<String, Entity<Waiting>>,
     runs: session::PerSession<HashMap<i64, RunIntent>>,
     _questions: session::ObservingCurrent,
@@ -175,15 +175,19 @@ impl SignIn {
         owner
     }
 
-    /// Remove the popover as soon as its exact question goes. Closing through the layer manager restores the prior
-    /// focus only when the layer still held it, including when the helper's security-key notice disappears.
+    /// An expired answer still owns the keyboard. Retire its link to the attention row before the row can vanish.
+    /// Answers, cancellations and touch notices still close with the exact question that opened the layer.
     fn close_answered(&mut self, window: &mut Window, cx: &mut App) {
-        let Some((id, layer)) = &self.open else {
+        let Some((id, layer, form)) = &self.open else {
             return;
         };
         if !layers::is_open(*layer, window, cx) {
             self.open = None;
         } else if !question_exists(id, cx) {
+            if form.upgrade().is_some_and(|form| form.read(cx).expired(cx)) {
+                layers::keep_as_dialog(*layer, window, cx);
+                return;
+            }
             let layer = *layer;
             self.open = None;
             layers::close(layer, window, cx);
@@ -305,7 +309,7 @@ impl SignIn {
         if !question_exists(&question.id, cx) {
             return;
         }
-        if let Some((id, layer)) = &self.open {
+        if let Some((id, layer, _)) = &self.open {
             if *id == question.id && layers::is_open(*layer, window, cx) {
                 return;
             }
@@ -324,6 +328,8 @@ impl SignIn {
         let sent_id = id.clone();
         let sent_attempt = attempt.clone();
         let waiting = self.setup.get(&attempt).map(Entity::downgrade);
+        let local_layer = Rc::new(Cell::new(None));
+        let dismiss = local_layer.clone();
         let form = cx.new(|cx| {
             SignInForm::new(
                 question,
@@ -375,11 +381,17 @@ impl SignIn {
                         });
                     })
                 }),
+                move |window, cx| {
+                    if let Some(id) = dismiss.get() {
+                        layers::close(id, window, cx);
+                    }
+                },
                 window,
                 cx,
             )
         });
         let start = form.read(cx).first_stop(cx);
+        let weak_form = form.downgrade();
         let view = cx.new(|_| QuestionPopover {
             name,
             purpose,
@@ -392,7 +404,10 @@ impl SignIn {
             window,
             cx,
         )
-        .map(|layer| (id.clone(), layer));
+        .map(|layer| {
+            local_layer.set(Some(layer));
+            (id.clone(), layer, weak_form)
+        });
         if self.open.is_some() {
             if let Some(run) = host.and_then(|host| self.runs.current(cx).get_mut(&host))
                 && std::mem::replace(run.offered(purpose), false)

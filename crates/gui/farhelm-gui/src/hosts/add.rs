@@ -966,9 +966,11 @@ impl AddHostDialog {
     }
 
     /// Whether something Add started is out: this dialog's probe, or an answer to its agent's request. Add reads
-    /// "Checking…" then.
+    /// "Checking…" then. An expired sign-in still occupies the footer until dismissal, even after the probe ends.
     fn probing(&self, cx: &App) -> bool {
-        self.pending().is_some_and(|request| request.answering(cx)) || key_busy(&self.key, cx)
+        self.sign_in.is_some()
+            || self.pending().is_some_and(|request| request.answering(cx))
+            || key_busy(&self.key, cx)
     }
 
     /// Whether Add is busy: [`Self::probing`], or for an agent's request the answer bar's pause, during which Add keeps
@@ -1183,6 +1185,15 @@ impl AddHostDialog {
                         {
                             return;
                         }
+                        // Waiting has released the operation. Keep the local notice and the drafts until dismissal.
+                        if dialog
+                            .sign_in
+                            .as_ref()
+                            .and_then(|current| current.form.as_ref())
+                            .is_some_and(|(_, form)| form.read(cx).expired(cx))
+                        {
+                            return;
+                        }
                         dialog.sign_in = None;
                         dialog.probe_mark = mark;
                         dialog.set_read_only(false, cx);
@@ -1235,7 +1246,12 @@ impl AddHostDialog {
         let question = store.read(cx).collections().ordered::<SshQuestion>().into_iter()
             .find(|question| matches!(&question.target, SshQuestionTarget::Draft { draft } if *draft == sign_in.attempt))
             .cloned();
-        if sign_in.form.as_ref().map(|(id, _)| id) == question.as_ref().map(|question| &question.id)
+        if sign_in
+            .form
+            .as_ref()
+            .is_some_and(|(_, form)| form.read(cx).expired(cx))
+            || sign_in.form.as_ref().map(|(id, _)| id)
+                == question.as_ref().map(|question| &question.id)
         {
             return;
         }
@@ -1279,11 +1295,28 @@ impl AddHostDialog {
         });
         sign_in.form = question.map(|question| {
             let id = question.id.clone();
-            let form = cx.new(|cx| SignInForm::new(question, handoff, window, cx));
+            let dialog = cx.weak_entity();
+            let form = cx.new(|cx| {
+                SignInForm::inline(question, handoff, dialog, Self::dismiss_expired, window, cx)
+            });
             focus::focus_in_layer(&form.read(cx).first_stop(cx), &self.probe_mark, window, cx);
             (id, form)
         });
         cx.notify();
+    }
+
+    /// A dismissal belongs to the form the user saw, even if the attempt has since been replaced.
+    fn dismiss_expired(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        if self
+            .sign_in
+            .as_ref()
+            .and_then(|sign_in| sign_in.form.as_ref())
+            .is_some_and(|(_, form)| form.entity_id() == id)
+        {
+            self.sign_in = None;
+            self.set_read_only(false, cx);
+            cx.notify();
+        }
     }
 
     /// The probe settled: free the fields, then close the dialog for a registered host, show what the helm said, or
@@ -1621,6 +1654,11 @@ impl Render for AddHostDialog {
         )
         .tier(Tier::Neutral)
         .on_click(dismiss(weak.clone()));
+        let expired = self
+            .sign_in
+            .as_ref()
+            .and_then(|s| s.form.as_ref())
+            .is_some_and(|(_, form)| form.read(cx).expired(cx));
         let answering = self
             .sign_in
             .as_ref()
@@ -1672,12 +1710,16 @@ impl Render for AddHostDialog {
             .tile(host_mark(icon, HostColor::Default, px(TILE_MARK), palette))
             .width(px(WIDTH))
             .close(
-                if answering {
+                if expired {
+                    "Dismiss expired sign-in prompt"
+                } else if answering {
                     "Cancel SSH sign-in"
                 } else {
                     "Cancel adding host"
                 },
-                HoverHelp::tooltip(if answering {
+                HoverHelp::tooltip(if expired {
+                    "Dismiss this expired sign-in prompt and keep the destination and alias"
+                } else if answering {
                     "Cancel SSH sign-in and keep what you entered"
                 } else {
                     CANCEL_HELP

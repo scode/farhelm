@@ -215,14 +215,17 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   confirmation through OpenSSH's askpass, and show a security-key notice or the link when Tailscale wants a browser
   check; Tensorlake never prompts.
 - R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
-  explicit retry, even across a helm restart, while a failure before any question still retries automatically.
+  explicit retry, even across a helm restart, while a failure before any question still retries automatically. Expiry
+  ends the attempt and rejects late answers. If the answer field is open, clear the answer and keep the expired question
+  visible and inert until explicitly dismissed. Typing there never reaches the terminal.
 - R-9AFPY: Farhelm sends answers to SSH without saving, logging or adding them to diagnostics. If SSH itself prints an
   answer in its error text, that text can appear in the local GUI and in what the user copies, but never in logs,
   persistent state or agent replies. Farhelm does not keep answers to search for them in command output.
 - R-1DB87: A sign-in question can open beside a visible **Answer** or **Sign in** control in the attention row, Hosts or
   the unavailable session card; pressing one opens the pending question there.
 - R-D1FSJ: The sign-in popover shows the purpose and the host's question with line breaks kept and control characters
-  escaped; the answer is masked until **Show**; **Send** or Enter answers and **Cancel** stops the attempt.
+  escaped. The answer is masked until **Show**. While the question is pending, **Send** or Enter answers and **Cancel**
+  stops the attempt. After expiry the question accepts no answer and waits for dismissal (R-K0SBY).
 - R-CVWH9: A security-key notice gives the touch instruction and **Cancel**, and closes when SSH stops waiting for the
   touch.
 - R-GN80N: A host's rail avatar carries an amber key while sign-in is waiting or needed.
@@ -994,9 +997,14 @@ the host, or ask again, until the user presses **Sign in** or edits the host's c
 drops after a successful sign-in can ask again on reconnect. A host already waiting when the helm is first upgraded to a
 release that keeps the wait is tried once more after that upgrade.
 
-Why: a host whose sign-in the user cancelled must not ask again at every launch.
+The expired question stays in place both in the popover and where Farhelm asks inline (R-Q2R2Z, R-17698). The
+security-key and Tailscale notices have no answer field and close as usual (R-CVWH9, R-REZPK).
+
+Why: a host whose sign-in the user cancelled must not ask again at every launch. Closing an answer field on timeout
+could send the rest of a password to a terminal (R-S0XCJ).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed,
 test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
 test:crates/farhelm-helm/src/manager.rs::a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry,
 test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze,
@@ -1026,7 +1034,9 @@ review
 
 ### R-D1FSJ: The sign-in popover
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed,
+review
 
 ### R-CVWH9: The security-key notice
 

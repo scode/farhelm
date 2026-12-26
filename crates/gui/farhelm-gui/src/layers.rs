@@ -1338,6 +1338,26 @@ pub fn open_popover(
     )
 }
 
+/// An expired SSH question has become a local notice. Its Answer button can disappear, but closing and reopening
+/// the layer would give the keyboard back to the terminal and lose the original return target.
+pub(crate) fn keep_as_dialog(id: LayerId, window: &Window, cx: &mut App) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, cx| {
+            if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id)
+                && matches!(layer.kind, Kind::Popover { .. })
+            {
+                layer._watches.clear();
+                layer.kind = Kind::Dialog(DialogOptions {
+                    placement: DialogPlacement::Centered,
+                    dismiss_on_outside_press: false,
+                    shortcuts: None,
+                });
+                cx.notify();
+            }
+        });
+    }
+}
+
 /// Open a child menu beside its trigger. A hover leaves the keyboard on the trigger until the user enters the child.
 /// Its parent is still recorded at open time, so a click in either menu follows the existing layer ancestry rules.
 pub(crate) fn open_submenu(

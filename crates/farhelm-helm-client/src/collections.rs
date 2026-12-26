@@ -11,7 +11,8 @@
 //! so applying a change never derives a key from an entry. Looking an entry up by a typed id ([`Collections::get`])
 //! still needs the helm's spelling of that key (a host's numeric id as a string, for example), which `farhelm-proto`
 //! spells where a view needs it (`HostView::key`). The per-collection facts are which type an entry decodes as and
-//! which [`PushedEntry`] variant carries it, and both live in exhaustive matches here.
+//! which [`PushedEntry`] variant carries it, and both live in exhaustive matches here. SSH question expiry
+//! accompanies a removal for the benefit of an open form. It leaves no entry in the collection.
 //!
 //! [`Collections`] is the one copy of this state. Views read it through [`Collections::ordered`] and
 //! [`Collections::get`], which hand out references; a view that kept its own copy of an entry would be a second
@@ -23,7 +24,7 @@
 //! drawn from the order skip it, while [`Collections::get`] finds it like any entry, which is what lets the open
 //! session's pane read its current state from here.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use farhelm_proto::announcements::AnnouncementQueue;
 use farhelm_proto::approvals::PendingApproval;
@@ -222,6 +223,8 @@ pub struct PushedChanges {
     pub meta: CollectionMeta,
     pub upsert: Vec<(String, PushedEntry)>,
     pub remove: Vec<String>,
+    /// The subset of `remove` that timed out. A form asking for a password stays open for those IDs alone.
+    pub expired_ssh_questions: Vec<String>,
 }
 
 /// An entry the GUI cannot decode. The channel treats this as a broken connection, not as something to show.
@@ -248,7 +251,35 @@ pub fn decode_changes(changes: CollectionChanges) -> Result<PushedChanges, Decod
         meta: changes.meta,
         upsert: decode_entries(changes.collection, changes.upsert)?,
         remove: changes.remove,
+        expired_ssh_questions: Vec::new(),
     })
+}
+
+/// Only a removal can retire an SSH question. Reject a contradictory push as a whole, since dropping just
+/// the expiry would turn a timeout into an ordinary close and put the keyboard back in the terminal.
+pub(crate) fn decode_expiry(
+    changes: CollectionChanges,
+    expired: Vec<String>,
+) -> Result<PushedChanges, DecodeError> {
+    use farhelm_proto::ui_channel::Availability;
+
+    let ids: HashSet<_> = expired.iter().collect();
+    if changes.collection != Collection::SshQuestions
+        || changes.meta.availability != Availability::Available
+        || ids.is_empty()
+        || ids.len() != expired.len()
+        || !ids.is_subset(&changes.remove.iter().collect())
+        || changes.upsert.iter().any(|entry| ids.contains(&entry.key))
+        || changes.meta.order.iter().any(|key| ids.contains(key))
+    {
+        return Err(DecodeError {
+            collection: changes.collection,
+            error: serde::de::Error::custom("invalid SSH question expiry"),
+        });
+    }
+    let mut decoded = decode_changes(changes)?;
+    decoded.expired_ssh_questions = expired;
+    Ok(decoded)
 }
 
 /// Decode every entry as its collection's type, keeping the key it arrived under. The match is exhaustive on purpose:
@@ -491,6 +522,36 @@ mod tests {
             remove: remove.iter().map(|key| key.to_string()).collect(),
         })
         .unwrap()
+    }
+
+    /// An expired question cannot still be pending. Neither a missing removal nor a contradictory update
+    /// may turn the active form into a notice or leave the two surfaces disagreeing about what can be sent.
+    #[test]
+    fn ssh_expiry_requires_removed_ids() {
+        let removal = CollectionChanges {
+            collection: Collection::SshQuestions,
+            meta: meta(&[]),
+            upsert: vec![],
+            remove: vec!["gone".into()],
+        };
+        assert!(
+            decode_changes(removal.clone())
+                .unwrap()
+                .expired_ssh_questions
+                .is_empty()
+        );
+        for ids in [
+            vec![],
+            vec!["other".into()],
+            vec!["gone".into(), "gone".into()],
+        ] {
+            assert!(decode_expiry(removal.clone(), ids).is_err());
+        }
+        let listed = CollectionChanges {
+            meta: meta(&["gone"]),
+            ..removal
+        };
+        assert!(decode_expiry(listed, vec!["gone".into()]).is_err());
     }
 
     /// A catalog entry is looked up by its stable ID. A display-name edit replaces the same entry,

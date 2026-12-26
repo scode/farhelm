@@ -1781,6 +1781,10 @@ retired: R-CVE73
 
 ## Keyboard focus rulebook
 
+- 2026-12-26 (R-S0XCJ, R-K0SBY, R-D1FSJ) The maintainer chose to keep an expired SSH question open until dismissal. The
+  two-minute limit still ends the attempt. Letting focus go home then could send the rest of a password to a terminal,
+  outside the gap the maintainer accepts for ordinary typing. See triage outcome
+  `sign-in-question-vanishes-unannounced.md`, plan `expired-signin`.
 - 2026-12-26 (R-REG31, R-Y35VV, R-S0XCJ): the menu guard in plan `menu-escape-focus-and-waiting-forms` (TODO `pf-019`)
   narrows both “Enter after a close goes to whatever has focus” (2026-11-10) and “a new press still counts at once”
   (2026-12-24). An Enter or Escape aimed at a menu that just vanished could submit to or interrupt the agent.

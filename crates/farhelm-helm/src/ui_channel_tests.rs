@@ -3225,6 +3225,72 @@ async fn an_ordinary_preference_patch_reaches_the_connected_ui_before_its_reply(
     assert_eq!((reply.id, reply.status), (1, 204));
 }
 
+/// The window needs the reason in the removal itself, before focus might return to a terminal. Make all four
+/// questions disappear between reads. Only the unanswered password that timed out needs to keep a notice open.
+#[farhelm_testtrace::test]
+async fn ssh_expiry_travels_with_the_removal_of_only_the_timed_out_answer_prompt() {
+    use farhelm_proto::ui_channel::{SshConnectionPurpose, SshQuestion, SshQuestionTarget};
+
+    let harness = rest_harness::idle_helm().await;
+    let secret = harness.state.auth.mint_device().unwrap();
+    let mut channel = Channel::new(
+        crate::api_router(Arc::clone(&harness.state)),
+        HeaderValue::from_str(&format!("Bearer {secret}")).unwrap(),
+        production_collections()
+            .into_iter()
+            .filter(|spec| spec.collection == Collection::SshQuestions)
+            .collect(),
+        harness.state.manager.activity().clone(),
+    );
+    let questions = &harness.state.ssh_questions;
+    let open = |id: &str, notice| {
+        questions.open(
+            SshQuestion {
+                id: id.into(),
+                attempt: format!("attempt-{id}"),
+                target: SshQuestionTarget::Host { host: 42 },
+                purpose: SshConnectionPurpose::Sessions,
+                startup: false,
+                new_address: None,
+                prompt: "Verification code:".into(),
+                notice,
+                link: None,
+                // All four have the same display time. Only the lease knows how the question ended.
+                expires_at: 0,
+            },
+            tokio::time::Instant::now() + Duration::from_secs(120),
+        )
+    };
+    let timed_out = open("expired", false);
+    let notice = open("notice", true);
+    let revoked = open("revoked", false);
+    let answered = open("answered", false);
+    let ServerMessage::Snapshot { collections } = channel.snapshot().await else {
+        panic!("the window starts with all four questions");
+    };
+    assert_eq!(
+        snapshot_entries(&collections, Collection::SshQuestions).len(),
+        4
+    );
+    timed_out.expire();
+    notice.expire();
+    drop(revoked);
+    assert_eq!(
+        questions.reply("answered", crate::askpass::Answer::Send("code".into())),
+        StatusCode::NO_CONTENT
+    );
+    // A timer polled after the answer was accepted must not change the cause of the removal.
+    answered.expire();
+    let messages = channel.changes().await;
+    let [ServerMessage::SshQuestionsExpired { changes, expired }] = messages.as_slice() else {
+        panic!("the expiry and all removals should arrive together");
+    };
+    assert_eq!(changes.collection, Collection::SshQuestions);
+    assert_eq!(changes.remove, ["answered", "expired", "notice", "revoked"]);
+    assert_eq!(expired.as_slice(), ["expired"]);
+    assert!(channel.changes().await.is_empty());
+}
+
 /// The answer crosses the same routed UI command path used in the app and reaches its waiting attempt exactly once.
 /// A malformed answer and a late duplicate also cross that path. No UI message or tracing field can echo the answer.
 #[farhelm_testtrace::test]

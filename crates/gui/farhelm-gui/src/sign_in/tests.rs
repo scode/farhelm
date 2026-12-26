@@ -458,6 +458,141 @@ fn a_focus_request_for_the_terminal_leaves_the_answer_in_its_field(cx: &mut Test
     assert_eq!(app.program_input(), 0);
 }
 
+/// Expiry travels in the same update as removal. Deliberately leave the display time far in the future to
+/// prove a clock change cannot make this look like an ordinary withdrawal.
+pub(crate) fn expire_question(
+    helm: &mut FakeHelm,
+    id: &str,
+    pending: &[SshQuestion],
+    cx: &mut VisualTestContext,
+) {
+    let state = questions(pending);
+    helm.push_with_expiry(
+        CollectionChanges {
+            collection: state.collection,
+            meta: state.meta,
+            upsert: state.entries,
+            remove: vec![id.to_owned()],
+        },
+        vec![id.to_owned()],
+    );
+    settle(cx);
+}
+
+/// A password can straddle the deadline. Neither its last characters nor Enter may reach the program or
+/// another waiting question, even if the helm's removal arrives while the user is still typing.
+#[gpui::test]
+fn an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed(cx: &mut TestAppContext) {
+    use crate::test_support::focus_in;
+
+    let mut app = open(cx, &[], connected());
+    app.terminal_live();
+    keys(app.cx, "x");
+    assert_eq!(app.program_input(), 1, "the terminal accepts input");
+
+    let asked = question(FIRST, 2, "Password:", false);
+    app.cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let waiting = question(SECOND, 3, "Verification code:", false);
+    publish(&mut app.helm, &[asked, waiting.clone()], &[], app.cx);
+    click(app.cx, ANSWER);
+    click(app.cx, "ssh-sign-in-visibility");
+    assert!(answer_focused(app.cx));
+    keys(app.cx, "m n p");
+    let partial_answer_drawn = |cx: &mut VisualTestContext| {
+        frame(cx)
+            .into_iter()
+            .flat_map(|node| node.texts)
+            .any(|text| text.text.contains("mnp"))
+    };
+    assert!(partial_answer_drawn(app.cx));
+
+    expire_question(&mut app.helm, FIRST, &[waiting], app.cx);
+    assert!(focus_in(app.cx, "ssh-sign-in-popover"));
+    assert!(!partial_answer_drawn(app.cx));
+    assert!(
+        frame(app.cx)
+            .iter()
+            .all(|node| node.element_id.as_deref() != Some(FIELD))
+    );
+    assert!(label(app.cx, "ssh-sign-in-send").is_none());
+    keys(app.cx, "q enter");
+    assert!(any_open(app.cx));
+
+    assert!(focus_in(app.cx, "ssh-sign-in-popover"));
+    assert!(!answer_focused(app.cx));
+    keys(app.cx, "r s enter");
+    assert_eq!(app.program_input(), 0);
+    assert!(focus_in(app.cx, "ssh-sign-in-popover"));
+    keys(app.cx, "escape");
+    assert!(!any_open(app.cx));
+    assert!(terminal_focused(app.cx));
+    assert!(
+        app.helm
+            .commands()
+            .iter()
+            .all(|cmd| !cmd.path.contains("/ssh-questions/")),
+        "neither a late answer nor a cancellation should go to the helm"
+    );
+}
+
+/// Retiring a focused Send must not turn a last Enter into Dismiss.
+#[gpui::test]
+fn expiry_recovers_send_to_the_expired_message(cx: &mut TestAppContext) {
+    let mut app = open(cx, &[], connected());
+    let asked = question(FIRST, 2, "Password:", false);
+    publish(&mut app.helm, &[asked], &[], app.cx);
+    click(app.cx, ANSWER);
+    assert!(answer_focused(app.cx));
+    for _ in 0..8 {
+        if focused_id(app.cx).as_deref() == Some("ssh-sign-in-send") {
+            break;
+        }
+        keys(app.cx, "tab");
+    }
+    assert_eq!(focused_id(app.cx).as_deref(), Some("ssh-sign-in-send"));
+    expire_question(&mut app.helm, FIRST, &[], app.cx);
+    keys(app.cx, "enter");
+    assert!(crate::test_support::focus_in(app.cx, "ssh-sign-in-expired"));
+    click(app.cx, "ssh-sign-in-cancel");
+    assert!(!any_open(app.cx));
+}
+
+/// Removal precedes the receipt. An answer still in flight when the helm expires the ID must leave the notice
+/// open, while an accepted answer must close normally even if the display clock says the deadline passed.
+#[gpui::test]
+fn the_helm_decides_whether_an_answer_arrived_in_time(cx: &mut TestAppContext) {
+    for expired in [false, true] {
+        let mut app = open(cx, &[], connected());
+        let mut asked = question(FIRST, 2, "Password:", false);
+        asked.expires_at = 1;
+        publish(&mut app.helm, &[asked], &[], app.cx);
+        click(app.cx, ANSWER);
+        assert!(answer_focused(app.cx));
+        keys(app.cx, "x enter");
+        let sent = app
+            .helm
+            .commands()
+            .into_iter()
+            .find(|cmd| cmd.path.contains("/ssh-questions/"))
+            .unwrap();
+        if expired {
+            expire_question(&mut app.helm, FIRST, &[], app.cx);
+        } else {
+            publish(&mut app.helm, &[], &[FIRST], app.cx);
+        }
+        assert_eq!(any_open(app.cx), expired);
+        app.helm
+            .reply(sent.id, if expired { 404 } else { 204 }, None);
+        settle(app.cx);
+        assert_eq!(any_open(app.cx), expired);
+        if expired {
+            assert!(label(app.cx, "ssh-sign-in-send").is_none());
+            keys(app.cx, "escape");
+        }
+    }
+}
+
 /// A window left untouched since launch can still receive a later Sessions question. The next key
 /// stays with the selected terminal even though the sidebar now has a live Answer action.
 #[gpui::test]
