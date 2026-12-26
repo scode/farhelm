@@ -65,7 +65,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [in-flight 3bf7b3] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
 - [in-flight 75a528] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [in-flight 40cf2e] `slow-host-remove-and-forget.md` — Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
-- [pending] `chat-restart-missing-folder-test.md` — Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
+- [in-flight 04ae93] `chat-restart-missing-folder-test.md` — Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
 - [pending] `mac-dictation-activation-modifiers.md` — Ignore modifiers held on Mac activation until released and pressed again for dictation.
 - [pending] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
 - [pending] `delete-empty-tensorlake-without-key.md` — Let Delete remove a failed Tensorlake entry without a key when no sandbox ID or creation request is recorded, and warn about possible leftovers.
