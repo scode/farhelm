@@ -12,3 +12,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `replies-match-session-changes.md` — Make automatic selection, Replace, New group, Stop and tunnels follow what happened to a session in the meantime.
 - [complete] `agent-commands-answer-cleanly.md` — Make agents' `farhelm` commands return their answer, name the real reason for a refusal and show hidden characters in JSON.
 - [complete] `direct-agent-reply-spacing.md` — Keep each reply’s bullet and age beside its first line in the Farhelm interface.
+- [pending] `direct-agent-usage.md` — Show reported context usage beside the prompt in Antigravity (Farhelm).

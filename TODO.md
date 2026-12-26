@@ -59,6 +59,9 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- Show a context gauge and percentage beside the prompt in Antigravity (Farhelm) whenever the agent reports usage and
+  space permits. Show exact counts on hover. Plan: `plans/queue/direct-agent-usage.md`.
+
 - Keep the reply bullet and age beside the first line of the reply in the Farhelm interface. In 0.48.0-rc.14, progress
   updates between tool calls repeatedly left the bullet and age on an otherwise empty line, with the text two lines
   below. Plan: `plans/queue/direct-agent-reply-spacing.md`.
