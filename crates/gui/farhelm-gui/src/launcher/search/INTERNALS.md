@@ -1,6 +1,7 @@
 # Launcher search: internals
 
-Rules for changing the launcher's Command field, search results pane, and Command tab.
+Rules for changing the launcher's Command field and search results pane. The footer and the Command tab's declared agent
+type are in the parent's `INTERNALS.md`.
 
 ## Summary
 
@@ -22,14 +23,6 @@ Rules for changing the launcher's Command field, search results pane, and Comman
   held values.
 - R-GCKJP: The form remembers the last applied template or setup across hand edits; Reset clears that mark and
   permission Undo restores the earlier one.
-- R-84YN8: The launcher footer keeps its own bounded notices and names the launch target through the main action's
-  accessible name.
-
-**Command tab**
-
-- R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
-  declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
-  (R-XR5J9).
 
 ## Rules
 
@@ -81,19 +74,3 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::restart_with_refu
 The mark records an applied template with its edits, or the setup that filled the form.
 
 enforced_by: review
-
-### R-84YN8: The footer
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_launch_action_names_its_target_without_a_footer_summary,
-review
-
-### R-NTGC2: The declared agent type offers only declarable types
-
-For the built-in types, the list asks `LaunchHarness::declarable_by_command`, the same answer the create and template
-refusals use.
-
-Why: a create declaring any other type is refused, so offering one would only lead to a refusal after Launch.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_commands_agent_type_offers_only_declarable_types

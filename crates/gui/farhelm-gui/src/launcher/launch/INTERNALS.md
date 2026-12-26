@@ -1,7 +1,8 @@
 # Launcher dispatch and wake: internals
 
-Rules for changing launcher confirmation questions, permission escalation notices, waking a host, Restart with, and
-refused creates.
+Rules for changing launcher confirmation questions, permission escalation notices, waking a host and refused creates.
+When escalation is checked and what it compares, the source warning a launch answer waits for, and Restart with are in
+the parent's `INTERNALS.md`.
 
 ## Summary
 
@@ -13,30 +14,17 @@ refused creates.
 - R-0Y1C2: Set up and launch uses the prompt's inline fallible answer to wait for the setting save before starting.
 - R-MN60Z: Settings and the launcher write the setting via the same route; accepted setup launches only after a
   successful write.
-- R-SK9D8: A launch answer acts only after its source warning is shown; YOLO carries that permission through setting
-  writes or preview waits, hook-setup through its setting write.
 - R-NGHY8: Hook-setup while checkout preview loads is refused until a fresh press after ready; YOLO waits for the
   preview instead.
 
 **Permission escalation notice**
 
-- R-TBNWK: Escalation checks run on completed agent-switch transactions (including cross-agent model/search picks and
-  full template replays).
-- R-T7TEN: Between harnesses compare effective permissions; before the first harness only explicit choices trigger it.
-- R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
-  starts and ends on (R-4XYRN).
 - R-VBMRS: The escalation notice keeps the pre-switch draft and raw editor ownership, never retry intent, connection
   evidence, or caches.
 - R-VWK8B: Undo invalidates in-flight browse/preview work and retires the draft's create/replace authority.
 - R-188T6: Notice generations fence queued Undo, dismiss, and expiry; a new opening or prefill clears the notice.
 - R-V6FWR: The banner shows for 8 s counted while neither hovered nor focused (still counting while window-inactive).
 - R-HQQK0: When the notice's controls go away, focus returns through the launcher's existing focus helper.
-
-**Restart with**
-
-- R-AVXBQ: Restart with identifies directly integrated agent launches by stream kind and words its required conversation
-  field neutrally across all capture states, pointing to continuation-error IDs without claiming a resume command or
-  capture (detail).
 
 **Waking a host**
 
@@ -79,48 +67,12 @@ only a successful write lets the launch go.
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_continues_the_launch_once,
 review
 
-### R-SK9D8: Answers act after their source warning
-
-Each launch answer can act once its source warning has been shown. The YOLO answer carries that permission through a
-setting write or a wait for the checkout preview: it waits for a loading preview and then submits
-(`Launcher::submit_or_wait_for_preview` in `crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). The hook-setup
-answer carries it through its setting write, and a loading preview refuses it (R-NGHY8).
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
-review
-
 ### R-NGHY8: A loading preview refuses a continuation
 
 A hook-setup answer that continues while a connected checkout's preview is still loading is refused, and the user must
 press Launch again after the preview is ready (`continue_launch` in
 `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs`). The YOLO answer is not refused this way; it waits for the
 preview (R-SK9D8).
-
-enforced_by: review
-
-### R-TBNWK: When escalation is checked
-
-The permission set by the template that makes the switch is a deliberate choice, not an automatic fallback, so the
-comparison runs after that template's full replay, not after each inner edit. For several templates applied together,
-R-4XYRN says which drafts are compared and R-5RZZ4 which permission counts as chosen directly.
-
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_cross_agent_model_pick_can_raise_the_banner,
-test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_cross_agent_model_pick_shows_the_escalation_banner,
-review
-
-### R-T7TEN: What the escalation check compares
-
-Beyond R-2456G (the banner on an automatic move to a more dangerous permission), effective permissions include passive
-memory seeds; before the first harness a passive memory seed or a displayed default cannot trigger the notice.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice, review
-
-### R-T0FGA: Shells skip escalation
-
-Why: a shell has no permission mode. A shell that a template batch passes through does not matter, since only the agents
-before the batch and after its last switch are compared (R-4XYRN).
 
 enforced_by: review
 
@@ -156,34 +108,6 @@ review
 The controls are Undo and dismiss; focus is returned, not dropped.
 
 enforced_by: review
-
-### R-AVXBQ: Restart with for a directly integrated agent
-
-This is how the launcher delivers R-0B625's directly integrated half. The editor's baseline (`RestartBaseline::of`) and
-the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch::has_resume`, which answers for a
-directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
-opens nothing, and neither names a harness (R-48XTJ).
-
-The conversation field is required while the session's offer is not `resume`, the only thing the app knows about the
-capture. For a terminal agent that means nothing resumable is captured. For a directly integrated agent it can mean,
-among other states the app cannot tell apart, that nothing is captured yet (the agent never answered its first session
-request), that the current run's agent can continue no conversation and so captures none, or that the session keeps a
-conversation an earlier run captured which its current run cannot continue, whose ID the failed Restart's error names
-(the supervisor's `direct_agent` R-A6JEC). While the current run can continue no conversation, the supervisor refuses a
-Restart with the same launch, named or not (R-A6JEC; `service/core` R-8J5JV). So the field's explanation is chosen by
-stream kind in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs`. The directly integrated one is worded to be
-true in every state: Farhelm has no conversation it can resume, the conversation entered needs a launch whose agent can
-continue it, and the error of a start or Restart that could not continue a conversation names the ID to enter.
-
-What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
-send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
 
 ### R-0MWZD: The launcher owns its wake
 

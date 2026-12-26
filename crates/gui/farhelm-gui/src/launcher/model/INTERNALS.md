@@ -13,8 +13,6 @@ Rules for changing the launcher's model field and dropdown.
 - R-JE7NV: Model rows are not tab stops: they render as non-focusing `OptionRow`s in a floating popover (R-1A6DV,
   R-EC8PY) exposing accessible names and selected state while focus stays in the input, Arrow and Enter act on them, and
   Tab leaves the field (cross-layer active-descendant accepted gap in detail).
-- R-KT8B8: Composer search lists older catalog matches under their own heading, still offers past-launch matches, and
-  keeps headings out of the keyboard's option indices.
 - R-0S9JG: The model list's arrow highlight stays on the row the user moved to, by what the row stands for, while the
   rows change under it (the catalog answering, say); a row that has left the list leaves nothing highlighted, never the
   row that took its place, and until the user moves or types again, the next Enter, or leaving the field after typing,
@@ -57,14 +55,6 @@ the target node is focused, so a focused input cannot designate an active descen
 layer without patching vendored GPUI or changing how popover layers attach to the accessibility tree.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::leaving_the_model_field_closes_its_list, review
-
-### R-KT8B8: Older models in search
-
-Headings use the existing suggestion-list label.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::older_model_search_groups_known_rows_and_keeps_past_launches,
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_model_list_heading_keeps_older_rows_keyboard_selectable
 
 ### R-0S9JG: The model highlight follows its row
 

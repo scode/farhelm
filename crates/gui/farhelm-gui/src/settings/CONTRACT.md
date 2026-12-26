@@ -19,7 +19,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "dialog and footer rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "dialog, footer and shared-key rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; some govern several of this module's children, which the parent's INTERNALS reaches without extra edges"
 +++
 
 # Settings: contract

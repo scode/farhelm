@@ -14,7 +14,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "29 folder, host-picker and options rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "folder, host-picker, options, footer, search and launch rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Session launcher: contract

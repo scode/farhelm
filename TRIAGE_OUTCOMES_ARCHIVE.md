@@ -81673,3 +81673,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `vendor/CONTRACT.md`. R-GPBTV, which the finding also named, went to `vendor/CONTRACT.md`. Change `smryrltttqmy`,
   bookmark `plan/rules-reach-their-code/03-report-admission`,
   [#6693](https://github.com/scode/farhelm/pull/6693/changes).
+
+## trailing-gui-split-internals-unrouted-for-parent-files.md
+
+- Outcome: `fix spec`
+- Assessment: People and agents changing the launcher or Settings ask a tool which rules apply to the files they touch.
+  After a reorganization it leaves out rules that those files implement, so a change could break one without its author
+  being told it exists. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. I ran
+  scripts/spec-for on launcher/draft.rs, launcher/view.rs, launcher/view/more_options.rs, launcher/view/checkout.rs and
+  settings/editing.rs. Only the parent `launcher` and `settings` modules are routed. Not listed: R-NTGC2 and R-84YN8
+  (launcher/search), R-AVXBQ, R-SK9D8, R-TBNWK, R-T7TEN and R-T0FGA (launcher/launch), R-KT8B8 (launcher/model), R-6Z0H7
+  and R-PWD01 (settings/tensorlake), R-82HQS (settings/ntfy), R-0SXH8 (settings/credentials). R-AVXBQ itself names
+  launcher/view/more_options.rs as its place. The split was commit 9341d19e0 (2026-12-13). The introduction of
+  launcher/INTERNALS.md still claims subjects that moved out. Bucket: `other`. `other` is right: no shipped behavior is
+  affected.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Move the
+  rules implemented by parent files back to the parent's internals, or add dependency edges from the parents to the
+  child modules, and correct the launcher introduction. Edges are fewer lines but undo part of the split's size saving.
+  No code change.
+- Execution: Fixed as decided. Change `luxolqnoqyor`, bookmark `plan/rules-reach-their-code/04-launcher-settings`,
+  [#6694](https://github.com/scode/farhelm/pull/6694/changes).

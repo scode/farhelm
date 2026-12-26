@@ -1257,10 +1257,6 @@ consequences.
   subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
   on checkpoint restore (reply text was fixed).
 
-- [`trailing-gui-split-internals-unrouted-for-parent-files.md`](trailing-gui-split-internals-unrouted-for-parent-files.md)
-  — Spec manifests: moving `INTERNALS.md` rules into `launcher/*` and `settings/*` child modules (`#5461`) made them
-  unrouted when editing the parent and sibling files that implement them.
-
 - [`trailing-hosts-terminal-split-leaves-stale-path-citations.md`](trailing-hosts-terminal-split-leaves-stale-path-citations.md)
   — Spec text: five spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` for a rule moved
   into `hosts/terminal` in `#5461`.

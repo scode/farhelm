@@ -1,8 +1,9 @@
 # Settings: internals
 
 Rules for changing the Settings dialog shell: how its forms save and how a close waits for them, footers and layout,
-checkout fields, and agent trust. Section-specific internals live in `recipes/`, `credentials/`, `tensorlake/`, and
-`ntfy/`.
+checkout fields, agent trust, the Tensorlake key both key forms share, and what changing that key does to the
+leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake/`). Section-specific internals live in
+`recipes/`, `credentials/` and `tensorlake/`.
 
 ## Summary
 
@@ -20,6 +21,10 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
   credential save that missed hosts moves no focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
+- R-82HQS: Closing Settings waits for an outstanding ntfy save or test; one that outlives the dialog is not retracted,
+  and component state updates only while mounted.
+- R-0SXH8: Closing Settings waits for a credential Delete still out; a Delete that outlives the dialog finishes without
+  its view, and a late reply changes no retired view state.
 
 **Export & import**
 
@@ -50,6 +55,14 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
   trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
   and the hint band follows only the stored dismissal, except that its own Don't show again hides it while that save is
   out.
+
+**Tensorlake key and leftover-sandbox list**
+
+- R-6Z0H7: Settings holds one Tensorlake account context for both key forms; the forms share only acknowledged metadata,
+  counts of key changes and account answers, request serialization and whether a key check or its question is open,
+  never drafts or outcomes, and a form stops showing an outcome once the other form changes the key.
+- R-PWD01: Clearing or replacing the Tensorlake key from either form ends the round, closes any Delete confirmation and
+  empties the list at once (undecodable save answers in detail).
 
 ## Rules
 
@@ -154,6 +167,17 @@ switch.
 
 enforced_by: test:tests.rs::the_spare_switch_saves_through_its_route_and_a_refusal_restores_it, review
 
+### R-82HQS: Closing waits for an ntfy save or test
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::a_close_waits_for_a_test_on_a_clean_ntfy_form, review
+
+### R-0SXH8: A credential Delete outlives the dialog
+
+A close of the Settings dialog waits for a credential Delete that is still out. A Delete that outlives the dialog (its
+window closing) finishes without its view, and its late reply touches no state of the closed view.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_waits_for_a_credential_delete
+
 ### R-A0269: Editor actions sit in the dialog footer
 
 enforced_by: test:recipe_editor_tests.rs::tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save
@@ -234,3 +258,29 @@ accepted instead of a queue.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_again_stores_the_shared_dismissal, review
+
+### R-6Z0H7: One Tensorlake account context for both key forms
+
+Beyond R-1TKV9: The Settings dialog owns one Tensorlake account context above both mounted panels (Credentials and
+Tensorlake; `crates/gui/farhelm-gui/src/settings/tensorlake_key.rs`). The key editors share only acknowledged metadata,
+the counts of key changes and of account answers, the serialization of key requests, and whether a key check or its
+question is open. A Test moves neither count (R-R2Y93). Each editor's secret draft and its outcomes stay local to that
+editor. An outcome is shown only until the saved key changes: a done Save or Clear in the other form retires it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_changed_in_the_other_form_retires_a_tests_result,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_test_in_one_key_form_holds_the_other_forms_key_work,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::the_other_key_form_waits_for_the_check_and_its_question
+
+### R-PWD01: A key change empties the list at once
+
+A Clear or a replacement of the key, from either key form (Tensorlake or Credentials), ends the round, closes any open
+Delete confirmation, and empties both lists, the list's errors and the checked time at once, before any read answers.
+That holds also when the save's done answer cannot be decoded: the account then forgets its settings and reads them
+again, and the list reads afresh once that read says a key is saved.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_replaced_in_credentials_retires_the_question_and_the_old_rows,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_replaced_in_tensorlake_retires_the_question_and_ignores_the_old_read,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::an_unreadable_key_save_answer_retires_the_question_and_reads_again

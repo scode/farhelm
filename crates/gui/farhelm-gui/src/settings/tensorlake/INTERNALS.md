@@ -1,22 +1,18 @@
 # Settings Tensorlake: internals
 
-Rules for changing the Tensorlake key account context, SSH key generation retry behavior, and leftover-sandbox list.
+Rules for changing SSH key generation retry behavior and the leftover-sandbox list. The key account context both key
+forms share, and what a key change does to that list, are in the parent's `INTERNALS.md`.
 
 ## Summary
 
-**Tensorlake key and SSH key**
+**SSH key**
 
-- R-6Z0H7: Settings holds one Tensorlake account context for both key forms; the forms share only acknowledged metadata,
-  counts of key changes and account answers, request serialization and whether a key check or its question is open,
-  never drafts or outcomes, and a form stops showing an outcome once the other form changes the key.
 - R-KC8WE: After Create SSH key is refused because a generation is still running (R-T4BR0), Settings reads the account
   once and does not poll for the key.
 
 **Leftover sandboxes**
 
 - R-KB023: Each leftover-sandbox list read is a round, and only the newest round's answer is shown.
-- R-PWD01: Clearing or replacing the Tensorlake key from either form ends the round, closes any Delete confirmation and
-  empties the list at once (undecodable save answers in detail).
 - R-B0TBS: A Delete still out keeps the leftover-sandbox list busy; if the key changed meanwhile, its answer changes
   nothing in the new key's list and only has it read once more while a key is saved.
 - R-9YM7E: An ID in cleanup is removed from the remembered discovery so it cannot reappear after cleanup finishes during
@@ -28,20 +24,6 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
   detail).
 
 ## Rules
-
-### R-6Z0H7: One Tensorlake account context for both key forms
-
-Beyond R-1TKV9: The Settings dialog owns one Tensorlake account context above both mounted panels (Credentials and
-Tensorlake; `crates/gui/farhelm-gui/src/settings/tensorlake_key.rs`). The key editors share only acknowledged metadata,
-the counts of key changes and of account answers, the serialization of key requests, and whether a key check or its
-question is open. A Test moves neither count (R-R2Y93). Each editor's secret draft and its outcomes stay local to that
-editor. An outcome is shown only until the saved key changes: a done Save or Clear in the other form retires it.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_changed_in_the_other_form_retires_a_tests_result,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_test_in_one_key_form_holds_the_other_forms_key_work,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::the_other_key_form_waits_for_the_check_and_its_question
 
 ### R-KC8WE: One account read after a refused Create SSH key
 
@@ -56,18 +38,6 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_refused_create_r
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_superseded_read_can_retire_a_cached_discovery,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::an_older_sandbox_list_never_replaces_a_newer_one
-
-### R-PWD01: A key change empties the list at once
-
-A Clear or a replacement of the key, from either key form (Tensorlake or Credentials), ends the round, closes any open
-Delete confirmation, and empties both lists, the list's errors and the checked time at once, before any read answers.
-That holds also when the save's done answer cannot be decoded: the account then forgets its settings and reads them
-again, and the list reads afresh once that read says a key is saved.
-
-enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_replaced_in_credentials_retires_the_question_and_the_old_rows,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_replaced_in_tensorlake_retires_the_question_and_ignores_the_old_read,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::an_unreadable_key_save_answer_retires_the_question_and_reads_again
 
 ### R-B0TBS: A Delete from a replaced key only rereads the new list
 
