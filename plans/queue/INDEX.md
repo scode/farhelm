@@ -33,7 +33,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
-- [complete] `close-restart-screen.md` — Close only the restart screen report.
+- [landing 4b9283] `close-restart-screen.md` — Close only the restart screen report.
 - [complete] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [complete] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
