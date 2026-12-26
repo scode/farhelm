@@ -23,7 +23,7 @@ calling flow, which routes them (the planning questions page, the block path, or
   costs a paragraph; caught during execution it costs a rebuilt stack.
 - **Execution**: on any qualifying PR (`plans/.agents/executing.md`, "Executing one plan", step 8), and on the plan's
   whole stack before delivery (step 11). For a one-PR plan, a single review commissioned for both scopes satisfies both
-  steps.
+  steps. For the outcomes from #6855 only, follow the exception in `plans/.agents/executing.md`, "Executing one plan".
 - **Landing**: once per plan after its careful rebase, reviewing the whole rebased stack plus what `main` gained and the
   round's other plans, unless skipped on a clean bookkeeping-only rebase (`plans/.agents/landing.md`, "A landing round",
   step 2).
