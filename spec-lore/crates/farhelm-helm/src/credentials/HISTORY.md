@@ -42,6 +42,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   GitHub token can still be withdrawn. Host details keep both results, including a stalled cleanup's agent, and a
   credential replacement reports only the failures that affected it.
 
+- 2026-12-26 (R-FZTH7, R-HK5RP): the `credential-delivery-follow-ups` plan extended the one-time check to ordinary SSH
+  hosts. A host with nothing selected gets both removals once more because its record cannot tell us whether a temporary
+  copy survived. As with the first delivery, no host setup or gh setup runs there.
+
 - 2026-12-24 (R-VFXDK): the maintainer decided "Record that cleanup is due before taking over". Until then the helm
   remembered the cleanup in memory after a successful hello, so quitting or crashing at that moment lost it. Source:
   triage outcome `take-over-credential-cleanup-lost-on-restart.md`. The plan `removed-credentials-stay-removed` chose

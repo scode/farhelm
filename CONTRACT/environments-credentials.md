@@ -89,10 +89,10 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-42X20: Removing a credential from Farhelm is best effort: clearing it in a connected ordinary SSH host's settings
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
   at their next connection. Delivering or removing a credential also clears copies an interrupted delivery left; a copy
-  that cannot be removed counts as a failure and is tried again at a later connection. After the update that added this,
-  each sandbox and container is checked once. Containers dropped by **Forget this host** (R-S6JK2) keep theirs, and may
-  never be reconciled (accepted). A sandbox forgotten without a confirmed deletion (R-ZSN74) keeps its files too if it
-  still exists.
+  that cannot be removed counts as a failure and is tried again at a later connection. After the updates that added
+  these checks, each sandbox, container and ordinary SSH host is checked once. Containers dropped by **Forget this
+  host** (R-S6JK2) keep theirs, and may never be reconciled (accepted). A sandbox forgotten without a confirmed deletion
+  (R-ZSN74) keeps its files too if it still exists.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
   best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
@@ -408,9 +408,10 @@ its supervisor state directory until a helm connects that supervisor again (R-NJ
 Writing, replacing or removing a credential file also removes Farhelm's own temporary copies of that file. A removal
 that cannot remove them has failed. A write or replacement still puts the new file in place, but counts as a failed
 delivery: the host warns, a save reports it, and a later connection tries again (matching ordinary SSH hosts). On a
-sandbox or container, gh's Git setup (R-2DMB9) waits until that cleanup succeeds. After the update that added this, each
-sandbox and container is checked once, at its next connection: both files are written or removed to match the current
-choices, and leftover copies of them are cleaned up. A file or leftover copy that cannot be reconciled then is tried
+sandbox or container, gh's Git setup (R-2DMB9) waits until that cleanup succeeds. After the updates that added these
+checks, each sandbox, container and ordinary SSH host is checked once, at its next connection: both files are written or
+removed to match the current choices, and leftover copies of them are cleaned up, without running host setup or changing
+personal Git or agent settings on an ordinary SSH host. A file or leftover copy that cannot be reconciled then is tried
 again at a later connection (R-JP9V3, R-JGYNP). The check does not resume or start anything.
 
 Forgetting a container host (R-S6JK2) sends nothing to it. Its containers keep the credentials Farhelm delivered, and
@@ -425,6 +426,7 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_remova
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_launch_copy_left_behind_does_not_prevent_github_removal,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_setup_waits_for_copy_cleanup_on_install_and_rotation,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_115_removes_credentials_an_earlier_release_left_behind_once,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_119_reconciles_both_ssh_files_once_and_retries_failed_cleanup,
 test:crates/farhelm-helm/src/provisioning.rs::removing_temporary_copies_is_narrow_and_reports_failure, review
 
 ### R-QXX9C: Taking over the local host removes delivered credentials

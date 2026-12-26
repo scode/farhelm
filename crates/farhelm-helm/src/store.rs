@@ -381,7 +381,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 118;
+pub(crate) const SCHEMA_VERSION: i64 = 119;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -3893,6 +3893,7 @@ pub struct HelmStore {
 ///   [`MANAGED_BY_COLUMN`] and [`MARK_KNOWN_MANAGERS_SQL`].
 /// - 117: which Tensorlake key reaches each sandbox host, unknown on upgrade. See [`TENSORLAKE_KEY_COLUMN`].
 /// - 118: warnings left by a completed setup or Update, including their dismissal.
+/// - 119: schedule the same one-time check as 115 for ordinary SSH hosts (R-FZTH7).
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4249,7 +4250,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 118;",
+              PRAGMA user_version = 119;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -6500,6 +6501,26 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 118;")
             .context("migrating helm.db to schema version 118")?;
         version = 118;
+    }
+    if version == 118 {
+        // Even an ordinary SSH host with nothing selected can have temporary
+        // copies from an interrupted delivery. As in schema 115, forgetting
+        // Claude and GitHub makes the next connection reconcile both files
+        // (R-42X20). Spell out schema 118's host predicate so a later change
+        // to ORDINARY_SSH_ROW_SQL cannot change a shipped migration.
+        tx.execute_batch(
+            "UPDATE hosts
+             SET tensorlake_credential_delivery =
+                 json_set(tensorlake_credential_delivery, '$.claude_environment', NULL, '$.github', NULL)
+             WHERE kind = 'ssh' AND tensorlake_sandbox IS NULL AND environment_provider IS NULL
+               AND CASE WHEN json_valid(tensorlake_credential_delivery)
+                   THEN json_extract(tensorlake_credential_delivery, '$.claude_environment') IS NOT NULL
+                       OR json_extract(tensorlake_credential_delivery, '$.github') IS NOT NULL
+                   ELSE 0 END;
+             PRAGMA user_version = 119;",
+        )
+        .context("migrating helm.db to schema version 119")?;
+        version = 119;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -21389,11 +21410,42 @@ mod tests {
         assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
     }
 
+    /// Later migrations invalidate the same stamps for different reasons.
+    /// Keep the intermediate records so an upgrade all the way to the current
+    /// schema still tests which hosts each step touched.
+    fn trace_delivery_migrations(store: &HelmStore) {
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TABLE delivery_writes(host INTEGER, record TEXT);
+                 CREATE TRIGGER record_delivery_write AFTER UPDATE OF tensorlake_credential_delivery ON hosts
+                 BEGIN
+                     INSERT INTO delivery_writes VALUES (NEW.id, NEW.tensorlake_credential_delivery);
+                 END;",
+            )
+            .unwrap();
+    }
+
+    /// Compare each migration's result in write order, ignoring JSON spacing.
+    /// Check malformed rows separately since their bytes must survive intact.
+    fn delivery_writes(store: &HelmStore, host: HostId) -> Vec<serde_json::Value> {
+        store
+            .conn
+            .lock()
+            .prepare("SELECT record FROM delivery_writes WHERE host = ?1 ORDER BY rowid")
+            .unwrap()
+            .query_map([host], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect()
+    }
+
     /// A container and its SSH place both have kind `ssh` on disk and use the
     /// same delivery column. Only the container could have received a recipe
     /// subscription. An upgrade from 108 invalidates its Claude launch stamp
-    /// (and, on the way to the current schema, its GitHub stamp at 115), and a
-    /// later open must keep the stamps delivery put back.
+    /// and then its GitHub stamp at 115. Its place gets one write at 119
+    /// for both files. A later open must keep the stamps delivery put back.
     #[farhelm_testtrace::test]
     async fn schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone() {
         let (dir, store) = fresh_store().await;
@@ -21440,6 +21492,7 @@ mod tests {
         };
         write_settled(&store, place);
         write_settled(&store, container);
+        trace_delivery_migrations(&store);
         store
             .conn
             .lock()
@@ -21450,14 +21503,15 @@ mod tests {
         let path = dir.path().join("helm.db");
         let store = HelmStore::open(&path).await.unwrap();
         assert_eq!(store.schema_version, SCHEMA_VERSION);
-        assert_eq!(record(&store, place), settled);
         let mut expected = serde_json::from_str::<serde_json::Value>(settled).unwrap();
         expected["claude_environment"] = serde_json::Value::Null;
+        let launch_only = expected.clone();
         expected["github"] = serde_json::Value::Null;
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&record(&store, container)).unwrap(),
-            expected
+            delivery_writes(&store, container),
+            [launch_only, expected.clone()]
         );
+        assert_eq!(delivery_writes(&store, place), [expected]);
 
         write_settled(&store, container);
         drop(store);
@@ -21473,15 +21527,32 @@ mod tests {
     /// Specified: upgrading from 114 sets the Claude launch and GitHub stamps
     /// of a sandbox and of a container to null, also when only one of the two
     /// was known, and keeps every other field, the Codex launch stamp included.
-    /// The container's SSH place and malformed, absent or already unknown
-    /// records keep their bytes. Reopening leaves the stamps delivery wrote
-    /// since.
+    /// Schema 119 does the same for the container's SSH place. Malformed,
+    /// absent or already unknown records keep their bytes. Reopening leaves
+    /// the stamps delivery wrote since.
     #[farhelm_testtrace::test]
     async fn schema_115_forgets_every_environment_hosts_deliveries_once() {
+        check_delivery_sweep(114).await;
+    }
+
+    /// A settled record cannot tell us whether a temporary copy survived.
+    /// Only ordinary SSH hosts need the refresh at 119, including a host
+    /// used as a container's place. Keep Codex's stamp and never repeat
+    /// the refresh on a later open (R-FZTH7, R-D550Q).
+    #[farhelm_testtrace::test]
+    async fn schema_119_forgets_every_ordinary_ssh_hosts_deliveries_once() {
+        check_delivery_sweep(118).await;
+    }
+
+    /// An upgrade from 114 runs both checks. Starting at 118 isolates the
+    /// SSH check, which must leave even a settled environment record intact.
+    async fn check_delivery_sweep(from: i64) {
         const SETTLED: &str = r#"{ "home": "/home/developer", "claude": "Cleared", "claude_environment": "Cleared", "codex": "Cleared", "codex_environment": "Absent", "github": "Absent" }"#;
         const GITHUB_ONLY: &str = r#"{ "claude_environment": null, "github": "Absent" }"#;
+        const LAUNCH_ONLY: &str = r#"{ "claude_environment": "Cleared" }"#;
         const UNKNOWN: &str = r#"{ "codex_environment": "Cleared", "github": null }"#;
         let (dir, store) = fresh_store().await;
+        let local = store.list_hosts().await.unwrap()[0].id;
         let place = store
             .add_ssh_host("build@node.example", None, None)
             .await
@@ -21497,25 +21568,6 @@ mod tests {
             })
             .await
             .unwrap();
-        let mut sandboxes = Vec::new();
-        for name in ["settled", "github", "unknown", "malformed", "absent"] {
-            sandboxes.push(
-                store
-                    .register_tensorlake_host(NewTensorlakeHost {
-                        destination: format!("{name}@{name}.sandbox.tensorlake.ai"),
-                        entry: NewHostEntry::new(None).unwrap(),
-                        sandbox: name.into(),
-                        recipe: "test-recipe".into(),
-                        resources: farhelm_proto::tensorlake::recipes::RecipeSize {
-                            cpus: 1,
-                            memory_gb: 1,
-                            disk_gb: 10,
-                        },
-                    })
-                    .await
-                    .unwrap(),
-            );
-        }
         let read = |store: &HelmStore, host: HostId| -> Option<String> {
             store
                 .conn
@@ -21538,31 +21590,47 @@ mod tests {
                 .unwrap();
             assert_eq!(read(store, host).as_deref(), record, "premise: {host}");
         };
-        let hosts = [
-            (place, Some(SETTLED)),
-            (container, Some(SETTLED)),
-            (sandboxes[0], Some(SETTLED)),
-            (sandboxes[1], Some(GITHUB_ONLY)),
-            (sandboxes[2], Some(UNKNOWN)),
-            (sandboxes[3], Some("{bad json")),
-            (sandboxes[4], None),
+        // Give even the local row known stamps to catch a missing kind guard.
+        let mut hosts = vec![
+            (local, Some(SETTLED), false),
+            (place, Some(SETTLED), true),
+            (container, Some(SETTLED), from == 114),
         ];
-        for (host, record) in hosts {
+        for (name, record, refresh) in [
+            ("settled", Some(SETTLED), true),
+            ("github", Some(GITHUB_ONLY), true),
+            ("launch", Some(LAUNCH_ONLY), true),
+            ("unknown", Some(UNKNOWN), false),
+            ("malformed", Some("{bad json"), false),
+            ("absent", None, false),
+        ] {
+            let sandbox = store
+                .register_tensorlake_host(sandbox_registration(name))
+                .await
+                .unwrap();
+            let ssh = store
+                .add_ssh_host(&format!("build@ssh-{name}.example"), None, None)
+                .await
+                .unwrap();
+            hosts.push((sandbox, record, from == 114 && refresh));
+            hosts.push((ssh, record, refresh));
+        }
+        for &(host, record, _) in &hosts {
             write(&store, host, record);
         }
         store
             .conn
             .lock()
-            .execute_batch("PRAGMA user_version = 114;")
+            .pragma_update(None, "user_version", from)
             .unwrap();
         drop(store);
 
         let path = dir.path().join("helm.db");
         let store = HelmStore::open(&path).await.unwrap();
         assert_eq!(store.schema_version, SCHEMA_VERSION);
-        for (host, before) in hosts {
+        for (host, before, refresh) in hosts {
             let after = read(&store, host);
-            if host != place && matches!(before, Some(SETTLED | GITHUB_ONLY)) {
+            if refresh {
                 let mut expected: serde_json::Value =
                     serde_json::from_str(before.unwrap()).unwrap();
                 expected["claude_environment"] = serde_json::Value::Null;
@@ -21575,14 +21643,16 @@ mod tests {
         }
 
         write(&store, container, Some(SETTLED));
+        write(&store, place, Some(SETTLED));
         drop(store);
         let store = HelmStore::open(&path).await.unwrap();
         assert_eq!(read(&store, container).as_deref(), Some(SETTLED));
+        assert_eq!(read(&store, place).as_deref(), Some(SETTLED));
     }
 
     /// A missing JSON path and a tokenless endpoint both extract as SQL
-    /// NULL. Only the explicit JSON null should trigger a refresh. Unrelated
-    /// records (even malformed ones) must survive the upgrade byte for byte.
+    /// NULL. Only the explicit JSON null should trigger a refresh at 111,
+    /// before 119 clears every known stamp on an ordinary SSH host.
     #[farhelm_testtrace::test]
     async fn schema_111_invalidates_only_explicitly_tokenless_claude_stamps() {
         let (dir, store) = fresh_store().await;
@@ -21613,6 +21683,7 @@ mod tests {
             );
             hosts.push(host);
         }
+        trace_delivery_migrations(&store);
         store
             .conn
             .lock()
@@ -21622,23 +21693,30 @@ mod tests {
         let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
         assert_eq!(store.schema_version, SCHEMA_VERSION);
         for (i, host) in hosts.into_iter().enumerate() {
-            let actual: String = store
-                .conn
-                .lock()
-                .query_row(
-                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
-                    [host],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            if i == 0 {
-                assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(&actual).unwrap(),
-                    serde_json::json!({"claude_environment":null,"github":"Absent","claude":"Cleared"})
-                );
-            } else {
+            if i >= 4 {
+                // Neither step touches a Codex-only or malformed record.
+                let actual: String = store
+                    .conn
+                    .lock()
+                    .query_row(
+                        "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                        [host],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
                 assert_eq!(actual, records[i]);
+                continue;
             }
+            let mut expected = serde_json::from_str::<serde_json::Value>(records[i]).unwrap();
+            expected["claude_environment"] = serde_json::Value::Null;
+            let mut writes = Vec::new();
+            if i == 0 {
+                // Only the first row needs the extra write at 111.
+                writes.push(expected.clone());
+            }
+            expected["github"] = serde_json::Value::Null;
+            writes.push(expected);
+            assert_eq!(delivery_writes(&store, host), writes, "{}", records[i]);
         }
     }
 
