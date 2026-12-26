@@ -685,9 +685,8 @@ pub(crate) fn send(window: &Window, cx: &mut App) {
 /// Only an explicit local selection may change the live input. A preference
 /// push alone must never open a microphone. Changing the pin after a failed
 /// initial start clears the error and leaves recording off until the next
-/// gesture. `about` is what the user was looking at when they chose
-/// ([`choosing_for`]). If its microphone failed, the choice is their answer to
-/// that and continues it.
+/// gesture. `about` is the kept recording whose bar the menu was opened
+/// from, if any (R-PPJJJ).
 pub(crate) fn switch(uid: Option<String>, about: Option<RecordingId>, cx: &mut App) {
     let Some(controller) = current(cx) else {
         return;
@@ -719,17 +718,6 @@ pub(crate) fn switch(uid: Option<String>, about: Option<RecordingId>, cx: &mut A
     {
         reopen(id, uid, cx);
     }
-}
-
-/// The recording that a microphone choice made right now is about. Take it at
-/// the choice, not once the helm has saved it: by then the user can be in
-/// another session, and a microphone must not open there for them (R-06NS4).
-pub(crate) fn choosing_for(cx: &App) -> Option<RecordingId> {
-    if let Some(capture) = &current(cx)?.read(cx).capture {
-        return capture.recording;
-    }
-    let (_, agent) = Surface::shown(cx)?;
-    Some(recordings::kept(&agent?.key, cx)?.id)
 }
 
 /// Continue on the bar: record more of a kept recording, hands-free and on

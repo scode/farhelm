@@ -210,7 +210,7 @@ reason = "every way a recording can end, with the test that keeps the speech for
 [[allowance]]
 file = "CONTRACT/voice-dictation.md"
 kind = "summary"
-reason = "the summary of R-EF4P7, in the wording the maintainer approved with plan screen-readers-hear-changes, takes the part 126 bytes past the 5.0 KB summary cap"
+reason = "the summaries name every exception that would make them false on their own (what throws speech away, what starts a microphone), which takes the part past the 5.0 KB summary cap"
 
 [[allowance]]
 file = "CONTRACT/process-cleanup.md"

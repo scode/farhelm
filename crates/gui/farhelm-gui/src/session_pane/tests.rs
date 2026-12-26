@@ -2418,7 +2418,7 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
-    /// Both pickers write the same preference. A push can arrive before the
+    /// All pickers write the same preference. A push can arrive before the
     /// reply, but only the successful reply to our choice may stop the old
     /// stream and start another one on the chosen device.
     fn check_live_switch(
@@ -2491,9 +2491,8 @@ mod voice {
         settle(fleet.cx);
     }
 
-    /// Settings takes focus from the terminal. Its microphone choice
-    /// still applies to a hands-free recording running behind the dialog,
-    /// including a retry of the same input after it failed to open.
+    /// Settings can switch a hands-free recording behind the dialog. Once
+    /// the switch fails, even reselecting that input must leave the mic off.
     #[gpui::test]
     fn voice_settings_switches_the_live_microphone_after_save(cx: &mut TestAppContext) {
         let (mut fleet, mic, _transfers) = check_live_switch(cx, |cx| {
@@ -2503,16 +2502,25 @@ mod voice {
             click(cx, "settings-voice-device-option-usb");
         });
 
-        // A saved device and an open device are different things. After a
-        // failed switch, choosing the saved input again must retry it and
-        // keep the first segment, even though the preference hasn't changed.
         mic.starts.borrow()[1]
             .events
             .try_send(VoiceEvent::Failed("Disconnected.".into()))
             .unwrap();
         settle(fleet.cx);
+        let interrupted = kept(&mut fleet).unwrap();
+        assert!(interrupted.reason.as_ref().is_some_and(Stopped::microphone));
         click(fleet.cx, "settings-voice-device");
         click(fleet.cx, "settings-voice-device-option-usb");
+        confirm_usb(&mut fleet);
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert_eq!(kept(&mut fleet), Some(interrupted));
+    }
+
+    /// Check that the choice reached the helm and let the save complete.
+    /// An unopened mic alone could also mean the menu never sent the choice.
+    fn confirm_usb(fleet: &mut Fleet<'_>) {
+        settle(fleet.cx);
         let (id, body) = test_support::one_command(
             &mut fleet.helm,
             farhelm_helm_client::Method::Put,
@@ -2521,20 +2529,78 @@ mod voice {
         assert_eq!(body, serde_json::json!({"voice_input_device_uid":"usb"}));
         fleet.helm.reply(id, 200, None);
         settle(fleet.cx);
-        assert_eq!(mic.starts.borrow().len(), 3);
-        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
-        assert_eq!(mic.starts.borrow()[2].uid.as_deref(), Some("usb"));
-        mic.starts.borrow()[2]
+    }
+
+    /// Only macOS shows the microphone in the session bar. It switches a
+    /// live input but leaves a stopped recording alone, even with its bar
+    /// in plain view.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn voice_session_bar_switches_only_a_live_microphone(cx: &mut TestAppContext) {
+        let choose = |cx: &mut VisualTestContext| {
+            click(cx, voice::overlay::DETAILS_ID);
+            click(cx, "voice-device-usb");
+        };
+        let (mut fleet, mic, _transfers) = check_live_switch(cx, choose);
+        mic.starts.borrow()[1]
             .events
-            .try_send(VoiceEvent::Ready)
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
             .unwrap();
         settle(fleet.cx);
-        assert!(fleet.cx.update(|_, cx| {
-            let status = controller::status(cx).unwrap();
-            status.toggle && matches!(status.phase, controller::Phase::Listening { .. })
-        }));
-        fleet.cx.update(|_, cx| controller::cancel(cx));
+        assert_kept(&mut fleet, "Disconnected.");
+        choose(fleet.cx);
+        confirm_usb(&mut fleet);
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_kept(&mut fleet, "Disconnected.");
+    }
+
+    /// A switch from the live pill can race a disconnect. A late reply
+    /// must not turn that switch into a request to resume the recording.
+    #[gpui::test]
+    fn voice_pill_choice_does_not_reopen_a_lost_input(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Samples(vec![1]))
+            .unwrap();
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
         settle(fleet.cx);
+        click(fleet.cx, "voice-input");
+        click(fleet.cx, "voice-device-usb");
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Disconnected.");
+        confirm_usb(&mut fleet);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert_kept(&mut fleet, "Disconnected.");
+    }
+
+    /// The interrupted recording's own Mic offers to continue it. The
+    /// choice starts hands-free only after the save, with both samples kept.
+    #[gpui::test]
+    fn voice_kept_mic_continues_after_save(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
+        settle(fleet.cx);
+        click(fleet.cx, "voice-kept-input");
+        click(fleet.cx, "voice-device-usb");
+        assert_kept(&mut fleet, "Unplugged.");
+        confirm_usb(&mut fleet);
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 2);
+        assert_eq!(mic.starts.borrow()[1].uid.as_deref(), Some("usb"));
+        ready(&mut fleet, &mic, 1);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| controller::status(cx).unwrap().toggle)
+        );
+        assert_eq!(kept(&mut fleet), None);
     }
 
     /// A held key can outlast the tap deadline before the device opens.
@@ -2872,7 +2938,7 @@ mod voice {
 
     /// A stalled switch must let the host sleep without costing the user what
     /// they said before it. The microphone was the problem, so choosing one
-    /// afterwards continues the recording.
+    /// on the kept bar continues the recording.
     #[gpui::test]
     fn voice_live_switch_opening_times_out(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -2891,9 +2957,11 @@ mod voice {
         assert_eq!(kept(&mut fleet), None);
     }
 
-    /// Choose a microphone and have the helm save the choice at once.
+    /// Simulate an immediate save from the live pill or, for the retry
+    /// tests, from the bar of the recording kept at session a. Tests of
+    /// which menu can reopen a microphone click the actual menus instead.
     fn choose_input(uid: Option<String>, cx: &mut gpui::App) {
-        controller::switch(uid, controller::choosing_for(cx), cx);
+        controller::switch(uid, recordings::kept("a", cx).map(|kept| kept.id), cx);
     }
 
     /// The recording waiting at the session the fleet opens first.
@@ -2928,7 +2996,7 @@ mod voice {
 
     /// Waiting for the user to choose another microphone used to run out after
     /// ten minutes and take the audio along. It holds nothing now, so there is
-    /// nothing to run out, and the choice still continues the same recording.
+    /// nothing to run out, and a choice on its bar still continues the same recording.
     #[gpui::test]
     fn voice_kept_audio_waits_without_a_limit(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -6053,9 +6121,9 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
-    /// Saving a microphone choice takes a round trip to the helm. A user who
-    /// dealt with the recording meanwhile didn't choose for the next one, so
-    /// the reply must not open a microphone for it.
+    /// A new recording takes the first one's place while the old menu is
+    /// still on screen. A choice there saves the preference but can't give
+    /// permission to start recording on the replacement bar.
     #[gpui::test]
     fn voice_a_choice_continues_only_the_recording_it_was_made_for(cx: &mut TestAppContext) {
         let (mut fleet, mic, _transfers) = live(cx);
@@ -6064,12 +6132,23 @@ mod voice {
             .update(|_, cx| focus::set_click_focuses_controls(false, cx));
         lose_the_microphone(&mut fleet, &mic, 0);
         lose_the_microphone(&mut fleet, &mic, 1);
-        let first = fleet.cx.update(|_, cx| controller::choosing_for(cx));
-        assert_eq!(first, kept(&mut fleet).map(|kept| kept.id));
-        click(fleet.cx, "voice-discard");
+        let first = kept(&mut fleet).unwrap();
+        assert_eq!(first.count, 2);
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
         settle(fleet.cx);
-        let second = kept(&mut fleet).unwrap();
-        fleet.cx.update(|_, cx| controller::switch(None, first, cx));
+        click(fleet.cx, "voice-kept-input");
+        test_support::show_next_frame(fleet.cx);
+        let at = test_support::center(fleet.cx, "voice-device-usb");
+        let second = fleet.cx.update(|window, cx| {
+            recordings::take(first.id, cx).unwrap();
+            let second = recordings::kept("a", cx).unwrap();
+            assert_ne!(first.id, second.id);
+            assert!(second.reason.as_ref().is_some_and(Stopped::microphone));
+            // A redraw would close the menu with its missing anchor.
+            test_support::click_before_redraw(at, window, cx);
+            second
+        });
+        confirm_usb(&mut fleet);
         assert_eq!(mic.starts.borrow().len(), 2);
         assert_eq!(kept(&mut fleet), Some(second));
     }

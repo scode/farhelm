@@ -1533,7 +1533,6 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         if field(self).edit(value) {
-            let about = crate::voice::controller::choosing_for(cx);
             let started = drafts::save(
                 self,
                 field,
@@ -1544,13 +1543,14 @@ impl SettingsDialog {
                     // Only an acknowledged choice may change a live stream. The draft
                     // refuses edits and pushes while saving, and settle calls us before
                     // another edit can run, so its value is still the UID we sent.
+                    // A choice here never asks to resume a kept recording (R-PPJJJ).
                     if section == Section::Voice
                         && control == voice::DEVICE
                         && matches!(settled.outcome, Outcome::Done(_))
                     {
                         crate::voice::controller::switch(
                             dialog.voice.device.value().clone(),
-                            about,
+                            None,
                             cx,
                         );
                     }
