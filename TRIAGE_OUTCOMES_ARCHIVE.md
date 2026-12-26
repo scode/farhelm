@@ -83893,3 +83893,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the corrected guidance in the affected paths.
 - Execution: change `qsrrpkntlwwqpwvkkwouowyrmmmkzpmy`, bookmark `plan/guarded-advice/01-outcome`,
   https://github.com/scode/farhelm/pull/6880/changes
+
+## host-option-silently-drops-template-sandbox.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by inspection. Naming a host clears the template’s sandbox or container choice before the launch
+  is shown for approval. The general advice for retries can lead an agent to supply a host. A session that otherwise
+  satisfies the launch requirements can then start directly on the host. No live launch was attempted.
+- Decision: On 2026-12-26 the maintainer chose “Refuse and explain” for “If a template says ‘use a sandbox’ but an agent
+  names a host, should Farhelm refuse to start?” A separate host argument conflicts with the requested isolation. Keep
+  deliberate changes of destination made by composing templates in order.
+- Completion criteria: Update R-V8Z4G, R-RWJSJ and R-ZZXEG where they govern agent launches and retry guidance. Resolve
+  the templates in order. If their resulting destination is a sandbox or container, refuse a separate host argument
+  before starting anything. Explain how to retry without either the host argument or the retry key. Cover the refusal
+  and the case where a later template explicitly replaces an earlier destination.
+- Execution: change `kwmmypqtoytyvwrxxznrssypxssntuyx`, bookmark `plan/preserve-isolation/01-outcome`,
+  [#6881](https://github.com/scode/farhelm/pull/6881/changes).

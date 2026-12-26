@@ -210,7 +210,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
   refusals above, R-8TTK1 and the exceptions R-6W088 lists (Cursor, old Grok, a template write's nonblank resume command
   without a YOLO answer, how stacked templates' YOLO answers combine, and template writes that fail the save checks). A
-  new retirement is a decision to surface (R-V6CP2).
+  separate `--host` is also refused when the ordered templates select a sandbox or container, even for an agent taught
+  the old form. Explain how to retry without the host or retry key. A new retirement is a decision to surface (R-V6CP2).
 
 ## Rules
 
@@ -671,6 +672,9 @@ An agent taught to choose Cursor or old Grok gets a refusal with a remedy, inclu
 in a template (R-6W088). An agent taught that a template write's resume command needs no YOLO answer, or that one
 template's "not YOLO" covers a command line another template or a flag supplies, gets a refusal that names the flags to
 add (R-HC4R4, R-GGHZ4, R-6W088).
+
+For a new sandbox or container the instructions tell the agent to omit both `--host` and `--idempotency-key`. An agent
+following the old advice gets the same remedy in the refusal (R-RWJSJ).
 
 An agent whose template write fails the save checks gets a refusal that names each field and how to fix or clear it
 (R-6W088). That includes `--permissions` for an agent type that always runs in YOLO mode, and `default` for a choice the

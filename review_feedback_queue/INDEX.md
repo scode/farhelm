@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`host-option-silently-drops-template-sandbox.md`](host-option-silently-drops-template-sandbox.md) — An agent that
-  follows the manual (always a retry key, and with it `--host`) turns the user's sandbox or container template into an
-  ordinary session on that machine, and nothing says that the sandbox was dropped.
-
 - [`spawn-recipe-template-advice-drops-sandbox.md`](spawn-recipe-template-advice-drops-sandbox.md) — `farhelm spawn`
   with a template that starts a sandbox says the template "sets a host" and to use `farhelm agent create --host`, which
   starts the session on that host without the sandbox.

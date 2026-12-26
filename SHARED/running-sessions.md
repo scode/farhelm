@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service/core/vendor"]
-parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","templates","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
+parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","agent-cli-environments","templates","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
 +++
 
 # What running sessions hold across versions
@@ -48,6 +48,8 @@ binds any change to the host or to code that starts or talks to one. The agent h
   YOLO answer (R-HC4R4), refusing a command launch whose stacked templates and flags leave a command line without a YOLO
   answer (R-GGHZ4, R-RWJSJ), keeping such a stack YOLO despite a later template's "not YOLO" (R-GGHZ4), and refusing a
   template write that fails the save checks (R-V8RAK). Old Grok Restart also requires proof of compatibility (R-SMPC8).
+  Refuse a separate `--host` when the ordered templates leave a sandbox or container destination, even for an agent
+  taught the old override. Explain how to retry without `--host` or the retry key (R-V8Z4G, R-RWJSJ).
 - R-20Q1W: Entry-bound session identity is an explicit exception: spawn, create and clone print full session IDs, and
   bare targets learned earlier are refused as R-XY671 says.
 - R-48TET: The exact authenticated own-bare ID stays accepted on its requesting entry, with equality checked before full
@@ -194,7 +196,11 @@ An agent whose template write holds a setting its agent type does not offer, a c
 blank model ID or one with whitespace, or a folder other than an absolute path, `~` or a path under `~/` is refused as
 well. The message names each field and how to fix or clear it (R-D3VJ6).
 
+An agent following earlier advice to supply a host for a keyed create must not silently lose the sandbox or container
+its templates select. The refusal names both flags to omit (R-RWJSJ).
+
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_flag_cannot_bypass_a_recipe_template,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_creates_resume_command_needs_its_own_yolo_answer,
 test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
