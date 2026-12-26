@@ -90,8 +90,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-QZBPF: The Linux Delete chord leaves text editors other than the terminal alone, and a visible modal keeps keyboard
   ownership.
 - R-JV4T2: Cmd+L (Mac) or Ctrl+Shift+L (Linux) opens Rename for the open session, even if its row is filtered out;
-  closing that dialog returns focus to the terminal. These key actions apply only to presses and repeats that dictation
-  has not consumed under R-6VHWT.
+  closing that dialog returns focus to the terminal (an explicit exception to R-DK175). These key actions apply only to
+  presses and repeats that dictation has not consumed under R-6VHWT.
 - R-SSWX3: The Delete and Rename session shortcuts work from terminal focus without sending their chord to the program,
   and ignore key repeat and composition. These key actions apply only to presses and repeats that dictation has not
   consumed under R-6VHWT.
@@ -472,7 +472,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_does_
 
 ### R-JV4T2: The Rename shortcut
 
-These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+An explicit exception to R-DK175: closing Rename opened this way returns focus to the terminal even when another control
+held focus before the shortcut. These key actions apply only to presses and repeats that dictation has not consumed
+under R-6VHWT.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::the_shortcut_opens_rename_for_the_open_session_and_escape_returns_to_its_terminal,

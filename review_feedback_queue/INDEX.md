@@ -1349,10 +1349,6 @@ consequences.
 - [`trailing-r-c6p0z-still-scopes-non-restartable.md`](trailing-r-c6p0z-still-scopes-non-restartable.md) — R-C6P0Z in
   CONTRACT/durability-and-upgrades.md still scopes interrupted-card Replace with to non-restartable legacy sessions.
 
-- [`trailing-r-dk175-omits-r-jv4t2-exception.md`](trailing-r-dk175-omits-r-jv4t2-exception.md) —
-  CONTRACT/keyboard-focus.md R-DK175 enumerates its exceptions (R-M8STH, R-W310D) while omitting R-JV4T2
-  (shortcut-opened Rename returns to terminal via ReturnTo::Home).
-
 - [`trailing-r-ey4z6-stale-agent-clone-remedy.md`](trailing-r-ey4z6-stale-agent-clone-remedy.md) — R-EY4Z6 in
   CONTRACT/durability-and-upgrades.md was made stale by changing agent clone's legacy-session remedy to name Clone only.
 
@@ -1377,10 +1373,6 @@ consequences.
 - [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
   (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
-
-- [`trailing-spec-rules-stale-after-5669-wording.md`](trailing-spec-rules-stale-after-5669-wording.md) — Spec text:
-  `R-B54V2`, `R-RGF7Y`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
-  (`welcome/content.rs:126`, `update_readout.rs:272`).
 
 - [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
   — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
@@ -1613,10 +1605,6 @@ consequences.
   request can put the keyboard on a control or terminal behind an open dialog, and nothing in the running app moves it
   back (`focus.rs:975`; `R-KR9GC`, `R-XBPQ5`).
 
-- [`submenu-hover-rule-cites-placement-test.md`](submenu-hover-rule-cites-placement-test.md) — Spec text: `R-PQ8Y1`
-  (when a hover may replace a submenu) cites `submenu_help_leaves_the_parent_menu_clear`, a placement test that never
-  opens a layer (`layers/CONTRACT.md:495`).
-
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).
@@ -1744,10 +1732,6 @@ consequences.
 - [`linux-title-bar-missing-from-spec.md`](linux-title-bar-missing-from-spec.md) — Spec text: no rule describes the
   title bar the Linux window draws for itself (`desktop/linux_title_bar.rs`), and `R-ZF97Y` read literally forbids its
   drag and zoom; only a migration record has the decision.
-
-- [`announcement-wait-rules-contradict.md`](announcement-wait-rules-contradict.md) — Spec text: `R-QKS1Y` says a ready
-  announcement batch waits for another modal to close, `R-6MZVY` that it stays pending until a later start or reset; the
-  code (`welcome.rs:177`) does only the latter.
 
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the

@@ -106,7 +106,7 @@ the test in R-8E0C9.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
-  when the button that opened it never held focus (exceptions in detail: R-M8STH, R-W310D).
+  when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
   session's or group's sidebar menu, or a host's menu, closes instead (R-2805S).
@@ -587,7 +587,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::enter_on_the_dialo
 Closing something the user opened returns focus to where it was before it opened, on every platform, including those
 where clicking the button that opened it did not move focus to the button. On macOS, closing a session row's menu opened
 with a click while typing in a terminal returns focus to that terminal. Where focus was before it opened and the button
-that opened it are the same control, focus returns there. Exceptions: Escape on a session-header confirmation returns
+that opened it are the same control, focus returns there. Exceptions: closing Rename opened by its shortcut returns
+focus to the terminal even when another control held focus (R-JV4T2), Escape on a session-header confirmation returns
 focus to the terminal even when the header button held focus (R-M8STH, R-RDWSH; Cancel still follows this rule), and
 Keep editing or Escape on the Templates editor's unsaved-changes question moves focus to the Name field when focus was
 outside the editor before the question opened (R-W310D; when focus was inside the editor, it still follows this rule).

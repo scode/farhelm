@@ -1527,6 +1527,11 @@ retired: R-976QA
   press. Linux reports an input method's text and not its keys, so R-R42A3 lists what it can't tell apart, the early end
   of R-REG31's guard among it, as a known gap and not as accepted; source: triage outcome
   `input-method-typing-not-counted-as-moving-on.md`, plan `keyboards-type-their-letters`.
+- 2026-12-24 (R-DK175, R-JV4T2): the maintainer approved naming a third exception in R-DK175: closing Rename opened by
+  its shortcut returns focus to the terminal even when another control held it. R-JV4T2 already said so and the app does
+  it on purpose, but the list approved on 2026-12-13 left it out, so someone following R-DK175 could have sent the
+  user's typing elsewhere. Source: triage outcome `trailing-r-dk175-omits-r-jv4t2-exception.md`, plan
+  `rules-terminal-and-agents`.
 
 ## Input that arrives before the screen catches up
 
@@ -3409,6 +3414,15 @@ retired: R-9CVRV
   sweep; source: the maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
 
 ## Retired designs
+
+- 2026-12-24 (R-6MZVY): R-QKS1Y said that a ready announcement batch behind another dialog waits for that dialog to
+  close. In the app no dialog holds a batch back. Only the user typing or clicking first does, and the batch then stays
+  pending for a later window start or reset, as R-6MZVY (`crates/gui/farhelm-gui/src/layers/CONTRACT.md`) says. The
+  maintainer decided to correct contradicting rules, and the plan removed R-QKS1Y rather than reword it, since R-6MZVY
+  already says when a batch waits. Source: triage outcome `announcement-wait-rules-contradict.md`, plan
+  `rules-terminal-and-agents`.
+
+retired: R-QKS1Y
 
 - undated (R-5HAG9): the old Dioxus UI's terminal island and its JavaScript were removed with that UI; source: I0003.3
 - undated (R-7TM3J): the old browser app had a phone-width Templates layout (list or editor, with a back link); it has
