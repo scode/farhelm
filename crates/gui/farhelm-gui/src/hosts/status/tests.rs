@@ -372,6 +372,16 @@ fn adopting_from_the_avatar_clears_the_failed_uninstall_but_retry_does_not(
 
     open_from_avatar(cx, "host-rail-host-2");
     click(cx, "host-menu-adopt");
+    assert!(helm.commands().is_empty());
+    assert_eq!(
+        crate::test_support::focused_id(cx).as_deref(),
+        Some("prompt-cancel")
+    );
+    click(cx, "prompt-cancel");
+    assert!(helm.commands().is_empty());
+    open_from_avatar(cx, "host-rail-host-2");
+    click(cx, "host-menu-adopt");
+    click(cx, "prompt-confirm");
     let (adopt, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
     assert!(is_warned(2, cx));
     withdraw_run(&mut helm, 2, cx);

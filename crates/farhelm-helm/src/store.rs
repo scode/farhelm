@@ -11125,11 +11125,11 @@ impl HelmStore {
     /// chose after seeing [`FirstContactOutcome::Mismatch`]).
     ///
     /// The purge is IN the transaction, never a follow-up call: a different
-    /// identity at a known destination means the install that produced the
-    /// OLD identity is gone, so its cached sessions describe agents that no
-    /// longer exist behind this [`HostId`] — carrying them forward under the
-    /// NEW identity would misattribute a dead install's history to a live
-    /// one. A separate follow-up call could leave the two writes torn by a
+    /// identity at a known destination is another install, and the old one may
+    /// still be running elsewhere (R-VDHBP). The cached sessions describe
+    /// agents this [`HostId`] no longer reaches, so carrying them forward under
+    /// the NEW identity would misattribute one install's history to another.
+    /// A separate follow-up call could leave the two writes torn by a
     /// crash or a concurrent reader between them; one transaction cannot.
     ///
     /// The host's "start YOLO sessions without asking" setting

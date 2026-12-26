@@ -10,7 +10,7 @@
 //! refusals, so an Update's refusal shows Close alone.
 //!
 //! An Update's refused plan ([`super::update`]), an uninstall's refused plan or confirmation ([`super::uninstall`],
-//! "Uninstall Farhelm"), a refused Retry or Adopt ([`super::remedies`]), a refused Suspend or Resume
+//! "Uninstall Farhelm"), a refused Retry ([`super::remedies`]), a refused Suspend or Resume
 //! ([`super::lifecycle`]) and, with "Remove hosts without asking" on, a refused Remove ([`super::remove`]) open it, all
 //! but the uninstall's through [`show_and_forget`]. The old app also opened it for a refused setup, which here reopens
 //! Add host or shows in Hosts ([`super::setup`]).

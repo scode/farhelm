@@ -168,20 +168,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## adopt-drops-sessions-without-asking.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Accepting a new identity resets local session listings, permissions and host
-  choices. The old processes can survive. The queued wording change covers only part of this. No live reproduction.
-- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
-  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
-  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Ask before
-  accepting a changed host identity from any entry point. Update R-NQMYN, R-VDHBP, R-NEN0F.
-- Completion criteria: Identify the change before Adopt or Accept identity. Explain that old session listings disappear,
-  jobs may still run elsewhere, and host permissions, credential choices and tunnels reset. Allow backing out to correct
-  the address.
-- Execution: planned in `plans/queue/confirm-adopt.md`
-
 ## take-over-deletes-delivered-credentials.md
 
 - Outcome: `fix spec+code`

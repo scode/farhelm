@@ -721,7 +721,7 @@ pub(crate) fn remedy<'a>(
                 None => " if you expected this change".to_owned(),
             };
             Some(line.text(format!(
-                "Choose Adopt from this host's menu{choice}. Adopting resets this host's {}.",
+                "Choose Adopt from this host's menu{choice}. {ADOPT_SESSIONS} {}",
                 adopting_resets(kind)
             )))
         }
@@ -754,19 +754,23 @@ pub(crate) fn remedy<'a>(
     }
 }
 
-/// The mismatch remedy and Adopt help share this warning after "its" or "this host's".
-/// Permissions reset everywhere and SSH hosts also lose credential choices and tunnels (R-NQMYN).
+/// A different ID can mean the address now reaches another machine. Losing the listing here
+/// says nothing about whether work on the old machine stopped (R-VDHBP).
+pub(crate) const ADOPT_SESSIONS: &str = "If you adopt, the old sessions disappear from your session list. They may still be running on the old host.";
+
+/// The mismatch remedy, menu help and question describe the same losses (R-NQMYN).
+/// Only the host's choices go. The credentials themselves stay in the catalog.
 /// Warn about disabled container templates (R-43XN2) and cleared recent setups (R-9E7MH)
 /// wherever the host can hold containers, regardless of what the app currently lists.
 pub(crate) fn adopting_resets(kind: HostKind) -> String {
-    match (kind.offers_credentials(), kind.holds_containers()) {
-        (true, true) => "permissions to ask, clears its saved credentials, configured outbound tunnels, \
-                         and recent container setups, and disables container templates that use it",
-        (false, true) => "permissions to ask, clears its recent container setups, and disables container templates that use it",
-        (true, false) => "permissions to ask and clears its saved credentials and configured outbound tunnels",
-        (false, false) => "permissions to ask",
+    let mut warning = String::from("Adopting resets all five permissions to ask.");
+    if kind.offers_credentials() {
+        warning.push_str(" Farhelm clears this host's credential choices and outbound tunnels.");
     }
-    .to_owned()
+    if kind.holds_containers() {
+        warning.push_str(" It clears recent container setups and disables container templates that use this host.");
+    }
+    warning
 }
 
 /// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.

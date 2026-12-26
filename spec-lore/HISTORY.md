@@ -42,6 +42,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   pin order, mutes, read marks or recent folders. Groups left empty disappear. Export help must explain what the file
   leaves out. Source is the triage outcome for `import-erases-remote-session-groups.md` in plan `import-losses`.
 
+- 2026-12-26 (R-VDHBP, R-NEN0F, R-NQMYN) The maintainer chose to ask before adopting a changed identity wherever the
+  user starts. A recycled address can leave jobs running on the old machine even as their listings disappear here.
+  Explain both outcomes and the settings that reset, so the user can back out and correct a wrong SSH address. Source:
+  triage outcome `adopt-drops-sessions-without-asking.md`, plan `confirm-adopt`.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape
