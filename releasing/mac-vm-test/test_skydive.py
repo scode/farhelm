@@ -241,6 +241,31 @@ class OperatorImport(unittest.TestCase):
         other = dict(pid=99, start='99')
         before = {action: by_action[previous]['facts'].get('desktop')
                   for previous, action in zip(by_action, list(by_action)[1:])}
+        if 'override' in by_action:
+            # Hold all of the updater evidence fixed, including the startup
+            # announcement. Even a consistent process through pending can't
+            # prove that Quit and reopen happened before the check.
+            override = by_action['override']['facts']
+            self.assertTrue(override['override_active'])
+            self.assertNotEqual(override['desktop'], before['override'])
+            self.assertEqual(override['desktop'], by_action['pending']['facts']['desktop'])
+            for fault in ('unchanged', 'missing start'):
+                with self.subTest(pair=pair, override=fault):
+                    changed = json.loads(json.dumps(steps))
+                    rows = {step['action']: step['facts'] for step in changed}
+                    if fault == 'unchanged':
+                        old = before['override']
+                        rows['override']['desktop'] = rows['pending']['desktop'] = old
+                        rows['override']['launch']['running']['desktop_pids'] = [old['pid']]
+                        rows['pending']['versions']['desktop_pids'] = [old['pid']]
+                        reason = 'unexpected desktop identity'
+                    else:
+                        del rows['override']['desktop']['start']
+                        reason = 'missing desktop identity'
+                    prefix, failures, problem = skydive.reconcile(run, pair, changed)
+                    self.assertNotIn('override', prefix)
+                    self.assertFalse(failures)
+                    self.assertIn(f'override evidence rejected: {reason}', problem)
         cases = {key: other for key in ('feed', 'before-remove', 'peer', 'terminal', 'preserved', 'before-quit',
                                         'reopen', 'frame1', 'frame5', 'frame19')}
         cases.update({key: before.get(key) for key in ('bell', 'normal', 'launch-again')})
@@ -380,6 +405,10 @@ class OperatorImport(unittest.TestCase):
                                                      'override', 'seed-old', 'seed-state', 'continuity-before')
         version = (previous if old else candidate)[1:]
         pid = 1 if old or action == 'pending' else 2
+        # The override opens another copy of the old release. That
+        # process stays up until Restart to update starts the candidate.
+        if action in ('override', 'pending') and ctx['update_path'] == 'override':
+            pid = 5
         # P2 and the historical pairs relaunch the candidate once more.
         if action in ('bell', 'launch-again', 'reopen') or (action == 'extra' and pair not in FRESH_PAIRS):
             pid = 3
@@ -393,6 +422,7 @@ class OperatorImport(unittest.TestCase):
         service = dict(pid=31, version=version, active=True, running=True)
         if action in ('launch', 'override'):
             facts.update(launch={'running': live}, override_active=action == 'override')
+            facts['versions'] = dict(live, desktop_pids=[])
         if action == 'select-update':
             facts.update(latest='v0.24.0', update_path=ctx['update_path'])
         if action == 'pending':

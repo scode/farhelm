@@ -181,10 +181,11 @@ Every action takes one reading, except that `override` waits for a log line.
         require_versions(versions, candidate, previous)
         facts['logs'] = ops.perform('update_logs')
         if pair == UPDATER or (historical and not manual):
-            # Launch alone logs "updater: active". Require the installation itself.
+            # A skipped update also logs "<version> is installed". Only the
+            # completion line says who put the matching version on disk.
             targets = (candidate, candidate.removeprefix('v'))
             facts['updater_installed'] = any(
-                f'updater: {tag} is installed' in line
+                line.endswith(f'updater: {tag} is installed; a restart finishes the update')
                 for tag in targets for line in facts['logs'].get('lines', []))
             if not facts['updater_installed']:
                 raise RuntimeError('missing evidence of updater activity')
@@ -340,16 +341,24 @@ on the guest may have started, and only collection can resolve the assignment.
 
 
 def track_desktop(entry, action, identity):
-    """The verified old launch must span installation. Only restart can replace it.
+    """Each deliberate relaunch must replace the process the last step verified.
 
-    Bundle and CLI switch while the GUI is still old. Correlate the old and
-    new readouts with PID and process start time at both sides of that switch.
+    Selecting the test update source requires quitting and reopening the
+    old app. That instance must then survive installation until Restart
+    to update, even though the bundle and CLI already show the new version.
     """
-    if action in ('launch', 'override'):
-        entry['trial_desktop'] = identity
-        return
-    same = identity == entry['trial_desktop']
-    if same == (action == 'restarted'):
-        raise RuntimeError('unexpected desktop identity across installation or restart')
-    if action == 'restarted':
-        entry['trial_desktop'] = identity
+    def process(sample):
+        """Only PID and start time identify a process. Require both on each side of a relaunch."""
+        if not isinstance(sample, dict):
+            raise RuntimeError('missing desktop identity')
+        pid, start = sample.get('pid'), sample.get('start')
+        if type(pid) is not int or pid <= 0 or not isinstance(start, str) or not start.strip():
+            raise RuntimeError('missing desktop identity')
+        return {'pid': pid, 'start': start}
+
+    current = process(identity)
+    if action != 'launch':
+        changed = current != process(entry.get('trial_desktop'))
+        if changed != (action in ('override', 'restarted')):
+            raise RuntimeError('unexpected desktop identity across installation or restart')
+    entry['trial_desktop'] = current

@@ -160,8 +160,6 @@ def reconcile(run, pair, steps):
             cross_check(action, facts, completed)
             if action != 'installed' and (action != 'stage' or followup):
                 identity = facts['desktop']
-                if not identity.get('pid') or not identity.get('start'):
-                    raise Refused('missing desktop identity')
                 relaunched = action in ('bell', 'normal', 'launch-again')
                 track_desktop(desktop, 'restarted' if relaunched else action, identity)
                 if action == 'reopen' and facts['transition']['launched_desktop_pids'] != [identity['pid']]:

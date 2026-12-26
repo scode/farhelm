@@ -292,10 +292,7 @@ def reconcile(run, pair, steps):
                     return completed, 'update decision mismatch'
                 expected = actions(pair, entry['update_path'])
             if action not in ('stage', 'installed'):
-                identity = facts['desktop']
-                if not identity.get('pid') or not identity.get('start'):
-                    return completed, 'missing desktop identity'
-                trial_guest.track_desktop(desktop, action, identity)
+                trial_guest.track_desktop(desktop, action, facts['desktop'])
             completed[action] = facts
         except (KeyError, TypeError, RuntimeError, ValueError) as error:
             return completed, f'{action} evidence rejected: {error}'

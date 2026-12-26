@@ -1445,17 +1445,18 @@ systemd or SSH substrate ran.
   uncertain-action replay, bounded read-only readiness deferrals and evidence-checked retries of legacy pre-action
   sampling failures, retained unavailable-fixture retries excluding product failures and feedback, retryable P0 outcomes
   that preserve independent and legacy skips, structured native actions, native restart readiness after manual
-  installation, durable completed-update evidence without transient progress images, exact native update-channel
-  readouts without mandatory tooltip images, normal Finder readiness with verified menu dismissal, conditional product
-  confirmations, terminal-host-only old-session survival and Restart, automatic remote upgrade with continuity bound to
-  the pre-relaunch receipt, attempt-local exports on deferral, and reopen continuity bound to a witnessed quit and fresh
-  app process across guest, import and saved verdict checks, remote menu Remove/re-add and Uninstall sequencing,
-  independent resource-preservation/removal receipts, restart process handoffs, calibrated window gesture traces, bonus
-  ordering with gestures after independent coverage, failure gates and evidence import with fictional fixtures,
-  including the P0/P1/P2 tier order, scoped signed-announcement launch and cleanup of a prepared untested Mac pair after
-  scope narrows, announcement publication absence independent of feedback, chain fences with recorded skips and stop
-  scopes, independent P0 pairs, the three-stable historical upgrade cap, a prerelease plan without an updater pair,
-  stable discovery failure, explicit scope restoration with feedback consent, refusal to continue runs planned under the
+  installation, the updater's full install message for the candidate, a new app process when switching update sources,
+  durable completed-update evidence without transient progress images, exact native update-channel readouts without
+  mandatory tooltip images, normal Finder readiness with verified menu dismissal, conditional product confirmations,
+  terminal-host-only old-session survival and Restart, automatic remote upgrade with continuity bound to the
+  pre-relaunch receipt, attempt-local exports on deferral, and reopen continuity bound to a witnessed quit and fresh app
+  process across guest, import and saved verdict checks, remote menu Remove/re-add and Uninstall sequencing, independent
+  resource-preservation/removal receipts, restart process handoffs, calibrated window gesture traces, bonus ordering
+  with gestures after independent coverage, failure gates and evidence import with fictional fixtures, including the
+  P0/P1/P2 tier order, scoped signed-announcement launch and cleanup of a prepared untested Mac pair after scope
+  narrows, announcement publication absence independent of feedback, chain fences with recorded skips and stop scopes,
+  independent P0 pairs, the three-stable historical upgrade cap, a prerelease plan without an updater pair, stable
+  discovery failure, explicit scope restoration with feedback consent, refusal to continue runs planned under the
   earlier layout, and remote launcher visibility guidance. Formal Skydive tests cover restored guest windows, Uninstall
   notice guidance, absolute guest helper paths, operator window limits, foreground owner handoff, progress reports,
   settled window samples at every marker, historical selection, disk reservations, supervision intervals, supervised
