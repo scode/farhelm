@@ -93,8 +93,6 @@ in the root parts `templates` and `templates-quick-launch`.
   own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing. A launch press
   counts only from a frame that showed the last applied batch.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
-- R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
-  focus goes to the launcher's search unless the user moved on (R-8E0C9).
 - R-MC5FK: While the launcher's open YOLO question's host write is out, a template press changes nothing; once an edit
   retires the question, presses apply again, since a retired question's write launches nothing (the launcher itself
   stays held until the write settles, R-JGR7C, R-Y0FQK).
@@ -493,16 +491,6 @@ Beyond R-GV6GH: A `tl:` row taken in the composer search is one such batch (`tem
 built from the one row search (R-ZXYFC), and it keeps the launch kind unless the template sets one.
 
 enforced_by: review
-
-### R-VYHXV: Applying a batch leaves focus where it is
-
-Beyond R-ESBSE: a batch applied by shortcut leaves focus where it is. When the batch's edits remove the focused control,
-focus goes to the launcher's search. A key or click between the press that asked for the batch and the frame that draws
-its edits, including while the batch waits for the catalog, means the user moved on (R-8E0C9), and focus then stays
-where the general recovery puts it, the closest remaining control (R-KR9GC).
-
-enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
-test:dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_the_search, review
 
 ### R-MC5FK: No template press during the YOLO host write
 

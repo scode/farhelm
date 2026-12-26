@@ -18,12 +18,17 @@ reason = "one rule per ledger obligation (about 55 rules from the launch-templat
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "55 rule summaries come to 9.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "The template editor and dispatch rules together exceed the 3.0 KB summary cap for a module INTERNALS."
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "21 rule summaries come to 3.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "The dispatcher, row search and template application rules together exceed the 2.5 KB summary cap for a module CONTRACT."
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "The shortcut focus rule (R-VYHXV) takes this file past 15 KB. It belongs here because the launcher applies the batch and owns focus recovery."
 +++
 
 # Templates in the GUI: contract
@@ -38,6 +43,8 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
 
 - R-9H90D: Every template shortcut ends in the one dispatcher (`dispatch.rs`), given an origin and an ordered list of
   references (the ⚡ mark, a number key, or an exact name).
+- R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
+  focus goes to the launcher's search unless the user moved on (R-8E0C9).
 - R-ZXYFC: One row search (`rows.rs`) serves the quick switcher's templates section, the launcher's `tl:` search and the
   Cmd+J list.
 - R-N5DJ6: The launcher draws `tl:` template rows in a Templates group between Harnesses and Models; the quick switcher
@@ -90,6 +97,16 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   template.
 
 ## Rules
+
+### R-VYHXV: Applying a batch leaves focus where it is
+
+Beyond R-ESBSE: a batch applied by shortcut leaves focus where it is. When the batch's edits remove the focused control,
+focus goes to the launcher's search. A key or click between the press that asked for the batch and the frame that draws
+its edits, including while the batch waits for the catalog, means the user moved on (R-8E0C9), and focus then stays
+where the general recovery puts it, the closest remaining control (R-KR9GC).
+
+enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
+test:dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_the_search, review
 
 ### R-9H90D: Every template shortcut ends in one dispatcher
 

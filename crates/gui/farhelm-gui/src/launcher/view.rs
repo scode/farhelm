@@ -735,8 +735,15 @@ pub(crate) struct Launcher {
     recipe_builds: recipe_build::RecipeBuilds,
     /// The setup line's button (`placement`), where closing Settings returns if it held focus.
     open_setup: gpui::FocusHandle,
-    /// The refusal alert's button, which opens the setting the refusal names. Closing Settings returns there as well.
+    /// The refusal alert's button. Closing Settings returns there if it had focus and the refusal still has a link.
     open_fix: gpui::FocusHandle,
+    /// Keep the last sighting of each button while covered, since an import can
+    /// temporarily hide a refusal before the change that resolves it arrives. Only render advances these, so a
+    /// push and a saving close before the next frame both see the button that could have held focus.
+    drawn_setup: bool,
+    drawn_fix: bool,
+    /// A push before the first frame of a template batch competes with the batch's own focus preference.
+    drawn_revision: u64,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
     /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
@@ -1169,6 +1176,9 @@ impl Launcher {
             recipe_builds: recipe_build::RecipeBuilds::new(window, cx),
             open_setup: cx.focus_handle().tab_stop(true),
             open_fix: cx.focus_handle().tab_stop(true),
+            drawn_setup: false,
+            drawn_fix: false,
+            drawn_revision: 0,
             save_panel: None,
             save_refusal: None,
             _fields: fields,
@@ -1424,7 +1434,9 @@ impl Launcher {
                 // drawn, which the coordinator judges. `chosen` was taken as the user pressed
                 // ([`Launcher::apply_batch`]), after the keystroke interceptor counted that press, so only a later key
                 // or click, including one while the batch waited for the catalog, refuses.
-                focus::recover_in_layer_to(&self.search.focus_handle(cx), &chosen, window, cx);
+                if !self.template_keeps_build_controls(window, cx) {
+                    focus::recover_in_layer_to(&self.search.focus_handle(cx), &chosen, window, cx);
+                }
             }
             Err(refusal) => {
                 self.note = Some(Note::Refusal(refusal));
@@ -3149,6 +3161,12 @@ impl Render for Launcher {
         // own row there. On an existing host Repository and Folder use the same slot.
         let environment = self.draft.target.clone();
         let recipe_builds = self.recipe_builds(palette, window, cx);
+        let setup = self.setup_line(palette, cx);
+        let covered = self
+            .layer
+            .is_some_and(|layer| layers::top_layer(window, cx) != Some(layer));
+        self.drawn_revision = self.template_revision;
+        self.drawn_setup = setup.is_some() || (covered && self.drawn_setup);
         let destination_switch = self.destination_switch(cx);
         let host = self.host_control(palette, window, cx);
         let address = if let Some(target) = &environment {
@@ -3352,7 +3370,7 @@ impl Render for Launcher {
                 )
             }))
             .children(self.preparation_note(palette, cx))
-            .children(self.setup_line(palette, cx))
+            .children(setup)
             .children(recipe_builds)
             .children(self.folder_problem_line(palette, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());
@@ -3454,30 +3472,16 @@ impl Render for Launcher {
             .draft
             .selected_custom_registration()
             .filter(|registration| registration.is_unread());
-        // The catalog speaks even before a press and independently of a host or form refusal. Leave its
-        // status in place when the press would repeat the same reason.
-        let registration_reason =
-            unread_registration.and_then(|registration| registration.refusal(""));
-        // The app's own reason: an ended preparation's, or else the draft's after a press.
-        let stale_answer = match &self.note {
-            Some(Note::StaleAnswer(stale)) => Some(stale.refusal(self.verb(cx))),
-            _ => None,
-        };
-        let reason = match &self.note {
-            Some(Note::WakeRefusal(reason)) => Some(reason),
-            Some(Note::StaleAnswer(_)) => stale_answer.as_ref(),
-            _ => refusal.as_ref().filter(|reason| {
-                self.pressed && Some(reason.words()) != registration_reason.map(Line::from).as_ref()
-            }),
-        };
-        let fix = reason.and_then(Refusal::fix).cloned().map(|link| {
+        let reason = self.alert_reason(refusal.as_ref(), cx);
+        let fix = reason.as_ref().and_then(Refusal::fix).cloned().map(|link| {
             link.button(
                 "launcher-refusal-fix",
                 &self.open_fix,
                 "Open Settings to fix this. Your draft stays here.",
             )
         });
-        let alert = match (reason, self.refusal_words()) {
+        let has_fix = fix.is_some();
+        let alert = match (reason.as_ref(), self.refusal_words()) {
             (Some(reason), _) => Some(reason.after(format!("{lead} "))),
             // A reply that the create may still happen is not a refusal, and its words say so (R-Q8HQG). Words
             // complete as they stand are shown without the lead too ([`RefusedLaunch::complete`]).
@@ -3555,6 +3559,8 @@ impl Render for Launcher {
                     .cloned()
                     .map(IntoElement::into_any_element)
             });
+        let shows_fix = has_fix && question.is_none();
+        self.drawn_fix = shows_fix || (covered && self.drawn_fix);
         let held_height = if self.model_field.press_held() {
             self.footer_lines_height.get()
         } else {
@@ -3935,6 +3941,49 @@ impl Launcher {
         self.drop_press_during_read();
     }
 
+    /// Which refusal owns the alert and its Settings link. An ended preparation takes precedence over the draft.
+    /// The catalog has its own status even before a press, so leave that reason out of the alert.
+    fn alert_reason(&self, refusal: Option<&Refusal>, cx: &App) -> Option<Refusal> {
+        match &self.note {
+            Some(Note::WakeRefusal(reason)) => Some(reason.clone()),
+            Some(Note::StaleAnswer(stale)) => Some(stale.refusal(self.verb(cx))),
+            _ if self.pressed => {
+                let registration_reason = self
+                    .draft
+                    .selected_custom_registration()
+                    .filter(|registration| registration.is_unread())
+                    .and_then(|registration| registration.refusal(""));
+                refusal
+                    .filter(|reason| {
+                        Some(reason.words()) != registration_reason.map(Line::from).as_ref()
+                    })
+                    .cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// Check the last frame against the state that will draw the next one. In particular, a push can take the link
+    /// away under Settings just before a saving close. The layer's fallback may not even be drawn yet, so the close
+    /// must get to name it again for the next frame (R-RW94D).
+    fn check_settings_buttons(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        if self.layer.is_none() {
+            return;
+        }
+        if self.drawn_fix {
+            // The Command tab checks the registration on the draft. Bring it up to date just as render will.
+            self.refresh_custom_capabilities(cx);
+            let reason = self.alert_reason(self.refusal(cx).as_ref(), cx);
+            if reason.as_ref().and_then(Refusal::fix).is_none() {
+                self.prefer_safe_control(window, cx);
+                return;
+            }
+        }
+        if self.drawn_setup && self.setup_needed(theme::palette(cx), cx).is_none() {
+            self.prefer_safe_control(window, cx);
+        }
+    }
+
     /// Settings closed, whoever opened it: bring what it may have changed up to date (R-9BKQW). Recipes, custom agents
     /// and hosts are pushed, so a refusal about them follows on its own. What is left:
     ///
@@ -3944,10 +3993,12 @@ impl Launcher {
     ///   hidden behind its "Session didn't start" notice keeps it: the notice sends the user there to read why
     ///   (R-G2CDR).
     /// - The checkout folder is read again only while a managed checkout is waiting for one to be set, because every
-    ///   reread makes Launch wait for a new preview. Focus is Settings' to return, so unlike a save in the inline field
-    ///   this hands it nowhere. Without a managed checkout, `needs_root` still answers for a plain folder's host.
-    fn settings_closed(&mut self, cx: &mut Context<Self>) {
-        placement::reread_account(cx.weak_entity(), cx);
+    ///   reread makes Launch wait for a new preview. It never focuses the inline field. Without a managed checkout,
+    ///   `needs_root` still answers for a plain folder's host.
+    ///
+    /// Settings returns focus itself. If the button is going away, name a fallback before the next draw.
+    fn settings_closed(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        placement::reread_account(cx.weak_entity(), window, cx);
         if self.layer.is_some()
             && matches!(&self.note, Some(Note::WakeRefusal(reason)) if reason.fix().is_some())
         {
@@ -3957,5 +4008,6 @@ impl Launcher {
         if self.draft.checkout.is_some() && self.needs_root(cx) == Some(true) {
             self.recheck_checkout_root(cx);
         }
+        self.check_settings_buttons(window, cx);
     }
 }

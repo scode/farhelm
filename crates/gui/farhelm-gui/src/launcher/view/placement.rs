@@ -33,8 +33,8 @@ use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use farhelm_proto::{LaunchTarget, RecipePlaceView};
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    AnyElement, AnyWindowHandle, App, Context, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -83,10 +83,17 @@ pub(super) fn read_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
 /// the key its New sandbox was missing. The new answer never allows a create without the question unless the opening
 /// read did ([`LaunchAvailability::read_again`], R-H5QV0).
 ///
+/// Settings can already have returned focus to the setup line or a refusal by the time this answers. Check both
+/// buttons against the new account before the next frame can replace either with a billed action.
+///
 /// A failed read is shown, like a failed opening read, when the launcher has no usable account: it would otherwise go
 /// on asking for what the user may have just fixed (R-0GZCQ). A usable account is kept: a failed read shows nothing to
 /// be missing, and the helm checks again when work starts.
-pub(super) fn reread_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
+pub(super) fn reread_account(
+    launcher: WeakEntity<Launcher>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
     crate::environment_ui::read_launch_availability(cx, move |answer, cx| {
         let _ = launcher.update(cx, |launcher, cx| {
             let opening = match &launcher.account {
@@ -100,6 +107,7 @@ pub(super) fn reread_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
                 }
                 Err(error) => launcher.account = Account::unreadable(error),
             }
+            launcher.check_settings_buttons(window, cx);
             cx.notify();
         });
     });
@@ -440,8 +448,9 @@ impl Launcher {
     /// in the accessibility tree.
     ///
     /// The button opens Settings over the launcher, as the snapshot builds' does (`super::recipe_build`): closing it
-    /// returns focus to where it was and reads the account again ([`reread_account`]), so the line follows what the
-    /// user did there. While a key is missing it opens at that key (R-9BKQW), and otherwise at the top of the page.
+    /// returns focus to where it was and reads the account again ([`reread_account`]). If that takes the focused
+    /// button away, Open Settings → Recipes takes its place as the focus target. While a key is missing the setup
+    /// button opens at that key (R-9BKQW), and otherwise at the top of the page.
     pub(super) fn setup_line(&self, palette: &theme::Palette, cx: &App) -> Option<AnyElement> {
         let (setup, words, ink) = self.setup_needed(palette, cx)?;
         let opener = self.open_setup.clone();

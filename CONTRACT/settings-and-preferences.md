@@ -64,7 +64,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-9BKQW: The messages listed in detail have a button (a menu entry in the Restart menu) that opens Settings or Host
   settings at the control that addresses them, or on its page when that control is not there. It changes no setting, and
   the dialog underneath keeps its draft. When Settings closes, the launcher and Add host bring those messages up to date
-  (limits in detail). Other messages may name a setting in words only.
+  (limits in detail). If a pushed change while Settings is open, closing it or the subsequent account read removes a
+  launcher Settings button that holds focus or would receive it back, focus goes to Open Settings → Recipes in New
+  sandbox and Cancel elsewhere. Other messages may name a setting in words only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -349,10 +351,18 @@ is reread only while its setup is needed (R-S17GV), and turning on sandbox creat
 launcher that is already open (R-H5QV0). While Add host asks for a Tensorlake API key, it reads the account again when
 Settings closes, so a key saved there brings up its sandbox form without another click (R-Y8MF7).
 
+If the launcher's setup line or refusal alert loses its Settings button while it has focus or focus would return to it,
+use **Open Settings → Recipes** in New sandbox (R-X40DV) and **Cancel** elsewhere. This applies to changes pushed while
+Settings is open, including during a saving close, to the close itself and to the account read that follows. Another
+Enter must never land on **Build snapshot** or **Launch**. A click that left focus elsewhere still returns there
+(R-DK175), and the read leaves focus where the user moved it (R-8E0C9).
+
 enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_unsaved_dont_ask_again_for_removal_posts_a_notice,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_recipe_fix_under_settings_keeps_enter_off_launch,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_late_account_fix_leaves_focus_in_the_command,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusal_no_setting_fixes_has_no_button,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_ssh_key_button_gets_focus_once_the_account_answers,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::closing_settings_drops_the_refusal_about_missing_setup_details,
