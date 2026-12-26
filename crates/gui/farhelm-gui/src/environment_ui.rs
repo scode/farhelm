@@ -2137,6 +2137,8 @@ const _: () = match ProviderKind::Podman {
 
 /// The words of the warning on a container host whose account does not linger ([`LINGERING`]).
 pub(crate) struct LingeringWords {
+    /// A past check found lingering off, but the latest one couldn't read it.
+    pub(crate) unverified: &'static str,
     /// What may happen to sessions there.
     pub(crate) warning: &'static str,
     /// The button that turns lingering on.
@@ -2154,6 +2156,7 @@ pub(crate) struct LingeringWords {
 /// no provider to choose by: the pushed check says whether it shows. Its wording follows host setup's
 /// (`linger_degraded_message` in the helm), which warns of the same thing.
 pub(crate) const LINGERING: LingeringWords = LingeringWords {
+    unverified: "Farhelm couldn't check whether the setting changed.",
     warning: "Sessions on this host may end when this account's last login closes (for example, when Farhelm disconnects).",
     enable: "Keep sessions running",
     enable_help: "Turn on lingering for this account so the host keeps its processes running after logout",

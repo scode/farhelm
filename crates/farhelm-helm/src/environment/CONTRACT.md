@@ -288,6 +288,11 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   `POST /api/hosts/{id}/podman-probe`; no read schedules one and nothing gates opening the launcher on them.
 - R-PD32Z: Each local and ssh host's `/api/hosts` entry carries `container_check`, and a check's start and end bump the
   fleet feed.
+- R-1PB86: Turning lingering on requires the opaque target sent with the warning and changes nothing if a fresh check
+  finds another machine or account. If the command's identity guard refuses, finish a new check before reporting the
+  refusal (409 within the reply bound, R-A7P8K). Within one run of the helm a confirmed warning survives unreadable
+  checks until a check confirms lingering is on or finds another route, machine or account, or the cached check is
+  invalidated.
 - R-25TBR: Adopting a new installation releases the unused claim in the same transaction and invalidates cached and
   in-flight checks before publishing.
 - R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, removing a host whose removal
@@ -1187,12 +1192,33 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::refresh_is_background_
 ### R-PD32Z: The container check on the hosts list
 
 `container_check` carries the cached check's readiness: the time it was checked, whether a check is running, whether the
-host is usable, the reason, and, when a usable host's account does not linger, the command an administrator can run to
-turn that on (R-8A4M7). The fleet feed bumps bring a check's start and end to a connected GUI through the hosts
-collection.
+host is usable, the reason, and, when a usable host's account is confirmed not to linger, the command an administrator
+can run to turn that on and an opaque `lingering_target` for that machine and account, with `lingering_unverified` set
+when the latest check could not read the setting. It never carries the machine id or uid (R-8A4M7, R-Q0BDK). The fleet
+feed bumps bring a check's start and end to a connected GUI through the hosts collection. The last completed check's
+`check_id` distinguishes checks that finish in the same second.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends
+
+### R-1PB86: Keep sessions running applies to the account shown
+
+The request body is strict. The helm derives the target from the host entry, machine and account with a random key held
+for its lifetime, so a target from before a restart is refused. When the command's own guard refuses, the helm finishes
+a new check before replying. If that check finds no different identity, the guard's own refusal stands. Both that
+refusal and a confirmed mismatch answer 409 so the GUI keeps the answer until a later check (R-8A4M7).
+
+The confirmed warning lives in memory with the cached check. It survives a failed check and one that could not read the
+machine and account, though an unusable host shows only its reason (R-CWJ7Q). Accepted gap: a restart, a retarget or an
+Adopt forgets it (R-25TBR), and an unreadable check after that shows no warning.
+
+enforced_by: test:podman_probe/lingering_tests.rs::the_button_uses_only_an_opaque_target_for_this_entry_and_helm,
+test:podman_probe/lingering_tests.rs::a_press_changes_nothing_on_another_machine,
+test:podman_probe/lingering_tests.rs::a_lingering_read_from_another_login_cannot_authorize_a_warning,
+test:podman_probe/lingering_tests.rs::a_failed_recheck_keeps_the_lingering_guards_own_refusal,
+test:podman_probe/lingering_tests.rs::a_lingering_press_reports_a_replacement_even_when_admission_fails,
+test:podman_probe/lingering_tests.rs::an_unreadable_setting_on_a_replacement_retires_the_old_warning,
+test:podman_probe/lingering_tests.rs::an_unreadable_check_after_a_timeout_keeps_the_last_confirmed_warning
 
 ### R-25TBR: Adoption and the old claim
 
@@ -1212,8 +1238,10 @@ according to whether the container was known sealed):
 - Removing a host whose removal deletes its machine replies the same way: the host leaves the hosts list once its
   removal finishes, or stays listed with the reason only in the helm's log if it fails. A container whose seal the helm
   already knew keeps its failure in the seal record instead (R-3575J).
-- Turning lingering on for a container host replies the same way. A late success shows when the check it starts clears
-  the warning. A late refusal is only in the helm's log, and the warning stays.
+- Turning lingering on for a container host replies the same way. A late success shows when the follow-up check confirms
+  lingering is on and clears the warning. If that check cannot read the setting, the warning stays and is marked
+  unverified (R-8A4M7). A late refusal is only in the helm's log. The warning stays unless a fresh check found a
+  different machine or account, in which case the new check replaces it.
 - Forgetting a container host (R-S6JK2) replies the same way: the host and its containers leave the hosts list once it
   finishes, or stay listed with the reason only in the helm's log if it fails late. The check that offers it changes
   nothing, so the user chooses Remove again.
@@ -1224,6 +1252,7 @@ enforced_by: test:podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound
 test:podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after,
 test:podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_silent_host_is_answered_at_the_bound_and_a_late_success_clears_the_warning,
+test:podman_probe/lingering_tests.rs::an_unreadable_check_after_a_timeout_keeps_the_last_confirmed_warning,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after
 
 ### R-9W3V3: Row-backed leftovers use host Delete

@@ -367,8 +367,8 @@ impl Launcher {
         Some((sentence, ink))
     }
 
-    /// The warning that sessions on the chosen container host may end at logout, with the button that prevents it, or
-    /// `None` when its check gives no reason for one (R-8A4M7). It is apart from [`Self::place_note`], which is about the
+    /// The chosen host's logout warning or the answer to a press that found
+    /// another account there (R-8A4M7). It is apart from [`Self::place_note`], which is about the
     /// recipe, and it never keeps Launch from being pressed.
     pub(super) fn lingering_warning(&self, target: &LaunchTarget, cx: &App) -> Option<AnyElement> {
         let chosen = target.place().container_host()?;

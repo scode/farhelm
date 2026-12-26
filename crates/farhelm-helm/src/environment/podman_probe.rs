@@ -133,14 +133,13 @@ const PROXY_VARIABLES: [&str; 10] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Lingering {
     On,
-    /// Lingering reads off. Only this warns the user. The command is built
+    /// Lingering reads off. Only this starts a warning. The command is built
     /// from the account name the host printed, checked by
     /// [`linger_admin_command`].
     Off {
         admin_command: String,
     },
-    /// The setting could not be read. The user sees nothing, since a warning
-    /// that is only a guess would teach people to ignore the real one.
+    /// Never starts a warning, but cannot disprove an earlier one either.
     Unknown,
 }
 
@@ -180,29 +179,35 @@ pub(super) enum ProbeAudience {
 /// A projection including hosts never checked in this process.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ProbeView {
+    pub(crate) check_id: Option<u64>,
     pub(crate) checked_at: Option<u64>,
     pub(crate) refreshing: bool,
     pub(crate) usable: bool,
     pub(crate) reason: Option<String>,
     /// The command an administrator can run to turn lingering on, present
-    /// only for a usable host whose account does not linger.
+    /// only for a usable host whose last known setting was off.
     pub(crate) lingering_command: Option<String>,
+    pub(crate) lingering_target: Option<String>,
+    pub(crate) lingering_unverified: bool,
     pub(crate) architecture: Option<String>,
     pub(crate) version: Option<String>,
 }
 
 impl ProbeView {
     /// The part of the view a host entry carries: readiness, its reason and
-    /// the lingering warning's command.
+    /// the lingering warning with its opaque target.
     /// Architecture and version stay on the per-host probe route, which the
     /// launcher reads when it needs them.
     pub(crate) fn container_check(&self) -> farhelm_proto::ui_channel::ContainerCheckView {
         farhelm_proto::ui_channel::ContainerCheckView {
+            check_id: self.check_id,
             checked_at: self.checked_at,
             refreshing: self.refreshing,
             usable: self.usable,
             reason: self.reason.clone(),
             lingering_command: self.lingering_command.clone(),
+            lingering_target: self.lingering_target.clone(),
+            lingering_unverified: self.lingering_unverified,
         }
     }
 }
@@ -1062,6 +1067,10 @@ pub(super) async fn private_input_for_test(
 
 struct CachedProbe {
     route: BaseRoute,
+    check_id: u64,
+    /// Survives a failed check even though that check temporarily hides the
+    /// warning. Dropping the probe on Adopt or retarget forgets both.
+    confirmed_lingering_off: Option<(PodmanPlaceIdentity, String)>,
     checked_at: u64,
     observed: Instant,
     result: Result<ReadyPlace, String>,
@@ -1072,8 +1081,34 @@ struct CachedProbe {
     admission_refusal: Option<String>,
 }
 
+/// A check that couldn't identify the account says nothing about the last
+/// warning. Once it can identify it, even an unreadable setting on a *different*
+/// account is enough to retire the old account's warning and command.
+fn confirmed_off(
+    previous: Option<&CachedProbe>,
+    result: &Result<ReadyPlace, String>,
+) -> Option<(PodmanPlaceIdentity, String)> {
+    let previous = previous.and_then(|probe| probe.confirmed_lingering_off.as_ref());
+    let Ok(ReadyPlace {
+        identity: Ok(identity),
+        lingering,
+        ..
+    }) = result
+    else {
+        return previous.cloned();
+    };
+    match lingering {
+        Lingering::Off { admin_command } => Some((identity.clone(), admin_command.clone())),
+        Lingering::On => None,
+        Lingering::Unknown => previous.filter(|(known, _)| known == identity).cloned(),
+    }
+}
+
 #[derive(Default)]
 struct Cache {
+    /// Advance on publication, including a failed check. Invalidation drops
+    /// the result but must never let the next one reuse its number.
+    last_check_id: u64,
     probes: HashMap<HostId, CachedProbe>,
     /// The current task's permit. A retarget removes it so the next request
     /// starts a new probe even if the old route is still answering.
@@ -1083,6 +1118,9 @@ struct Cache {
 /// One helm's probe cache and in-flight admission. Refresh tasks retain the
 /// service until they publish an observation, even if the requesting client goes away.
 pub(crate) struct PodmanPlaces {
+    /// Targets are comparable across checks in one helm only. Never export
+    /// the machine id or let someone test guesses about it against the view.
+    lingering_key: [u8; 32],
     commands: Arc<dyn PlaceCommands>,
     cache: Mutex<Cache>,
     /// Wakes the helm's own waiters ([`Self::runtime`], [`Self::fresh`]).
@@ -1106,7 +1144,10 @@ impl PodmanPlaces {
 
     /// Tests inject command observations instead of process-global environment.
     pub(crate) fn with_commands(commands: Arc<dyn PlaceCommands>) -> Arc<Self> {
+        let mut lingering_key = [0; 32];
+        getrandom::fill(&mut lingering_key).expect("reading operating-system randomness");
         Arc::new(Self {
+            lingering_key,
             commands,
             cache: Mutex::new(Cache::default()),
             changed: tokio::sync::Notify::new(),
@@ -1337,18 +1378,19 @@ impl PodmanPlaces {
         // A host that cannot be used says why instead. Its sessions' fate at
         // logout matters only once something can run there.
         let usable = ready.is_some() && reason.is_none();
-        let lingering_command = ready
+        let warning = probe
             .filter(|_| usable)
-            .and_then(|ready| match &ready.lingering {
-                Lingering::Off { admin_command } => Some(admin_command.clone()),
-                Lingering::On | Lingering::Unknown => None,
-            });
+            .and_then(|probe| probe.confirmed_lingering_off.as_ref());
         Ok(ProbeView {
+            check_id: probe.map(|probe| probe.check_id),
             checked_at: probe.map(|probe| probe.checked_at),
             refreshing: cache.refreshing.contains_key(&row.id),
             usable,
             reason,
-            lingering_command,
+            lingering_command: warning.map(|(_, command)| command.clone()),
+            lingering_target: warning.map(|(identity, _)| self.lingering_target(row.id, identity)),
+            lingering_unverified: warning.is_some()
+                && ready.is_some_and(|ready| ready.lingering == Lingering::Unknown),
             architecture: ready.map(|ready| ready.architecture.clone()),
             version: ready.map(|ready| ready.version.clone()),
         })
@@ -1523,15 +1565,8 @@ impl PodmanPlaces {
         }
         tokio::time::timeout(Duration::from_secs(30), async {
             self.refresh(store.clone(), host).await?;
-            loop {
-                let changed = self.changed.notified();
-                tokio::pin!(changed);
-                changed.as_mut().enable();
-                if !self.cache.lock().unwrap().refreshing.contains_key(&host) {
-                    return self.confirm_cached_admission(store, host).await;
-                }
-                changed.await;
-            }
+            self.wait_for_check(host).await;
+            self.confirm_cached_admission(store, host).await
         })
         .await
         .context("the container host's fresh Podman check did not finish in time")?
@@ -1619,30 +1654,66 @@ impl PodmanPlaces {
         }
     }
 
+    /// Bind the button to the entry and the machine and account behind it.
+    /// All four inputs have fixed widths. The key is private to this use and
+    /// the target survives a refresh of the same account (R-1PB86).
+    fn lingering_target(&self, host: HostId, identity: &PodmanPlaceIdentity) -> String {
+        let digest = Sha256::new()
+            .chain_update(self.lingering_key)
+            .chain_update(host.to_be_bytes())
+            .chain_update(identity.machine_id.as_bytes())
+            .chain_update(identity.uid.to_be_bytes())
+            .finalize();
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// A check can identify a replacement even when it refuses new work
+    /// there. Don't lose that distinction to the admission error.
+    fn lingering_target_changed(&self, host: HostId, target: &str) -> bool {
+        self.cache
+            .lock()
+            .unwrap()
+            .probes
+            .get(&host)
+            .and_then(|probe| probe.result.as_ref().ok())
+            .and_then(|ready| ready.identity.as_ref().ok())
+            .is_some_and(|identity| self.lingering_target(host, identity) != target)
+    }
+
     /// Turn lingering on for the account at container host `host`, because the
     /// user pressed the button beside the warning. Nothing else may
     /// call this: the setting covers everything the account runs there, so
     /// a check must never change it (R-8A4M7).
     ///
-    /// The place is admitted as a launch admits it, and the command carries
-    /// that identity's proof, so it cannot act on another machine or account
-    /// that has since taken the address. A place that cannot be confirmed
+    /// Admission may refresh an expired check and claim a replacement
+    /// machine. Compare the result with the button, then require the same
+    /// identity in the shell in case the cached result was still fresh
+    /// when the address moved. A place that cannot be confirmed
     /// fails with that check's own error. A host that ran the command and
     /// refused it fails in fixed words, without the host's stderr; the warning
     /// stays and already shows what an administrator can run.
     ///
-    /// Success starts the check that clears the warning and returns without
-    /// waiting for it. So does every failure that leaves open what the host
-    /// did, such as a lost connection or a request that ran out of time: the
-    /// host may have made the change, and then the warning must go. Only a
-    /// failure `loginctl` itself reported needs no new check.
+    /// Success and uncertain outcomes (a lost connection, a timeout) start
+    /// a background check. Only a reading of "on" clears the warning for
+    /// that account. A refusal from the identity guard waits for a new check
+    /// so the reply can explain a change of account. A refusal from
+    /// `loginctl` itself needs no new check.
     pub(crate) async fn enable_lingering(
         self: &Arc<Self>,
         store: &HelmStore,
         host: HostId,
+        target: &str,
     ) -> anyhow::Result<()> {
-        let (row, ready) = self.fresh(store, host).await?;
+        let (row, ready) = match self.fresh(store, host).await {
+            Err(_) if self.lingering_target_changed(host, target) => {
+                return Err(lingering_mismatch(host));
+            }
+            result => result?,
+        };
         let identity = ready.identity.map_err(anyhow::Error::msg)?;
+        if self.lingering_target(host, &identity) != target {
+            return Err(lingering_mismatch(host));
+        }
         let argv = ["sh", "-c", ENABLE_LINGER_SCRIPT].map(str::to_owned);
         let result = self
             .command(
@@ -1672,6 +1743,26 @@ impl PodmanPlaces {
                 );
                 (Err(refused.into()), host_said_no)
             }
+            Err(error) if is_place_unverified(&error) => {
+                // Publish *before* replying. Otherwise this check could erase
+                // the guard's refusal even when the recheck itself failed.
+                match self.check_again(store.clone(), host).await {
+                    Ok(()) => {
+                        self.wait_for_check(host).await;
+                        if self.lingering_target_changed(host, target) {
+                            return Err(lingering_mismatch(host));
+                        }
+                    }
+                    Err(error) => tracing::warn!(host, %error, "could not recheck container host"),
+                }
+                // An inconclusive check cannot establish a mismatch. Keep
+                // the guard's full explanation, including the SSH remedy.
+                return Err(crate::SupervisorError::helm(
+                    farhelm_proto::ErrorKind::Conflict,
+                    format!("{error:#}"),
+                )
+                .into());
+            }
             Err(error) => (Err(error), false),
         };
         if host_said_no {
@@ -1690,12 +1781,19 @@ impl PodmanPlaces {
     /// already running may have read the old state, and [`Self::refresh`]
     /// would only join it, so let it end first.
     async fn check_again(self: &Arc<Self>, store: HelmStore, host: HostId) -> anyhow::Result<()> {
+        self.wait_for_check(host).await;
+        self.refresh(store, host).await
+    }
+
+    /// Also returns on invalidation. Callers must consult the current cache
+    /// after waking, since the host may have moved while the check ran.
+    async fn wait_for_check(&self, host: HostId) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
             if !self.cache.lock().unwrap().refreshing.contains_key(&host) {
-                return self.refresh(store, host).await;
+                return;
             }
             changed.await;
         }
@@ -1858,9 +1956,16 @@ impl PodmanPlaces {
                 && dialed_as == DialedAs::of(&current)
                 && base_route(&current).ok().as_ref() == Some(&route)
             {
-                service.cache.lock().unwrap().probes.insert(
+                let mut cache = service.cache.lock().unwrap();
+                let previous = cache.probes.get(&host).filter(|probe| probe.route == route);
+                let confirmed_lingering_off = confirmed_off(previous, &result);
+                cache.last_check_id += 1;
+                let check_id = cache.last_check_id;
+                cache.probes.insert(
                     host,
                     CachedProbe {
+                        check_id,
+                        confirmed_lingering_off,
                         route,
                         checked_at: SystemTime::now()
                             .duration_since(UNIX_EPOCH)
@@ -1876,6 +1981,19 @@ impl PodmanPlaces {
         });
         Ok(())
     }
+}
+
+/// Only a confirmed change gets these words. Like the guard's own refusal,
+/// it answers 409 so the app keeps the explanation even without a warning.
+fn lingering_mismatch(host: HostId) -> anyhow::Error {
+    tracing::warn!(
+        host,
+        "container host no longer matches the lingering warning"
+    );
+    crate::SupervisorError::helm(
+        farhelm_proto::ErrorKind::Conflict,
+        "This host now reaches a different machine or account. Farhelm changed nothing. Review the updated host status before trying again.".into(),
+    ).into()
 }
 
 const CHANGED_PLACE: &str = "This container host now reaches a different machine or account. Its SSH destination may have changed outside Farhelm. Restore it and press Refresh before starting containers.";
@@ -2154,10 +2272,12 @@ async fn run_within(
     Ok(Observation { value, evidence })
 }
 
-/// Print the account's name and then whether it lingers (`yes` or `no`). It
-/// only reads. The user's own command changes the setting
-/// ([`PodmanPlaces::enable_lingering`]).
-const LINGERING_READ: &str = "account=$(id -un) && printf '%s\\n' \"$account\" && \
+/// Read the machine, uid, account name and setting in the same login.
+/// The address may reach a different account by the time the required
+/// identity check runs. This optional read cannot replace that check,
+/// since even a stuck loginctl must leave the host usable.
+const LINGERING_READ: &str = "cat /etc/machine-id && id -u && \
+     account=$(id -un) && printf '%s\\n' \"$account\" && \
      LC_ALL=C loginctl show-user -p Linger --value -- \"$account\"";
 
 /// How long the lingering read may hold up a check. It is shorter than a
@@ -2171,10 +2291,12 @@ const LINGERING_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// would make that untrue.
 const LINGERING_ENABLE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Read whether the place's account lingers. This cannot fail: only an exact
-/// `yes` or `no` counts, and anything else, a failed or stuck command
-/// included, is [`Lingering::Unknown`], which the log records.
-async fn read_lingering(commands: &dyn PlaceCommands, route: &BaseRoute) -> Lingering {
+/// Only an exact answer paired with the identity that gave it counts.
+/// A failed or stuck command leaves the setting unknown.
+async fn read_lingering(
+    commands: &dyn PlaceCommands,
+    route: &BaseRoute,
+) -> Option<(PodmanPlaceIdentity, Lingering)> {
     // The command gets the bound itself. A timeout around this call would only
     // drop it, which leaves a stuck `loginctl` running under its shell on a
     // local host.
@@ -2189,11 +2311,12 @@ async fn read_lingering(commands: &dyn PlaceCommands, route: &BaseRoute) -> Ling
         Ok(observation) => observation.value,
         Err(error) => {
             tracing::info!(%error, "a container host's lingering is unknown");
-            return Lingering::Unknown;
+            return None;
         }
     };
     let mut lines = output.lines();
-    match (lines.next(), lines.next(), lines.next()) {
+    let identity = identity_prefix(&mut lines)?;
+    let setting = match (lines.next(), lines.next(), lines.next()) {
         (Some(_), Some("yes"), None) => Lingering::On,
         (Some(account), Some("no"), None) => Lingering::Off {
             admin_command: linger_admin_command(account),
@@ -2202,9 +2325,10 @@ async fn read_lingering(commands: &dyn PlaceCommands, route: &BaseRoute) -> Ling
         // was not an answer.
         _ => {
             tracing::info!("a container host's lingering is unknown: unexpected answer");
-            Lingering::Unknown
+            return None;
         }
-    }
+    };
+    Some((identity, setting))
 }
 
 /// Retain the exact executable and manager environment from this observation.
@@ -2297,7 +2421,7 @@ async fn probe_inner(
     )
     .await;
     scope?;
-    let lingering = read_lingering(commands, route).await;
+    let reading = read_lingering(commands, route).await;
     // Existing bindings can still need command access when the identity probe
     // fails. Only admission of new work requires a successful identity read.
     let observed = run(
@@ -2316,6 +2440,12 @@ async fn probe_inner(
             parse_place_identity(&output).context(IDENTITY_UNREADABLE)
         })
     });
+    // Neither a warning nor an "on" that clears one may come from a
+    // different login than the one this check admits.
+    let lingering = match (reading, &identity) {
+        (Some((account, setting)), Ok(admitted)) if &account == admitted => setting,
+        _ => Lingering::Unknown,
+    };
     let identity_failure = identity
         .as_ref()
         .err()
@@ -2335,9 +2465,16 @@ async fn probe_inner(
 /// malformed results without including either raw identity field in errors.
 pub(super) fn parse_place_identity(output: &str) -> Option<PodmanPlaceIdentity> {
     let mut lines = output.lines();
+    let identity = identity_prefix(&mut lines)?;
+    lines.next().is_none().then_some(identity)
+}
+
+/// Both reads use the same two identity lines. Each caller checks the
+/// rest of its own reply, including the absence of extra lines.
+fn identity_prefix(lines: &mut std::str::Lines<'_>) -> Option<PodmanPlaceIdentity> {
     let machine_id = lines.next()?;
     let uid = lines.next()?;
-    if lines.next().is_some() || uid.is_empty() || !uid.bytes().all(|byte| byte.is_ascii_digit()) {
+    if uid.is_empty() || !uid.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     PodmanPlaceIdentity::from_parts(machine_id, uid.parse().ok()?)
@@ -2825,6 +2962,7 @@ mod tests {
     /// Each requested answer is consumed only after the preceding probe ran.
     fn scripted_places(identities: &[&str]) -> Arc<FakeCommands> {
         let replies = identities.iter().flat_map(|identity| {
+            let lingering = format!("{identity}dev\nyes\n");
             [
                 ("uname", "Linux"),
                 ("uname", "x86_64"),
@@ -2833,7 +2971,7 @@ mod tests {
                 ("busctl", r#"{"type":"as","data":[]}"#),
                 ("systemd-run", ""),
                 ("systemctl", ""),
-                ("sh", "dev\nyes\n"),
+                ("sh", lingering.as_str()),
                 ("sh", *identity),
             ]
             .map(|(program, reply)| (program.into(), Ok(reply.into())))
@@ -3575,7 +3713,7 @@ mod tests {
             ]}).to_string()),
             ("systemd-run", String::new()),
             ("systemctl", String::new()),
-            ("sh", "dev\nyes\n".into()),
+            ("sh", format!("{TEST_PLACE_IDENTITY}dev\nyes\n")),
             ("sh", TEST_PLACE_IDENTITY.into()),
         ];
         let commands = FakeCommands {
@@ -3596,6 +3734,9 @@ mod tests {
         assert_eq!(seen[6], ["systemctl", "--user", "stop", unit]);
         assert!(commands.replies.lock().unwrap().is_empty());
         let view = ProbeView {
+            check_id: Some(1),
+            lingering_target: None,
+            lingering_unverified: false,
             checked_at: Some(1),
             refreshing: false,
             usable: true,
@@ -4094,7 +4235,7 @@ mod tests {
             ),
             ("systemd-run".into(), Ok(String::new())),
             ("systemctl".into(), Ok(String::new())),
-            ("sh".into(), Ok("dev\nyes\n".into())),
+            ("sh".into(), Ok(format!("{TEST_PLACE_IDENTITY}dev\nyes\n"))),
             ("sh".into(), Ok(TEST_PLACE_IDENTITY.into())),
         ];
         let commands = FakeCommands {

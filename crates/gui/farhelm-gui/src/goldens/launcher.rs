@@ -1171,6 +1171,9 @@ fn ready_container_place(warns: bool) -> [CollectionState; 2] {
         usable: true,
         reason: None,
         lingering_command: warns.then(|| "sudo loginctl enable-linger dev".into()),
+        check_id: Some(1),
+        lingering_target: warns.then(|| "shown".into()),
+        lingering_unverified: false,
     });
     let build = RecipePlaceView {
         creation: vec![crate::launcher::environment_tests::container_proposal(

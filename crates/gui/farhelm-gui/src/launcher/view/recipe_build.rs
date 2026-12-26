@@ -79,7 +79,7 @@ impl RecipeBuilds {
     }
 
     /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start (and a container
-    /// host's refused lingering once that host stops warning), and catches up whenever Settings closes
+    /// host's lingering refusal as its check changes), and catches up whenever Settings closes
     /// ([`Launcher::settings_closed`]).
     pub(super) fn new(window: &Window, cx: &mut Context<Launcher>) -> Self {
         let window = window.window_handle();

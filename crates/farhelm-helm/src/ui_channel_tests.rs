@@ -2179,6 +2179,9 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
             usable: false,
             reason: None,
             lingering_command: None,
+            check_id: None,
+            lingering_target: None,
+            lingering_unverified: false,
         }),
         "premise: the local host can hold containers and was never checked"
     );
@@ -2223,6 +2226,9 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
             usable: false,
             reason: None,
             lingering_command: None,
+            check_id: None,
+            lingering_target: None,
+            lingering_unverified: false,
         })
     );
 
@@ -2236,6 +2242,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
         Some("containers require a Linux host")
     );
     assert!(check.checked_at.is_some(), "{check:?}");
+    assert!(check.check_id.is_some(), "{check:?}");
     assert_eq!(
         *at_bumps.lock().unwrap(),
         [true, false],

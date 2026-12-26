@@ -41,8 +41,11 @@ credentials in the environments-credentials part.
 **Container hosts**
 
 - R-8A4M7: A usable container host has rootless Podman 4.9.3 or later, cgroup v2, the systemd cgroup manager and a
-  working `systemd-run --user`; new work also needs `sha256sum` and `tr`. Lingering is not required, but Farhelm warns
-  when it is off. The container check never turns it on; the user's button does, as may host setup and Update (R-JHYJ3).
+  working `systemd-run --user`. New work also needs `sha256sum` and `tr`. Lingering is optional. Farhelm warns when a
+  check finds it off and keeps that warning while later checks can't read the setting (limits in detail). The container
+  check never turns it on. The user's button does, only for the machine and account whose warning was shown. On a
+  mismatch, show the fresh result and keep the refusal until another check finishes, even without a warning. Host setup
+  and Update may turn lingering on too (R-JHYJ3).
 - R-CNTV1: A background probe records each container host's Linux, architecture, version, machine and account, and each
   requirement, with a timestamp; opening the launcher refreshes it.
 - R-KKFCJ: Container hosting needs no per-host opt-in, and an environment host cannot itself host containers.
@@ -278,14 +281,27 @@ enforced_by: review
 
 When the check finds a usable host whose account does not linger, the launcher and **Settings → Containers** say that
 sessions there may end when the account's last login ends (R-X1JQC), and offer a button that turns lingering on for the
-account. The check only reads the setting. The button changes it, after verifying the machine and account; if the host
-refuses, the warning stays with the command an administrator can run (its account as in R-QS055). A setting that cannot
-be read shows no warning. Lingering never decides whether a host is usable.
+account. The check only reads the setting. If the host refuses the button's request, the warning stays with the command
+an administrator can run (its account as in R-QS055). Lingering never decides whether a host is usable.
+
+A setting that can't be read shows no warning unless an earlier check since Farhelm started found it off for the same
+route, machine and account and no check since then found it on or reached another machine or account. In that case the
+warning, button and command stay, and say that Farhelm couldn't check whether the setting changed. While the host is
+unusable only its reason shows (R-CWJ7Q). The warning returns with the host. Accepted gap: Farhelm forgets this when it
+restarts and when the host's check is reset, for example by a changed address or an adopted identity.
+
+**Keep sessions running** is bound to the machine and account whose warning was shown. If the host now reaches another,
+it changes nothing, says so, and shows what the fresh check found, including that account's own warning if it has one.
+That answer stays visible until a later check of the host finishes, even when there is no warning left to show.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::only_a_clear_off_warns_and_no_reading_makes_a_host_unusable,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::an_unusable_host_shows_its_reason_and_no_lingering_warning,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_press_changes_nothing_on_another_machine,
+test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::an_unreadable_check_after_a_timeout_keeps_the_last_confirmed_warning,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::both_surfaces_keep_a_lingering_mismatch_until_the_next_check_finishes,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_held_lingering_press_cannot_authorize_a_replacement_account,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_lingering_button_that_moved_under_the_pointer_waits_for_presentation,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_refusal_gives_its_reason_and_keeps_the_warning,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches,

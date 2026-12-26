@@ -1390,6 +1390,14 @@ pub enum WakeResult {
     Failed { reason: String },
 }
 
+/// Only the opaque target that came with the displayed warning authorizes a
+/// change. The same host id in the path can now reach a different account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnableLingeringRequest {
+    pub target: String,
+}
+
 /// One host's Podman check as `GET /api/hosts` reports it: the readiness part
 /// of the helm's cached observation, never its executable path or proxy
 /// values. Every field is always present, `null` when unknown.
@@ -1404,6 +1412,10 @@ pub enum WakeResult {
 /// work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContainerCheckView {
+    /// Identifies the last finished check within this helm. Two checks can
+    /// finish in one second and the UI can miss the intervening busy state.
+    #[serde(default)]
+    pub check_id: Option<u64>,
     /// When the latest finished check for the host's current address ended,
     /// in Unix seconds. A retargeted host has no result until checked again.
     pub checked_at: Option<u64>,
@@ -1415,12 +1427,17 @@ pub struct ContainerCheckView {
     /// Why the latest finished check failed, in words meant for the user.
     pub reason: Option<String>,
     /// The command an administrator can run on the host to turn lingering on
-    /// for the account there. Present only for a usable host whose account
-    /// does not linger, where sessions may end when the account's last login
-    /// ends (R-8A4M7), so its presence is the warning. A setting the check
-    /// could not read leaves it `null`, like one that is on. The helm builds
+    /// for the account there. Present only for a usable host whose last known
+    /// setting was off, where sessions may end when the account's last login
+    /// ends (R-8A4M7), so its presence is the warning. The helm builds
     /// it, and an account name that is not a plain one shows as `<account>`.
     pub lingering_command: Option<String>,
+    /// Present with the command. Send this exact value on a press, even if
+    /// another check has replaced the host's entry since the last frame.
+    pub lingering_target: Option<String>,
+    /// The warning comes from an earlier check of the same machine and account.
+    #[serde(default)]
+    pub lingering_unverified: bool,
 }
 
 /// How one host's `HostState` (the helm's connection state) crosses the REST boundary.
