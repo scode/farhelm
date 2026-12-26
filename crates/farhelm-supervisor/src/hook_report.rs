@@ -1016,7 +1016,9 @@ mod tests {
     /// different versions meet across an update, and the format version only
     /// helps if the shape under one version never drifts; a serde attribute
     /// change would compile and round-trip while writing files the other
-    /// side cannot read.
+    /// side cannot read. A field left out while empty reads back as empty
+    /// under any name, so the optional ones are pinned with a value too, and
+    /// the same JSON must survive being read and written again.
     #[test]
     fn the_report_file_shape_is_pinned() {
         let mut pinned = report(ReportVendor::Claude, Some("SessionStart"));
@@ -1028,24 +1030,32 @@ mod tests {
             argv: Some(vec!["c2g=".to_string()]),
             cwd: None,
         }]);
-        assert_eq!(
-            serde_json::to_value(&pinned).unwrap(),
-            serde_json::json!({
-                "version": 1,
-                "vendor": "claude",
-                "conversation": "conv-1",
-                "source": "startup",
-                "hook_event_name": "SessionStart",
-                "ancestry": [{
-                    "pid": 2,
-                    "ppid": 1,
-                    "start": 3,
-                    "exe": "L2Jpbi9zaA==",
-                    "argv": ["c2g="],
-                    "cwd": null,
-                }],
-            })
-        );
+        let mut shape = serde_json::json!({
+            "version": 1,
+            "vendor": "claude",
+            "conversation": "conv-1",
+            "source": "startup",
+            "hook_event_name": "SessionStart",
+            "ancestry": [{
+                "pid": 2,
+                "ppid": 1,
+                "start": 3,
+                "exe": "L2Jpbi9zaA==",
+                "argv": ["c2g="],
+                "cwd": null,
+            }],
+        });
+        assert_eq!(serde_json::to_value(&pinned).unwrap(), shape);
+
+        pinned.transcript_path = Some("/transcript.jsonl".into());
+        pinned.agent_id = Some("agent-1".into());
+        pinned.ancestry_ended = Some("unreadable".to_string());
+        shape["transcript_path"] = "/transcript.jsonl".into();
+        shape["agent_id"] = "agent-1".into();
+        shape["ancestry_ended"] = "unreadable".into();
+        assert_eq!(serde_json::to_value(&pinned).unwrap(), shape);
+        let read: HookReport = serde_json::from_value(shape.clone()).expect("reads its own shape");
+        assert_eq!(serde_json::to_value(&read).unwrap(), shape);
     }
 
     /// Spec: a report whose ancestry would make the file larger than the
@@ -1119,13 +1129,26 @@ mod tests {
     ///
     /// Why: the file is input to the supervisor. Its bounds must hold even
     /// for a file this build's hook did not write, and a truncated command
-    /// line could be mistaken by attribution for a whole one.
+    /// line could be mistaken by attribution for a whole one. The oversized
+    /// file is a valid report padded with spaces, which reads at the limit,
+    /// so only the size can refuse it one byte later.
     #[test]
     fn reading_rebounds_the_file_and_its_evidence() {
         let state = farhelm_teststate::tempdir().expect("state dir");
         let path = state.path().join("latest.json");
-        std::fs::write(&path, vec![b' '; MAX_REPORT_FILE_BYTES as usize + 1]).expect("write");
-        assert!(read_report(&path).is_err(), "oversized");
+        let mut padded = serde_json::to_vec(&report(ReportVendor::Pi, None)).unwrap();
+        padded.resize(MAX_REPORT_FILE_BYTES as usize, b' ');
+        std::fs::write(&path, &padded).expect("write");
+        read_report(&path).expect("a report of exactly the limit reads");
+        padded.push(b' ');
+        std::fs::write(&path, &padded).expect("write");
+        assert!(
+            matches!(
+                read_report(&path),
+                Err(ReadError::Invalid(reason)) if reason.contains("larger than any report")
+            ),
+            "oversized"
+        );
 
         let mut future = report(ReportVendor::Pi, None);
         future.version = FORMAT_VERSION + 1;
