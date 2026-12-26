@@ -941,7 +941,8 @@ pub(crate) fn waiting_for_launch(label: &str) -> String {
 
 /// Refuse `key`'s `work` (a Restart or a Replace about to be sent) while a host change is in flight, and say why on
 /// the session: the reason goes in the operation store's slot for the key, which the row, its menu and the header draw
-/// as a refusal ("Replace: Wait for the host change to finish"; [`outcome`]). Returns whether it refused.
+/// as a refusal or beside an earlier notice. Nothing started, so the notice still matters.
+/// Returns whether it refused.
 ///
 /// What reaches this is a stale press or a confirmation of a question that opened before the change started (a YOLO
 /// question stays open inline while the user goes on). R-0GZCQ has every failed operation surface its error and no
@@ -963,7 +964,14 @@ pub(crate) fn refuse_for_host_change(key: &str, work: Work, cx: &mut App) -> boo
     );
     if let Some(operations) = session::current_operations(cx) {
         operations.update(cx, |operations, cx| {
-            operations.note(&OpKey::session(key), work, HostText::from_host(reason), cx);
+            let prefix = outcome::prefix(work).unwrap_or_default();
+            operations.skipped(
+                &OpKey::session(key),
+                work,
+                HostText::from_host(reason),
+                format!("{prefix}{reason}"),
+                cx,
+            );
         });
     }
     true

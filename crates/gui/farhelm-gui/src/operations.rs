@@ -973,9 +973,8 @@ pub struct Failure {
     /// uses the same isolation for the ID of a missing registration.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
-    /// A bulk action can skip a session, or the session's own Suspend can send nothing, while its Stop and suspend
-    /// outcome still matters. This explanation belongs to that line and goes away with it, including when the host
-    /// suspends or starts deleting.
+    /// A skip starts nothing. Keep its explanation beside a slow Delete or Stop and suspend outcome
+    /// so it goes away with the outcome and never changes its tone or remedy.
     pub(crate) bulk_skip: Option<String>,
     /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
     /// [`Failure::message`], so the view can isolate each name and use the one Hosts shows. Empty for all other work.
@@ -992,9 +991,8 @@ pub struct Failure {
     pub(crate) dismissal_warnings: Option<Vec<String>>,
 }
 
-/// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
-/// their host even if the session leaves the query. `forget_settled_notices` clears them when the host becomes
-/// Suspended or Deleting. Starting the next operation on the session also clears them.
+/// Host-scoped lines keep the request's host even when a filter hides the session.
+/// The session list uses the work to decide which pushes settle them (R-QNYE5, R-CCZG5, R-1CJK0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Danger,
@@ -1008,6 +1006,16 @@ pub enum Tone {
     Notice {
         host: i64,
     },
+}
+
+impl Tone {
+    /// A queued action may never start. These lines still follow host pushes while the key is held.
+    fn host(self) -> Option<i64> {
+        match self {
+            Self::Notice { host } | Self::RecoverSuspend { host } => Some(host),
+            Self::Danger | Self::UnprefixedDanger => None,
+        }
+    }
 }
 
 /// Why [`Operations::start`] sent nothing.
@@ -1124,10 +1132,8 @@ impl Operations {
     /// answers, unless a reset retires the store first. Call it from the handler of the user's action: that is when the
     /// moved-on mark is taken.
     ///
-    /// Starting clears the key's previous failure (the old app's rule: a row's error stays until the retry that
-    /// supersedes it); short of a reset, the only other ways it goes are a hold of the key ([`Operations::hold`]),
-    /// which starts the key's new work as far as its views go, a feature calling [`Operations::forget`], or moving
-    /// the refusal to its own key (`Operations::note_lingering_mismatch`).
+    /// Starting supersedes the key's previous outcome, including any notice that survived a
+    /// queued row's hold ([`Operations::hold`]).
     ///
     /// `on_settled` runs after the store has recorded the outcome and notified, outside the store's update, so it may
     /// read the store. It is never called for a command the reset lost.
@@ -1141,14 +1147,14 @@ impl Operations {
         let setup_sign_in = if matches!(command.work, Work::RemoveHost | Work::ForgetHost)
             && self.can_remove_during_setup_sign_in(key)
         {
-            self.failures.remove(key);
             self.in_flight
                 .get(key)
                 .and_then(|entry| entry.setup_sign_in)
         } else {
-            self.admit(key)?;
+            self.check_admission(key)?;
             None
         };
+        self.failures.remove(key);
         let mark = Mark::take(cx);
         let Command {
             work,
@@ -1182,18 +1188,14 @@ impl Operations {
         Ok(())
     }
 
-    /// The store's ordinary admission rule, for starts ([`Operations::start`]) and holds ([`Operations::hold`]):
-    /// refused on a retired store, and while the key has work in flight or held; otherwise the key's last failure goes,
-    /// since its new work supersedes it. A future "latest wins" rule for supersedable work belongs here, so it covers
-    /// holds too.
-    fn admit(&mut self, key: &OpKey) -> Result<(), NotStarted> {
+    /// Starts and holds compete for the same key, but only a start supersedes every previous outcome.
+    fn check_admission(&self, key: &OpKey) -> Result<(), NotStarted> {
         if self.retired {
             return Err(NotStarted::Retired);
         }
         if let Some(running) = self.in_flight.get(key) {
             return Err(NotStarted::Busy(running.work));
         }
-        self.failures.remove(key);
         Ok(())
     }
 
@@ -1355,7 +1357,7 @@ impl Operations {
         }
     }
 
-    /// An excluded session has started no new work. Retain its deadline notice or Suspend remedy and
+    /// An excluded session has started no new work. Retain its Delete or Stop and suspend notice or Suspend remedy and
     /// replace just the explanation of the skip. Other rows get the usual stand-alone refusal.
     pub(crate) fn skipped(
         &mut self,
@@ -1387,23 +1389,17 @@ impl Operations {
         }
     }
 
-    /// Replace the deadline reply's default failure line with a neutral Stop and suspend notice. Keep the host id
-    /// from the request so a pushed phase can clear the notice while the session is filtered out.
+    /// A deadline can leave a Delete or Stop and suspend still running. Replace the default
+    /// refusal with a neutral line, keeping the work and host for [`Self::host_notices`].
     pub(crate) fn notice(
         &mut self,
         key: &OpKey,
+        work: Work,
         host: i64,
         message: HostText,
         cx: &mut Context<Operations>,
     ) {
-        self.record_line(
-            key,
-            Work::StopAndSuspend,
-            message,
-            None,
-            Tone::Notice { host },
-            cx,
-        );
+        self.record_line(key, work, message, None, Tone::Notice { host }, cx);
     }
 
     /// A post-Stop failure shares the notice's lifetime, but stays a failure and offers Suspend.
@@ -1467,14 +1463,15 @@ impl Operations {
         cx.notify();
     }
 
-    /// Deadline and withheld Suspend notices and recovery offers, paired with the host whose pushed state clears them.
-    pub(crate) fn host_notices(&self) -> impl Iterator<Item = (&OpKey, i64)> {
-        self.failures
-            .iter()
-            .filter_map(|(key, line)| match line.tone {
-                Tone::Notice { host } | Tone::RecoverSuspend { host } => Some((key, host)),
-                Tone::Danger | Tone::UnprefixedDanger => None,
-            })
+    /// Session, work and original host for each line a session or host push can retire.
+    /// A filter can hide the row, so the listing alone can't supply the host.
+    pub(crate) fn host_notices(&self) -> impl Iterator<Item = (&str, Work, i64)> {
+        self.failures.iter().filter_map(|(key, line)| {
+            let Key::Session(id) = &key.0 else {
+                return None;
+            };
+            Some((id.as_str(), line.work, line.tone.host()?))
+        })
     }
 
     /// Drop the refusal or partial result recorded on `key`. A feature that showed a refusal in a dialog, for
@@ -1502,10 +1499,13 @@ impl Operations {
     /// stay pending until done", and the old app reserved every admitted row at acceptance.
     /// While held, the key reads as `work` in flight ([`Operations::in_flight`], [`Operations::any_in_flight`]), so
     /// every view draws it pending and every other start on it is refused, but nothing is sent and nothing settles.
-    /// Holding clears the key's last failure, as a start does.
+    /// Holding clears ordinary failures. Leave host notices and recovery offers in place so a push
+    /// during the hold can retire them, even if the host changes back before the queue advances.
+    /// A skipped row keeps the surviving line. A grouped command must clear it on each sibling
+    /// when the owner starts, since the siblings won't get a start of their own.
     ///
-    /// Refused, holding nothing, whenever a start would be (the store's one admission rule, `admit`): while the key
-    /// already has work in flight or held, or the store is retired. The holder ends the hold with
+    /// Refused while the key already has work in flight or held, or the store is retired.
+    /// The holder ends the hold with
     /// [`Operations::release`] right before starting that key's request. A grouped command sent on a sibling's key
     /// holds this one through the reply instead. A reset drops every hold along with the store.
     pub fn hold(
@@ -1527,6 +1527,8 @@ impl Operations {
         self.hold_work(key, work, Some(work), cx)
     }
 
+    /// A reservation may end in a skip. Keep host-scoped outcomes visible to the session list
+    /// for the whole reservation so a release never needs to reconstruct an earlier outcome.
     fn hold_work(
         &mut self,
         key: &OpKey,
@@ -1534,7 +1536,14 @@ impl Operations {
         setup_sign_in: Option<Work>,
         cx: &mut Context<Operations>,
     ) -> Result<(), NotStarted> {
-        self.admit(key)?;
+        self.check_admission(key)?;
+        if self
+            .failures
+            .get(key)
+            .is_some_and(|line| line.tone.host().is_none())
+        {
+            self.failures.remove(key);
+        }
         self.in_flight.insert(
             key.clone(),
             InFlight {
@@ -1579,7 +1588,8 @@ impl Operations {
         cx: &mut Context<Operations>,
         on_settled: impl FnOnce(F::Output, &mut App) + 'static,
     ) -> Result<(), NotStarted> {
-        self.admit(key)?;
+        self.check_admission(key)?;
+        self.failures.remove(key);
         let reply = request();
         let settling = key.clone();
         let task = cx.spawn(async move |operations, cx| {

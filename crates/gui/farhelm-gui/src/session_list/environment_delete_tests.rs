@@ -1,8 +1,8 @@
 //! Tests of an environment session's Delete (`environment_delete.rs`): which lane a click asks in from the hosts read,
 //! each question's words from the row, the header and the Delete shortcut and that none is ever skipped, the exact
 //! request of each lane, the Delete notice band's "stays" count and its retirement, a 404 counted as deleted, an
-//! "unasked" answer asking the whole lane again at the row and at the header, the 504 at the helm's bound left to the
-//! pushed state, a refusal shown, and an answer given once the environment is being deleted sending nothing.
+//! "unasked" answer asking the whole lane again at the row and at the header, the lifetime of a slow Delete's
+//! neutral notice, a refusal shown, and an answer given once the environment is being deleted sending nothing.
 //!
 //! The window tests run the real main view over the helm client's fake with the environment fixtures of
 //! `environment_tests.rs`: host 2 is the session's sandbox or container, named "owned-environment", and the first row
@@ -23,7 +23,7 @@ use super::environment_delete::{Lane, command, lane};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, open, push_host, registry, suspended_at,
 };
-use super::host_rail::tests::hover_help;
+use super::host_rail::tests::{filtered, hover_help};
 use super::menu_tests::{any_layer, drawn, ended, label_of};
 use super::tests::{
     change, choose_delete, collections, listing_meta, painted_frame as texts, selected, session,
@@ -31,7 +31,7 @@ use super::tests::{
 };
 use crate::actions::{DELETE_SESSION_CHORD, DELETE_SESSION_SHORTCUT_NAME};
 use crate::host_text::tests::painted_words;
-use crate::operations::{HelmMarker, OpKey, Work};
+use crate::operations::{HelmMarker, OpKey, Tone, Work};
 use crate::session as ui_session;
 use crate::test_support::{self, focused_id, frame, meta};
 
@@ -813,37 +813,195 @@ fn a_delete_confirmed_too_late_says_why_it_was_not_sent(cx: &mut TestAppContext)
 
 // ---- Other answers -------------------------------------------------------------------------------------------------
 
-/// The helm answers within 20 seconds and carries on past that (decided by the migration's orchestrator on
-/// 2026-11-16), so the 504 that says so is routine: shown as a failure it would invite a second Delete while the first
-/// still runs. A real refusal is different and must show. Specified: a session-lane Delete answered 504 leaves no line
-/// on the row and frees a's key; a second Delete answered 409 "busy, nothing was deleted" shows those words on the row.
+/// Distinctive stand-in so a test can tell the helm's actual words from a canned message.
+pub(super) const SLOW_DELETE: &str =
+    "Still deleting this session. Check Notifications for failures.";
+
+/// Leave a's session Delete on the wire so a test can send a push before the deadline reply.
+fn start_delete(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    assert!(deletes(fake).is_empty());
+    choose_delete(cx, "session-menu-a");
+    test_support::click(cx, "prompt-confirm");
+    one_delete(fake, "/api/sessions/a?delete_environment_session=true")
+}
+
+/// The session key must be available for a new action even though the earlier Delete may still run.
+pub(super) fn slow_delete(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let id = start_delete(fake, cx);
+    fake.reply(id, 504, Some(json!(SLOW_DELETE)));
+    test_support::settle(cx);
+    assert_eq!(in_flight(cx, "a"), None);
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some(SLOW_DELETE)
+    );
+}
+
+/// Check the record as well as the three visible copies. The selected row uses the same ink for
+/// failures and notices, so the words alone would miss a failure that happened to have no prefix.
+pub(super) fn assert_slow_delete(cx: &mut VisualTestContext) {
+    let line = cx
+        .update(|_, cx| super::outcome::current_line("a", cx))
+        .unwrap();
+    assert_eq!(line.work, Work::EnvironmentDelete);
+    assert_eq!(line.tone, Tone::Notice { host: 2 });
+    for id in ["session-outcome-a", "session-header-outcome-a"] {
+        assert_eq!(label_of(cx, id).as_deref(), Some(SLOW_DELETE), "{id}");
+    }
+    test_support::click(cx, "session-menu-a");
+    assert_eq!(
+        label_of(cx, "session-menu-outcome-a").as_deref(),
+        Some(SLOW_DELETE)
+    );
+    test_support::keys(cx, "escape");
+}
+
+/// A failure would invite a second Delete while the first may still run. Keep the neutral line
+/// through opening a menu, then discard it when the next Delete starts. An actual refusal stays red.
 #[gpui::test]
 fn a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
     let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
-    deletes(&mut fake);
-    choose_delete(cx, "session-menu-a");
-    test_support::click(cx, "prompt-confirm");
-    let id = one_delete(&mut fake, "/api/sessions/a?delete_environment_session=true");
-    fake.reply(
-        id,
-        504,
-        Some(json!(
-            "this environment's own Farhelm did not answer within 20 seconds; it may still delete this session"
-        )),
-    );
-    test_support::settle(cx);
-    assert!(!drawn(cx, "session-outcome-a"), "the 504 is not a failure");
-    assert_eq!(in_flight(cx, "a"), None);
-
-    choose_delete(cx, "session-menu-a");
-    test_support::click(cx, "prompt-confirm");
-    let id = one_delete(&mut fake, "/api/sessions/a?delete_environment_session=true");
+    slow_delete(&mut fake, cx);
+    assert_slow_delete(cx);
+    let id = start_delete(&mut fake, cx);
+    assert!(!drawn(cx, "session-outcome-a"));
     fake.reply(id, 409, Some(json!("busy, nothing was deleted")));
     test_support::settle(cx);
     assert_eq!(
+        cx.update(|_, cx| super::outcome::current_line("a", cx))
+            .unwrap()
+            .tone,
+        Tone::Danger
+    );
+    assert_eq!(
         label_of(cx, "session-outcome-a").as_deref(),
         Some("busy, nothing was deleted")
+    );
+}
+
+/// A host change can start while Replace's question is open. Confirming then sends no Replace,
+/// so the user still needs to know the earlier Delete may take this session away.
+#[gpui::test]
+fn a_replace_blocked_by_a_host_change_keeps_the_slow_delete(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{HostChange, start_host_change};
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    slow_delete(&mut fake, cx);
+    super::tests::choose_menu_item(cx, "session-menu-a", "session-menu-replace");
+    start_host_change(cx, HostChange::Probe);
+    assert!(cx.update(|_, cx| crate::hosts::host_change_in_flight(cx)));
+    assert!(drawn(cx, "prompt-confirm"));
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(super::environment_tests::pending(&mut fake).is_empty());
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!(
+            "{SLOW_DELETE} · Replace: Wait for the host change to finish"
+        ))
+    );
+    assert_eq!(
+        cx.update(|_, cx| super::outcome::current_line("a", cx))
+            .unwrap()
+            .tone,
+        Tone::Notice { host: 2 }
+    );
+}
+
+/// A filter, a cut listing or a read failure can hide the session without deleting it.
+/// Check the stored line while no row can draw it. Only a complete listing settles it here.
+#[gpui::test]
+fn a_slow_delete_waits_for_proof_the_session_is_gone(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    slow_delete(&mut fake, cx);
+    let line =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| super::outcome::current_line("a", cx));
+    let original = line(cx);
+    push_failed_hosts_read(&mut fake, cx);
+    assert_eq!(line(cx), original);
+    fake.push(change(filtered(&[], 1, 0), &[], &["a"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-a"));
+    assert_eq!(line(cx), original);
+    let mut failed = listing_meta(&[], 0, false);
+    failed.availability = Availability::Unavailable {
+        error: "listing failed".into(),
+    };
+    for meta in [failed, listing_meta(&[], 1, true)] {
+        fake.push(change(meta, &[], &[]));
+        test_support::settle(cx);
+        assert_eq!(line(cx), original);
+    }
+    fake.push(change(listing_meta(&[], 0, false), &[], &[]));
+    test_support::settle(cx);
+    assert_eq!(line(cx), None);
+}
+
+/// A host push can beat the reply or follow it. Deleting or losing the host settles the
+/// notice either way, even when the session is still listed. Suspension alone cannot settle Delete.
+#[gpui::test]
+fn a_slow_delete_yields_to_host_deletion_in_either_order(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    for before in [false, true] {
+        for gone in [false, true] {
+            let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+            let id = start_delete(&mut fake, cx);
+            let reply = |fake: &mut FakeHelm, cx: &mut VisualTestContext| {
+                fake.reply(id, 504, Some(json!(SLOW_DELETE)));
+                test_support::settle(cx);
+            };
+            if !before {
+                reply(&mut fake, cx);
+                push_host(
+                    &mut fake,
+                    &environment_host(Provider::Container, suspended_at(0)),
+                    cx,
+                );
+                assert_eq!(
+                    label_of(cx, "session-outcome-a").as_deref(),
+                    Some(SLOW_DELETE)
+                );
+            }
+            if gone {
+                push_host_gone(&mut fake, cx);
+            } else {
+                push_host(
+                    &mut fake,
+                    &environment_host(Provider::Container, deleting(None)),
+                    cx,
+                );
+            }
+            if before {
+                reply(&mut fake, cx);
+            }
+            assert_eq!(
+                cx.update(|_, cx| super::outcome::current_line("a", cx)),
+                None,
+                "before={before}, gone={gone}"
+            );
+        }
+    }
+}
+
+/// Reconnecting can bring back the same session. The old window's deadline notice must stay gone.
+#[gpui::test]
+fn a_reset_forgets_a_slow_delete(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let rows = [(session("a"), 0)];
+    let (mut fake, cx) = open(cx, &rows, false, &host);
+    slow_delete(&mut fake, cx);
+    fake.break_channel();
+    cx.run_until_parked();
+    let mut snapshot = super::menu_tests::snapshot(&rows, false);
+    snapshot.push(registry(&host));
+    fake.connect(snapshot);
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-row-a"));
+    assert_eq!(
+        cx.update(|_, cx| super::outcome::current_line("a", cx)),
+        None
     );
 }
 

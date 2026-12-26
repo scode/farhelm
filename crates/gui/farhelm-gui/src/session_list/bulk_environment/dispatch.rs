@@ -26,7 +26,7 @@ const ROUTE: &str = "POST /api/hosts/[host]/stop-and-suspend";
 ///
 /// `along` are marked sessions of the same host that the user agreed to suspend too, but that the list has stopped
 /// showing. The request reaches them through the host, without naming them. They are not held, so there is nothing to
-/// release. As it goes out it clears their last line, as the holds did for the others, and if it fails they get the
+/// release. As it goes out it clears their last line, and if it fails they get the
 /// line the others get, for when the list shows them again (R-87FAP).
 pub(super) fn send(
     verb: Verb,
@@ -61,7 +61,9 @@ pub(super) fn send(
                     finished(cx);
                 })
             });
-        for id in &unsent {
+        // The request starts on behalf of the held siblings too. A hold alone keeps a
+        // slow Delete or Stop and suspend outcome in case the request never goes out.
+        for id in ids.iter().skip(1).chain(&unsent) {
             operations.forget(&OpKey::session(id), cx);
         }
         if let Err(error) = &result {
@@ -122,7 +124,7 @@ fn settle(
     // then, but the user no longer needs a deadline notice or a Suspend button.
     let host_settled = work == Work::StopAndSuspend
         && session::current_store(cx)
-            .is_some_and(|store| environment::notice_settled(store.read(cx).collections(), host));
+            .is_some_and(|store| environment::suspend_settled(store.read(cx).collections(), host));
     let grouped = match outcome {
         Outcome::Done(body) if work == Work::StopAndSuspend => Some(
             operations::decode::<HostStopAndSuspendOutcome>(Ok(body.clone()), ROUTE)
@@ -147,7 +149,7 @@ fn settle(
                 if host_settled {
                     operations.forget(&key, cx);
                 } else {
-                    operations.notice(&key, host, error.words.clone(), cx);
+                    operations.notice(&key, work, host, error.words.clone(), cx);
                 }
             }
             Outcome::Refused(error) => operations.note(&key, work, error.words.clone(), cx),

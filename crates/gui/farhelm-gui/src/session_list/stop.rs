@@ -359,16 +359,8 @@ fn plain_allowed(key: &str, host: i64, cx: &mut App) -> Result<(), String> {
         }
         environment::StopDisposition::Unresolved(help) => (help, STOP_UNRESOLVED_IN_QUESTION),
     };
-    if let Some(operations) = session::current_operations(cx) {
-        operations.update(cx, |operations, cx| {
-            operations.note(
-                &OpKey::session(key),
-                Work::Stop,
-                HostText::from_host(note),
-                cx,
-            )
-        });
-    }
+    // Nothing started. Explain the refusal beside any slow Delete that may still take the session away.
+    super::bulk::leave_line(key, Work::Stop, "Stop", note, cx);
     Err(reason.to_owned())
 }
 

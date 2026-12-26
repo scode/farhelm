@@ -24,7 +24,9 @@ use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
 use super::delete::{MANAGED_CHECKOUT, deleted_here};
 use super::delete_notice::{BAND_ID, KEPT_ID};
 use super::delete_notice_tests::band_notices;
-use super::environment_delete_tests::SANDBOX_SESSION_LINE;
+use super::environment_delete_tests::{
+    SANDBOX_SESSION_LINE, SLOW_DELETE, assert_slow_delete, slow_delete,
+};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
@@ -3108,18 +3110,14 @@ fn an_unasked_answer_in_a_batch_stays_on_its_row_and_opens_nothing(cx: &mut Test
     );
 }
 
-/// The helm answers 504 once its 20-second bound passes while the environment's Farhelm still works on the Delete
-/// (decided by the migration's orchestrator on 2026-11-16, with this rule for a batch): shown as a failure it would
-/// invite a second Delete, and sending the host's next Delete would only queue behind the first and meet "busy" or
-/// another 504 there. Specified, a, b and c on a connected sandbox and ordinary e on the local host, all marked: a's
-/// Delete and e's go out together; a answered 504 leaves no line on a's row and frees its key, while e's success goes
-/// on; b and c are never sent, their keys are freed, and each row says "Delete: not started, an earlier Delete in this
-/// environment was still running. Try again once the list shows how that Delete ended."; the batch then clears its
-/// marks.
+/// A second Delete in the same environment would queue behind the first. Identify a as the
+/// session still being deleted and b and c as never sent. The local Delete proceeds independently,
+/// and all keys and marks are free once both hosts answer.
 #[gpui::test]
-fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestAppContext) {
+fn a_504_identifies_the_slow_delete_and_stops_its_environments_queue(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
-    let (mut fake, cx) = open_environment(
+    // Keep a open so the test can check the header as well as the row after the batch settles.
+    let (mut fake, cx) = super::environment_tests::open(
         cx,
         &[
             (session("a"), 0),
@@ -3130,6 +3128,7 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
         false,
         &host,
     );
+    requests(&mut fake);
     toggle(
         cx,
         &[
@@ -3154,23 +3153,13 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
     );
     for command in &first {
         if command.path.starts_with("/api/sessions/a") {
-            fake.reply(
-                command.id,
-                504,
-                Some(json!(
-                    "this environment's own Farhelm did not answer within 20 seconds; it may still delete this session"
-                )),
-            );
+            fake.reply(command.id, 504, Some(json!(SLOW_DELETE)));
         } else {
             fake.reply(command.id, 200, None);
         }
     }
     test_support::settle(cx);
-    assert_eq!(
-        label_of(cx, "session-outcome-a"),
-        None,
-        "the 504 is not a failure"
-    );
+    assert_slow_delete(cx);
     assert_eq!(
         sent_deletes(&mut fake).len(),
         0,
@@ -3192,6 +3181,88 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
         "Delete: Not started — an earlier delete is still running here. Wait for it to finish, then try again."
     );
     assert_eq!(count(cx), None, "the batch finished and cleared its marks");
+}
+
+/// A hold is only a place in the queue. When b times out, a gets no second Delete and must
+/// keep its first notice alongside the skip. If a push already retired it during the hold,
+/// even a return to Connected before b replies must not bring the notice back.
+#[gpui::test]
+fn a_queued_delete_that_never_starts_keeps_only_a_still_current_notice(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    for retired in [false, true] {
+        let (mut fake, cx) =
+            open_environment(cx, &[(session("b"), 0), (session("a"), 0)], false, &host);
+        slow_delete(&mut fake, cx);
+        toggle(cx, &["session-row-b", "session-row-a"]);
+        test_support::click(cx, DELETE_ID);
+        test_support::settle(cx);
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        let sent = sent_deletes(&mut fake);
+        assert_eq!(
+            owned(&sent),
+            [delete("/api/sessions/b?delete_environment_session=true")]
+        );
+        assert_eq!(in_flight(cx, "a"), Some(Work::EnvironmentDelete));
+        if retired {
+            push_host(
+                &mut fake,
+                &environment_host(Provider::Sandbox, deleting(None)),
+                cx,
+            );
+            push_host(&mut fake, &host, cx);
+            assert_eq!(in_flight(cx, "a"), Some(Work::EnvironmentDelete));
+        }
+        fake.reply(sent[0].id, 504, Some(json!("Still deleting b.")));
+        test_support::settle(cx);
+        assert!(sent_deletes(&mut fake).is_empty());
+        assert_eq!(in_flight(cx, "a"), None);
+        let skip = format!("Delete: {AFTER_CARRIES_ON}");
+        if retired {
+            assert_eq!(label_of(cx, "session-outcome-a"), Some(skip));
+        } else {
+            assert_eq!(
+                label_of(cx, "session-outcome-a"),
+                Some(format!("{SLOW_DELETE} · {skip}"))
+            );
+            push_host(
+                &mut fake,
+                &environment_host(Provider::Sandbox, deleting(None)),
+                cx,
+            );
+            assert_eq!(
+                cx.update(|_, cx| super::outcome::current_line("a", cx)),
+                None
+            );
+        }
+    }
+}
+
+/// Bulk Stop excludes the billed sandbox. Explain why alongside the earlier Delete so the user
+/// still sees that a could disappear, even if they cancel the question about b.
+#[gpui::test]
+fn bulk_stop_keeps_a_slow_delete_on_an_excluded_session(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open_environment(
+        cx,
+        &[(session("a"), 0), (session("b").host(1), 1)],
+        false,
+        &host,
+    );
+    slow_delete(&mut fake, cx);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["b"]);
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!(
+            "{SLOW_DELETE} · Bulk Stop skips sessions that require Stop and suspend."
+        ))
+    );
+    assert!(lifecycle(fake.commands()).0.is_empty());
 }
 
 /// A container still supports plain Stop. Its question must name both the tab that closes and what stays running.

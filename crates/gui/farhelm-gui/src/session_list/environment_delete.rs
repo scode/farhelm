@@ -41,8 +41,8 @@
 //!   puts the result in the Delete notice band: a session-lane reply with a count says the environment stays and how
 //!   many other sessions its Farhelm counted, and every other success retires an earlier count for the same host
 //!   ([`super::delete_notice`]). A 404 counts as deleted: an earlier Delete, perhaps elsewhere, sealed and destroyed
-//!   the environment. The helm's 504 at its 20-second bound is routine, not a failure: the Delete carries on and the
-//!   pushed state shows how it ended, so its record is dropped. Automatic selection skips the session from then on,
+//!   the environment. On a 504 the session lane keeps a neutral notice (R-1CJK0). The whole lane leaves the
+//!   explanation to the host's pushed state (R-P529B). Automatic selection skips the session from then on,
 //!   until another Delete of it gets an answer (`super::delete::timed_out`). A session-lane answer carrying the helm's
 //!   "unasked" marker (the helm could not confirm the outcome) asks the whole-lane question where the first one was
 //!   asked, the row's menu button or the header's Delete, when the user has not moved on since answering (the operation
@@ -272,11 +272,8 @@ pub(super) fn start(
     })
 }
 
-/// `frozen`'s environment Delete, asked as `asked`, settled (the module docs' "Settling"). A refusal this shows some
-/// other way (a 404 as a deletion, a 504 as routine, an "unasked" answer as the whole-lane question) is forgotten from
-/// the session's key; any other stays there for the row and the header. With no `again`, as the bulk Delete sends it,
-/// an "unasked" answer is an ordinary refusal: the helm's words stay on the row and nothing opens. Says whether the
-/// answer was the 504 at the helm's bound, the Delete still running.
+/// Return whether the Delete carries on, so a batch can stop sending to this host. A batch supplies
+/// no `again`, so an "unasked" refusal stays on the row without opening another question.
 fn settle(
     frozen: Frozen,
     asked: Asked,
@@ -309,12 +306,34 @@ fn settle(
         Outcome::Accepted(_) => return false,
         Outcome::Refused(refusal) => refusal,
     };
-    let carries_on = refusal.status == CARRIES_ON;
+    if refusal.status == CARRIES_ON {
+        // The push that would clear the notice can beat the reply. The list observes operations
+        // and would retire it too. Check here to avoid recording an already obsolete notice.
+        let show = asked.lane == Lane::Session
+            && !session::current_store(cx).is_some_and(|store| {
+                environment::delete_settled(store.read(cx).collections(), &frozen.key, asked.host)
+            });
+        if let Some(operations) = session::current_operations(cx) {
+            let key = OpKey::session(&frozen.key);
+            operations.update(cx, |operations, cx| {
+                if show {
+                    operations.notice(
+                        &key,
+                        Work::EnvironmentDelete,
+                        asked.host,
+                        refusal.words.clone(),
+                        cx,
+                    );
+                } else {
+                    operations.forget(&key, cx);
+                }
+            });
+        }
+        return true;
+    }
     let shown_elsewhere = if refusal.status == GONE {
         delete::record_deleted_here(&frozen.key, cx);
         delete_notice::publish_environment(asked.host, None, None, None, cx);
-        true
-    } else if carries_on {
         true
     } else if asked.lane == Lane::Session && refusal.has(HelmMarker::EnvironmentUnasked) {
         let whole = Frozen {
@@ -335,5 +354,5 @@ fn settle(
             operations.forget(&OpKey::session(&frozen.key), cx)
         });
     }
-    carries_on
+    false
 }

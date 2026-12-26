@@ -538,9 +538,9 @@ pub(super) fn user_only_delete() -> anyhow::Error {
 /// shows as not connected (see `HOST_REPLY_BOUND` for the decision).
 pub(super) fn environment_session_delete_carries_on() -> String {
     format!(
-        "deleting this session did not finish within {} seconds; it may still delete the session, \
-         along with the environment if this was its last session. The session list will show the \
-         result, and if Delete fails or can't be confirmed, Notifications will say why",
+        "Deleting this session didn't finish within {} seconds. It may still delete the session, \
+         along with its sandbox or container if this was its last session. The session list will \
+         show the result, and if Delete fails or can't be confirmed, Notifications will say why.",
         HOST_REPLY_BOUND.as_secs()
     )
 }

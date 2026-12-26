@@ -22098,10 +22098,10 @@ mod tests {
 
         /// The 504 of an environment Delete of one session still running at
         /// the bound.
-        const SESSION_DELETE_CARRIES_ON: &str = "deleting this session did not finish within 20 \
-             seconds; it may still delete the session, along with the environment if this was its \
-             last session. The session list will show the result, and if Delete fails or can't be \
-             confirmed, Notifications will say why";
+        const SESSION_DELETE_CARRIES_ON: &str = "Deleting this session didn't finish within 20 \
+             seconds. It may still delete the session, along with its sandbox or container if this \
+             was its last session. The session list will show the result, and if Delete fails or \
+             can't be confirmed, Notifications will say why.";
 
         /// The 504 of a warned whole-environment Delete still running at the
         /// bound.
