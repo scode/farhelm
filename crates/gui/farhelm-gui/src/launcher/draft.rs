@@ -1790,9 +1790,8 @@ pub const fn permission_name(permission: Option<LaunchPermission>) -> &'static s
     }
 }
 
-/// Higher groups trigger the escalation banner on a switch or template reset.
-/// Before the first choice, an unset baseline suppresses the warning.
-const fn danger(permission: Option<LaunchPermission>) -> u8 {
+/// The banner and Enter use the same risk order. Only the banner needs an earlier choice.
+pub(super) const fn danger(permission: Option<LaunchPermission>) -> u8 {
     match permission {
         Some(LaunchPermission::Chat | LaunchPermission::Approve) => 0,
         Some(LaunchPermission::SmartApprove | LaunchPermission::Guarded) => 1,

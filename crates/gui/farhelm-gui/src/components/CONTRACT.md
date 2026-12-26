@@ -111,8 +111,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   (`components::enter_choice`).
 - R-XBXJ6: The shared tab strip takes the choice controls' Enter rule through `components::on_enter_choice` when its
   owner gives it a main action, as the launcher does for its Agent and Command tabs.
-- R-FD7CR: With the main action, a segment, chip or tab applies its option first; other choice controls run it with the
-  values shown.
+- R-FD7CR: With the main action, a segment, chip or tab applies its option first. In the session launcher, an agent
+  choice that raises permissions above the displayed mode (R-5RZZ4) shows the change and waits for a fresh launch action
+  (R-YPHS5). Other choice controls run the action with the values shown.
 - R-YPT41: Under the Enter rule a held Enter does nothing, a modified Enter goes on, and Space or a click only chooses.
 - R-BN6N3: GPUI Kit is used only for `Root`, text inputs and named primitives, and only in the app crate.
 - R-BB5SS: GPUI Kit's own overlays are never used, even inside the component layer.
@@ -526,12 +527,13 @@ review
 
 ### R-FD7CR: What Enter applies
 
-Beyond R-YPHS5 (the launcher's Enter on a choice): with the action, a plain Enter applies the focused choice and runs
-that action. A segment, chip or tab applies its option first, while a radio, a checkbox and a closed select apply
-nothing and run the action with the values shown.
+On plain Enter a segment, chip or tab applies its option before calling the owner's main action. That lets the launcher
+compare the resulting permissions with the mode shown before the press and wait for a fresh launch action on an increase
+(R-YPHS5). A radio, a checkbox and a closed select run the action with the values shown.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/select.rs::enter_on_a_closed_select_with_a_main_action_runs_it_with_the_value_shown,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_shows_the_higher_permission_before_launch,
 test:crates/gui/farhelm-gui/src/components/tests/tab_strip.rs::the_tab_strip_moves_with_the_arrows_and_enter_chooses_then_launches
 
 ### R-YPT41: Held, modified and other keys

@@ -232,9 +232,7 @@ impl Launcher {
         let _ = window.update(cx, |_, window, cx| {
             if layers::top_layer(window, cx) == Some(layer) {
                 // The template already named search (R-ESBSE) or its own tab's safe control (R-0ECGQ).
-                if self.drawn_revision != self.template_revision
-                    && !self.template_keeps_build_controls(window, cx)
-                {
+                if self.template_awaits_draw && !self.template_keeps_build_controls(window, cx) {
                     return;
                 }
                 focus::recover_in_layer_to(target, &Mark::take(cx), window, cx);
