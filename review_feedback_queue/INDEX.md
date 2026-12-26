@@ -1382,10 +1382,6 @@ consequences.
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
 
-- [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
-  `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
-  lacks a generation guard for in-flight spare/trust/hook reads.
-
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
 

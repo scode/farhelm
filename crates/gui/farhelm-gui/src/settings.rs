@@ -32,7 +32,8 @@
 //!   is in flight the control shows the value being saved (its draft); otherwise it shows what the helm stores, so a
 //!   refused save shows the stored value again, with the failure line under the control until its next save starts
 //!   (R-ZAXXN: a failed save is reported and its attempted change discarded; R-GP73S adds the adjacent error for the
-//!   settings it lists). Nothing is optimistic,
+//!   settings it lists). A configuration import that may have replaced a shared choice that saves at once takes its line
+//!   away too (R-YBFYG). Nothing is optimistic,
 //!   queued, retried or read back. Checkouts' folder and post-clone command are the exception: each is a text field the
 //!   user saves explicitly, a [`CheckoutField`] of its own. It discards a refused draft and reads back after either
 //!   a done or refused save ([`checkout_field`]). So are Notifications' ntfy alerts: a form the user saves
@@ -2066,9 +2067,11 @@ impl SettingsDialog {
     /// page's wait for the answer, never the helm's work: the remade page reads the work's state from the helm, and the
     /// helm refuses the import itself while a recipe still has unfinished work (R-CC2S1).
     ///
-    /// Immediate choices (switches, Appearance, Terminal's link choice and Hosts' idle timeout) already show
-    /// the pushed preference row whenever no save is out. The Export & import page itself stays, since it is
-    /// the one the import came from.
+    /// Immediate choices (switches, Appearance, Terminal's link choice and Hosts' idle timeout) already show the pushed
+    /// preference row whenever no save is out, but the failure line of a refused one would stay beside the imported
+    /// value, so their drafts start anew as in [`SettingsDialog::new`]. That drops no save: an import is refused while a
+    /// preference save is out (R-818J3). App's automatic-updates switch is this device's own setting, not part of an
+    /// import, and keeps its line. The Export & import page itself stays, since it is the one the import came from.
     fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
         self.checkout_fields = None;
         self.spare = Configured::new();
@@ -2091,6 +2094,12 @@ impl SettingsDialog {
             hook.read_started = false;
         }
         self.tunnels.failure = None;
+        for switch in &mut self.switches {
+            switch.draft = Draft::load(false);
+        }
+        self.idle_auto_suspend = Draft::load(farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES);
+        self.appearance = Draft::load(Preference::System);
+        self.link_click = Draft::load(LinkClick::Intercept);
         self.refused = Refused::default();
         self.key_conflict = false;
         self.unseen_refusal = None;

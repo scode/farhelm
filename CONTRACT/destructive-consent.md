@@ -294,10 +294,12 @@ review
 Turning the session-confirmation opt-out off restores confirmations as soon as the helm saves the choice, not before. A
 refused save leaves confirmations skipped, says so beside the switch, and the switch goes back to the stored choice.
 Closing Settings waits for that save, so a refusal keeps Settings open with that error. The error stays until that
-switch's next save starts.
+switch's next save starts, or until a configuration import that may have replaced the choice (R-5YFKT).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page, review
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_successful_import_takes_earlier_choice_failures_away,
+review
 
 ### R-BTHWQ: When bulk actions ask
 

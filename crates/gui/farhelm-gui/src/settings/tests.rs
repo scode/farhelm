@@ -2926,7 +2926,7 @@ fn an_open_dialog_follows_a_change_made_elsewhere_with_its_help(cx: &mut TestApp
 
 /// The terminal link option that shows as chosen, by its element id, or `None` when none does or the section is not
 /// drawn.
-fn link_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
+pub(super) fn link_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
     let nodes = frame(cx);
     [INTERCEPT, BOTH, PROGRAM].into_iter().find(|&id| {
         nodes.iter().any(|node| {
@@ -2938,8 +2938,8 @@ fn link_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
 /// The three link options' element ids: the group's id and each option's label (`RadioGroup::new`), spelled out
 /// because the harness finds elements by `'static` ids.
 const INTERCEPT: &str = "settings-terminal-links-Open in Farhelm only";
-const BOTH: &str = "settings-terminal-links-Open in Farhelm and pass click to program";
-const PROGRAM: &str = "settings-terminal-links-Pass click to program only";
+pub(super) const BOTH: &str = "settings-terminal-links-Open in Farhelm and pass click to program";
+pub(super) const PROGRAM: &str = "settings-terminal-links-Pass click to program only";
 
 /// The preference row storing `word` as its terminal link choice.
 fn link_row(word: &str) -> Preferences {
@@ -3033,7 +3033,7 @@ fn the_terminal_section_offers_the_link_choices_with_their_risks(cx: &mut TestAp
 }
 
 /// Read the closed picker's value independently of its menu. A custom duration has no corresponding preset.
-fn idle_value(cx: &mut VisualTestContext) -> String {
+pub(super) fn idle_value(cx: &mut VisualTestContext) -> String {
     frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(super::choices::IDLE_ID))
@@ -3565,7 +3565,7 @@ fn an_allow_whose_save_meets_another_says_so_in_the_warning(cx: &mut TestAppCont
 
 /// The Appearance option that shows as chosen (`System`, `Dark` or `Light`), or `None` when none does or the section
 /// is not drawn.
-fn appearance_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
+pub(super) fn appearance_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
     let nodes = frame(cx);
     ["System", "Dark", "Light"].into_iter().find(|label| {
         let id = format!("{}-{label}", super::appearance::ID);

@@ -8,13 +8,13 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 
 **Closing Settings**
 
-- R-4ZHP5: Closing Settings checks every loaded draft and runs each form's own Save in sequence, waiting for each; a
-  refusal keeps Settings open on the failed form.
+- R-4ZHP5: Closing Settings checks every loaded draft and runs each form's Save in sequence, waiting for each; a refusal
+  keeps Settings open on the failed form.
 - R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete, a switch's save, the close's own save
   sequence, or a configuration export or import inspection is out waits instead of asking, and resumes only after the
   form's follow-up updates.
-- R-5QYXT: Settings switches record a refusal as soon as it arrives; only the operation store's notification resumes a
-  waiting close for a preference save no Settings form owns.
+- R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
+  close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
   hosts, keeps Settings open on that page, scrolled to that refusal, that question or the missed-host lines; a closing
   credential save that missed hosts moves no focus into the page.
@@ -24,14 +24,14 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 **Export & import**
 
 - R-YBFYG: The Export & import page owns its export and inspection tasks, but the waits for the Save and Open panels
-  outlive the page, so that a choice made after the page has gone does nothing and posts a notice; the operation store
-  runs the import on the import key and owns its wait, so the key is freed when the request ends even if the page goes,
-  and an import that may have committed resets every other lazily made section.
+  outlive the page, so a choice made after it closes does nothing and posts a notice; the operation store runs the
+  import on the import key and owns its wait, freeing the key when the request ends even if the page goes; an import
+  that may have committed resets every other lazily made section and the shared choices that save at once.
 
 **Footers and layout**
 
-- R-A0269: Settings puts the shown recipe or credential editor's actions in the dialog footer, with refusals and
-  progress pinned just above them.
+- R-A0269: The shown recipe or credential editor's actions sit in the dialog footer, refusals and progress pinned just
+  above.
 - R-2JC9M: A page's footer Save and Discard (custom agent pages included) act only on that page and the draft versions
   they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
   the next page's buttons.
@@ -45,7 +45,7 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 - R-ZHDR3: The checkout folder and post-clone command fields share one text binding that sends the raw base from the
   last shown read with Save and Use default.
 - R-8YPQ2: When the helm refuses a checkout field save, the binding drops the edit and keeps the reason visible;
-  checkout controls stay read-only until the setting is loaded again.
+  checkout controls stay read-only until the setting loads again.
 - R-8WHZV: A trust hint's dismissal is a field of the pushed preference row that Settings and the hint band both read;
   trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
   and only the stored dismissal shows.
@@ -87,10 +87,13 @@ launch meanwhile (R-0762X). The store, not the page, owns its waiting task, so t
 even if the page goes first. An import that succeeded, or whose answer leaves it unknown whether the helm committed it
 (a lost connection, a server error), drops the dialog's lazily made sections with their drafts, failure lines and
 refused presses (`SettingsDialog::configuration_replaced`) and closes the question; a refusal the helm gives before
-changing anything keeps them and the question. What the bundle reports and every local path reach the screen only as
-host text (R-07RYQ).
+changing anything keeps them and the question. The same reset starts the drafts of the shared choices that save at once
+(the switches, idle auto-suspend, Appearance and the Terminal link choice) anew, so no failure line from before the
+import stays beside an imported value. This device's own App switch is not part of an import and stays. What the bundle
+reports and every local path reach the screen only as host text (R-07RYQ).
 
 enforced_by: test:transfer_tests.rs::a_successful_import_makes_other_sections_read_again,
+test:transfer_tests.rs::a_successful_import_takes_earlier_choice_failures_away,
 test:transfer_tests.rs::bundle_metadata_and_blocker_names_reach_the_question_escaped,
 test:transfer_tests.rs::the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why,
 test:transfer_tests.rs::an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs,
