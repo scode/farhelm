@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`approval-cards-tell-everything`](reports/approval-cards-tell-everything.report.md) landed 2026-12-25 in #6280, #6291, #6300, #6306, #6319, #6321: Make approval cards name the checkout, the fresh start and any refusal, and keep the keyboard on a request you open.
 - [`bulk-actions-cover-what-you-see`](reports/bulk-actions-cover-what-you-see.report.md) landed 2026-12-25 in #6308, #6309, #6310, #6311, #6312, #6313, #6314, #6315, #6317, #6318: Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused.
 - [`tab-closes-ask-and-report`](reports/tab-closes-ask-and-report.report.md) landed 2026-12-25 in #6337, #6338, #6339, #6340, #6341, #6342, #6343, #6344: Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed.
 - [`templates-apply-what-they-show`](reports/templates-apply-what-they-show.report.md) landed 2026-12-25 in #6292, #6293, #6294, #6295, #6296, #6297, #6298, #6299: Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
