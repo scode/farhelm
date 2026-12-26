@@ -100,6 +100,7 @@ what it holds, and how durable a write is once it returns.
   grants, credential choices and outbound tunnels cleared and container templates pointing at it disabled; environment
   hosts, recipe artifacts, live work, or this machine's own identity not being recorded or having an unresolved conflict
   seen in this helm run on the same protocol version (changed or duplicate, failed Retries included) block it (detail).
+  Remote session organization and recent folders are lost even for returning SSH hosts. Local sessions keep theirs.
 
 ## Rules
 
@@ -336,17 +337,21 @@ One immediate transaction at FULL sync (R-7D4YH) replaces preferences other than
 and overrides, launch templates, custom agents, credentials, recipes, ntfy and Tensorlake settings and recent GitHub
 repositories. This machine's own row keeps its ID, entry UUID, identity and permission grants (they judged another
 install, R-SFYZQ) and takes the bundle's alias and appearance. An automatic remote update choice the bundle leaves unset
-keeps the destination's (R-6V7AK). Replaced SSH hosts take their dependent rows with them, and groups they empty are
-retired (R-C17C9). Imported SSH hosts get new entry UUIDs and keep their identities, except one whose identity equals
-this machine's, which arrives without its identity and with all five permission grants, its saved credential choices
-(NULL, R-KYHFQ), and its outbound tunnels (NULL, R-GRY51) cleared. Host references move to the destination's IDs:
-checkout overrides follow their host, templates bound to the exporting machine's own host are bound to this machine's
-identity, and a container place whose host did not travel, or whose SSH host had its identity stripped for matching this
-machine's, points at host 0, which no registry row ever has, so it stays inapplicable (R-RHA5A, R-43XN2). Every other
-imported host's container templates follow it, including a host that never had a recorded identity. Credentials get new
-incarnations at revision 1; a bundle without credentials clears the destination's. Recipe state starts empty, the
-checkout revision moves past the destination's, tunnel consent is reset, and the waiting-alert cache is updated in the
-same database call.
+keeps the destination's (R-6V7AK).
+
+Replaced SSH hosts take their dependent rows with them, including session group membership, pins and pin order, mutes,
+read marks and recent folders. Retire groups this empties (R-C17C9). Even hosts present in the bundle start fresh for
+these records. Local session organization stays.
+
+Imported SSH hosts get new entry UUIDs and keep their identities, except one whose identity equals this machine's, which
+arrives without its identity and with all five permission grants, its saved credential choices (NULL, R-KYHFQ), and its
+outbound tunnels (NULL, R-GRY51) cleared. Host references move to the destination's IDs: checkout overrides follow their
+host, templates bound to the exporting machine's own host are bound to this machine's identity, and a container place
+whose host did not travel, or whose SSH host had its identity stripped for matching this machine's, points at host 0,
+which no registry row ever has, so it stays inapplicable (R-RHA5A, R-43XN2). Every other imported host's container
+templates follow it, including a host that never had a recorded identity. Credentials get new incarnations at revision
+1; a bundle without credentials clears the destination's. Recipe state starts empty, the checkout revision moves past
+the destination's, tunnel consent is reset, and the waiting-alert cache is updated in the same database call.
 
 Imported SSH hosts arrive with no persisted setup or Update warning, even if a bundle carried one (R-3Y1Y9).
 

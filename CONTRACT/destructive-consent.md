@@ -84,7 +84,8 @@ bulk bar and marks in the session-list part.
 - R-D49ES: Configuration import always asks (Skip session confirmations never skips it), summarizes the inspected bundle
   (with SSH tunnel access or clearing) and any version mismatch or discarded Settings drafts, warns that it replaces
   active configuration, including folder trust, what agents on imported SSH hosts may do without asking and the commands
-  run in new checkouts, and authorizes only that exact bundle SHA-256 digest.
+  run in new checkouts, warns that remote group memberships, pins and their order, mutes, read marks and recent remote
+  folders are lost even for returning hosts, and authorizes only that exact bundle SHA-256 digest.
 
 ## Rules
 
@@ -500,6 +501,10 @@ file turns on. This replacement warning (and any version-mismatch and unsaved-ch
 the import question ahead of bundle counts and details so it stays wholly visible without scrolling at Farhelm's minimum
 window size before the user confirms.
 
+Warn that remote sessions lose their group memberships, pins and pin order, mutes and read marks even if the file lists
+the same hosts (R-JM5AR). Groups left empty disappear (R-C17C9). The list of recent remote folders is cleared. The
+sessions and files stay on their hosts, and local sessions keep their organization.
+
 If the import installs outbound tunnels on ordinary SSH hosts (never one with this machine's identity, R-YQD2C), the
 question counts the tunnels and hosts and explains that those hosts can reach those local services once connected.
 Otherwise it warns that importing clears any outbound tunnels on this Farhelm's ordinary SSH hosts.
@@ -517,4 +522,5 @@ test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_t
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_counts_ssh_tunnels_and_warns_about_local_access,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_warns_when_ssh_tunnels_will_be_cleared,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_names_trust_permissions_and_commands,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_and_import_explain_what_remote_sessions_lose,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it, review

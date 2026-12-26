@@ -634,10 +634,10 @@ linux/settings-grok--dark.png 02ddc6564c023b8da91af06a46916b0f33b99ef4
 linux/settings-grok--light.png 75d4f10a765721f568bb24a87986d99e683bea64
 linux/settings-hosts--dark.png 2f3884658cca18e5170253d28a972134ae52aa61
 linux/settings-hosts--light.png 6c1a0c6c59911f423bbf0d911068aacebf39ee25
-linux/settings-import-clears-tunnels--dark.png 36663108c900d7a7bd78c26612d43f708fcf0ad3
-linux/settings-import-clears-tunnels--light.png c9ef7b3edefba285550fd3d69d08924936b52aa6
-linux/settings-import-question--dark.png 0a1cc3e798fbf22db27a556debaf4b7199677267
-linux/settings-import-question--light.png aad7195c2a983cfd963e734b82afc23108aa2542
+linux/settings-import-clears-tunnels--dark.png 9873755b07a7a81b89ba0d2c8b88e80a50ce3cc1
+linux/settings-import-clears-tunnels--light.png 1ce156b28977638a86a89a68628e68d3f2129991
+linux/settings-import-question--dark.png c31f703da8fdc0d0c81d8b330945ee7b66478b34
+linux/settings-import-question--light.png e9df6822b416733e39e8d393b23f6e91b11cbee4
 linux/settings-muse--dark.png 5ddf00929d1378068adfef263d3078b1cec731e5
 linux/settings-muse--light.png a37c748973a04af5da95bc5dee47adebab72bd69
 linux/settings-notifications--dark.png 9c480843efad128d2e6e3a5f6d5ba1ce462274f7
@@ -692,8 +692,8 @@ linux/settings-terminal--dark.png d7721caab07e0ec29dab5c73ea08752ea856d39c
 linux/settings-terminal--light.png 7864a8017e5427aaf0da44f8e8d34bed2bb92e71
 linux/settings-terminal-edited--dark.png 6307915e38dfe5b73dc79e06a9bf6ac8aa561ef1
 linux/settings-terminal-edited--light.png a96691a7dbbd500e06e4d2bb3c62f10c598f54d0
-linux/settings-transfer--dark.png 8f19479eaf383c2790b8ee9c073180c420c795b0
-linux/settings-transfer--light.png 3e82c3188fef38f073972f64ace4c575b2bd7e7c
+linux/settings-transfer--dark.png 03b047cf04c86d0cdd0d84f1525562b1f0ace67b
+linux/settings-transfer--light.png 52c402bd828fec2fc4156d6031533362ee3caf40
 linux/settings-tunnel-question-over-terminal--dark.png 82e62cc36e363254fac4d549d0972d7773816f38
 linux/settings-tunnel-question-over-terminal--light.png e9f941925a69af3c546b3eb5f5a65b4ac27f1ece
 linux/settings-unsaved--dark.png bb99f18dafbb9563d455ec5158b0b7f514f77562

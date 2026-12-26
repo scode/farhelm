@@ -99,10 +99,11 @@ pub(super) const EXPORT_LABEL: &str = "Export configuration…";
 const EXPORT_TOOLTIP: &str = "Save this Farhelm's configuration to a file";
 /// The export card's heading and its explanation: what the file holds and what it leaves out.
 const EXPORT_HEADING: &str = "Export configuration";
-pub(super) const EXPORT_HELP: &str = "Saves this Farhelm's configuration to a file you can import on another \
-     machine: preferences, remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert \
-     settings and recent GitHub repositories. It leaves out this machine's identity, running sessions, and per-app \
-     settings such as automatic updates and window layout.";
+pub(super) const EXPORT_HELP: &str = "Saves a file you can import on another machine. It includes preferences, \
+     remote SSH hosts, launch templates, checkout settings, \
+     custom agents, recipes, alert settings and recent GitHub repositories. The file leaves out local and remote \
+     sessions (including their groups, pins and their order, mutes and read marks), recent folders, this machine's identity and \
+     per-app settings such as automatic updates and window layout.";
 const EXPORT_HELP_ID: &str = "settings-transfer-export-help";
 /// The same-version warning's lead; [`version_warning`] adds this build's version.
 pub(super) const VERSION_WARNING_TITLE: &str = "Same version only (for now):";
@@ -1098,8 +1099,13 @@ const REPLACES_ALL: &str = "This replaces your entire configuration on this Farh
      launch templates, checkout settings, custom agents, recipes, alert settings, and saved credentials will all be \
      overwritten. It also replaces folder trust, what agents on imported SSH hosts may do without asking, and the \
      commands run in new checkouts. This cannot be undone.";
+/// Import replaces every SSH entry, even when the file came from this machine. The sessions live on their
+/// hosts, but their organization belongs to the old entries here (R-JM5AR).
+const REMOTE_LOSSES: &str = "Even if this file includes the same hosts, remote sessions lose their groups, \
+     pins and their order, mutes and read marks. Empty groups disappear. Farhelm clears the list of recent remote folders.";
 /// What stays, and what the user may still have to do.
-const KEEPS: &str = "This machine's host identity and any running local sessions stay as they are. Remote SSH hosts \
+const KEEPS: &str = "Remote sessions and files stay on their hosts. This machine's host identity doesn't change, \
+     and local sessions keep running with their groups, pins, mutes and read marks intact. Remote SSH hosts \
      still managed by your old machine will show Take over in Hosts.";
 const MISMATCH_LEAD: &str = "Version mismatch — importing is not supported.";
 
@@ -1317,7 +1323,7 @@ impl Render for ImportSummary {
                     )
                 }))
         });
-        // Lead with the destructive replacement warning (plus any version-mismatch and unsaved-changes warnings) ahead
+        // Lead with the replacement, version, unsaved draft and remote session warnings ahead
         // of bundle counts and blockers so the consequence of confirming stays wholly visible on open without scrolling
         // even at `MIN_WINDOW_SIZE` (R-D49ES).
         div()
@@ -1341,6 +1347,10 @@ impl Render for ImportSummary {
                     .text_color(theme::color(palette.warn_bright))
                     .child(sentence.named_by_parent())
             }))
+            .child(
+                text_line("settings-import-remote-losses", REMOTE_LOSSES.to_owned())
+                    .text_color(theme::color(palette.danger)),
+            )
             .child(versions)
             .child(text_line("settings-import-holds", holds))
             .child(text_line("settings-import-credentials", credentials))

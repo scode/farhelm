@@ -29,8 +29,10 @@ If the session behind Settings was on a removed host, the window also selects an
 
 A fix has the inspection report the current remote hosts that have no counterpart in the file, names them in the
 question with Remove host's sentence, and names them in the result line. `import-result-says-hosts-removed.md` is about
-the result counting hosts that came straight back, and `import-erases-remote-session-groups.md` is about what is really
-lost.
+the result counting hosts that came straight back.
+
+The import question now says that remote sessions and files stay on their hosts and explains which session settings
+disappear. It still doesn't name the hosts that will leave or explain that their agents keep running.
 
 Confidence: confirmed from source. Suggested bucket: `other`, because the agents keep running and the hosts can be added
 again, although the question cannot be undone. Possible cover: `R-D49ES` lists what the question must say and does not

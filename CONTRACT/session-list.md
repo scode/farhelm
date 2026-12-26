@@ -193,7 +193,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-SPMA1: The group header menu offers Rename, Ungroup, Move up and Move down when available.
 - R-MRV4N: Ungroup removes the group; its members become ungrouped and its pinned members stay pinned, appended to the
   global pins in group order.
-- R-C17C9: A group disappears when its last member moves out or is deleted, including through removal of a host entry.
+- R-C17C9: A group disappears when its last member moves out or is deleted, including when a host entry is removed or
+  replaced by an import.
 - R-0X06T: Restart keeps group membership; Replace and Replace with carry it and the pin's position; Delete removes it.
 - R-D1N9C: Pin to top appends to its group's pins (or the global pins if ungrouped); Unpin keeps group membership, and
   re-pinning appends in that area.
@@ -1007,11 +1008,12 @@ enforced_by: review
 
 ### R-C17C9: Empty groups disappear
 
-That includes a last membership that disappears with a removed host entry.
+Import removes remote memberships even for hosts that come back (R-JM5AR). A group that also has local members survives
+with those members.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::session_group_routes_keep_filtered_destinations_and_remove_empty_groups,
-review
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_prunes_groups_emptied_by_replaced_hosts, review
 
 ### R-0X06T: Lifecycle and group membership
 

@@ -37,10 +37,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`import-erases-remote-session-groups.md`](import-erases-remote-session-groups.md) — Restoring your own export
-  permanently erases the groups, pins, mutes and read marks of all remote sessions, plus those hosts' recent folders,
-  though the same hosts return. The question never mentions it (borderline `highest`/`high`).
-
 - [`agent-endpoint-loses-to-host-settings.md`](agent-endpoint-loses-to-host-settings.md) — A Claude endpoint or token
   chosen for an SSH host loses to exports in the host's shell startup files, and probably to Claude's own settings,
   while Farhelm reports it saved and sent.
@@ -1539,8 +1535,8 @@ consequences.
   unchanged, so imported hosts, agents and checkouts fail on the new machine with no hint why.
 
 - [`import-question-hides-lost-hosts.md`](import-question-hides-lost-hosts.md) — Importing over existing remote hosts
-  drops them and their sessions from the list. The question names no host and speaks only of local sessions, so the user
-  can't tell whether remote agents will be killed. They keep running.
+  drops them and their sessions from the list. The question says remote sessions stay on their hosts but doesn't name
+  the hosts that will leave or explain that their agents keep running.
 
 - [`import-renames-this-computer.md`](import-renames-this-computer.md) — An import gives this computer the exported
   machine's name, icon and color, or erases the name it had, while the page and question say its host identity stays as

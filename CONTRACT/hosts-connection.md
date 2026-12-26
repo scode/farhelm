@@ -51,7 +51,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   can confirm its deletion (R-ZSN74), and containers dropped by forgetting their container host (R-S6JK2).
 - R-5P8XB: The last-known sessions of a permanently gone host are disposed of by removing the host from the registry.
 - R-JM5AR: Pins, group membership, seen stamps, mutes and notification marks belong to the session on its host entry;
-  they survive edits to the entry, and re-adding a removed host starts them fresh (known gap in detail).
+  they survive edits to the entry, and re-adding a removed host starts them fresh (known gap in detail). Import replaces
+  remote entries even for the same machines, so their session organization starts fresh too.
 
 **Short names**
 
@@ -390,11 +391,13 @@ enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_a
 
 ### R-JM5AR: Viewer state belongs to the host entry
 
-The marks are notification read and cleared marks. They survive editing, retargeting or adopting the entry.
+The marks are notification read and cleared marks. They survive editing, retargeting or adopting the entry. Importing a
+configuration replaces every ordinary SSH entry (R-YQD2C). Even if the same supervisor reports the same sessions again,
+none of their viewer state carries over to the new entry.
 
 Known gap: on upgrading to per-host-entry storage, viewer state the helm cannot attribute to one host starts fresh.
 
-enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_follows_only_the_entry_lifetime
+enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_follows_only_the_entry_lifetime, review
 
 ### R-0380F: Where a short name comes from
 
