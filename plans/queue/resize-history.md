@@ -273,3 +273,26 @@ and required history entries.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-26 (claim d65be8).
+
+May an update shorten the scrollback of an existing terminal even if the program has printed nothing new?
+
+The decision to allow fewer long lines settles what new output can push out. It also sets the new replay floor. There is
+a separate upgrade consequence. The current limit is 12,000 display rows. For example, 12,000 full 400-column lines fit
+today. A budget of 2.4 million cells (12,000 ordinary 200-column lines) would keep about 6,000 of those long lines.
+After an update, half the history a user could scroll back to could be gone, even without resizing, a crash or a gap in
+the recorded output.
+
+I recommend applying the same limit to existing terminals and showing the loss notice if older output no longer fits.
+This keeps memory bounded consistently. The alternative is to preserve the older allowance until new output arrives.
+That can take much more memory. Some terminals rebuild entirely from recorded output, with no saved screen. The
+recording does not say which version showed it, so applying the older allowance on every recovery could bring back
+output that had already fallen out of the new history.
+
+The approved replay rule (R-1S5V7) says “The replay floor is the current screen and the history within R-KXZG3's content
+budget. The number of lines that fit varies with their contents.” May we add “On upgrade, the same budget applies to
+previously retained history. If it no longer fits, show that earlier output was lost even when no new output arrived”?
+Either way, resizing or changing text size alone must never evict history.

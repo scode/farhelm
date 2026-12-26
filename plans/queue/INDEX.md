@@ -65,5 +65,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
 - [complete] `checkout-lifetime.md` — Specify how long managed resources last.
 - [complete] `close-restart-screen.md` — Close only the restart screen report.
-- [in-flight d65be8] `resize-history.md` — Keep terminal history when resizing.
+- [blocked] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
