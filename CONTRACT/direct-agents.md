@@ -66,13 +66,14 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
-- R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
-  clicks act only on the shown request and option on the current connection after a 400 ms guard measured from an
-  uncovered, visible presentation in an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard
-  reset, visibility and empty-editor rules in detail). The bar is dimmed and its line of answer keys is blank while it
-  takes no answer, except that the line says why while an approval card holds it back (detail). An answer key consumed
-  by dictation (R-6VHWT) neither answers nor selects an option. A permission request comes before any form that waits,
-  and submitting, declining or cancelling a form waits for the same guard (R-YC4WY).
+- R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options (details
+  the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only on the shown
+  request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
+  an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard reset, visibility and empty-editor rules
+  in detail). The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says
+  why while an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor
+  selects an option. A permission request comes before any form that waits, and submitting, declining or cancelling a
+  form waits for the same guard (R-YC4WY).
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -425,7 +426,9 @@ review
 ### R-N40W8: The ask bar
 
 The ask bar shows the exact command, path or diff the agent asks about, untruncated, and the choice acts on the option
-the bar showed, never on a position the agent may since have reordered.
+the bar showed, never on a position the agent may since have reordered. Accepted gap: a detail the agent puts only in
+its private protocol fields (`rawInput` or `_meta`), and not in the title, paths or content, is not shown, and nothing
+on the bar says so (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-2G0T3).
 
 Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
 nothing. The 400 ms guard applies to both keys and clicks. Neither the guard nor the check that an option has been shown

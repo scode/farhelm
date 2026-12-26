@@ -80461,3 +80461,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qlyzsmsorkwt`, bookmark
   `plan/rules-terminal-and-agents/10-credential-limits`,
   [#6615](https://github.com/scode/farhelm/pull/6615/changes).
+
+## trailing-raw-input-approval-spec-conflict.md
+
+- Outcome: `fix spec`
+- Assessment: Farhelm's product promise says a permission question shows exactly what the agent wants to do. A more
+  detailed rule accepts that details the agent puts only in its private fields are not shown. Someone relying on the
+  promise would wrongly believe nothing can be missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. CONTRACT/direct-agents.md:408 (R-N40W8, summary at line 68): "The ask bar shows the exact command,
+  path or diff the agent asks about, untruncated", with no exception.
+  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:1135-1140 (R-2G0T3): "Accepted gap: action parameters placed
+  solely in `rawInput` or `_meta` (without appearing in the title, content or locations) are not shown before Allow."
+  The code follows the second. Not verified: Whether Antigravity ever puts something only in the private fields. Bucket:
+  `other`. `other` is right for the wording. The hidden-details question behind it is about approvals and was ruled on
+  2026-12-22.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-N40W8.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name the
+  exception in the product promise and point to the detailed rule. Alternative, if the 2026-12-24 decision should reach
+  here: say in the question that the agent sent details Farhelm does not show (about 60 lines, both rules). No code
+  change.
+- Execution: Fixed as decided. Change `tzoskwnqzzmm`, bookmark
+  `plan/rules-terminal-and-agents/11-unshown-details`,
+  [#6616](https://github.com/scode/farhelm/pull/6616/changes).

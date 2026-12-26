@@ -1393,10 +1393,6 @@ consequences.
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
   `R-5NHH8` may accept it).
 
-- [`trailing-raw-input-approval-spec-conflict.md`](trailing-raw-input-approval-spec-conflict.md) — `R-2G0T3` accepts
-  approvals that don't show parameters found only in `rawInput` or `_meta`, but the governing product rule `R-N40W8`
-  still promises the exact action, and the ask bar doesn't say anything was left out.
-
 - [`trailing-refused-host-unknown-product-spec-conflict.md`](trailing-refused-host-unknown-product-spec-conflict.md) — A
   session whose agent host is refused for good now lists as Unknown even after a recorded exit, but `R-CZ0W6` and
   `R-4MQ7F` still promise the known status is kept.
