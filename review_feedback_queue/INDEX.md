@@ -858,10 +858,6 @@ consequences.
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).
 
-- [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A prompt sent during a turn
-  ends that turn as finished (`send_prompt`), so the work done for the first prompt is headed `Worked for 12s` although
-  the agent hasn't answered it.
-
 - [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — No
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.

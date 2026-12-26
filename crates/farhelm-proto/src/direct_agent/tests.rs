@@ -446,6 +446,44 @@ fn every_output_variant_round_trips() {
     }
 }
 
+/// Every stop reason has a fixed spelling. A viewer that doesn't know one loses the whole stream, even if
+/// the turn only appears in a snapshot. Pin the omitted finish time too, since supersession dates no end.
+#[test]
+fn every_stop_reason_has_a_pinned_wire_tag() {
+    use StopReason::*;
+    // Add each new match arm's variant here too. Only the variants in this array get a round trip.
+    for stop_reason in [
+        EndTurn,
+        Superseded,
+        MaxTokens,
+        MaxTurnRequests,
+        Refusal,
+        Cancelled,
+        Error,
+    ] {
+        let tag = match stop_reason {
+            EndTurn => "end_turn",
+            Superseded => "superseded",
+            MaxTokens => "max_tokens",
+            MaxTurnRequests => "max_turn_requests",
+            Refusal => "refusal",
+            Cancelled => "cancelled",
+            Error => "error",
+        };
+        let event = DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason,
+            finished_at_ms: None,
+        };
+        let bytes = event.encode().expect("encode");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!({"t":"turn_finished","turn":1,"stop_reason":tag})
+        );
+        assert_eq!(DirectAgentOutput::decode(&bytes).expect("decode"), event);
+    }
+}
+
 /// Every input variant survives encode then decode unchanged.
 ///
 /// Why: the same build-skew reasoning as for output, for the messages the supervisor acts on.
