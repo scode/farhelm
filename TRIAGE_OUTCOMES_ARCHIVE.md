@@ -84047,3 +84047,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   dialog, job tracking or change to cleanup.
 - Execution: change `wovtvkmuqupqzqmlzqxutuyltuzzrxxn`, bookmark `plan/restart-jobs/01-outcome`.
   [#6886](https://github.com/scode/farhelm/pull/6886/changes)
+
+## exit-in-tab-kills-detached-jobs.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. After shell exit the tab cleanup can end detached work within its reach.
+  Only explicit close warns. Some jobs can escape cleanup. No live reproduction.
+- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
+  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
+  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
+  change.” Explain the lifetime of work started in a terminal tab. Update R-X6VMT, R-91B8Y, R-1TMAS. In the maintainer’s
+  words, “As long as "warning" here means spelling out the consequences and not adding a separate dialogue that gets in
+  your way, that's what. If that's what you mean by "warn about all six," we need to talk more. If "warn about all six"
+  just means clarifying in the appropriate place what's going to happen, without adding an additional dialogue in your
+  face, let's go.”
+- Completion criteria: Use existing help available when opening the terminal to explain that exiting the shell can end
+  even detached jobs. Change wording only. No additional dialog, job tracking or change to cleanup.
+- Execution: change `ttxtpssnkmqpoqnoyzqqvxmzroosrzql`, bookmark `plan/tab-job-lifetime/01-outcome`,
+  https://github.com/scode/farhelm/pull/6891/changes

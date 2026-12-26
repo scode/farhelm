@@ -22,14 +22,16 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-X21J5: Beyond R-J2AWW, no directory-identity tracking or symlink-change refusal is added for opening a tab.
 - R-W8CDF: Tabs survive client disconnects and supervisor restarts like the agent terminal, but not a host reboot;
   nothing recreates them automatically.
-- R-1TMAS: A tab can be closed individually, which kills its shell and its processes; that is the whole per-tab
-  operation set in v1.
+- R-1TMAS: A tab can be closed individually, which ends its shell and cleans up what it started within the limits of
+  R-SQN98, including detached jobs within reach. The same cleanup applies when the shell exits. Close is the only
+  per-tab operation in v1.
 - R-1S92G: A tab's containment starts before its shell's startup files run, so services they are first to start belong
   to the tab and die with it, unlike the agent launch (residuals in detail).
 - R-YSYHS: A session's terminal never sets `TMUX`, so a `TMUX`-guarded tmux autostart runs during the agent's launch;
   one that execs tmux keeps the agent from starting.
 - R-X6VMT: A tab whose process exits on its own is reaped silently: it disappears as if closed, its scrollback is
-  discarded, and no notice or exit code shows.
+  discarded, and no notice or exit code shows. New terminal help explains in advance that exiting the shell can end even
+  detached jobs (R-1TMAS).
 - R-Y7VXX: A shell that dies before the tab's open completes refuses the open loudly, with the shell's last words as the
   error.
 
@@ -144,6 +146,9 @@ Close ends a frozen shell tab directly when Farhelm can verify which terminal ho
 supervisor restarted and has to identify the process from the tab's launch record. Close refuses if it cannot verify the
 process or confirm the cleanup (R-A2RY0, R-W9PAV).
 
+Detaching a job does not necessarily put it beyond the tab's cleanup. The limits in R-SQN98 apply whether the user
+closes the tab or its shell exits on its own.
+
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
@@ -197,7 +202,7 @@ Why: a tab's shell exiting is the user being done with the tab.
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_whose_host_is_killed_is_reaped,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus,
-review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
 
 ### R-Y7VXX: A shell that dies at open
 

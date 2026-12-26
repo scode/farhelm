@@ -505,7 +505,7 @@ fn every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size(cx: &mut
     assert_eq!(window.chosen(), None);
 }
 
-/// R-1TMAS: a shell tab "can be closed individually, which kills its shell and its processes"; the
+/// R-1TMAS: a shell tab can be closed individually, which ends its shell and cleans up what it started; the
 /// agent terminal is not such a tab, and its agent stops only through the session's own Stop or Delete, each with its
 /// own question. A × beside Agent would offer to kill the agent from a control that reads as closing a shell (old
 /// `terminal-tabs.spec.ts`, "the strip labels tabs positionally and gives the agent terminal no close control"). And
@@ -6263,8 +6263,9 @@ fn the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere(
 }
 
 /// New terminal names its shortcut in its hover help, as the header's Delete does, so a mouse user learns the chord
-/// without opening the Keyboard shortcuts dialog (R-C1C20: "New terminal's tooltip names the chord"). Specified: New
-/// terminal's help ends with this build's New terminal tab shortcut in parentheses.
+/// without opening the Keyboard shortcuts dialog (R-C1C20). The same help warns about detached jobs before the
+/// user starts one, since exiting the shell closes the tab without a question (R-X6VMT).
+/// The first paragraph ends with the platform shortcut. The second warns that shell exit can stop detached jobs.
 #[gpui::test]
 fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     let window = open(cx, snapshot(&[]));
@@ -6278,7 +6279,8 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     assert_eq!(
         help,
         Some(format!(
-            "Open a new shell tab in this session's folder ({})",
+            "Open a new shell tab in this session's folder ({})\n\n\
+             Exiting the new tab's shell can stop even detached jobs started in it.",
             crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
         ))
     );

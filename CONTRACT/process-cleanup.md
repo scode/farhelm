@@ -26,7 +26,8 @@ directory has vanished (R-2S528).
   unscoped detached descendants whose environment cannot be read, unscoped programs of other users that the host hides,
   or, without a scope, some Farhelm supervisors started from inside the session (list in detail).
 - R-91B8Y: Whatever tears down an agent or a tab as the user sees it, by any button or flow, ends the programs that
-  agent or tab started first, within the same limits.
+  agent or tab started first, within the same limits. Explain in the help for opening a tab that exiting its shell can
+  end even detached jobs.
 - R-2S528: If the working directory vanished since creation, Restart and opening a tab fail with an error naming it; the
   session remains and Delete still works.
 
@@ -148,9 +149,9 @@ enforced_by: review
 
 Stop, Restart, Replace, Delete and tab close are examples: whatever tears down the agent or the tab as the user sees it,
 whichever button or flow does it, ends the programs that agent or tab started first (R-XEDC6), within the cleanup limits
-of this part.
+of this part. New terminal warns of a risk because some detached jobs can escape cleanup (R-TC54G).
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
 
 ### R-2S528: A vanished working directory
 

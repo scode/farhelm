@@ -2498,14 +2498,23 @@ impl TerminalSet {
                 "New terminal",
                 // Farhelm's host opens a tab only beside a running main terminal (R-HHQBD), and the recovery card
                 // beside the strip already says how to get that back.
-                HoverHelp::tooltip(if card {
-                    "Can't open a new shell tab until this session is running again".to_owned()
-                } else {
-                    format!(
-                        "Open a new shell tab in this session's folder ({})",
-                        crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
+                if card {
+                    HoverHelp::tooltip(
+                        "Can't open a new shell tab until this session is running again",
                     )
-                })
+                } else {
+                    // Shell exit closes the tab silently. Show the consequence before the user starts a job,
+                    // in unclamped help so the warning survives wrapping in a narrow window.
+                    HoverHelp::paragraphs([
+                        HostSentence::new("new-terminal-action").text(format!(
+                            "Open a new shell tab in this session's folder ({})",
+                            crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
+                        )),
+                        HostSentence::new("new-terminal-exit").text(
+                            "Exiting the new tab's shell can stop even detached jobs started in it.",
+                        ),
+                    ])
+                }
                 .below(),
                 Role::Button,
             )
