@@ -6748,12 +6748,13 @@ fn a_refused_save_keeps_the_form_with_the_helms_words_until_closed(cx: &mut Test
 /// R-FN3SH: "Changing to another server clears a saved token unless a new one is entered; while the entered server
 /// would do that, the form says so before saving", and the token can be cleared on purpose. The hint must follow the
 /// helm's same-server rule, or it would promise a removal that does not happen, or stay silent about one that does.
-/// Specified: with a token saved, another server shows the hint; the saved server with a path added hides it; another
-/// server with a token typed hides it, and emptying the token brings it back; Save then sends no token. The token
-/// field's placeholder, the form's only sign of whether a token is saved, reads "Token saved; leave blank to keep it"
-/// on the saved server, "Saved token will be cleared" on another, and "No token saved" once the helm answers that none
-/// is. Clear saved token holds the token field read-only, as the old field was: text typed into it then never reaches
-/// the form, so with Clear turned off again Save sends no token; with Clear on, Save sends an empty one.
+/// Specified: with a token saved, another server shows the hint, also to a screen reader (R-R6TZG); the saved server
+/// with a path added hides it; another server with a token typed hides it, and emptying the token brings it back; Save
+/// then sends no token. The token field's placeholder, the form's only sign of whether a token is saved, reads "Token
+/// saved; leave blank to keep it" on the saved server, "Saved token will be cleared" on another, and "No token saved"
+/// once the helm answers that none is. Clear saved token holds the token field read-only, as the old field was: text
+/// typed into it then never reaches the form, so with Clear turned off again Save sends no token; with Clear on, Save
+/// sends an empty one.
 #[gpui::test]
 fn another_server_says_a_saved_token_will_be_cleared_before_saving(cx: &mut TestAppContext) {
     let hint = "ntfy-token-origin-hint";
@@ -6766,7 +6767,11 @@ fn another_server_says_a_saved_token_will_be_cleared_before_saving(cx: &mut Test
     assert!(!drawn(cx, hint), "the premise: same server, no hint");
     assert!(painted(cx).contains("Token saved; leave blank to keep it"));
     fill(cx, "ntfy-server", "http://localhost:1");
-    assert!(drawn(cx, hint), "another server shows the hint");
+    assert_eq!(
+        label_of(cx, hint).as_deref(),
+        Some("Changing the server clears the saved token when you save"),
+        "another server shows the hint, to a screen reader too"
+    );
     assert!(painted(cx).contains("Changing the server clears the saved token when you save"));
     assert!(painted(cx).contains("Saved token will be cleared"));
     fill(cx, "ntfy-server", "https://ntfy.example/prefix");

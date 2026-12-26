@@ -82106,3 +82106,43 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `npmxvksstzvn`, bookmark `plan/screen-readers-hear-changes/07-failed-answers`,
   [#6666](https://github.com/scode/farhelm/pull/6666/changes).
+
+## settings-token-clear-warning-silent.md
+
+- Outcome: `fix code`
+- Assessment: You use a screen reader and change the notification server in Settings. The screen warns that saving
+  clears the saved access token, but your screen reader never says so. The same goes for why a credential can't be
+  deleted. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/ntfy.rs:1293 and
+  settings/credentials/editor.rs:543 use choices::help (choices.rs:706), a plain block with no role. card::help
+  (card.rs:113) has a label role and value. The token field's own help also changes to say the saved token is cleared
+  (ntfy.rs:105, :1284), but a text field's help reaches assistive technology only as a tooltip
+  (components/text_input.rs:1032, describe=false at about :1445), so it doesn't stand in. Not verified: No screen reader
+  was run, and whether one reads the tooltip on focus was not checked. Bucket: `other`. other is right: the token can be
+  entered again. What settles it: R-R6TZG: 'All consent, warning and status text shown in the desktop app is exposed to
+  assistive technology'. The gap R-R42A3 records covers approval text only.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Draw both lines with the help helper that has a role and a value, with a test. About 30 lines,
+  tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `upwztyzuywnm`, bookmark `plan/screen-readers-hear-changes/08-settings-hints`,
+  [#6667](https://github.com/scode/farhelm/pull/6667/changes).
+
+## recipe-tunnel-access-warning-silent.md
+
+- Outcome: `fix code`
+- Assessment: You use a screen reader and add a tunnel to a recipe. The screen explains who will be able to connect
+  through it, but the screen reader isn't given that text. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. settings/recipes/editor.rs:1300-1304 uses the plain help helper, which has no role. The host settings'
+  tunnel page (hosts/settings/tunnels.rs, about :399) gives the same kind of text a note role and a name. Not verified:
+  No screen reader was run. Bucket: `other`. other is right, not highest: saving the recipe opens nothing by itself, and
+  the text is on screen.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Give the line the note role and its words as a name, as the host's tunnel page does, with a test.
+  About 20 lines, tests included.
+- Execution: Fixed as decided. Change `upwztyzuywnm`, bookmark `plan/screen-readers-hear-changes/08-settings-hints`,
+  [#6667](https://github.com/scode/farhelm/pull/6667/changes).
