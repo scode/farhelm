@@ -43,8 +43,8 @@
 
 use super::dirs::{self, EntryKind};
 use super::{
-    InstallState, OwnershipRecord, RECORD_FILE, RECORD_LIMIT, full_sync, lock_installation,
-    take_compat_lock_folder,
+    InstallState, MAC_MANUAL_REMOVAL_RESTART_STEP, OwnershipRecord, RECORD_FILE, RECORD_LIMIT,
+    full_sync, lock_installation, take_compat_lock_folder,
 };
 use std::fs::File;
 use std::io;
@@ -258,8 +258,10 @@ fn unsupported_refusal(applications: &Path) -> Refusal {
             applications.display()
         ),
         &[
-            "The installed Farhelm, if any, keeps working on its current version. To remove it, quit",
-            "Farhelm and delete ~/Applications/Farhelm.app and ~/.local/bin/farhelm.",
+            "The installed Farhelm, if any, keeps working on its current version.",
+            "To remove it, quit Farhelm and everything started from it.",
+            MAC_MANUAL_REMOVAL_RESTART_STEP,
+            "Then delete ~/Applications/Farhelm.app and ~/.local/bin/farhelm.",
         ],
     )
 }
@@ -618,12 +620,9 @@ impl Context<'_> {
         // ones (and could remove another installation's).
         let bin = &self.request.bin_dir;
         let manual = [
+            format!("Then remove {} by hand.", self.app_path.display()),
             format!(
-                "If uninstall is unavailable, cannot start, or leaves the app, remove {}",
-                self.app_path.display()
-            ),
-            format!(
-                "and only this installation's {} and {} by hand.",
+                "Remove {} and {} only if they belong to this installation.",
                 bin.join("farhelm").display(),
                 bin.join("farhelm-desktop").display()
             ),
@@ -633,13 +632,16 @@ impl Context<'_> {
             ..Refusal::new(
                 format!("{reason}; this release updates installations from Farhelm {floor} onward"),
                 &[
-                    "Stop local sessions and their terminal tabs, quit Farhelm, then run farhelm uninstall.",
+                    "Stop local sessions and their terminal tabs, then quit Farhelm.",
+                    "Stop any Farhelm processes you started by hand. Then run farhelm uninstall.",
                     "Your data stays on disk, but may not carry over cleanly after reinstalling.",
                     "Then install again the way you installed before, for example:",
                     "curl -fsSL https://get.farhelm.io/install.sh | sh",
+                    "If uninstall is unavailable, cannot start, or leaves the app, follow these steps instead.",
+                    MAC_MANUAL_REMOVAL_RESTART_STEP,
                     &manual[0],
                     &manual[1],
-                    "Keep your data and unrelated files; stop manually started Farhelm processes before removal.",
+                    "Keep your data and unrelated files.",
                 ],
             )
         })

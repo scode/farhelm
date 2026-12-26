@@ -141,6 +141,9 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-697Z8: A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command (only the
   path when it cannot be quoted safely); a held lock is reported as such, not as proof of what runs.
 - R-6W247: On a volume where the locks cannot be taken, uninstall refuses and says how to remove Farhelm by hand.
+- R-99RQA: Every Mac refusal that tells the user to remove Farhelm by hand first says that Farhelm's background service
+  keeps running after the app quits, and to restart the Mac with reopening windows turned off and not open Farhelm again
+  until removal is finished.
 - R-81WC2: Uninstall neither forcibly terminates agents nor claims all processes stopped, and explains the stopping
   prerequisite before removal, even with `--yes`.
 
@@ -650,6 +653,21 @@ enforced_by: test:crates/farhelm/src/uninstall.rs::a_version_in_use_refuses_nami
 Why: without the locks it cannot tell what still uses a version.
 
 enforced_by: review
+
+### R-99RQA: Restart before removing the Mac app by hand
+
+This covers the below-floor manual fallback (R-DPG2Z, R-WEQJZ, R-JY5EJ), uninstall where the installation or one of its
+versions cannot be locked (R-6W247, R-PPCBS), and the installer on a volume that cannot be locked. The step comes before
+the instruction to remove the app, because the local supervisor outlives the app (R-QG9WJ), and matches
+`docs/install_uninstall.md` (R-GD5AH). The report of an uninstall that failed partway doesn't carry the step. That
+uninstall had already stopped the app's supervisor and locked every version (R-ZN3W4, R-NJQCK, R-697Z8). Someone whose
+ordinary `farhelm uninstall` works does not need it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/installation/install/tests.rs::an_update_below_the_floor_preserves_the_existing_installation,
+test:crates/farhelm-supervisor/src/installation/install/tests.rs::an_unsupported_volume_refusal_puts_the_restart_before_deletion,
+test:crates/farhelm/src/uninstall/locks.rs::an_unsupported_installation_lock_requires_restart_before_deletion,
+test:crates/farhelm/src/uninstall.rs::a_refusal_keeps_its_causes_and_one_period_before_the_note
 
 ### R-81WC2: No force, no false proof
 

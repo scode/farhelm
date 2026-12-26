@@ -969,11 +969,6 @@ consequences.
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
   listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.
 
-- [`manual-removal-messages-omit-background-service.md`](manual-removal-messages-omit-background-service.md) — the
-  installer's too-old refusal (`install.rs:612`) and `farhelm uninstall`'s volume-lock refusal
-  (`uninstall/locks.rs:176`) tell the user to delete Farhelm by hand without saying its supervisor keeps running after
-  the app quits (R-QG9WJ).
-
 - [`automatic-update-logs-host-error-text.md`](automatic-update-logs-host-error-text.md) — `refused`
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
   forbid; no route for a sign-in answer was found (R-9AFPY).

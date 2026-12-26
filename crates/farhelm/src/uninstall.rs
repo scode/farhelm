@@ -19,6 +19,7 @@
 //! units.
 
 use anyhow::{Context as _, Result, bail};
+use farhelm_supervisor::installation::MAC_MANUAL_REMOVAL_RESTART_STEP;
 use std::{
     ffi::OsString,
     fmt::Write as _,
@@ -704,7 +705,7 @@ fn unfinished(error: &anyhow::Error) -> String {
 /// opposed to being in use.
 ///
 /// Trying again may never help here, for example on a volume that supports no
-/// locks, so this refusal alone also says how to remove the app at `root` by
+/// locks, so this refusal also says how to remove the app at `root` by
 /// hand.
 fn cannot_lock(version: &str, program: &Path, root: &Path, error: std::io::Error) -> anyhow::Error {
     let step = format!(
@@ -713,7 +714,8 @@ fn cannot_lock(version: &str, program: &Path, root: &Path, error: std::io::Error
     );
     anyhow::anyhow!(
         "{} Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To \
-         remove Farhelm anyway, quit it and everything started from it, then delete {} and \
+         remove Farhelm anyway, quit it and everything started from it. \
+         {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete {} and \
          ~/.local/bin/farhelm by hand.",
         nothing_removed(&step, error.into()),
         path_text(root)
@@ -742,17 +744,17 @@ fn nothing_removed(step: &str, error: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// Add to a refusal that comes after uninstall stopped the desktop app's
-/// supervisor that it did: "nothing was removed" is true of files, but the
-/// user's sessions have lost the supervisor serving them until the app is
-/// opened again. Only for refusals before removal; see
-/// [`after_stop_and_removal`].
+/// Tell the user when uninstall stopped the desktop app's supervisor.
+/// "Nothing was removed" is true of files, but sessions have lost their
+/// supervisor until the app is opened again. Only suggest opening it if
+/// the user keeps it, since [`cannot_lock`] also offers manual removal.
+/// Once removal has begun see [`after_stop_and_removal`].
 fn after_stop(error: anyhow::Error, stopped: bool) -> anyhow::Error {
     if stopped {
         with_note(
             error,
-            "Uninstall had already stopped the desktop app's supervisor. Open Farhelm to start it \
-             again.",
+            "Uninstall had already stopped the desktop app's supervisor. If you keep Farhelm, \
+             open it to start the supervisor again.",
         )
     } else {
         error
@@ -1910,7 +1912,7 @@ mod tests {
     /// refusal is the only place they would learn it. Spec: when a version
     /// is still in use after uninstall stopped the app's supervisor, the
     /// refusal leads with the version and then adds that the supervisor was
-    /// stopped and opening Farhelm starts it again.
+    /// stopped and how to start it again if the user keeps Farhelm.
     #[test]
     fn a_refusal_after_the_stop_says_the_supervisor_was_stopped() {
         let fixture = AppFixture::new();
@@ -1929,8 +1931,8 @@ mod tests {
         assert!(text.starts_with("Farhelm 1.2.3 is still in use"), "{text}");
         assert!(
             text.ends_with(
-                ". Uninstall had already stopped the desktop app's supervisor. Open Farhelm to \
-                 start it again."
+                ". Uninstall had already stopped the desktop app's supervisor. If you keep Farhelm, \
+                 open it to start the supervisor again."
             ) && !text.contains(".."),
             "{text}"
         );
@@ -1941,8 +1943,8 @@ mod tests {
     /// A removal that fails partway, after the supervisor was stopped, says
     /// both and does not advise opening an app that may be half gone.
     ///
-    /// Why: the app's own program goes early, so "Open Farhelm to start it
-    /// again" would send the user to an app that no longer opens. Spec: with
+    /// Why: the app's own program goes early, so advising the user to open
+    /// it could send them to an app that no longer opens. Spec: with
     /// the app's program impossible to remove (a read-only folder, which root
     /// ignores), the output calls the uninstall incomplete, and the error says
     /// the supervisor was stopped and that finishing or reinstalling is the
@@ -1981,6 +1983,11 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Open Farhelm"), "{text}");
+        assert!(!text.contains("If you keep Farhelm"), "{text}");
+        assert!(
+            !output.contains(MAC_MANUAL_REMOVAL_RESTART_STEP),
+            "{output}"
+        );
     }
 
     /// When one supervisor stopped and the next does not, the refusal says
@@ -2086,10 +2093,9 @@ mod tests {
     /// volume without locks or a failing disk can't be set up here.
     ///
     /// Why: a refusal may end in a period or not, and may carry several
-    /// causes; the note after it must neither double the period nor lose a
-    /// cause. Spec: a chain of causes stays whole inside the sentence, the
-    /// lock refusal's advice comes between its reason and the note, and a
-    /// refusal reads the same before the note with or without its period.
+    /// causes. The note must neither double the period nor lose a cause.
+    /// The lock refusal must put the restart before deletion and only
+    /// advise reopening if the user keeps Farhelm.
     #[test]
     fn a_refusal_keeps_its_causes_and_one_period_before_the_note() {
         let cause = std::io::Error::from_raw_os_error(libc::EIO);
@@ -2101,7 +2107,7 @@ mod tests {
             format!(
                 "Opening the app failed: reading the folder: {cause}. Nothing was removed. Fix the \
                  problem, then run uninstall again. Uninstall had already stopped the desktop app's \
-                 supervisor. Open Farhelm to start it again."
+                 supervisor. If you keep Farhelm, open it to start the supervisor again."
             )
         );
         let refused = cannot_lock(
@@ -2116,9 +2122,11 @@ mod tests {
                 "Locking Farhelm 1.2.3 ({}) for removal failed: {cause}. Nothing was removed. Fix \
                  the problem, then run uninstall again. Where files cannot be locked, uninstall \
                  cannot tell what still uses Farhelm. To remove Farhelm anyway, quit it and \
-                 everything started from it, then delete {} and ~/.local/bin/farhelm by hand. \
-                 Uninstall had already stopped the desktop app's supervisor. Open Farhelm to start \
-                 it again.",
+                 everything started from it. Farhelm's background service keeps running after you \
+                 quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
+                 turned off. Don't open Farhelm again until you've finished removing it. Then \
+                 delete {} and ~/.local/bin/farhelm by hand. Uninstall had already stopped the \
+                 desktop app's supervisor. If you keep Farhelm, open it to start the supervisor again.",
                 path_text(Path::new("/a/Farhelm.app/Contents/Versions/1.2.3/farhelm")),
                 path_text(Path::new("/a/Farhelm.app"))
             )

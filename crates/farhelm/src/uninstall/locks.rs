@@ -45,6 +45,7 @@
 
 use super::ownership::{FLAT_RECORD, lsof_command, pasteable, remove_by_hand};
 use anyhow::{Context as _, Result, bail};
+use farhelm_supervisor::installation::MAC_MANUAL_REMOVAL_RESTART_STEP;
 use std::{
     fs,
     io::ErrorKind,
@@ -173,13 +174,7 @@ impl InstallationLocks {
                 "another Farhelm install or uninstall is running right now; wait for it to finish, \
                  then retry uninstall; nothing was removed"
             ),
-            Err(InstallLockError::Unsupported(path)) => bail!(
-                "{} is on a volume where files cannot be locked, so uninstall cannot tell what \
-                 still uses Farhelm; nothing was removed. To remove Farhelm anyway, quit it and \
-                 everything started from it, then delete ~/Applications/Farhelm.app and \
-                 ~/.local/bin/farhelm by hand",
-                super::path_text(&path)
-            ),
+            Err(InstallLockError::Unsupported(path)) => return Err(unsupported_refusal(&path)),
             Err(error) => return Err(error).context("taking the installation lock"),
         };
         let compat = match take_compat_lock_folder(&lock) {
@@ -198,6 +193,18 @@ impl InstallationLocks {
             lock,
         })
     }
+}
+
+/// A retry can't supply missing volume support. Give the manual steps here
+/// since uninstall hasn't even reached the supervisor stop.
+fn unsupported_refusal(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} is on a volume where files cannot be locked, so uninstall cannot tell what \
+         still uses Farhelm. Nothing was removed. To remove Farhelm anyway, quit it and \
+         everything started from it. {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete \
+         ~/Applications/Farhelm.app and ~/.local/bin/farhelm by hand.",
+        super::path_text(path)
+    )
 }
 
 /// The supervisor's and helm's state-directory flocks, held by this
@@ -490,6 +497,28 @@ mod tests {
         );
         assert!(!error.contains("run the installer"), "{error}");
         assert!(dir.join("journal").exists());
+    }
+
+    /// The installation lock can fail before uninstall stops the supervisor.
+    /// The refusal must name the unsupported volume and put the restart first.
+    /// Exercise the message directly since the test volume supports locks.
+    #[test]
+    fn an_unsupported_installation_lock_requires_restart_before_deletion() {
+        let path = Path::new("/example/Applications");
+        let refusal = unsupported_refusal(path).to_string();
+        assert!(
+            refusal.starts_with(&format!(
+                "{} is on a volume where files cannot be locked",
+                super::super::path_text(path)
+            )),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains(&format!(
+                "{MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete ~/Applications/Farhelm.app"
+            )),
+            "{refusal}"
+        );
     }
 
     /// The installation locks refuse when another run holds either, are
