@@ -389,7 +389,8 @@ Before reading the monitor's status, read these in full:
 
 Fence: do its work in a checkout of its own, never in an executor's or the monitor's (any session may run it, the
 monitoring session included); an unselected report without a comment is left for later, never a follow-up or a
-rejection; nobody acts on the council's opinion or on feedback about it.
+rejection; nobody acts on the council's opinion on its own or on feedback about it (only an explicit council-following
+pick or written instruction on the plan's own picker adopts its recommendations).
 
 ### Hold or unhold a plan ("hold plan X", "unhold plan X", "put X on hold", "take X off hold")
 

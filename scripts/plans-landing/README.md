@@ -136,7 +136,10 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
   product council's opinion, `{record, items: [{about, outcome, opinion}], why, differed}`, or to
   `{unavailable: <reason>}`. `record` is the decision record's path in the clone, from which the page copies the
   members' answers, and `outcome` is `confident`, `tentative` or `deadlocked`. The texts are shown as written, so use no
-  Markdown. Each opinion gets its own `council:<key>` picker after the plan's or effort's own, and nothing acts on it.
+  Markdown. Plans with an available opinion (not `unavailable`) also get two council-following choices alongside
+  `Approve` on their own plan picker (`approve-follow-council` and `approve-follow-council-confident`). Each opinion
+  still gets its own `council:<key>` feedback picker after the plan's or effort's own, and nothing acts on that feedback
+  picker.
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The
   command checks for the `## Review of <plan-slug>` heading. Check the contents against the current report yourself.

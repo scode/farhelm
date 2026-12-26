@@ -73,11 +73,13 @@ refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale
 refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the maintainer
 already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the untried case
 is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report,
-collapsed; then a picker with an "approve" choice and a free-text field; then, unless the plan is clean, the product
-council's opinion, with a picker of its own ("The council's opinion" below). Use the plan's slug as its stable picker
-id. The summary and the leftovers are the session's own clarified restatement of what the report and its Landing section
-raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings. The
-skill's Submit and wait mechanism collects the choices, comments and suggestions.
+collapsed; then a picker with an "Approve" choice — and, when the plan has an available council opinion, two more
+choices ("Approve and follow the council's recommendation" and "Go with the council's opinion where they are confident")
+— plus a free-text field; then, unless the plan is clean, the product council's opinion, with a picker of its own ("The
+council's opinion" below). Use the plan's slug as its stable picker id. The summary and the leftovers are the session's
+own clarified restatement of what the report and its Landing section raise (verified against the code or diffs whenever
+the report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
+comments and suggestions.
 
 For each effort that has one or more landed plans on the page, read `efforts/AGENTS.md` and the linked brief, and check
 `python3 -B scripts/todo-picker.py efforts` for anything already captured or queued for that effort. Review the
@@ -105,11 +107,19 @@ why.
 Act on each submission:
 
 - for a linked plan, apply "Reviewing an effort" below before any approval, including batch approval;
-- an "approve" pick is an approval (`queue approve`, as the approve item in this section says;
-  `scripts/plans-landing/landing.py approve` runs it for several plans in a row from a plain git clone);
-- a comment with an instruction is that instruction, whether or not "approve" is selected: a follow-up, a TODO.md entry
-  (in the bucket `plans/AGENTS.md`, "Follow-up TODO entries", names, unless the maintainer names another), a spec or
-  review-queue edit, a question to answer, or anything else it asks for;
+- `approve` ("Approve") approves the plan (`queue approve`, as the approve item in this section says;
+  `scripts/plans-landing/landing.py approve` runs it for several plans in a row from a plain git clone) without acting
+  on the council's opinion;
+- `approve-follow-council` ("Approve and follow the council's recommendation") approves the plan and carries out the
+  council's recommendations for it, including tentative recommendations (deadlocked items have no single recommendation
+  to carry out; leave them untouched or ask unless the maintainer says otherwise). Anything written in the plan's text
+  box can adjust or exempt items;
+- `approve-follow-council-confident` ("Go with the council's opinion where they are confident") approves the plan and
+  carries out only the items whose council outcome is `confident`, leaving `tentative` and `deadlocked` items untouched
+  (unless the plan's text box says otherwise);
+- a comment with an instruction is that instruction, whether or not an approve choice is selected: a follow-up, a
+  TODO.md entry (in the bucket `plans/AGENTS.md`, "Follow-up TODO entries", names, unless the maintainer names another),
+  a spec or review-queue edit, a question to answer, or anything else it asks for;
 - a `council:` pick, and anything written in its box, is feedback on the council ("The council's opinion" below). It is
   never an approval, an instruction or an effort decision;
 - an unselected report without a comment means the maintainer did not get to it. Leave it for later. It is never a
@@ -186,9 +196,11 @@ left. Verify the result with `python3 -B scripts/todo-picker.py check`.
 
 Every landed plan on the page that has leftovers, and every effort, comes with what the product council would have said
 about it (`product-council/AGENTS.md`). The maintainer asked for this on 2026-12-23 to see how the council does on real
-plans and to tell it where it's wrong. For now that is all it is for. Nobody acts on it, however confident it is. It
-never changes what the page says about a plan, what you recommend, which leftovers count as decisions, or what happens
-to a plan.
+plans and to tell it where it's wrong. The council never acts on its own, however confident it is, and its opinion never
+changes what the page says about a plan, what you recommend, or which leftovers count as decisions. Nothing in the
+`council:<slug>` feedback picker approves or instructs anything either. Only the maintainer's explicit choice on the
+plan's own picker (`approve-follow-council` or `approve-follow-council-confident`), or a written instruction in the
+plan's box, authorizes adopting the council's recommendations.
 
 Finish your own summaries, leftovers and effort recommendations first. Then put these questions to the council,
 following `product-council/.agents/convening.md`, with your clone's `main` as the commit:
