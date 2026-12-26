@@ -52,6 +52,9 @@ If Farhelm can't save a recording, it warns you while you speak. You can still s
 After a restart, the recording and its notice warn if the end or another part may be missing. If the disk stayed
 full, Farhelm may have been unable to save that warning either.
 
+When you quit, Farhelm waits briefly to delete local copies of recordings you discarded or it delivered. If deletion
+fails or takes too long, the recording can still come back as unsent.
+
 If you press Send while Farhelm is listening and macOS doesn't close the microphone within 10 seconds, Farhelm sends
 nothing, says so and keeps the recording, which may lack the last moment of speech. You can send it from its session or
 record again.

@@ -55,10 +55,11 @@ once confirmed (R-2P4J5).
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-37E83: One app-wide holder owns undelivered recordings, their files and their uploads, and outlives views and
   connection resets. The host supplies the folder. Files are 0600 in a 0700 folder: a versioned description, written
-  first and deleted last, and raw samples, appended off the main thread about every 100 ms. Quit writes nothing extra.
-  Start reads them, deletes nothing and sends nothing. On the first failed write, redraw to warn, stop appending and
-  mark later descriptions incomplete. At start treat a missing stop reason as incomplete too. Preserve that warning
-  across continuations (R-3J7J9).
+  first and deleted last, and raw samples, appended off the main thread about every 100 ms. A queued write never brings
+  back audio that was thrown away or delivered. Quit saves nothing extra. It only finishes removing such audio, as far
+  as GPUI's 200 ms allow and without waiting for uploads. Start reads the files, deletes nothing and sends nothing. On
+  the first failed write, redraw to warn, stop appending and mark later descriptions incomplete. At start treat a
+  missing stop reason as incomplete too. Preserve that warning across continuations (R-3J7J9).
 - R-QSGV2: Track the configured physical side through release. Any intervening key immediately cancels the gesture and
   leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
 
@@ -108,8 +109,9 @@ enforced_by: test:tests.rs::wav_preserves_signed_samples, test:tests.rs::ten_min
 
 The recorder passes on what it heard about every 100 ms from its worker, never from the audio callback, and whatever is
 left before it reports the end or an error. The holder keeps the samples in memory for as long as the recording exists
-and queues the same change for the disk. One writer applies the queue in order. Neither a chunk nor a successful write
-redraws anything. The first failed write does, so that the indicator and the bar can warn.
+and queues the same change for the disk. One writer applies the queue in order. It runs off the main thread, because
+GPUI blocks that thread while it waits for quit handlers. Neither a chunk nor a successful write redraws anything. The
+first failed write does, so that the indicator and the bar can warn.
 
 The description names the session by its full key (R-B37QE), with its title as last listed, the preamble in force, when
 the recording began, why it stopped and whether the session was proven gone (R-3J7J9). Once a host has the file, it also
@@ -125,7 +127,8 @@ After a failed write, stop appending to that recording's file, so that a gap can
 report the recording as not saved. Descriptions written after that say that the recording is incomplete, and so does a
 start for one without a reason. Nothing clears that, so that a later start can warn (R-3J7J9). The field is optional: an
 older app ignores it. Nothing retries it (R-DCCV6). Without a folder, recordings are in memory only and reported the
-same way. If a deletion fails, a window notice says that the recording will be offered again at the next start.
+same way. If a deletion fails, a window notice says that the recording will be offered again at the next start. During
+Quit only the failure is logged, because the window is closing.
 
 enforced_by: test:tests.rs::private_files_round_trip, test:tests.rs::version_one_descriptions_stay_readable,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_late_read_puts_the_bar_on_screen,
@@ -133,6 +136,10 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_append_war
 test:tests.rs::a_start_leaves_what_it_cannot_offer, test:tests.rs::half_a_sample_is_dropped,
 test:tests.rs::deleting_removes_the_samples_first, test:tests.rs::a_refused_write_keeps_the_recording_in_memory,
 test:tests.rs::without_a_folder_nothing_is_saved, test:tests.rs::a_failed_deletion_is_reported,
+test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup,
+test:tests.rs::quit_finishes_discard_in_order, test:tests.rs::quit_skips_writes_for_a_deleted_recording,
+test:tests.rs::quit_finishes_even_when_deletion_fails, test:tests.rs::quit_without_a_folder_is_ready_immediately,
+test:tests.rs::quit_waits_for_neither_writes_nor_uploads_without_a_removal,
 test:crates/farhelm-desktop/src/voice.rs::a_failure_delivers_the_last_audio_first, review
 
 ### R-QSGV2: A modifier used in a chord

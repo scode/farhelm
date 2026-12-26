@@ -14,12 +14,13 @@
 //! Nothing here sends a recording by itself.
 //!
 //! The samples are in memory for as long as the recording exists. The copy on disk is there for a quit or a crash, so
-//! it's written as the audio arrives and never at quit (R-PHJV3). A disk that refuses it costs only that protection: the
-//! recording goes on, and its bar says that quitting loses it.
+//! it's written as the audio arrives. Quit waits only for outstanding removals (R-PHJV3, R-37E83). A disk that refuses
+//! a save costs only that protection. The recording goes on, and its bar says that quitting loses it.
 
 use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
@@ -167,7 +168,9 @@ pub(crate) struct Recordings {
     all: Vec<Recording>,
     /// `None` keeps recordings in memory only, when the host has no folder to give.
     writes: Option<async_channel::Sender<(Uuid, Change)>>,
+    removals: Arc<Mutex<Removals>>,
     _writer: Option<Task<()>>,
+    _reports: Option<Task<()>>,
     /// Farhelm is closing ([`quit`]).
     quitting: bool,
 }
@@ -180,7 +183,9 @@ pub(crate) fn install(cx: &mut App) {
     let recordings = cx.new(|_| Recordings {
         all: Vec::new(),
         writes: None,
+        removals: Arc::default(),
         _writer: None,
+        _reports: None,
         quitting: false,
     });
     cx.set_global(Holder(recordings));
@@ -370,8 +375,8 @@ pub(crate) fn upload(
 /// session's host, and let the recording wait there with its path (R-D30DP). No queue orders it, since nothing gets
 /// typed when it lands.
 ///
-/// Farhelm closing drops the views too, and that isn't the user leaving one. Then nothing starts, and the next start
-/// says that the recording wasn't sent.
+/// Farhelm closing drops the views too, and that isn't the user leaving one. Then nothing starts, and the recording
+/// stays for the next start.
 pub(crate) fn upload_unattended(
     id: RecordingId,
     filename: String,
@@ -491,8 +496,8 @@ pub(crate) fn uploading(id: RecordingId, cx: &App) -> bool {
 }
 
 /// Farhelm is about to close. Quitting interrupts uploads (R-W5BYY), so releasing the views from here on must not start
-/// any ([`upload_unattended`]). One that lands during the shutdown could no longer be recorded, and the next start would
-/// offer the recording as if it had never been sent.
+/// any ([`upload_unattended`]). A delivery already underway can still reach the holder before the quit handler
+/// closes the queue.
 pub(crate) fn quit(cx: &mut App) {
     if let Some(recordings) = holder(cx) {
         recordings.update(cx, |recordings, _| recordings.quitting = true);
@@ -501,6 +506,30 @@ pub(crate) fn quit(cx: &mut App) {
 
 pub(crate) fn quitting(cx: &App) -> bool {
     holder(cx).is_some_and(|recordings| recordings.read(cx).quitting)
+}
+
+/// Wait for queued removals to finish or fail. With none pending the future is ready immediately.
+/// The writer drops saves queued after the last removal.
+///
+/// Close the queue only in the quit handler. A delivery can still arrive between the main window closing
+/// (which calls [`quit`]) and this point. GPUI gives the writer up to 200 ms and won't run foreground tasks
+/// meanwhile, so wait for the writer itself, never for its reports or for an upload.
+pub(crate) fn finish_deletions_on_quit(cx: &mut App) -> impl Future<Output = ()> + use<> {
+    quit(cx);
+    let writer = holder(cx).and_then(|holder| {
+        holder.update(cx, |recordings, _| {
+            recordings.writes.as_ref()?.close();
+            if removals(&recordings.removals).pending_removals == 0 {
+                return None;
+            }
+            recordings._writer.take()
+        })
+    });
+    async move {
+        if let Some(writer) = writer {
+            writer.await;
+        }
+    }
 }
 
 /// The connection to the helm was reset, which ends every upload (R-6YTCT). Keep the recordings, and send none of them
@@ -770,11 +799,24 @@ impl Recordings {
         self.write(id, Change::Append(samples));
     }
 
-    /// Queue a change for the disk. `false` when there is no folder.
+    /// Queue a change, returning false without a folder or after the queue closes.
+    /// Count a deletion before the writer can see it. Once [`take`] removes the recording, nothing can queue
+    /// another write for it, so the writer can forget its ID as soon as it handles the deletion.
     fn write(&self, id: Uuid, change: Change) -> bool {
-        self.writes
+        let deleting = matches!(change, Change::Delete);
+        if deleting {
+            let mut state = removals(&self.removals);
+            state.deleted.insert(id);
+            state.pending_removals += 1;
+        }
+        let queued = self
+            .writes
             .as_ref()
-            .is_some_and(|writes| writes.try_send((id, change)).is_ok())
+            .is_some_and(|writes| writes.try_send((id, change)).is_ok());
+        if deleting && !queued {
+            removals(&self.removals).finished(id);
+        }
+        queued
     }
 
     /// Read the folder, then write to it. One task does both, one step at a time: a recording's changes reach the disk
@@ -782,49 +824,28 @@ impl Recordings {
     fn open(&mut self, folder: Folder, cx: &mut Context<Self>) {
         let (writes, changes) = async_channel::unbounded::<(Uuid, Change)>();
         self.writes = Some(writes);
-        self._writer = Some(cx.spawn(async move |this, cx| {
-            let found = {
-                let folder = folder.clone();
-                cx.background_executor()
-                    .spawn(async move { folder.read() })
-                    .await
-            };
-            if this.update(cx, |this, cx| this.offer(found, cx)).is_err() {
-                return;
-            }
-            // Audio after a gap would run two parts together as if nothing were missing. Once a recording's file has
-            // failed, leave it at the part that was written.
-            let mut failed = HashSet::new();
-            while let Ok((id, mut change)) = changes.recv().await {
-                let deleting = matches!(change, Change::Delete);
-                if failed.contains(&id) {
-                    // The disk might take an ordinary stop after refusing audio. Mark that description,
-                    // even if it was queued before the failure came back. Never try an extra write.
-                    match &mut change {
-                        Change::Append(_) => continue,
-                        Change::Describe(description) => description.incomplete = true,
-                        Change::Delete => {}
-                    }
-                }
-                let folder = folder.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { folder.apply(id, &change) })
-                    .await;
-                if deleting {
-                    failed.remove(&id);
-                }
-                let Err(error) = result else {
-                    continue;
-                };
-                tracing::warn!(%id, %error, deleting, "could not update a saved voice recording");
-                if deleting {
-                    // The recording is gone from the app, so its bar can't say this.
-                    let _ = this.update(cx, |_, cx| {
-                        notices::post(Notice::VoiceInputFailed(NOT_DELETED.into()), cx);
-                    });
-                } else if failed.insert(id) {
-                    let _ = this.update(cx, |this, cx| this.not_saved(id, cx));
+        let (reports, received) = async_channel::unbounded();
+        self._writer = Some(cx.background_executor().spawn(write_recordings(
+            folder,
+            changes,
+            reports,
+            self.removals.clone(),
+        )));
+        self._reports = Some(cx.spawn(async move |this, cx| {
+            while let Ok(report) = received.recv().await {
+                if this
+                    .update(cx, |this, cx| match report {
+                        Report::Found(found) => this.offer(found, cx),
+                        Report::NotSaved(id) => this.not_saved(id, cx),
+                        // The recording is gone from the app, so its bar can't say this.
+                        Report::NotDeleted if !this.quitting => {
+                            notices::post(Notice::VoiceInputFailed(NOT_DELETED.into()), cx);
+                        }
+                        Report::NotDeleted => {}
+                    })
+                    .is_err()
+                {
+                    break;
                 }
             }
         }));
@@ -856,6 +877,81 @@ impl Recordings {
         if let Some(recording) = self.get_mut(id) {
             recording.saved = false;
             cx.notify();
+        }
+    }
+}
+
+/// The writer needs to know about a deletion even before it gets to it in the queue. Writing that recording's
+/// own backlog first could use up all of Quit's time.
+#[derive(Default)]
+struct Removals {
+    deleted: HashSet<Uuid>,
+    pending_removals: usize,
+}
+
+impl Removals {
+    /// A failed deletion is final too (R-DCCV6).
+    fn finished(&mut self, id: Uuid) {
+        self.deleted.remove(&id);
+        self.pending_removals -= 1;
+    }
+}
+
+/// The main thread takes this lock too. Never hold it over a file operation or an await.
+fn removals(shared: &Mutex<Removals>) -> MutexGuard<'_, Removals> {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Only these results need the main thread. The writer can finish even if nobody reads them.
+enum Report {
+    Found(Vec<Found>),
+    NotSaved(Uuid),
+    NotDeleted,
+}
+
+/// Keep the entire loop on the background executor so that Quit can wait for it (R-37E83).
+async fn write_recordings(
+    folder: Folder,
+    changes: async_channel::Receiver<(Uuid, Change)>,
+    reports: async_channel::Sender<Report>,
+    shared: Arc<Mutex<Removals>>,
+) {
+    let _ = reports.try_send(Report::Found(folder.read()));
+    let mut failed = HashSet::new();
+    while let Ok((id, mut change)) = changes.recv().await {
+        let deleting = matches!(change, Change::Delete);
+        {
+            let state = removals(&shared);
+            // Keep other recordings' writes ahead of the last deletion. Quit needn't wait for anything after it.
+            if changes.is_closed() && state.pending_removals == 0 {
+                break;
+            }
+            if !deleting && state.deleted.contains(&id) {
+                continue;
+            }
+        }
+        if failed.contains(&id) {
+            // Audio after a gap would run two parts together. The disk might take an ordinary stop after
+            // refusing audio. Mark that description even if it was already queued. Never try an extra write.
+            match &mut change {
+                Change::Append(_) => continue,
+                Change::Describe(description) => description.incomplete = true,
+                Change::Delete => {}
+            }
+        }
+        if let Err(error) = folder.apply(id, &change) {
+            tracing::warn!(%id, %error, deleting, "could not update a saved voice recording");
+            if deleting {
+                let _ = reports.try_send(Report::NotDeleted);
+            } else if failed.insert(id) {
+                let _ = reports.try_send(Report::NotSaved(id));
+            }
+        }
+        if deleting {
+            failed.remove(&id);
+            removals(&shared).finished(id);
         }
     }
 }

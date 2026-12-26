@@ -257,11 +257,14 @@ Whatever ends a recording other than Send or the user throwing it away leaves a 
 (R-PPJJJ, R-2P4J5). After quitting or a crash the next start offers it and sends nothing by itself.
 
 Delivered means that the host has the file and the prompt is in the agent's terminal (R-D30DP) or in the chat view's
-draft (R-27FD6; during composition, only the file). Then delete the copy on this computer. From then on the draft's own
-rules apply, so quitting can lose a draft (R-F8PMQ), while the file stays on the host (R-A24HN). Until then a failed,
-refused or cut-off upload brings the recording back with the reason. A recording sent to another session belongs to that
-one from then on, so it comes back there. While it uploads, its session says so and offers no buttons, or mentions it
-with a recording that waits there. No window notice shows it.
+draft (R-27FD6; during composition, only the file). Then delete the copy on this computer. Quit still finishes deleting
+what was discarded or delivered, in the short time it has and without waiting for uploads (R-WP6AH). A deletion that
+fails or takes longer goes unmentioned because the window is closing. The next start offers the recording again if its
+description and audio are still readable (R-37E83). After delivery the draft's own rules apply, so quitting can lose a
+draft (R-F8PMQ), while the file stays on the host (R-A24HN). Before delivery a failed, refused or cut-off upload brings
+the recording back with the reason. A recording sent to another session belongs to that one from then on, so it comes
+back there. While it uploads, its session says so and offers no buttons, or mentions it with a recording that waits
+there. No window notice shows it.
 
 Show it on its session's main surface where the recording status goes (R-EF4P7), without taking focus. Say why it was
 kept, how long it is and that it is saved on this computer. Offer Discard, a microphone choice, Continue and Send. Only
@@ -308,6 +311,12 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_choice_continues_only_the_recording_it_was_made_for,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
+test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_finishes_discard_in_order,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_skips_writes_for_a_deleted_recording,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_finishes_even_when_deletion_fails,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_without_a_folder_is_ready_immediately,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_waits_for_neither_writes_nor_uploads_without_a_removal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,

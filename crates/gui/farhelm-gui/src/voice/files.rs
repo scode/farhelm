@@ -279,7 +279,6 @@ pub(super) enum Change {
 
 /// The desktop app's `voice-recordings` folder. It needs no lock, because only one app at a time uses its state
 /// directory.
-#[derive(Clone)]
 pub(super) struct Folder(pub PathBuf);
 
 impl Folder {

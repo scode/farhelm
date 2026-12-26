@@ -411,7 +411,8 @@ impl Global for QuitWiring {}
 
 /// The microphone must stop even when macOS exits without running Drop.
 /// Hold the recorder directly so startup failures can quit before the GUI
-/// has installed its globals.
+/// has installed its globals. Tell the holder before cleanup that no upload
+/// may start. Only the local writer can still have work to finish afterwards.
 fn quit_handler(
     recorder: Rc<dyn voice::VoiceRecorder>,
     on_quit: Box<dyn FnOnce()>,
@@ -425,7 +426,7 @@ fn quit_handler(
             recorder.quit();
             on_quit();
         }
-        async {}
+        voice::recordings::finish_deletions_on_quit(cx)
     })
 }
 
@@ -514,7 +515,8 @@ mod tests {
     /// A hard exit skips destructors, so GPUI must tell the recorder to
     /// quit even with the window and the recorder both still referenced. The
     /// kept recordings have to know as well, or closing the views would start
-    /// uploads.
+    /// uploads. A delivery right before Quit must finish deleting the local
+    /// copy within the same quit handler.
     #[gpui::test]
     fn quit_stops_recording_before_host_cleanup(cx: &mut TestAppContext) {
         use std::cell::Cell;
@@ -544,6 +546,7 @@ mod tests {
 
         let probe = Rc::new(Probe(Cell::new(false)));
         let host = Rc::new(Cell::new(false));
+        let folder = tempfile::tempdir().unwrap();
         let recorder: Rc<dyn voice::VoiceRecorder> = probe.clone();
         let (_subscription, opening) = cx.update(|cx| {
             let stopped = probe.clone();
@@ -558,6 +561,7 @@ mod tests {
             );
             let mut startup = startup_without_host_values();
             startup.recorder = Some(recorder.clone());
+            startup.voice_recordings = Some(folder.path().to_owned());
             let opening = start(startup, cx).expect("the app state installs");
             assert!(Rc::ptr_eq(&voice::recorder(cx).unwrap(), &recorder));
             (subscription, opening)
@@ -567,7 +571,19 @@ mod tests {
             .expect("test window opens");
         assert!(!probe.0.get());
         assert!(!cx.update(|cx| voice::recordings::quitting(cx)));
+        let id = cx.update(|cx| voice::recordings::six_seconds("a", "", cx).0);
+        cx.run_until_parked();
+        assert!(folder.path().join(format!("{id}.pcm")).is_file());
+        assert!(folder.path().join(format!("{id}.json")).is_file());
+        cx.update(|cx| {
+            voice::recordings::append(id, vec![1], cx);
+            voice::recordings::sending(id, "a", None, cx).unwrap();
+            voice::recordings::delivered(id, cx);
+        });
+        // A random budget can give shutdown zero steps. Run only what a real Quit can run.
+        cx.executor().set_block_on_ticks(100..=100);
         cx.quit();
+        assert!(std::fs::read_dir(folder.path()).unwrap().next().is_none());
         assert!(host.get());
         assert!(cx.update(|cx| voice::recordings::quitting(cx)));
     }

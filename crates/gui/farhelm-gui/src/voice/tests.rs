@@ -431,6 +431,156 @@ mod saved {
         assert!(posted[0].text().contains("offered again"));
     }
 
+    /// Exercise GPUI's actual timed wait. It can return on timeout too, so check that the handler finished.
+    /// Don't settle foreground tasks after the removal. They wouldn't run during Quit either.
+    fn quit_with_removals(cx: &TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        // The default random budget can give the background executor zero steps.
+        cx.executor().set_block_on_ticks(100..=100);
+        let done = Rc::new(Cell::new(false));
+        let _registration = cx.update(|cx| {
+            let done = done.clone();
+            cx.on_app_quit(move |cx| {
+                let done = done.clone();
+                let finish = recordings::finish_deletions_on_quit(cx);
+                async move {
+                    finish.await;
+                    done.set(true);
+                }
+            })
+        });
+        cx.quit();
+        assert!(done.get(), "quit handler timed out");
+    }
+
+    /// A recording discarded just before Quit must be gone when GPUI returns. Writes for other recordings
+    /// ahead of the deletion still count, but Quit mustn't wait for the ones behind it.
+    #[gpui::test]
+    fn quit_finishes_discard_in_order(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = Folder(parent.path().to_owned());
+        let id = cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.0.clone(), cx);
+            recordings::begin(subject(), vec![1], cx).unwrap()
+        });
+        cx.run_until_parked();
+        assert_eq!(names(&folder), [format!("{id}.json"), format!("{id}.pcm")]);
+        let other = cx.update(|cx| {
+            recordings::append(id, vec![2], cx);
+            recordings::keep(id, Stopped::NotReady, cx);
+            let other = recordings::begin(subject(), vec![3], cx).unwrap();
+            // Closing the window marks the holder as quitting before the quit handler runs.
+            // A removal arriving in that interval must still reach the writer.
+            recordings::quit(cx);
+            recordings::discard(id, cx);
+            recordings::append(other, vec![4], cx);
+            other
+        });
+        quit_with_removals(cx);
+        assert_eq!(
+            names(&folder),
+            [format!("{other}.json"), format!("{other}.pcm")]
+        );
+        assert_eq!(folder.read()[0].samples, [3]);
+    }
+
+    /// Deleting a recording before the writer has run should skip its whole backlog. Even a successful
+    /// write followed by a successful deletion would leave the newly created directory behind.
+    #[gpui::test]
+    fn quit_skips_writes_for_a_deleted_recording(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("voice-recordings");
+        cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.clone(), cx);
+            let id = recordings::begin(subject(), vec![1], cx).unwrap();
+            recordings::keep(id, Stopped::NotReady, cx);
+            recordings::discard(id, cx);
+        });
+        quit_with_removals(cx);
+        assert!(!folder.try_exists().unwrap());
+    }
+
+    /// A disk that refuses a deletion during Quit mustn't keep the app open. Once the folder is readable
+    /// again, the next start still offers what the disk kept.
+    #[gpui::test]
+    fn quit_finishes_even_when_deletion_fails(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = Folder(parent.path().join("voice-recordings"));
+        let id = cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.0.clone(), cx);
+            recordings::begin(subject(), vec![1], cx).unwrap()
+        });
+        cx.run_until_parked();
+        assert_eq!(names(&folder), [format!("{id}.json"), format!("{id}.pcm")]);
+        // A regular file in the directory's place makes unlink fail even as root.
+        let parked = parent.path().join("parked");
+        std::fs::rename(&folder.0, &parked).unwrap();
+        std::fs::write(&folder.0, "").unwrap();
+        cx.update(|cx| recordings::take(id, cx).unwrap());
+        quit_with_removals(cx);
+        std::fs::remove_file(&folder.0).unwrap();
+        std::fs::rename(parked, &folder.0).unwrap();
+        let found = folder.read();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id.to_string(), id.to_string());
+        assert_eq!(found[0].samples, [1]);
+    }
+
+    /// Without a removal Quit owes the writer no time at all. Even one trip through the executor to wait
+    /// for an ordinary save would be more than the contract allows.
+    fn assert_quit_ready(cx: &TestAppContext) {
+        let finish = cx.update(recordings::finish_deletions_on_quit);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            std::pin::pin!(finish)
+                .as_mut()
+                .poll(&mut context)
+                .is_ready()
+        );
+    }
+
+    /// A deletion with nowhere to go mustn't leave Quit waiting for a writer that doesn't exist.
+    #[gpui::test]
+    fn quit_without_a_folder_is_ready_immediately(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            recordings::install(cx);
+            let id = recordings::begin(subject(), vec![1], cx).unwrap();
+            recordings::take(id, cx).unwrap();
+        });
+        assert_quit_ready(cx);
+    }
+
+    /// An unanswered upload and its queued writes mustn't delay Quit.
+    #[gpui::test]
+    fn quit_waits_for_neither_writes_nor_uploads_without_a_removal(cx: &mut TestAppContext) {
+        use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
+
+        let parent = tempfile::tempdir().unwrap();
+        let (mut requests, transfers) = FakeTransfers::new();
+        cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(parent.path().to_owned(), cx);
+            let id = recordings::begin(subject(), vec![1], cx).unwrap();
+            recordings::upload_unattended(
+                id,
+                "voice.wav".into(),
+                Some(transfers),
+                Undelivered::Switched,
+                cx,
+            );
+        });
+        let pending = requests.take();
+        assert!(
+            matches!(pending.as_slice(), [FakeTransfer::Upload { answer, .. }] if !answer.abandoned())
+        );
+        assert_quit_ready(cx);
+    }
+
     /// Without a folder there is no copy, and the bar may not claim one.
     #[gpui::test]
     fn without_a_folder_nothing_is_saved(cx: &mut TestAppContext) {

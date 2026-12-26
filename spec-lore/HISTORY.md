@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-3J7J9) Quitting right after Discard or delivery could bring the recording back as unsent. Quit waits for
+  local deletions, within the 200 ms GPUI allows. A failed or slow deletion can still leave a recording for the next
+  start. This follows the council's recommendation in
+  `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's approval of the
+  `dictation-kept-recording-follow-ups` plan.
+
 - 2026-12-26 (R-3J7J9, R-EF4P7) A failed save puts the recording at risk if Farhelm quits, but Send still has everything
   in memory. Only a later start warns about possibly missing audio. Continuing can't restore it. This follows the
   council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's
