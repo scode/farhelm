@@ -7,11 +7,10 @@
 //! environment hosts have no choices of their own (an environment's come from its recipe). Here's the TLDR of its
 //! rules:
 //!
-//! - **Shared pieces, own form.** The catalog read with its loading and Retry lines, the pickers and each agent's
-//!   endpoint draft are Settings' shared ones ([`crate::settings::named_credentials`], R-C5M7F, R-CNNSD); the words,
-//!   the layout and the save are this section's. The section does not depend on the recipe editor: those shared pieces,
-//!   through that one module, are all it has in common with it, so the dialog never carries the editor's state. It
-//!   never sees a secret: the helm's [`HostCredentialsView`] holds names and URLs only.
+//! - **Shared pieces, own form.** The catalog read with its loading and Retry lines, the pickers, endpoint drafts
+//!   and Claude Code warning come from [`crate::settings::named_credentials`] (R-C5M7F, R-CNNSD, R-8SJ0X). The
+//!   section keeps its own delivery advice, layout and save. It carries no recipe editor state and sees no secret.
+//!   See R-KRECB and R-M6FBY for the shape of the host's choices.
 //! - **The catalog is read once per opening**, when the dialog opens; a credential added in Settings while the dialog
 //!   stays open shows at its next opening.
 //! - **Drafts follow pushes until touched** (R-67WK1, R-RBT5F). Each choice (the GitHub token, each agent's mode, URL
@@ -862,6 +861,10 @@ impl HostCredentialsSection {
                         ),
                 )
                 .child(self.picker_group(&words.token, Some(agent), fields.token.value(), cx))
+                .children(match agent {
+                    Agent::Claude => Some(named_credentials::claude_endpoint_warning(cx)),
+                    Agent::Codex => None,
+                })
         });
         div()
             .id(words.id)

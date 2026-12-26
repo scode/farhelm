@@ -374,6 +374,189 @@ async fn the_host_holds_no_credential_or_marker() {
     end_runtime(&host, host_pid).await;
 }
 
+/// An address-only shell override would send the managed token to the wrong
+/// server. Change the file during startup to distinguish restoring this
+/// spawn's pair from reading the next one. Restart must pick up the change,
+/// including a tokenless selection and, finally, removal of the endpoint.
+#[farhelm_testtrace::test]
+async fn claude_endpoint_survives_shell_startup_and_refreshes_on_restart() {
+    use farhelm_proto::{LaunchHarness, LaunchSelection, SessionLaunch};
+    use farhelm_supervisor::agent_kind::AgentHooks;
+    use farhelm_supervisor::recipe_credentials;
+
+    const FIRST: &str = "https://first.example.invalid";
+    const SECOND: &str = "https://second.example.invalid";
+    const LEGACY: &str = "https://legacy.example.invalid";
+    const CLEARED: &str = "https://cleared.example.invalid";
+    const TOKEN: &str = "fictional-claude-token";
+    const SHELL_URL: &str = "https://shell.example.invalid";
+    const SHELL_TOKEN: &str = "fictional-shell-token";
+    let owned = farhelm_teststate::tempdir().unwrap();
+    let home = owned.path();
+    // Run Bash with just this fixture's startup file. The login shell's
+    // command still launches the real shim. Keep the stand-in agent at
+    // read after its marker so /proc observes the same exec.
+    let shell = script(
+        &home.join("login-shell"),
+        r#"[ "$1 $2 $3" = "-l -i -c" ] || exit 1
+exec /bin/bash --noprofile --rcfile "$HOME/startup" -i -c "$4""#,
+    );
+    let agent = script(
+        &home.join("claude"),
+        "printf 'CLAUDE-READY-%s\\n' \"$STARTUP\"\nIFS= read -r _",
+    );
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            agent_hooks: AgentHooks::None,
+            launch_shell: Some(shell.to_string_lossy().into_owned()),
+            launch_env: vec![
+                ("HOME".into(), home.to_string_lossy().into_owned()),
+                ("ANTHROPIC_BASE_URL".into(), "ambient".into()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), "ambient".into()),
+            ],
+            ..host_seams()
+        },
+    )
+    .await;
+    let path = recipe_credentials::host_file(h.state.path());
+    let snapshot = |url: &str, token: &str| {
+        serde_json::to_vec(&recipe_credentials::RecipeCredentials {
+            env: [
+                ("ANTHROPIC_BASE_URL".into(), url.into()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), token.into()),
+            ]
+            .into(),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    std::fs::write(&path, snapshot(FIRST, TOKEN)).unwrap();
+    std::fs::write(
+        path.with_extension("next"),
+        snapshot(SECOND, "farhelm-tokenless"),
+    )
+    .unwrap();
+    // A host can still have the empty token written by an older helm
+    // until the next successful delivery. An empty value is present.
+    std::fs::write(path.with_extension("legacy"), snapshot(LEGACY, "")).unwrap();
+    std::fs::write(path.with_extension("cleared"), snapshot(CLEARED, TOKEN)).unwrap();
+    // Only one launch is in flight. Copy its spec before the shim consumes
+    // it. Each startup marker also proves which URL arrived before the
+    // override and that the corresponding file change succeeded.
+    std::fs::write(
+        home.join("startup"),
+        format!(
+            r#"state={state}
+/bin/cp "$state"/launch/*.json "$HOME/spec" || exit 1
+case "$ANTHROPIC_BASE_URL" in
+    '{FIRST}')
+        /bin/mv "$state/agent-credentials.next" "$state/agent-credentials" || exit 1
+        export STARTUP=first ;;
+    '{SECOND}')
+        /bin/mv "$state/agent-credentials.legacy" "$state/agent-credentials" || exit 1
+        export ANTHROPIC_AUTH_TOKEN='{SHELL_TOKEN}' STARTUP=second ;;
+    '{LEGACY}')
+        /bin/mv "$state/agent-credentials.cleared" "$state/agent-credentials" || exit 1
+        export ANTHROPIC_AUTH_TOKEN='{SHELL_TOKEN}' STARTUP=legacy ;;
+    '{CLEARED}')
+        /bin/rm "$state/agent-credentials" || exit 1
+        unset FARHELM_LAUNCH_CLAUDE_BASE_URL
+        export STARTUP=cleared ;;
+    ambient)
+        export ANTHROPIC_AUTH_TOKEN='{SHELL_TOKEN}' STARTUP=none ;;
+    *) exit 1 ;;
+esac
+export ANTHROPIC_BASE_URL='{SHELL_URL}'
+"#,
+            state = shell_words::quote(&h.state.path().to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let program = agent.to_string_lossy().into_owned();
+    let launch = SessionLaunch::Agent {
+        custom_reporting: None,
+        selection: LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::Claude,
+            model: None,
+            effort: None,
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        },
+        start: vec![program.clone(), "{farhelm_args}".into()],
+        resume: Some(vec![
+            program,
+            "--resume".into(),
+            "{conversation}".into(),
+            "{farhelm_args}".into(),
+        ]),
+    };
+    let session = h
+        .client
+        .create_session_with_extras(
+            &home.to_string_lossy(),
+            launch,
+            None,
+            80,
+            24,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    h.sup
+        .record_conversation_for_test(&session.id, RESUMABLE_TEST_CONVERSATION)
+        .await;
+    for (startup, url, token) in [
+        ("first", FIRST, Some(TOKEN)),
+        ("second", SECOND, Some("farhelm-tokenless")),
+        ("legacy", LEGACY, Some("")),
+        // Clearing the private URL must neither prevent launch nor
+        // forward the remaining token to the shell's URL.
+        ("cleared", SHELL_URL, None),
+        ("none", SHELL_URL, Some(SHELL_TOKEN)),
+    ] {
+        if startup != "first" {
+            h.client.restart_session(&session.id, true).await.unwrap();
+        }
+        let host = agent_host(&h, &session.id).await;
+        // The previous launch's marker can still be in the scrollback.
+        wait_for_screen(&host, &format!("CLAUDE-READY-{startup}")).await;
+        if startup == "cleared" {
+            let screen = host.screen_tail(4096);
+            assert!(screen.contains("Farhelm couldn't apply the selected Claude Code endpoint"));
+            assert!(!screen.contains(TOKEN));
+        }
+        let child = host.status().child_pid;
+        let env = environ(child);
+        assert_eq!(env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some(url));
+        assert!(env.get("ANTHROPIC_AUTH_TOKEN").map(String::as_str) == token);
+        assert!(
+            !env.keys()
+                .any(|key| key.starts_with("FARHELM_LAUNCH_CLAUDE_"))
+        );
+        let pid = host_process(host.socket()).unwrap();
+        assert!(environ(pid).is_empty());
+        assert!(
+            !cmdline(pid)
+                .iter()
+                .chain(&cmdline(child))
+                .any(|arg| arg.contains(TOKEN))
+        );
+        assert!(
+            !std::fs::read_to_string(home.join("spec"))
+                .unwrap()
+                .contains(TOKEN)
+        );
+        if startup == "none" {
+            end_runtime(&host, pid).await;
+        }
+    }
+}
+
 /// A named Codex session recomposes its endpoint when it resumes the same thread. The real host passes the bearer
 /// through its child's environment without putting it in executable arguments, the shim's on-disk launch spec or the
 /// per-launch profile that carries the provider (R-T7RS3), and the user's own `config.toml` beside that profile stays

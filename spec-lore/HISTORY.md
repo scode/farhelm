@@ -56,6 +56,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   another app. In #6855 the maintainer chose to keep the audio on this computer when the ten minutes run out. Only a
   deliberate Send or stop-and-send gesture may start an upload.
 
+- 2026-12-26 (R-8SJ0X) The maintainer agreed with `product-council/decisions/2026-12-26-mixed-endpoints.md`. A shell
+  startup file that sets only the URL could pair a different server with the selected token. For managed Claude Code
+  starts and restarts, reapply both values together after shell startup. Warn about remaining conflicts without refusing
+  the launch. Leave manual terminal commands alone.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape

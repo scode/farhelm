@@ -181,22 +181,6 @@
   uninstalling and mention retained copies in the result. Keep existing retention behavior.
 - Execution: planned in `plans/queue/uninstall-retained-keys.md`
 
-## agent-endpoint-loses-to-host-settings.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. A startup script can replace the selected address after
-  Farhelm supplies settings. Sending a token elsewhere depends on the script and agent. No traffic was observed. No live
-  reproduction during triage.
-- Decision: On 2026-12-26, “Should Claude Code use the API address and token you chose in Farhelm if your shell sets a
-  different address?” settled this item. The maintainer chose “Set both values after shell startup — Have Farhelm’s
-  existing helper set the chosen URL and token immediately before it starts Claude Code. Warn about remaining conflicts
-  and still allow launch. Limit the work to this specific case. Medium change.” Make the selected Claude Code settings
-  win over shell startup files. Update R-8SJ0X.
-- Completion criteria: On managed launch and restart, use the existing helper after shell initialization to set both the
-  base URL and token from the same saved choice. Keep secrets out of arguments and logs. Explain that other agent
-  settings can still interfere. Allow launch. Leave manual terminal commands alone.
-- Execution: planned in `plans/queue/claude-endpoint.md`
-
 ## local-file-drop-gives-copy.md
 
 - Outcome: `fix spec`

@@ -19,10 +19,9 @@
 //!   there shows, and the draft and its chosen names stay as they are. In Add host, which has no pages to return to,
 //!   the editor reads it once.
 //!
-//! The catalog read with its loading and Retry lines, the picker with its "(unavailable)" choice, and the endpoint
-//! draft and mode are shared with an ordinary SSH host's credential choices in Host settings
-//! ([`crate::settings::named_credentials`], whose module docs hold those rules); the words, layout and save here are the
-//! recipe editor's own.
+//! The catalog read with its loading and Retry lines, the picker with its "(unavailable)" choice, the endpoint
+//! draft and mode and the Claude Code warning are shared with Host settings ([`crate::settings::named_credentials`],
+//! R-8SJ0X). The recipe editor keeps its own delivery advice, layout and save.
 
 use farhelm_proto::LaunchHarness;
 use farhelm_proto::credentials::CredentialKind;
@@ -376,6 +375,10 @@ impl Editor {
                         cx,
                     ))
                     .child(self.picker(Pick::Token(agent), &choice.token, cx))
+                    .children(match agent {
+                        Agent::Claude => Some(named_credentials::claude_endpoint_warning(cx)),
+                        Agent::Codex => None,
+                    })
                     .into_any_element(),
             ),
         };

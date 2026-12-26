@@ -5,7 +5,8 @@
 //! reach every host made from the recipe) and an ordinary SSH host's Credentials section in Host settings
 //! (`crate::hosts::settings`, whose choices reach that one host). They choose the same things the same way (R-C5M7F for
 //! the catalog reader; R-CNNSD for the picker's rules; R-R7KJH for the retained endpoint draft), so what they choose
-//! with lives here, while each form keeps its own words, layout and save.
+//! with lives here, including the warning both show at Claude Code's endpoint. Each form keeps its own delivery
+//! advice, layout and save.
 //! Nothing here sends a save or knows which form it is drawn in.
 //!
 //! - **Names, never values.** The catalog read (`GET /api/credentials`) returns names, kinds and uses; a picker offers
@@ -205,6 +206,18 @@ impl Catalog {
         }
         Vec::new()
     }
+}
+
+/// A successful delivery says nothing about which server receives a token. Keep that distinction beside the fields
+/// in both forms, including for screen readers (R-8SJ0X, R-R6TZG).
+pub(crate) fn claude_endpoint_warning(cx: &App) -> AnyElement {
+    const WARNING: &str = "Check Claude Code's own settings. A different URL there could send your token to the wrong \
+                           server. In terminal tabs, shell startup files can still override the URL or token.";
+    choices::help(WARNING, cx)
+        .id("claude-endpoint-warning")
+        .role(Role::Label)
+        .aria_label(WARNING)
+        .into_any_element()
 }
 
 /// What a picker is called and offers.

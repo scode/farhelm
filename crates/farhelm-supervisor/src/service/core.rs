@@ -16541,7 +16541,7 @@ impl Supervisor {
         preparation: Option<crate::launch::CheckoutPreparation>,
         initial_prompt: Option<(farhelm_proto::LaunchHarness, &str)>,
         setup_persistent_hooks: bool,
-        codex_endpoint: Option<&crate::recipe_credentials::CodexEndpoint>,
+        endpoint: Option<crate::agent_kind::LaunchEndpoint<'_>>,
         extra_instructions: Option<&str>,
     ) -> anyhow::Result<PreparedLaunch> {
         // Start and Restart share this boundary, but a refusal must name the
@@ -16628,9 +16628,14 @@ impl Supervisor {
             }
             None => None,
         };
-        // The descriptor can be written to the launch spec. The token goes through the terminal host's child
-        // environment below this boundary, using the same snapshot so a rotation cannot split the two. The hook and
-        // the injected environment name the same state directory even if the vendor strips variables.
+        // Keep the endpoint decision separate from the snapshot's secrets
+        // (R-1N0VC, R-SQYV8). A second read here could split a pair during rotation.
+        let (restore_claude_endpoint, codex_endpoint) = match endpoint {
+            Some(crate::agent_kind::LaunchEndpoint::Claude) => (true, None),
+            Some(crate::agent_kind::LaunchEndpoint::Codex(provider)) => (false, Some(provider)),
+            None => (false, None),
+        };
+        // The hook and the injected environment name the same state directory even if the vendor strips variables.
         let supervisor_sock = Self::socket_path(&self.state_dir);
         let (argv, env, hooked, hook_skip, shell_arguments, profile) = self.with_farhelm_args(
             argv,
@@ -16731,6 +16736,7 @@ impl Supervisor {
         // read this struct's own `status_file` field at all.
         let spec = LaunchSpec {
             container: None,
+            restore_claude_endpoint,
             require_grok_build: crate::launch::requires_grok_build(selection),
             argv: executable_argv,
             working_directory: Some(PathBuf::from(cwd)),
@@ -19168,7 +19174,7 @@ pub(crate) mod tests {
                     None,
                     Some((LaunchHarness::Codex, "PROMPT-TEXT")),
                     false,
-                    endpoint,
+                    endpoint.map(crate::agent_kind::LaunchEndpoint::Codex),
                     None,
                 )
                 .await
