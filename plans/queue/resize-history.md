@@ -274,25 +274,55 @@ and required history entries.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-26 (claim d65be8).
+### 2026-12-26: answer to a blocked question
 
-May an update shorten the scrollback of an existing terminal even if the program has printed nothing new?
+The question, as the executor put it:
 
-The decision to allow fewer long lines settles what new output can push out. It also sets the new replay floor. There is
-a separate upgrade consequence. The current limit is 12,000 display rows. For example, 12,000 full 400-column lines fit
-today. A budget of 2.4 million cells (12,000 ordinary 200-column lines) would keep about 6,000 of those long lines.
-After an update, half the history a user could scroll back to could be gone, even without resizing, a crash or a gap in
-the recorded output.
+> Blocked on 2026-12-26 (claim d65be8).
+>
+> May an update shorten the scrollback of an existing terminal even if the program has printed nothing new?
+>
+> The decision to allow fewer long lines settles what new output can push out. It also sets the new replay floor. There
+> is a separate upgrade consequence. The current limit is 12,000 display rows. For example, 12,000 full 400-column lines
+> fit today. A budget of 2.4 million cells (12,000 ordinary 200-column lines) would keep about 6,000 of those long
+> lines. After an update, half the history a user could scroll back to could be gone, even without resizing, a crash or
+> a gap in the recorded output.
+>
+> I recommend applying the same limit to existing terminals and showing the loss notice if older output no longer fits.
+> This keeps memory bounded consistently. The alternative is to preserve the older allowance until new output arrives.
+> That can take much more memory. Some terminals rebuild entirely from recorded output, with no saved screen. The
+> recording does not say which version showed it, so applying the older allowance on every recovery could bring back
+> output that had already fallen out of the new history.
+>
+> The approved replay rule (R-1S5V7) says “The replay floor is the current screen and the history within R-KXZG3's
+> content budget. The number of lines that fit varies with their contents.” May we add “On upgrade, the same budget
+> applies to previously retained history. If it no longer fits, show that earlier output was lost even when no new
+> output arrived”? Either way, resizing or changing text size alone must never evict history.
 
-I recommend applying the same limit to existing terminals and showing the loss notice if older output no longer fits.
-This keeps memory bounded consistently. The alternative is to preserve the older allowance until new output arrives.
-That can take much more memory. Some terminals rebuild entirely from recorded output, with no saved screen. The
-recording does not say which version showed it, so applying the older allowance on every recovery could bring back
-output that had already fallen out of the new history.
+The maintainer's answer:
 
-The approved replay rule (R-1S5V7) says “The replay floor is the current screen and the history within R-KXZG3's content
-budget. The number of lines that fit varies with their contents.” May we add “On upgrade, the same budget applies to
-previously retained history. If it no longer fits, show that earlier output was lost even when no new output arrived”?
-Either way, resizing or changing text size alone must never evict history.
+The landing monitor answered this on the maintainer's behalf (`plans/.agents/landing.md`, "Answering blocks"), and took
+the executor's recommendation.
+
+Yes. After an update, the new size limit also applies to the history that a terminal kept before the update. If some of
+that history no longer fits, Farhelm drops the oldest part and shows the same notice as when new output pushes older
+output out, even if the program has printed nothing new. This can only affect terminals with many very long lines. A
+terminal must still keep at least the current screen and 10,000 lines of up to 200 columns, so nobody loses ordinary
+history to the update.
+
+Resizing the window, changing the text size and switching to a hidden tab must still never drop history on their own.
+That holds before and after the update.
+
+Why: the maintainer already chose to allow fewer long lines and to say so when older output is lost. Keeping the old
+allowance for existing terminals would need much more memory. It could also bring back output that had already left the
+history, because the recording doesn't say which version of Farhelm showed it.
+
+The addition to the rule on scrollback across restarts and updates (R-1S5V7) is approved as the question words it: "On
+upgrade, the same budget applies to previously retained history. If it no longer fits, show that earlier output was lost
+even when no new output arrived." If the summary line of that rule would then promise too much, name this exception
+there too. Say in the changelog fragment that an update can shorten the history of terminals with very long lines. Test
+an update with history that fits, and one with history that doesn't.
+
+If the maintainer changes their mind later, that is a follow-up and no reason to stop this plan.
