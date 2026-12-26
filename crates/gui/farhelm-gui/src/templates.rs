@@ -17,7 +17,7 @@
 //!   to. No GPUI types.
 //! - [`armed`]: the sequence in the window: the prefix, the key capture, its cancels, the pill and Enter.
 //! - [`dispatch`]: the quick-launch dispatcher every shortcut ends in: it resolves the templates a shortcut names,
-//!   applies them to New's prefill, and starts the launch unseen or opens New.
+//!   applies them to intrinsic defaults, and starts the launch unseen or opens New.
 //! - [`save`]: Save as template's model, what the launcher offers to keep and what starts checked. No GPUI types.
 //! - [`save_panel`]: the launcher's inline Save as template panel, which the launcher draws and which saves.
 //! - [`rows`]: the template rows for a query, which the quick switcher's templates section, the launcher's `tl:` search

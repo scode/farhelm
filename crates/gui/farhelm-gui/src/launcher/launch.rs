@@ -46,7 +46,7 @@
 //!   to open (logged): the launch succeeded, and its row appears in the list. A failed run the helm marks as ending
 //!   without a known result, or a run that goes away, comes back with words saying so, and its notice says to check
 //!   Hosts rather than that nothing launched ([`LaunchNotice::EnvironmentUnknown`]).
-//! - **A quick launch being prepared** (`view::prepare_unseen`): a launcher made out of sight on New's prefill waits
+//! - **A quick launch being prepared** (`view::prepare_unseen`): an unseen draft with intrinsic defaults waits
 //!   here while its catalog read is out, before its templates are applied. It counts as busy, as a pending launch does
 //!   ([`busy`]): New, Clone and, on the page, the template shortcuts and the sequence prefix wait (R-2TKVM). Then it is
 //!   started through [`start`] like any other, or shown ([`reveal_prepared`]) under the same moved-on rule as a

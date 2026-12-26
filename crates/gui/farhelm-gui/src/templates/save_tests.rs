@@ -667,8 +667,10 @@ fn apply_template(draft: &mut LaunchDraft, template: LaunchTemplate) {
         &super::apply::Context {
             hosts: &hosts(),
             catalog: Some(&[]),
-            remembered: &Preferences::default(),
-            default_folder: &|_| "~".into(),
+            defaults: super::apply::Defaults::Launcher {
+                remembered: &Preferences::default(),
+                default_folder: &|_| "~".into(),
+            },
             known_recipes: &["web".into()],
         },
     )

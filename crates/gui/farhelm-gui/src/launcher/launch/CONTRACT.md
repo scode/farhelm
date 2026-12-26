@@ -121,7 +121,8 @@ launch: YOLO answer binding and what every create carries.
 - R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
   have no prompt.
 - R-GJ2XP: The desktop app and the helm share one literal conversation-selector check.
-- R-RH01T: Quick launch uses the same snapshot and submit path as New.
+- R-RH01T: Quick launch uses New's submission path. Every direct template launch outside New builds its snapshot from
+  intrinsic defaults and the ordered templates. In New the sequence edits the visible draft.
 
 ## Rules
 
@@ -222,6 +223,6 @@ enforced_by: review
 
 ### R-RH01T: Quick launch is New's path
 
-Beyond R-JAC03 (a direct quick launch uses New's launch path), quick launch uses the same snapshot as New.
+After composing the draft (R-JAC03), quick launch takes the same snapshot as New and submits it through the same checks.
 
 enforced_by: review

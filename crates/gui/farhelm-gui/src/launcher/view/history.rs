@@ -21,9 +21,9 @@
 //! - **New's folder default** (`LaunchDraft::folder_default`): New without the open session's folder starts in `~` and
 //!   waits for the first answer for its host, which seeds the folder the newest plain-folder launch started in
 //!   ([`remembered_folder`]); a failed read settles it on `~`. It is settled while drawing, and from the answer itself
-//!   for a quick launch prepared out of sight, which is never drawn. A re-read (a reconnect) never moves it again. While
-//!   a new environment or a managed checkout is chosen there is no host folder to seed, so the default stays undecided
-//!   and takes the history there is when the folder shows again.
+//!   for a hidden draft that waits for New's default (R-P2NN2), which is never drawn. A re-read (a reconnect) never
+//!   moves it again. While a new environment or a managed checkout is chosen there is no host folder to seed, so the
+//!   default stays undecided and takes the history there is when the folder shows again.
 //! - **The checkout configuration's revision** comes with every answer and goes to the managed-checkout destination
 //!   ([`Launcher::observe_checkout_config_revision`]), which asks for a new preview when it rises.
 //! - **Launches into new environments** are the helm's own history, not a host's (`GET
@@ -403,8 +403,9 @@ impl Launcher {
         let install = Install::of(view);
         // Which session counts as open. A launch the user cannot see was authorized by its press, so what they open
         // later can move focus but not the launch's folder: a hidden wake counts no session, since its press already
-        // left the folder to the host's history, and a quick launch out of sight counts the session open at the press
-        // (R-FB2G4). A New the user can see follows what is open now.
+        // left the folder to the host's history, and a hidden draft still waiting for New's default counts the
+        // session open at the press (R-P2NN2). Direct templates start settled and never get here (R-JAC03). A New
+        // the user can see follows what is open now.
         let open = if super::super::launch::wake_holds_launcher(self.id, cx) {
             None
         } else if self.quick_launch_unseen {

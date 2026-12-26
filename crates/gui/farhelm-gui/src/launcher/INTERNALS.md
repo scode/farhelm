@@ -37,9 +37,10 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
   while the form shows the host's folder, not a new environment's home or a managed checkout; a later re-read never
   reseeds it.
 - R-XH3G1: Launch waits for an untouched folder's default, except a Launch press that wakes a host uses the default
-  shown at the press; a hidden quick launch waits for history on the current connection.
-- R-P46SB: An unreadable recent-setups reply makes the default folder `~`, and a hidden quick launch then opens New with
-  an explanation instead of launching.
+  shown at the press. A hidden launch waits for history on the current connection only if its default uses history
+  (R-FB2G4).
+- R-P46SB: An unreadable recent-setups reply makes the default folder `~`, and a hidden launch relying on that history
+  then opens New with an explanation instead of launching.
 - R-JDHR5: Whether the folder default is still waiting is part of the draft; a permission Undo restores it and it
   settles from the reply current then.
 
@@ -47,8 +48,9 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 
 - R-VZFNF: The wrapper prefix is a raw shell-style draft under More options; invalid text stays in the input and blocks
   launch or save rather than silently becoming no prefix.
-- R-56NCB: Switching agent type loads that type's remembered prefix words (a custom agent's are its registration's);
-  Clone, Replace with and recent setups use the prefix stored in their selection.
+- R-56NCB: Outside direct template application (R-JAC03), switching agent type loads that type's remembered prefix words
+  (a custom agent's are its registration's). Clone, Replace with and recent setups use the prefix stored in their
+  selection.
 - R-6928T: Restart with keeps its own raw prefix input and updates its selection only after the text parses, so an
   invalid edit cannot be sent.
 - R-9C8NF: The editable custom-flags text is kept separate from the parsed words, so malformed quotes stay repairable
@@ -192,6 +194,9 @@ test:folder_default_tests.rs::a_default_behind_a_managed_checkout_is_decided_on_
 
 ### R-XH3G1: Launch waits for the default
 
+The open-session and history defaults (R-0JG2N, R-BE3BQ, R-6F4V1) apply to ordinary New. A direct template launch starts
+with `~` already settled, even when it opens in New.
+
 enforced_by: test:folder_default_tests.rs::new_waits_for_the_hosts_last_folder_and_starts_there,
 test:folder_default_tests.rs::a_quick_launch_waits_out_of_sight_for_the_hosts_last_folder, review
 
@@ -214,7 +219,8 @@ enforced_by: test:view_tests.rs::a_wrapper_prefix_that_does_not_parse_is_said_at
 
 ### R-56NCB: Which prefix a switch loads
 
-A switch between two custom agents loads their remembered words the same way by hand or by template.
+In an open launcher, a switch between two custom agents loads their remembered words the same way by hand or by
+template. During a direct template launch the prefix stays as composed so far (R-KQFHG).
 
 enforced_by: test:draft_tests.rs::an_agent_switch_loads_its_remembered_wrapper,
 test:draft_tests.rs::each_custom_agent_loads_its_own_remembered_wrapper, review

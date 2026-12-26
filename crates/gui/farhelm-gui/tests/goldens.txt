@@ -410,10 +410,10 @@ linux/launcher-hook-setup--dark.png 969e3228e02902a203fec4108eeb070aa18d3b44
 linux/launcher-hook-setup--light.png 98c1e1c372453a9c3c788d3eb5d28f03c61f70ca
 linux/launcher-host-menu--dark.png 2f074e4fde4f0c17e6a8f13f08f3b2ec9aa08624
 linux/launcher-host-menu--light.png 17ee122210dd1501ea71d66b5ec7de6f4c750f6a
-linux/launcher-incomplete-custom-quick-launch--dark.png c02c8aa3fcba4de01e915b397afac806b4d469e7
-linux/launcher-incomplete-custom-quick-launch--light.png 861d8d75cb22b18ff03734f7ec063565266d673a
-linux/launcher-incomplete-template--dark.png e67c162bf04e4edb7f5cd59fba0f494eb555580e
-linux/launcher-incomplete-template--light.png b6405e8f9a02a17c0ff4b2d1b01af1a16cfd9be8
+linux/launcher-incomplete-custom-quick-launch--dark.png 237bd87866ced0f77c8fd4c4444c5b52edf798c3
+linux/launcher-incomplete-custom-quick-launch--light.png fa90fa88cbe732413fb09e369c7a9836fd27b04c
+linux/launcher-incomplete-template--dark.png 12808b9bd802b59aa82823a33e329c201823312a
+linux/launcher-incomplete-template--light.png 795d0143c4967707918e0bceed74c86e2146687c
 linux/launcher-late-wake-failure--dark.png e6a64fb58b0fb3efb0efdc6cb14e04463cba22e4
 linux/launcher-late-wake-failure--light.png 8adce9af5c2669fbb69f094dc7b195050aebd9b9
 linux/launcher-managed-checkout--dark.png 0443c942881c503b24caaadb02a21f44574b2878

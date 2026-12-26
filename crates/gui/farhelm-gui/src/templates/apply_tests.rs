@@ -103,8 +103,10 @@ impl Fixture {
         Context {
             hosts: &self.hosts,
             catalog: Some(&self.catalog),
-            remembered: &self.preferences,
-            default_folder: &default_folder,
+            defaults: super::apply::Defaults::Launcher {
+                remembered: &self.preferences,
+                default_folder: &default_folder,
+            },
             known_recipes: &self.recipes,
         }
     }
@@ -182,7 +184,7 @@ fn custom_agent_template_replays_the_saved_registration_and_effort() {
     );
 }
 
-/// A template that names a registered custom agent loads that registration's remembered wrapper prefix, replacing the
+/// In an open launcher a template naming a custom agent loads its remembered wrapper prefix, replacing the
 /// previous agent's the way picking the agent by hand does (`each_custom_agent_loads_its_own_remembered_wrapper` covers
 /// the hand pick); a wrapper the template names itself, or its explicit clear, overrides the remembered one.
 ///
@@ -209,6 +211,21 @@ fn a_templates_custom_agent_loads_that_registrations_wrapper() {
     let mut draft = new_draft();
     fixture.apply(&mut draft, &[pick("acme", None)]).unwrap();
     assert_eq!(draft.agent.wrapper, "acme-env");
+    // The same registrations in a direct launch get no prefix from memory. A switch must still keep
+    // the previous template's explicit prefix, even though a hand edit would replace it.
+    let direct = Context {
+        defaults: super::apply::Defaults::Direct,
+        ..fixture.context()
+    };
+    let mut fresh = new_draft();
+    apply(&mut fresh, &[pick("beta", None)], &direct).unwrap();
+    assert!(fresh.agent.wrapper.is_empty());
+    let mut stacked = new_draft();
+    let first = pick("acme", Some(Some(vec!["from-template".into()])));
+    apply(&mut stacked, &[first, pick("beta", None)], &direct).unwrap();
+    assert_eq!(stacked.agent.custom_agent.as_deref(), Some("beta"));
+    assert_eq!(stacked.agent.wrapper, "from-template");
+
     draft.edit_wrapper("typed".into());
     fixture.apply(&mut draft, &[pick("beta", None)]).unwrap();
     assert_eq!(
@@ -540,9 +557,8 @@ fn the_launch_kind_applies_before_the_agent_type() {
     );
 }
 
-/// A template's agent type is a hand pick of that agent: it loads that agent's remembered wrapper prefix, exactly as
-/// choosing the agent by hand does (R-KQFHG: "Switching agent types or custom agents loads the new agent's remembered
-/// prefix").
+/// In an open launcher a template loads the chosen agent's remembered wrapper prefix just as
+/// choosing the agent by hand does (R-KQFHG). A direct shortcut skips this step.
 #[test]
 fn a_templates_agent_loads_its_remembered_wrapper_prefix() {
     let fixture = Fixture::new();

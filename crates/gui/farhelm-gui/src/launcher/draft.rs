@@ -528,9 +528,9 @@ impl Install {
 /// old launcher's words.
 pub const FOLDER_INSTALLATION_MOVED: &str = "This host now connects to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before launching.";
 
-/// Where New's folder default stands for the chosen host (R-FB2G4: New prefills "the selected session's directory when
-/// that session is on the target host's installation, else the directory of the newest recent setup on that
-/// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`"). The launcher
+/// Where New's folder default stands for the chosen host (R-FB2G4: ordinary New prefills the open session's directory
+/// when that session is on the target host's installation, else the directory of the newest recent setup on that
+/// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`). The launcher
 /// decides it once per opening and once per host change, from the first history answer available while the form shows
 /// that host's folder (`super::view::history`): not a new environment's home or a managed checkout. A later re-read
 /// never moves a folder the user is looking at.

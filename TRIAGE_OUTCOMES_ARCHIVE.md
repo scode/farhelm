@@ -83935,3 +83935,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the corrected guidance in the affected paths.
 - Execution: Implemented in `kmmqrmwo` on `plan/mac-uninstall-list/01-outcome`
   [#6882](https://github.com/scode/farhelm/pull/6882/changes).
+
+## quick-launch-inherits-last-approvals.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by inspection on main at `9657308c3`. Picking a template by name with Command-J starts from
+  New’s remembered permission mode. Selecting the agent loads its remembered wrapper command. The template replaces
+  these only when it supplies the fields. A template naming an agent can launch directly without either field. A prior
+  explicit YOLO choice can therefore carry over even when New never opens. The host’s separate YOLO confirmation still
+  applies. No live launch was performed.
+- Decision: On 2026-12-26 the maintainer identified this as a bug in direct template launches, independently of the
+  other reports in Q4. “That was never intended behavior, so if that is the case, that is an actual bug.” Distinguish a
+  fresh launch by name from adding a template to an open form or combining templates in order. The maintainer explicitly
+  extended the scope beyond mode and wrapper to every field, including the Emacs-style sequence. “The base launch, prior
+  to the first template being applied, needs to be whatever the intrinsic defaults are.” They explicitly required this
+  in the product spec. The sequence from outside New uses the same initial values as Command-J. Inside New it edits the
+  visible form instead.
+- Completion criteria: Specify in the product contract that Command-J and the Emacs-style sequence outside New start
+  from intrinsic defaults before the first template. Apply templates in order. An omitted field preserves the result so
+  far, never a value sourced from a previous launch. Selecting an agent during application must not reintroduce
+  remembered settings. Reconcile R-2ECM7, R-NJ651, R-JAC03, R-CM2KA, R-GGHZ4, R-ATHWC, R-RMC2Y and R-XTM9M. Address the
+  current open-session host and folder and recent-folder rules explicitly (R-8X97J and R-FB2G4). Use intrinsic defaults
+  for omitted fields, including the agent’s default mode and no remembered wrapper. Preserve the visible New form’s
+  choices when applying templates there, explicit template overrides and the host’s usual confirmation checks. Implement
+  and test both direct paths with different previous launches, active sessions and history, including explicit YOLO,
+  wrapper and folder choices. Verify that later templates override earlier ones and that a partial result opened in New
+  still starts from the same base.
+- Execution: `oxntkossskuqvpoznxvtuzvlzzunovlu`, `plan/fresh-template-base/01-outcome`,
+  https://github.com/scode/farhelm/pull/6884/changes

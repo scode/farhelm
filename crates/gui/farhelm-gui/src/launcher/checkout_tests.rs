@@ -3421,7 +3421,7 @@ fn quick_launch_into_a_checkout(
 }
 
 /// [`quick_launch_into_a_checkout`], from New's own prefill when `prefill` is set: with no session listed, so the
-/// prefill's folder default is the host's own and still pending, as a template shortcut's is with no session open.
+/// prefill's folder default is the host's own and still pending. Direct shortcuts already have a settled folder.
 fn quick_launch_into_a_checkout_from(
     cx: &mut TestAppContext,
     prefill: bool,

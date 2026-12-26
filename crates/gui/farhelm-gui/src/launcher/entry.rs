@@ -2,8 +2,8 @@
 //! button, the quick switcher's "New session named X" row, Cmd+N), Clone and Replace with (the row menu and the session
 //! header), Restart with (the header's Restart menu, with [`restart_with_unavailable`] for its greyed entry), what
 //! those surfaces need to draw their triggers, the YOLO question the sidebar's plain Replace asks
-//! ([`ask_yolo_for_replace`]), and what a quick launch needs: New's prefill as a draft, which it applies templates to
-//! before deciding whether to show it ([`new_prefill`]), New opened on a draft with a banner or a refusal
+//! ([`ask_yolo_for_replace`]), and what a quick launch needs: a fresh draft to apply templates to
+//! ([`direct_prefill`]), New opened on a draft with a banner or a refusal
 //! ([`open_with`]), and the open launcher, whose draft a shortcut applies to ([`open_launcher`]).
 //!
 //! R-FB2G4 and R-8X97J (working directory, host), R-EFS5P (Clone), R-VM3S6 (Cmd+N) and R-NS099 (the quick switcher's
@@ -30,10 +30,8 @@
 //! host, and New opened by the user ([`open_new`], [`open_new_named`]) preselects, once as it opens, the recipe and
 //! place of that session's environment for a fresh one (R-WF938), including when the user picks
 //! the quick switcher's New row, as the old launcher did for
-//! New opened without a prefill. A quick launch, which builds on [`new_prefill`], keeps its template's choices and
-//! New's defaults instead: preselecting there would send a template that names no placement into a fresh container
-//! beside a container session, its folder dropped for the container's home (decided by the launcher area on
-//! 2026-11-16).
+//! New opened without a prefill. A direct launch gets its placement only from its templates or the helm's own host
+//! (R-JAC03).
 //!
 //! The open session is read from the store, which holds it even while the sidebar's filter or host choice leaves it
 //! unlisted (the window's session query names the open session, and the helm keeps it in what it pushes), so New
@@ -138,7 +136,7 @@ pub fn open_new_named(name: &str, window: &mut Window, cx: &mut App) -> bool {
 
 /// The draft New opens on when the user opens it: [`new_prefill`], seeded with the environment the open session runs
 /// in, if it runs in one ([`environment_of`]), so New starts a fresh environment like it. Only New's own openings take
-/// this; a quick launch starts from [`new_prefill`] alone (see the module docs). `None` without a UI session.
+/// this. `None` without a UI session.
 fn new_beside_open_session(cx: &App) -> Option<LaunchDraft> {
     let mut draft = new_prefill(cx)?;
     let store = session::current_store(cx)?;
@@ -199,9 +197,16 @@ pub(crate) fn open_launcher(window: &Window, cx: &App) -> Option<Entity<Launcher
     shown.launcher.upgrade()
 }
 
-/// New's ordinary host and folder defaults for a quick launch. The template can set an environment explicitly,
-/// while the open environment seeds a fresh recipe only when the user opens New. See
-/// `CONTRACT/templates-quick-launch.md`, and `crate::templates::dispatch` for applying the template and dispatching.
+/// A direct shortcut can launch before the user sees any fields. Start it on the helm's own host, with home
+/// already settled and the permission left to the chosen agent (R-JAC03). A refusal opens the same draft.
+pub(crate) fn direct_prefill(cx: &App) -> Option<LaunchDraft> {
+    let store = session::current_store(cx)?;
+    let host = local_host(store.read(cx).collections());
+    Some(LaunchDraft::new(host, "~".to_owned(), None))
+}
+
+/// New's ordinary defaults before any environment preselection. The switcher's template section opens this form
+/// for editing and applies its pick there.
 /// Read from the store alone, so it is ready at once. `None` without a UI session. Unlike [`open_new`] it never brings
 /// back a waiting form and checks nothing about whether New may open; the caller decides that.
 pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
@@ -212,9 +217,9 @@ pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
     ))
 }
 
-/// The open session's row as the helm last listed it, or `None` with none open. Returned by value because a quick
-/// launch keeps the one that was open at the press ([`super::view::prepare_unseen`]): a session the sidebar's filter
-/// hides leaves the listing as soon as another is opened (R-GR6H6), so its key would no longer find it.
+/// The open session's row as the helm last listed it, or `None` with none open. A hidden draft waiting on New's
+/// folder default needs the row by value. A session the sidebar's filter hides leaves the listing as soon as
+/// another is opened (R-GR6H6), so its key would no longer find it.
 pub(crate) fn open_session(cx: &App) -> Option<SessionRow> {
     let store = session::current_store(cx)?;
     let key = local_state::selected(cx)?;
@@ -715,11 +720,10 @@ pub(super) fn local_host(collections: &Collections) -> Option<i64> {
         .map(|host| host.id)
 }
 
-/// The folder a draft seeds for `host` (R-FB2G4): "the selected session's directory when that
-/// session is on the target host's installation", else `~`, "which each host expands to its own home". New's prefill
+/// The folder ordinary New seeds for `host` (R-FB2G4): the open session's directory when that
+/// session is on the host's installation, else `~`, the host's own home. New's prefill
 /// and the host picker's re-seed of an untouched folder both take it, so picking another host and then the open
-/// session's again brings its folder back; so does a quick launch's template that changes the host, which re-seeds the
-/// folder the same way (`crate::templates::apply::Context::default_folder`).
+/// session's again brings its folder back. A template applied to the open launcher does the same.
 ///
 /// The step between those two, the host's own default from its launch history, arrives later, from the launcher's
 /// history read (`LaunchDraft::folder_default`); until it does, `~` stands in, and Launch waits for it.
@@ -733,7 +737,7 @@ pub(crate) fn default_folder(
 
 /// The folder of the session `open` when that session is on `host`'s installation: the first choice of
 /// [`default_folder`], which wins over the host's history without waiting for it. The caller says which session counts
-/// as open: the one open now ([`open_session`]), or for a quick launch out of sight the one open at its press.
+/// as open. A hidden draft using New's default takes the one open at the press. Direct templates skip this lookup.
 pub(crate) fn session_folder(
     collections: &Collections,
     open: Option<&SessionRow>,

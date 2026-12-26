@@ -28,29 +28,22 @@
 //!   included, is a [`Refusal`] routed by one function ([`refused`]).
 //! - **Applying.** The templates are applied all or nothing, through [`super::apply`], the only path by which a template
 //!   changes a draft, and always against the model catalog the launcher read: in the launcher to its draft, each press
-//!   or completed sequence its own refusal unit; on the page to New's prefill, in a launcher prepared out of sight
-//!   while its catalog read runs (`launcher::view::prepare_unseen`), which, for a launch, then also waits out of sight
-//!   for the host's launch history while New's folder default is pending and the templates chose neither a folder nor
-//!   a managed checkout.
+//!   or completed sequence its own refusal unit; on the page to intrinsic defaults in a launcher prepared out of
+//!   sight while its catalog read runs (`launcher::view::prepare_unseen`).
 //! - **Launching or showing** (the page). When the templates together supply what their launch kind needs (the shared
 //!   `stacked_quick_launch_eligible` fold), the draft is started without drawing the launcher, through its ordinary
 //!   submit path; otherwise New is shown with the draft and the banner the origin calls for ([`incomplete_banner`]). A
-//!   refusal shows New on its prefill saying why. From the submit on, the outcome is the launcher's: success opens the
+//!   refusal opens the fresh draft with a reason. From the submit on, the outcome is the launcher's: success opens the
 //!   session unless the user moved on, and a refusal brings the launcher back with its draft or offers it in a notice.
 //!   Nothing here watches the reply. A launch started or New shown from the page also brings the sidebar back from
 //!   its Hosts panel to Sessions (`session_list::show_sessions`), as the old app's quick launch did through the list's
 //!   New, so the session the press started is where the user can see it; Templates opened with a hint leaves the
 //!   panel as it was.
 //!
-//! On the page a press waits for the catalog. A press that launches out of sight then also waits for the host's launch
-//! history while New's folder default is pending (no session open on the host) and the templates chose neither a
-//! folder nor a managed checkout: its newest plain-folder launch names the folder, and a failed read shows New saying
-//! so (`launcher::view`'s quick-launch folder wait). A press that shows New does not wait for it there. Presses that
-//! land in the launcher while its catalog read is out wait for it in order (`Launcher::apply_batch`). The templates
-//! and bindings are resolved at the press; the hosts, remembered wrapper prefixes and default folders they are applied
-//! against are read from the store when they apply, which for a press that waited is a frame or two later and
-//! fresher. The exception is the open session, whose folder New may default to: a launch out of sight counts the one
-//! that was open at the press, whatever the user opens while it waits (R-P2NN2).
+//! Resolve templates and bindings at the press, and check hosts and recipes once the catalog arrives (R-P2NN2).
+//! On the page an omitted folder means home on whichever host the sequence ends up choosing. History never enters
+//! that decision, even if the result opens in New. In an open launcher, batches wait for the catalog in order
+//! (`Launcher::apply_batch`) and use the ordinary defaults for hand edits when they apply.
 //!
 //! The banner New opens with goes about six seconds after the templates applied, or at the user's first edit (R-S53ZM,
 //! which the sequence's banner follows); the launcher keeps that deadline (`launcher::view::BANNER_SHOWS_FOR`).
@@ -59,9 +52,7 @@
 //! New at once and applies the template there as a press in the open launcher does, never launching.
 
 use farhelm_proto::launcher::{LaunchTemplate, stacked_quick_launch_eligible};
-use farhelm_proto::ui_channel::{
-    Availability, Collection, HostView, PREFERENCES_KEY, Preferences, SessionRow,
-};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use gpui::{App, Entity, Window};
 
 use super::sequence::{self, Binding, Refusal};
@@ -76,7 +67,8 @@ use crate::launcher::view::{BatchApplied, Launcher, Note, Prepared};
 use crate::launcher::{self, entry};
 use crate::{layers, session, session_list};
 
-/// Where a quick launch came from. It decides only the banner New shows when the templates cannot launch on their own:
+/// Where a quick launch came from. All direct origins share defaults. They differ in the banner New shows when
+/// the templates cannot launch on their own:
 /// a number key's explains the sequence prefix, a sequence's speaks of the combined setup (it already used the prefix),
 /// and the rest say the template needs more choices (R-4FH5Z, R-S53ZM, R-KANNM; the old
 /// `QuickLaunchOrigin::incomplete_banner`).
@@ -90,7 +82,7 @@ pub enum Origin {
     Sequence,
     /// A pick in the Cmd+J template list.
     TemplateList,
-    /// The quick switcher: its Quick launch row, or a pick in its templates section.
+    /// The quick switcher's Quick launch row. Its template section shares the banner but only opens New.
     Switcher,
 }
 
@@ -137,7 +129,7 @@ pub fn dispatch(origin: Origin, references: &[Reference], window: &mut Window, c
 /// Show `refusal` where the shortcut was pressed, changing no draft: in the open launcher as its refusal with
 /// [`Refusal::launcher_sentence`] (R-Y78T9: "A missing mark or failed read shows its refusal where `tl:` does, without
 /// opening Templates"); on the page, Templates with the binding hint when [`Refusal::hint`] names one, otherwise New
-/// on its prefill with "Not launched." and [`Refusal::sentence`]. Call it from the press's handler. Nothing happens
+/// with intrinsic defaults, "Not launched." and [`Refusal::sentence`]. Call it from the press's handler. Nothing happens
 /// where [`dispatch`] would do nothing, and a New form waiting for the user comes back in place of the refusal.
 pub(super) fn refused(refusal: &Refusal, window: &mut Window, cx: &mut App) {
     if let Some(launcher) = entry::open_launcher(window, cx) {
@@ -154,7 +146,7 @@ pub(super) fn refused(refusal: &Refusal, window: &mut Window, cx: &mut App) {
             super::open_with_hint(hint, &mark, window, cx);
         } else {
             let note = Note::Refusal(not_launched(&refusal.sentence()));
-            if let Some(draft) = entry::new_prefill(cx)
+            if let Some(draft) = entry::direct_prefill(cx)
                 && entry::open_with(draft, Some(note), window, cx)
             {
                 session_list::show_sessions(window, cx);
@@ -282,8 +274,7 @@ fn apply_in_launcher(
     catalog: Catalog<'_>,
     cx: &App,
 ) -> Result<BatchApplied, HostSentence> {
-    let open = entry::open_session(cx);
-    apply_from_store(draft, templates, catalog, open.as_ref(), cx)
+    apply_from_store(draft, templates, catalog, Base::Launcher, cx)
         .map(|applied| BatchApplied {
             notice: applied.notice,
             note: None,
@@ -348,8 +339,7 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
     launcher.update(cx, |launcher, cx| {
         launcher.apply_batch(
             move |draft, catalog, cx| {
-                let open = entry::open_session(cx);
-                apply_from_store(draft, &templates, catalog, open.as_ref(), cx)
+                apply_from_store(draft, &templates, catalog, Base::Launcher, cx)
                     .map(|applied| BatchApplied {
                         notice: applied.notice,
                         note: banner,
@@ -415,7 +405,7 @@ fn on_page(window: &mut Window, cx: &mut App) -> bool {
         && entry::quick_launch_or_waiting_new(window, cx)
 }
 
-/// The page's half of [`dispatch`]: resolve, then prepare New's prefill out of sight, apply once the catalog is read,
+/// The page's half of [`dispatch`]: resolve, then prepare a fresh draft out of sight, apply once the catalog is read,
 /// and launch unseen or show New saying why not.
 fn on_the_page(
     origin: Origin,
@@ -428,17 +418,13 @@ fn on_the_page(
         Ok(templates) => templates,
         Err(refusal) => return refused(&refusal, window, cx),
     };
-    let Some(draft) = entry::new_prefill(cx) else {
+    let Some(draft) = entry::direct_prefill(cx) else {
         return;
     };
     let launches = stacked_quick_launch_eligible(templates.iter().map(|template| &template.fields));
-    // The session of the press (R-P2NN2): the catalog may answer after the user has opened another. It only seeds the
-    // folder of a host the templates switch to. The launcher decides that folder again before it launches
-    // (`Launcher::settle_folder_default`), by the copy `prepare_unseen` takes in this same press, so the two agree.
-    let open = entry::open_session(cx);
     let finish = move |draft: &mut LaunchDraft, catalog: Catalog<'_>, cx: &App| {
-        match apply_from_store(draft, &templates, catalog, open.as_ref(), cx) {
-            // The draft is untouched: New shows its prefill.
+        match apply_from_store(draft, &templates, catalog, Base::Direct, cx) {
+            // The draft is untouched, so New shows the same intrinsic defaults.
             Err(refusal) => Prepared::Show {
                 note: Note::Refusal(not_launched(&[Part::Host(refusal)])),
                 notice: None,
@@ -556,16 +542,18 @@ fn stored_templates(cx: &App) -> Vec<LaunchTemplate> {
         .unwrap_or_default()
 }
 
-/// Apply `templates` to `draft` with [`apply::apply`], against `catalog` and what the store holds now: the hosts, the
-/// remembered wrapper prefixes, New's folder for a host a template switches to, and the recipe catalog an environment
-/// placement is checked against. All of them or, with its refusal sentence, none. That folder can come from the open
-/// session, and `open` is the session that counts as open: the current one for a launcher the user sees, the one at the
-/// press for a launch out of sight.
+/// All direct origins share a base. Only edits in a launcher can draw defaults from the store.
+enum Base {
+    Direct,
+    Launcher,
+}
+
+/// Apply the batch atomically against the current hosts and recipes.
 fn apply_from_store(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
     catalog: Catalog<'_>,
-    open: Option<&SessionRow>,
+    base: Base,
     cx: &App,
 ) -> Result<apply::Applied, String> {
     let Some(store) = session::current_store(cx) else {
@@ -578,11 +566,22 @@ fn apply_from_store(
         .into_iter()
         .cloned()
         .collect();
-    let remembered = collections
-        .get::<Preferences>(PREFERENCES_KEY)
-        .cloned()
-        .unwrap_or_default();
-    let default_folder = |host| entry::default_folder(collections, open, host);
+    let default_folder =
+        |host| entry::default_folder(collections, entry::open_session(cx).as_ref(), host);
+    let remembered;
+    let defaults = match base {
+        Base::Direct => apply::Defaults::Direct,
+        Base::Launcher => {
+            remembered = collections
+                .get::<Preferences>(PREFERENCES_KEY)
+                .cloned()
+                .unwrap_or_default();
+            apply::Defaults::Launcher {
+                remembered: &remembered,
+                default_folder: &default_folder,
+            }
+        }
+    };
     // Every snapshot carries the recipe catalog, and a press needs a snapshot, so it is never still loading here; an
     // unreadable one names no recipe.
     let known_recipes: Vec<String> = match Recipes::of(collections) {
@@ -592,8 +591,7 @@ fn apply_from_store(
     let context = apply::Context {
         hosts: &hosts,
         catalog,
-        remembered: &remembered,
-        default_folder: &default_folder,
+        defaults,
         known_recipes: &known_recipes,
     };
     apply::apply(draft, templates, &context)
