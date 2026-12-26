@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [in-flight 880e54] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
-- [pending] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
+- [in-flight 52e2b0] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
 - [pending] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
