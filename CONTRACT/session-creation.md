@@ -94,10 +94,10 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   source (accepted).
 - R-9811D: Accepted command text reaches Bash unchanged except for placeholders, so tilde, variables, globs, pipes and
   the rest keep their Bash meaning.
-- R-YQCPT: In the launcher's editable command fields, its Custom permission flags, its folder and an initial prompt the
-  user has edited, in the session name of Clone and Replace with, and in a template editor text field the user has
-  edited (R-FFS9P; not a custom agent's effort), a spelled-out invisible character such as `<U+200B>` stands for that
-  character.
+- R-YQCPT: On a user edit, in the launcher's editable command fields, its Custom permission flags, its folder, its
+  session name, its conversation selector and an initial prompt the user has edited, and in a template editor text field
+  the user has edited (R-FFS9P; not a custom agent's effort), a spelled-out invisible character such as `<U+200B>`
+  stands for that character. An untouched value keeps literal codes as text.
 - R-14MQV: Each placeholder must be its own unquoted Bash word and a whole word of the literal split; violations are
   refused at save and again at spawn.
 - R-9J7NV: Farhelm inserts each filled placeholder value as a single-quoted word, one word per argument for
@@ -290,6 +290,7 @@ Why: a title is a single-line label; a generated title comes from a legitimate d
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_title_with_control_characters_is_rejected_before_anything_is_stored,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::spelled_out_whitespace_reaches_the_title_check,
 test:crates/farhelm-supervisor/src/service/core.rs::a_title_derived_from_a_control_character_cwd_is_sanitized_not_refused
 
 ### R-34SJ0: The 64 KiB bound
@@ -447,6 +448,9 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_code_in_an_edited_mess
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_code_stored_as_text_becomes_its_character_only_when_its_field_is_edited,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_a_template_name_and_a_paste_but_launches_raw,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_hidden_character_in_a_conversation_is_visible_and_removable,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_typed_conversation_spelling_is_refused_before_launch,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_spells_out_the_hidden_characters_of_its_name,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::agent_launch_text_holding_invisible_characters_shows_escaped,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::copied_command_text_holding_invisible_characters_shows_escaped_and_editable,

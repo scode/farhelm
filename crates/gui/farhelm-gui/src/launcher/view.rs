@@ -913,7 +913,7 @@ impl Launcher {
         let present = |which: Input| which.present(&draft, &opened);
         let folder = field(&present(Input::Folder).text, window, cx);
         let name = field(&present(Input::Name).text, window, cx);
-        let conversation = field(&draft.conversation, window, cx);
+        let conversation = field(&present(Input::Conversation).text, window, cx);
         // The mode never changes while the launcher is open, so neither does this placeholder.
         conversation.set_placeholder(
             if draft.requires_conversation() {
@@ -1046,12 +1046,10 @@ impl Launcher {
                             launcher.folder_typed(window, cx);
                         }
                         launcher.edited(which, input.text(cx).to_string(), cx);
-                        // A typed or pasted invisible character can change how the field shows its value
-                        // (`shown_text`), so it is put in step at once rather than at the next resync.
-                        if which.shown_through_text_rules(&launcher.draft, &launcher.opened) {
-                            which.respell(&input, &launcher.draft, &launcher.opened, window, cx);
-                            launcher.sync_fields(window, cx);
-                        }
+                        // Respell before syncing the draft back to the fields. Replacing the whole field to show
+                        // a hidden character would lose the caret just as the user is typing beside it.
+                        which.respell(&input, &launcher.draft, &launcher.opened, window, cx);
+                        launcher.sync_fields(window, cx);
                     }
                     // R-9RDJC: "A held Enter never launches". A single-line field reports Submitted on every
                     // auto-repeat of Enter, and its `held` says which (buttons, the choices and the dialog's own
@@ -1491,7 +1489,7 @@ impl Launcher {
             }
         }
         let pairs = [
-            (&self.conversation, self.draft.conversation.clone()),
+            (&self.conversation, present(Input::Conversation).text),
             (&self.folder, present(Input::Folder).text),
             (
                 &self.custom_model,

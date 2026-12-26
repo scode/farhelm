@@ -838,9 +838,10 @@ impl LaunchDraft {
             host: None,
             expected_incarnation: None,
             cwd,
-            // A blank name asks for a generated one; any other name is sent byte for byte (old
-            // `optional_create_title` at the reference commit).
-            title: (!name.trim().is_empty()).then_some(name),
+            // Spaces alone ask for a generated name. Keep whitespace the field spells out, though. Otherwise a
+            // tab entered as `<U+0009>` would disappear before the title check could refuse it (R-EGXWB).
+            title: (!name.trim().is_empty() || crate::components::needs_escaping(&name, false))
+                .then_some(name),
             launch,
             command,
             prompt: self.active_prompt().map(str::to_owned),
