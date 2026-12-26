@@ -1114,10 +1114,8 @@ mod mac {
         );
     }
 
-    /// R-M3ANW: "In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal
-    /// scrolling cannot move controls under the native window buttons." Once the window is no wider than the sidebar
-    /// and the pane's floor (the old `width + 321` cutoff), the app bar runs across the whole window's top and both
-    /// panes start below it; a wider window keeps it in the sidebar's column.
+    /// The app bar floats clear of the scrolling row to protect the traffic lights (R-M3ANW). At 617 pixels
+    /// both panes still fit, but the narrowed sidebar already puts the window at the floating cutoff.
     #[gpui::test]
     fn in_a_narrow_window_the_app_bar_runs_above_both_panes(cx: &mut TestAppContext) {
         let (_fake, cx) = open(cx, &["s1"]);
@@ -1128,7 +1126,7 @@ mod mac {
             wide.right() <= sidebar.right(),
             "the premise: a wide window keeps it in the sidebar's column: {wide:?} in {sidebar:?}"
         );
-        let narrow = sidebar.size.width + px(321.);
+        let narrow = px(617.);
         cx.simulate_resize(size(narrow, px(600.)));
         test_support::redraw(cx);
         let bar = test_support::bounds(cx, "app-bar");
@@ -1137,6 +1135,8 @@ mod mac {
             (px(0.), px(0.), narrow)
         );
         let sidebar = drawn(cx, "sidebar");
+        assert_eq!(sidebar.size.width, px(296.));
+        assert_eq!(drawn(cx, "main-pane").right(), narrow);
         let top = test_support::bounds(cx, "session-header");
         assert!(
             sidebar.top() >= px(48.) && top.top() >= px(48.),

@@ -71,10 +71,15 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 - R-VJJZA: The sidebar resizes by dragging its right edge between 296px and 656px (default 396px), leaving the session
   column 240-600px (default 340px) beside the 56px rail.
-- R-CG77E: Double-clicking the sidebar edge resets the width; the focused separator steps by 10px with Left and Right.
-- R-HMEQP: The sidebar width is a helm preference shared by every client, written when a drag ends and on each
-  double-click or step.
-- R-3WZ1J: The main pane keeps a 320px floor; a narrower window scrolls horizontally.
+- R-CG77E: Double-clicking the sidebar edge resets the width. Left and Right on the focused separator step by 10px from
+  the narrowed width (R-3WZ1J). Right at the limit preserves a wider saved width.
+- R-HMEQP: The sidebar width is a helm preference shared by every client. Each double-click and step writes it, as does
+  a drag that ends at a different divider value. A drag or step at a narrow window's limit leaves a wider preference
+  alone (R-3WZ1J).
+- R-3WZ1J: The sidebar narrows temporarily to leave the main pane its 320px floor and 2px of clearance, down to a 296px
+  sidebar. The saved width returns when there is room. Divider drags and steps start at the narrowed width and stop at
+  the window's limit, both measured with the rail collapsed (R-629FX). A window too narrow for both minima scrolls
+  horizontally.
 - R-WDYX3: Expanding the rail adds 164px to the sidebar from the main pane, keeping the session column, but never below
   the main pane's floor; collapsing returns it.
 - R-629FX: The stored resize width and its range keep their meaning independent of rail expansion.
@@ -418,7 +423,8 @@ test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_drag_follows_every_move_writ
 ### R-CG77E: Resetting and stepping the width
 
 enforced_by: test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_double_click_resets_to_the_default_and_writes_it,
-test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_arrows_step_clamp_write_each_press_and_keep_focus
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_arrows_step_clamp_write_each_press_and_keep_focus,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::arrows_start_at_the_narrowed_width_and_preserve_a_wider_preference_at_the_limit
 
 ### R-HMEQP: The width is a helm preference
 
@@ -427,12 +433,28 @@ It starts at the default with the desktop app.
 enforced_by:
 test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_sidebar_draws_the_stored_width_and_follows_a_pushed_change,
 test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_drag_follows_every_move_writes_once_and_clamps_at_both_ends,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::arrows_start_at_the_narrowed_width_and_preserve_a_wider_preference_at_the_limit,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::dragging_from_the_narrowed_width_only_saves_a_visible_change,
 test:crates/farhelm-helm/src/preferences.rs::former_device_settings_are_sparse_validated_preferences
 
 ### R-3WZ1J: The main pane's floor
 
+Leave 322px for the main pane when possible so the divider clears the cutoff for the floating macOS header (R-M3ANW).
+With 656px saved in a 720px window the sidebar shows 398px. Narrowing or widening the window never writes the
+preference. The sidebar stops shrinking at 296px, so only windows narrower than 616px need horizontal scrolling.
+
+Divider drags and keyboard steps start from the width the window would show with the host rail collapsed, even when it's
+expanded (R-629FX). They stop at the widest sidebar the window can show that way, up to 656px. If the current width (the
+pending choice while a write is in flight, otherwise the saved width) is wider, a drag or step ending at that limit
+leaves it alone. That includes a drag to the left and back.
+
 enforced_by: test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_window_too_narrow_for_both_panes_scrolls_sideways,
-test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_main_pane_keeps_its_floor_at_the_minimum_window_with_the_widest_sidebar
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_main_pane_keeps_its_floor_at_the_minimum_window_with_the_widest_sidebar,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::widening_the_window_restores_the_saved_width_without_a_write,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::arrows_start_at_the_narrowed_width_and_preserve_a_wider_preference_at_the_limit,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::dragging_from_the_narrowed_width_only_saves_a_visible_change,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_drag_ends_at_the_limit_of_the_resized_window,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::a_partly_expanded_rail_keeps_its_extra_width_out_of_steps_and_drags
 
 ### R-WDYX3: Expanding the rail
 
@@ -448,6 +470,7 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::the_s
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::the_divider_sits_at_the_shown_edge_and_drags_the_stored_width,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::a_partly_expanded_rail_keeps_its_extra_width_out_of_steps_and_drags,
 review
 
 ### R-KC5PG: Templates beside New

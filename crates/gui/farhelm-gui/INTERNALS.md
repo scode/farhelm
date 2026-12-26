@@ -23,7 +23,7 @@ the foundation's files.
 **The sidebar's width hold**
 
 - R-Z9VG6: While the user moves the sidebar divider, and until the helm replies to its latest width write, the sidebar
-  shows the width the user set rather than the stored one.
+  shows the width the user set, narrowed to fit the window (R-3WZ1J), rather than the stored one.
 - R-TH7YZ: Only the latest width write's reply ends the sidebar's hold; a refused write falls back to the stored width,
   and a reset forgets the hold.
 

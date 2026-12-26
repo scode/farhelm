@@ -1,36 +1,28 @@
-# In a narrow window with the rail expanded, the sidebar's edge ignores drags but saves them
+# With host names showing, a drag can save a new width without moving the sidebar edge
 
 Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-A user keeps Farhelm at 800 pixels beside a browser with the host names showing. They grab the sidebar's edge to give
-the terminal more room and drag left. Nothing moves for the first 82 pixels, so they give up. At the minimum window
-width of 720 the edge does not move at all. Every attempt is still saved, and so is every press of Left or Right on the
-edge. Later, once the rail is collapsed or the window widened, the session list is much narrower than before for no
-reason they can recall.
+In an 800 px window with the default sidebar width and host names showing, drag the divider 50 px to the left. The edge
+stays put. Hide the host names and the session list is 50 px narrower than it was before the drag.
 
 ## Details
 
-`shown_width` (`crates/gui/farhelm-gui/src/sidebar.rs:112`) gives the larger of the stored width and the smaller of the
-stored width plus 164 and the window's width less 322, while the rail is expanded. Whenever the window caps the sum, the
-result does not depend on the stored width. At 720 pixels every stored width from 296 to 398 is shown as 398. At 800
-every one from 314 to 478 is shown as 478. For the default width of 396 the dead stretch begins below a window width of
-882. `Sidebar::drag` (line 214) and `Sidebar::step` (line 250) change and write the stored width by the pointer's travel
-or by 10 pixels, whatever is shown. The module documentation promises that the edge follows the pointer "while there is
-room" and does not discuss the other case.
+The window now limits the width used to start a drag or a keyboard step. The extra 164 px for host names still count
+only toward the displayed width. In `crates/gui/farhelm-gui/src/sidebar.rs`, `shown_width` has 478 px to work with in
+this example. Both 396 + 164 and 346 + 164 exceed that, so the sidebar shows 478 px either way. Pressing Left on the
+divider has the same problem in 10 px steps.
 
-Verify: `shown_width(296, true, 720)` and `shown_width(396, true, 720)` are both 398. The one test that drags with the
-rail expanded uses a roomy window.
+The remaining question is whether dragging or stepping should move the visible edge immediately when the window leaves
+room for only part of the expanded navigation rail. The stored width is independent of expansion (R-629FX). Changing how
+the gesture maps to that width needs a separate decision.
 
-Fix: while the window caps the width, start the drag or step from the stored width that matches the shown edge, so the
-edge moves at once. Not saving a gesture that changed nothing on screen would be the smaller step.
+With the default width this starts below 882 px. At 800 px, 82 px of leftward travel disappear. At 720 px, even the
+narrowest setting plus 164 px exceeds the 398 px available, so the edge cannot move at all.
 
-Suggested bucket: `other`. It needs an expanded rail and a narrow window, and a double-click on the edge resets the
-width. Confidence: confirmed from source and arithmetic; not executed.
+One option is to start from the setting that matches the drawn edge. A smaller change would skip saving a gesture that
+had no visible effect.
 
-Possible cover: R-629FX, R-WDYX3 and R-VJJZA (`CONTRACT/desktop-chrome-and-ui.md`) specify that the stored width is
-independent of the expansion. None mentions a drag with no visible result.
-
-This comes from the whole-product user-experience review at the reviewed commit, by source reading. Nothing was built or
-run.
+Suggested bucket: `other`. It needs an expanded rail and a narrow window. Double-click resets the width. The original
+whole-product user experience review confirmed this from source and arithmetic.
