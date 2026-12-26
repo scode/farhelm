@@ -7,7 +7,10 @@
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::HostView;
-use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer};
+use farhelm_proto::{
+    LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, RETIRED_CONTAINER_REASON,
+    RestartOffer,
+};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -834,13 +837,18 @@ fn recent_highlighted(cx: &mut VisualTestContext, id: &str) -> bool {
         .any(|node| node.element_id.as_deref() == Some(id) && node.selected == Some(true))
 }
 
-/// Put the retired setup beside a usable one so a refusal can be tested both alone and before a second choice.
-fn retired_and_usable_setups() -> serde_json::Value {
-    let mut retired = chosen(LaunchHarness::Codex, None, None, None);
-    retired.container = Some(
+/// `selection` with a retired container choice, which leaves Delete as the only thing its setup can still be used for.
+pub(super) fn retired_container(mut selection: LaunchSelection) -> LaunchSelection {
+    selection.container = Some(
         serde_json::from_value(json!({ "engine": "podman", "image": "old", "api_proxy_port": 1 }))
             .unwrap(),
     );
+    selection
+}
+
+/// Put the retired setup beside a usable one so a refusal can be tested both alone and before a second choice.
+fn retired_and_usable_setups() -> serde_json::Value {
+    let retired = retired_container(chosen(LaunchHarness::Codex, None, None, None));
     history(vec![
         launched("/tmp", &retired),
         launched("/tmp", &chosen(LaunchHarness::Claude, None, None, None)),
@@ -871,6 +879,84 @@ fn a_retired_container_setup_is_refused(cx: &mut TestAppContext) {
         if shown == Tab::Agent {
             test_support::click(cx, "launcher-reset");
             assert_eq!(name_of(cx, "launcher-search-refusal"), None, "after Reset");
+        }
+    }
+}
+
+/// Enter on a highlighted recent setup is a press of Launch, so when it is refused, a launch pressed before it must not
+/// go out by itself later: the user was just told that the last press did nothing (R-P8CTX). In Replace with, that
+/// launch would delete the old session. Specified, in New and in Replace with, with Enter on Grok Build 2.x waiting for
+/// its setup setting and a recent setup then highlighted: with no second Enter the launch goes out once the setting is
+/// read. With Enter on a setup that cannot be taken (one that can only be deleted, and in Replace with any setup), and
+/// with Enter on one that disappears because the window narrows, the search box says why and nothing is launched.
+#[gpui::test]
+fn a_refused_recent_setup_drops_a_launch_waiting_for_the_setup_setting(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, enter_on_grok};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Second {
+        NoPress,
+        Unusable,
+        Withdrawn,
+    }
+    // Grok's, since choosing an agent narrows the list to that agent's setups.
+    let retired = retired_container(chosen(LaunchHarness::GrokBuild, None, None, None));
+    for replace in [false, true] {
+        for second in [Second::NoPress, Second::Unusable, Second::Withdrawn] {
+            let case = format!("replace: {replace}, {second:?}");
+            let (opened, cwd, reason) = if replace {
+                let source = super::draft_tests::session(codex(None, None, None));
+                (
+                    LaunchDraft::replace_with("a", &source, Some(1)),
+                    "/src/project",
+                    "You can't change the destination during a replace.",
+                )
+            } else {
+                (
+                    LaunchDraft::new(Some(1), "/tmp".into(), None),
+                    "/tmp",
+                    RETIRED_CONTAINER_REASON,
+                )
+            };
+            let mut app = cx.new_app();
+            let (mut helm, cx) = launcher_with_hosts(&mut app, opened, fixture_hosts(&[0]));
+            answer_history(&mut helm, cx, &history(vec![launched(cwd, &retired)]));
+            let setting = enter_on_grok(&mut helm, cx);
+            test_support::click(cx, "launcher-search-row");
+            keys(cx, "down");
+            test_support::show_next_frame(cx);
+            assert_eq!(recent_selected(cx, 0), Some(true), "{case}: the premise");
+            match second {
+                Second::NoPress => {}
+                Second::Unusable => {
+                    keys(cx, "enter");
+                    assert_eq!(
+                        name_of(cx, "launcher-search-refusal").as_deref(),
+                        Some(reason),
+                        "{case}: the refused press says why"
+                    );
+                }
+                Second::Withdrawn => {
+                    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+                    // Raw input, so the Enter beats presentation of the narrow frame.
+                    cx.simulate_keystrokes("enter");
+                    assert_stale_choice(cx, "");
+                }
+            }
+            assert_eq!(
+                name_of(cx, "launcher-canceled"),
+                None,
+                "{case}: nothing was edited"
+            );
+            assert!(helm.commands().is_empty(), "{case}: still waiting");
+            answer_read(&mut helm, cx, setting, Some(true));
+            let launches = helm
+                .commands()
+                .iter()
+                .filter(|command| {
+                    command.path == "/api/sessions" || command.path.ends_with("/replace")
+                })
+                .count();
+            assert_eq!(launches, usize::from(second == Second::NoPress), "{case}");
         }
     }
 }

@@ -1311,10 +1311,6 @@ consequences.
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
-- [`enter-on-hook-agent-chip-never-launches.md`](enter-on-hook-agent-chip-never-launches.md) — Enter on the Grok or
-  Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
-  each Enter, so it never launches from there (R-YPHS5).
-
 - [`history-search-says-no-match-while-unread.md`](history-search-says-no-match-while-unread.md) — The recent setups
   beside the form show no Recent group and no reason when the host is offline or its history was not read (recent_rows,
   launcher/view/recents.rs; R-CHJ9S, R-0GZCQ).
@@ -1921,8 +1917,8 @@ consequences.
   Grok and Antigravity explains the lasting configuration change but never what declining costs, and Settings calls the
   same thing by other names.
 
-- [`launch-dead-during-setup-check.md`](launch-dead-during-setup-check.md) — After picking Grok or Antigravity, Launch
-  can stay grey for up to about twenty seconds with no reason shown when another host is slow.
+- [`launch-dead-during-setup-check.md`](launch-dead-during-setup-check.md) — After picking Grok or Antigravity, a
+  pressed Launch can wait for up to about twenty seconds with nothing shown when another host is slow.
 
 - [`setup-question-takes-search-typing.md`](setup-question-takes-search-typing.md) — After choosing Grok or Antigravity
   from the launcher's search with Enter, the setup question can take the keyboard, so the next word is lost and Enter

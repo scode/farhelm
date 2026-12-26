@@ -2950,6 +2950,56 @@ fn enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result(cx: &mut Te
     );
 }
 
+/// See [`enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result`]: when the setup cannot be used, that Enter
+/// is a refused press of Launch, and the launch that waited must not follow it (R-QHP63): the user was just told that
+/// the last press did nothing. Specified, with a setup of `acme/bar` highlighted that can only be deleted: without
+/// Enter the ready preview sends the guarded launch. With Enter the search box says why, no line speaks of a canceled
+/// launch, and the ready preview sends nothing.
+#[gpui::test]
+fn enter_on_an_unusable_recent_setup_ends_the_guarded_answers_wait(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{answer_history, chosen, history, launched, retired_container};
+    use farhelm_proto::{LaunchHarness, LaunchPermission, RETIRED_CONTAINER_REASON};
+
+    let mut setup = launched(
+        "/work/old-checkout",
+        &retired_container(chosen(
+            LaunchHarness::Codex,
+            None,
+            None,
+            Some(LaunchPermission::Guarded),
+        )),
+    );
+    setup["github_repo"] = json!({ "owner": "acme", "name": "bar" });
+    let ready = || preview_reply("/work/bar-1", "bar-1", 1);
+    for enter in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, yolo_checkout_draft());
+        // As above, the history makes the first preview stale.
+        answer_history(&mut helm, cx, &history(vec![setup.clone()]));
+        answer_preview(&mut helm, cx, 200, ready());
+        let preview = answer_guarded(&mut helm, cx);
+        test_support::click(cx, "launcher-search-box");
+        // Two calls, since Enter counts only from a frame that has shown the highlight.
+        test_support::keys(cx, "down");
+        assert_eq!(recent_selected(cx, 0), Some(true), "enter: {enter}");
+        if enter {
+            test_support::keys(cx, "enter");
+            assert_eq!(
+                name_of(cx, "launcher-search-refusal").as_deref(),
+                Some(RETIRED_CONTAINER_REASON)
+            );
+        }
+        assert_eq!(canceled_line(cx), None, "enter: {enter}");
+        helm.reply(preview.id, 200, Some(ready()));
+        settle(cx);
+        assert_eq!(
+            to(&sent(&mut helm, cx), "/api/sessions").len(),
+            usize::from(!enter),
+            "enter: {enter}"
+        );
+    }
+}
+
 /// See [`enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result`]: a setup that ran in a new container needs
 /// no preview, so the same key launches it at once. Specified: Enter on such a setup of `acme/bar` while the guarded
 /// launch waits sends that one environment create and no ordinary one, and the late answer to the ended launch's preview

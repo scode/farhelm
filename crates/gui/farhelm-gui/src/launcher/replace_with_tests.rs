@@ -583,7 +583,7 @@ fn replace_ignores_a_click_on_codex_after_a_template_selected_bash(cx: &mut Test
 }
 
 /// Give the chip focus without choosing it. A click would change the draft before the Enter under test.
-pub(super) fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
+pub(crate) fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
     for _ in 0..50 {
         if focused_id(cx).as_deref() == Some(id) {
             break;
@@ -680,6 +680,117 @@ fn offer_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     assert_eq!(read.path, "/api/agent-hook-setup/grok");
     helm.reply(read.id, 200, Some(json!({"enabled": false})));
     settle(cx);
+}
+
+/// Launch pressed while the setup setting is read replaces the old session once the read finds nothing to ask, without
+/// another press: that press was the confirmation of the delete (R-2PHC8). Specified, for Enter on Grok Build 2.x's
+/// button and for a click on Launch: no Replace before the answer and one after it. A second press that is refused (a
+/// click on Launch with an unfinished quote in the wrapper command, removed again before the answer) takes the first one
+/// back: nothing is replaced or deleted. It must be the refusal that does so, not an edit, so the canceled line stays
+/// away.
+#[gpui::test]
+fn replace_pressed_while_the_setup_setting_is_read_replaces_once(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read as answer_setting, enter_on_grok, grok_read};
+    for (click, refused) in [(false, false), (true, false), (false, true)] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(replace_with(cx, "a"));
+        assert!(replaces(&mut helm, cx).is_empty());
+        let read = if click {
+            test_support::click(cx, GROK);
+            let read = grok_read(&mut helm, cx);
+            test_support::click(cx, "launcher-launch");
+            read
+        } else {
+            enter_on_grok(&mut helm, cx)
+        };
+        if refused {
+            let hold = |cx: &mut VisualTestContext, held: Option<String>| {
+                cx.update(|_, cx| {
+                    let launcher = crate::layers::last_opened::<super::view::Launcher>(cx)
+                        .expect("a launcher is open");
+                    launcher.update(cx, |launcher, cx| {
+                        launcher.draft.edit_wrapper(held.unwrap_or_default());
+                        cx.notify();
+                    });
+                });
+                settle(cx);
+            };
+            hold(cx, Some("env 'open".into()));
+            assert!(
+                !super::view_tests::has_node(cx, "launcher-canceled"),
+                "the premise: no edit ended the first press"
+            );
+            test_support::click(cx, "launcher-launch");
+            assert!(shown_refusal(cx).is_some(), "the premise: refused");
+            hold(cx, None);
+        }
+        // The helm answers in order, so what was sent meanwhile is answered after the setting.
+        let meanwhile = helm.commands();
+        assert!(
+            meanwhile
+                .iter()
+                .all(|command| !command.path.ends_with("/replace")),
+            "nothing is replaced before the answer: {meanwhile:?}"
+        );
+        answer_setting(&mut helm, cx, read, Some(true));
+        for command in &meanwhile {
+            answer_read(&mut helm, command);
+        }
+        let sent = replaces(&mut helm, cx);
+        assert_eq!(sent.len(), usize::from(!refused), "{sent:?}");
+    }
+}
+
+/// The remembered press may end only what its frame warned about. Specified: a's agent has exited when Enter is pressed
+/// on Grok Build 2.x, and a is listed as running again. If that comes during the read, the Replace still says that it
+/// covers an ended agent only, so the host refuses it. If it comes in the instant before the press, with no frame
+/// between, the press is ignored and nothing is sent.
+#[gpui::test]
+fn a_replace_that_waited_for_the_setup_setting_keeps_the_warning_it_showed(
+    cx: &mut TestAppContext,
+) {
+    use super::view_tests::{GROK, answer_read as answer_setting, grok_read};
+    for before_the_press in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(replace_with(cx, "a"));
+        a_exits(&mut helm, cx);
+        assert_eq!(name_of(cx, "launcher-source-warning"), None);
+        assert!(replaces(&mut helm, cx).is_empty());
+        tab_to_chip(cx, GROK);
+        test_support::show_next_frame(cx);
+        let running = change(
+            listing_meta(&["a", "b", "c", "d"], 6, false),
+            &[session("a").host(9)],
+            &[],
+        );
+        if before_the_press {
+            helm.push(running);
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+        } else {
+            keys(cx, "enter");
+            helm.push(running);
+        }
+        test_support::show_next_frame(cx);
+        assert!(name_of(cx, "launcher-source-warning").is_some());
+        let read = grok_read(&mut helm, cx);
+        answer_setting(&mut helm, cx, read, Some(true));
+        let sent = replaces(&mut helm, cx);
+        if before_the_press {
+            // The new warning was drawn for the key but never shown, so the press covers no source and is ignored.
+            assert!(sent.is_empty(), "{sent:?}");
+        } else {
+            let [replace] = &sent[..] else {
+                panic!("one Replace, not {sent:?}");
+            };
+            assert_eq!(
+                replace.body.as_ref().unwrap()["only_if_nothing_alive"],
+                json!(true)
+            );
+        }
+    }
 }
 
 /// A template can add an initial prompt without changing Grok, the destination or the source warning.

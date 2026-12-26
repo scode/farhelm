@@ -418,9 +418,10 @@ impl Launcher {
 }
 
 /// What changed under a question, so that its answer could start nothing: the YOLO question (R-Y0FQK) or the one that
-/// offers Restart setup (R-5BEXS). The launcher keeps which one it was and not the finished sentence, because the
-/// sentence names the main button, whose name can change while the sentence is shown: Restart with's is "Restart" or
-/// "Stop and restart" as its agent stops or starts working (R-V600X).
+/// offers Restart setup (R-5BEXS). A press that waited for the setup setting is held to the same (R-P8CTX), and uses
+/// the setup offer's words. The launcher keeps which one it was and not the finished sentence, because the sentence
+/// names the main button, whose name can change while the sentence is shown: Restart with's is "Restart" or "Stop and
+/// restart" as its agent stops or starts working (R-V600X).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StaleAnswer {
     /// The host may be another installation now. Both answers explain that in the same words, since only a current
@@ -428,10 +429,11 @@ pub enum StaleAnswer {
     Installation,
     /// The host is the same but the launch is not the one shown with the YOLO question.
     Launch,
-    /// The launch is not the one shown with the setup offer. Its words do not blame the session's settings, as
-    /// [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can move by itself.
+    /// The launch is not the one shown with the setup offer or at the press. Its words do not blame the session's
+    /// settings, as [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can
+    /// move by itself.
     Setup,
-    /// The registered custom agents are not the ones listed beside the setup offer.
+    /// The registered custom agents are not the ones listed then.
     CustomAgents,
     /// A permanent YOLO answer's host write is still out, and no launch may pass it.
     YoloSaving,

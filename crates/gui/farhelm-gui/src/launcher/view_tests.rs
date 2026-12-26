@@ -22,7 +22,7 @@ use crate::components::{EditCommand, Role, TextInputState};
 use crate::focus::Mark;
 use crate::layers;
 use crate::main_view::MainView;
-use crate::session_list::tests::{listing, preferences, session};
+use crate::session_list::tests::{change, listing, listing_meta, preferences, session};
 use crate::test_support::{self, focused_id, keys, meta, settle, started};
 use crate::theme::{self, Preference};
 
@@ -773,6 +773,484 @@ fn a_setup_answer_waits_for_a_yolo_save_and_says_so(cx: &mut TestAppContext) {
             save.then_some(SETUP_SAVED)
         );
     }
+}
+
+// ---- Launch pressed while the setup setting is read ----
+
+/// The agent button of Grok Build 2.x, whose choice makes the launcher read whether Restart setup is on.
+pub(crate) const GROK: &str = "launcher-harness-Grok Build 2.x";
+
+/// New in `/tmp` with every read of its opening answered, so that what the helm gets next comes from the test's keys.
+fn new_in_tmp(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "/tmp".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    (helm, cx)
+}
+
+/// Move focus to Grok Build 2.x's button and press Enter there. Returns the setting's read, unanswered, which has to be
+/// all that was sent: a create beside it would have launched before the user could be asked.
+pub(crate) fn enter_on_grok(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    super::replace_with_tests::tab_to_chip(cx, GROK);
+    keys(cx, "enter");
+    grok_read(helm, cx)
+}
+
+/// The one unanswered command, which has to be the read of Grok Build 2.x's setup setting.
+pub(crate) fn grok_read(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    cx.run_until_parked();
+    let sent = helm.commands();
+    let [read] = sent.as_slice() else {
+        panic!("one setup read: {sent:?}")
+    };
+    assert_eq!(read.path, "/api/agent-hook-setup/grok");
+    read.id
+}
+
+/// Answer the setting's read: whether setup is on, or `None` for a read that fails.
+pub(crate) fn answer_read(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    read: u64,
+    enabled: Option<bool>,
+) {
+    match enabled {
+        Some(enabled) => helm.reply(read, 200, Some(serde_json::json!({ "enabled": enabled }))),
+        None => helm.reply(
+            read,
+            503,
+            Some(serde_json::json!("settings unavailable in this test")),
+        ),
+    }
+    settle(cx);
+}
+
+/// The plain line that says an edit canceled a launch.
+fn canceled(cx: &mut VisualTestContext) -> Option<String> {
+    name_of(cx, "launcher-canceled")
+}
+
+/// Enter on an agent button chooses the agent and launches (R-YPHS5), also for an agent whose setup setting has to be
+/// read first. Why: the press used to be dropped while that read was out, so Enter on Grok Build 2.x or Antigravity
+/// chose the agent and then did nothing, without a word. Specified: nothing is launched before the answer; one session
+/// starts when setup is on or the read fails; the same holds when Grok was already chosen, when Launch is clicked, when
+/// Enter is pressed twice, and for the repeats of a held Enter.
+#[gpui::test]
+fn enter_on_an_agent_button_launches_once_the_setup_setting_is_read(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Press {
+        Enter,
+        AlreadyChosen,
+        Click,
+        Twice,
+        Held,
+    }
+    for press in [
+        Press::Enter,
+        Press::AlreadyChosen,
+        Press::Click,
+        Press::Twice,
+        Press::Held,
+    ] {
+        for enabled in [Some(true), None] {
+            let mut app = cx.new_app();
+            let (mut helm, cx) = new_in_tmp(&mut app);
+            let read = match press {
+                Press::Click => {
+                    test_support::click(cx, GROK);
+                    let read = grok_read(&mut helm, cx);
+                    test_support::click(cx, "launcher-launch");
+                    read
+                }
+                Press::AlreadyChosen => {
+                    test_support::click(cx, GROK);
+                    answer_grok_setup(&mut helm, cx, true);
+                    enter_on_grok(&mut helm, cx)
+                }
+                Press::Enter | Press::Twice | Press::Held => enter_on_grok(&mut helm, cx),
+            };
+            match press {
+                Press::Twice => keys(cx, "enter"),
+                Press::Held => {
+                    for _ in 0..3 {
+                        cx.update(|window, cx| {
+                            window.dispatch_event(
+                                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                                    is_held: true,
+                                    native_key: None,
+                                    prefer_character_input: false,
+                                }),
+                                cx,
+                            );
+                        });
+                        settle(cx);
+                    }
+                }
+                _ => {}
+            }
+            assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+            assert!(
+                super::launch_tests::sent_to(&mut helm, cx, "/api/agent-hook-setup/grok")
+                    .is_empty(),
+                "{press:?}: neither a second read nor a launch before the answer"
+            );
+            assert_eq!(canceled(cx), None);
+            answer_read(&mut helm, cx, read, enabled);
+            let creates = super::launch_tests::creates(&mut helm, cx);
+            let [create] = creates.as_slice() else {
+                panic!("{press:?}, {enabled:?}: one create, not {creates:?}");
+            };
+            assert_eq!(
+                create.body.as_ref().unwrap()["launch"]["harness"],
+                "grok-build"
+            );
+        }
+    }
+}
+
+/// The offer decides about a launch pressed before it opened. Why: launching beside the open question would start
+/// without the setup the user is just being asked about. Specified, with setup off, for Enter and for a click on Launch:
+/// nothing is launched, and the question opens with focus on Cancel, since it answers that press; after another key it
+/// opens and leaves focus alone (R-DJG9G).
+#[gpui::test]
+fn a_press_while_the_setup_setting_is_read_gives_way_to_the_offer(cx: &mut TestAppContext) {
+    for click in [false, true] {
+        for moved_on in [false, true] {
+            let mut app = cx.new_app();
+            let (mut helm, cx) = new_in_tmp(&mut app);
+            let read = if click {
+                test_support::click(cx, GROK);
+                let read = grok_read(&mut helm, cx);
+                test_support::click(cx, "launcher-launch");
+                read
+            } else {
+                enter_on_grok(&mut helm, cx)
+            };
+            if moved_on {
+                keys(cx, "tab");
+            }
+            let before = focused_id(cx);
+            answer_read(&mut helm, cx, read, Some(false));
+            assert_eq!(
+                name_of(cx, "prompt-alternative-1").as_deref(),
+                Some("Launch without"),
+                "the question opened"
+            );
+            if moved_on {
+                assert_eq!(focused_id(cx), before);
+            } else {
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            }
+            assert!(helm.commands().is_empty(), "nothing was launched");
+        }
+    }
+}
+
+/// An edit cancels the launch, or an earlier key would start something the user has just changed. Specified: a changed
+/// name after Enter on Grok Build 2.x shows the canceled line at once, and the answer launches nothing. Enter on another
+/// agent instead launches that agent once and leaves no such line, since the edit is itself a press of Launch.
+#[gpui::test]
+fn an_edit_while_the_setup_setting_is_read_cancels_the_launch(cx: &mut TestAppContext) {
+    let mut app = cx.new_app();
+    {
+        let (mut helm, cx) = new_in_tmp(&mut app);
+        let read = enter_on_grok(&mut helm, cx);
+        click_in_body(cx, "launcher-name");
+        assert_eq!(canceled(cx), None, "a click changes nothing yet");
+        keys(cx, "n");
+        assert_eq!(canceled(cx).as_deref(), Some(super::view::LAUNCH_CANCELED));
+        answer_read(&mut helm, cx, read, Some(true));
+        assert!(helm.commands().is_empty(), "nothing was launched");
+        assert_eq!(canceled(cx).as_deref(), Some(super::view::LAUNCH_CANCELED));
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+    }
+
+    let mut app = cx.new_app();
+    let (mut helm, cx) = new_in_tmp(&mut app);
+    let read = enter_on_grok(&mut helm, cx);
+    super::replace_with_tests::tab_to_chip(cx, "launcher-harness-Antigravity");
+    keys(cx, "enter");
+    assert_eq!(canceled(cx), None, "the second Enter is a press of its own");
+    answer_read(&mut helm, cx, read, Some(true));
+    cx.run_until_parked();
+    let sent = helm.commands();
+    let [second] = sent.as_slice() else {
+        panic!("only the second agent's read, not {sent:?}");
+    };
+    assert_eq!(second.path, "/api/agent-hook-setup/antigravity");
+    answer_read(&mut helm, cx, second.id, Some(true));
+    let creates = super::launch_tests::creates(&mut helm, cx);
+    let [create] = creates.as_slice() else {
+        panic!("one create, not {creates:?}");
+    };
+    assert_eq!(
+        create.body.as_ref().unwrap()["launch"]["harness"],
+        "antigravity"
+    );
+}
+
+/// Show the chosen host as the helm would after its connection changed, and return the state it had.
+fn change_host(cx: &mut VisualTestContext, state: HostStateView) -> HostStateView {
+    use farhelm_helm_client::collections::decode_changes;
+    use farhelm_proto::ui_channel::CollectionChanges;
+
+    let before = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        let key = HostView::key(1);
+        let mut host = collections.get::<HostView>(&key).unwrap().clone();
+        let before = std::mem::replace(&mut host.state, state);
+        let changes = decode_changes(CollectionChanges {
+            collection: Collection::Hosts,
+            meta: collections.meta(Collection::Hosts).unwrap().clone(),
+            upsert: vec![KeyedEntry {
+                key,
+                value: serde_json::to_value(host).unwrap(),
+            }],
+            remove: Vec::new(),
+        })
+        .unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        before
+    });
+    settle(cx);
+    before
+}
+
+/// After "Not launched." nothing may start by itself. Specified: Enter on Grok Build 2.x is waiting when the host
+/// disconnects, a second Enter is refused with the reason, and the host is back before the setting is read: nothing is
+/// launched. A draft refused at the first press waits for nothing either.
+#[gpui::test]
+fn a_refused_press_drops_a_launch_waiting_for_the_setup_setting(cx: &mut TestAppContext) {
+    for launchable_first in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = new_in_tmp(&mut app);
+        let lost = || HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "the connection closed".into(),
+        };
+        let (read, connected) = if launchable_first {
+            let read = enter_on_grok(&mut helm, cx);
+            let connected = change_host(cx, lost());
+            assert_eq!(shown_refusal(cx), None, "the premise: nothing refused yet");
+            keys(cx, "enter");
+            (read, connected)
+        } else {
+            let connected = change_host(cx, lost());
+            (enter_on_grok(&mut helm, cx), connected)
+        };
+        let reason = shown_refusal(cx).expect("the press says why");
+        assert!(reason.starts_with("Not launched. "), "{reason}");
+        change_host(cx, connected);
+        answer_read(&mut helm, cx, read, Some(true));
+        assert!(
+            super::launch_tests::creates(&mut helm, cx).is_empty(),
+            "nothing was launched"
+        );
+        assert!(is_open(cx));
+    }
+}
+
+/// The launch covers what the launcher showed at the press, and the launcher says so when that changed without the
+/// user. Specified, for a list of custom agents that changed during the read, a host that disconnected, and a sleeping
+/// host whose default folder moved: nothing is launched and the reason shows beside Launch. It also stays when the host
+/// reconnects, since a reason that went away by itself would leave the user waiting for a session that never comes, and
+/// its words are then still true.
+#[gpui::test]
+fn a_launch_that_waited_for_the_setup_setting_says_why_it_cannot_go_out(cx: &mut TestAppContext) {
+    use farhelm_proto::custom_agents::CustomAgent;
+    const CHANGED: &str = "Not launched. The session's setup changed before it could launch. Review it and press Launch again.";
+
+    // The registered agent goes away.
+    {
+        let mut app = cx.new_app();
+        let agent = acme_agent();
+        let (mut helm, cx) = launcher_over(
+            &mut app,
+            LaunchDraft::new(Some(1), "/tmp".into(), None),
+            vec![
+                listing(&["a"], &[session("a")]),
+                hosts(),
+                preferences(&[], None),
+                CollectionState {
+                    collection: Collection::CustomAgents,
+                    meta: meta(&[&agent.id]),
+                    entries: vec![KeyedEntry {
+                        key: agent.id.clone(),
+                        value: serde_json::to_value(&agent).unwrap(),
+                    }],
+                },
+            ],
+        );
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        let read = enter_on_grok(&mut helm, cx);
+        cx.update(|_, cx| {
+            test_support::withdraw_presented_choice::<CustomAgent>(&agent.id, cx);
+        });
+        settle(cx);
+        answer_read(&mut helm, cx, read, Some(true));
+        assert!(helm.commands().is_empty(), "nothing was launched");
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some(
+                "Not launched. The list of custom agents changed. Review your agent choice and press Launch again."
+            )
+        );
+    }
+
+    // The host disconnects.
+    {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = new_in_tmp(&mut app);
+        let read = enter_on_grok(&mut helm, cx);
+        let connected = change_host(
+            cx,
+            HostStateView::Unreachable {
+                cause: "transport-failure".into(),
+                last_error: "the connection closed".into(),
+            },
+        );
+        assert_eq!(shown_refusal(cx), None, "nothing is said before the answer");
+        answer_read(&mut helm, cx, read, Some(true));
+        let reason = format!("Not launched. {}", super::launch::HOST_LOST);
+        assert_eq!(shown_refusal(cx).as_deref(), Some(reason.as_str()));
+        change_host(cx, connected);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        assert_eq!(shown_refusal(cx), Some(reason), "after the reconnect");
+    }
+
+    // A sleeping host's default folder is the selected session's once that session is listed there.
+    let mut app = cx.new_app();
+    let hosts = fixture_hosts(&[0, 11]);
+    let host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
+    assert!(matches!(host.state, HostStateView::Suspended { .. }));
+    let mut sleeping = LaunchDraft::new(Some(1), "~".into(), None);
+    sleeping.choose_host(host.id, "~".into());
+    let (mut helm, cx) = launcher_with_hosts(&mut app, sleeping, hosts);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    let read = enter_on_grok(&mut helm, cx);
+    let mut listed = change(
+        listing_meta(&["a"], 1, false),
+        &[session("a").host(host.id).cwd("/srv/remote-work")],
+        &[],
+    );
+    listed.upsert[0].value["host_identity"] = serde_json::json!(host.identity);
+    helm.push(listed);
+    settle(cx);
+    assert_eq!(
+        draft(cx).folder.value(),
+        "/srv/remote-work",
+        "the premise: the default folder moved"
+    );
+    answer_read(&mut helm, cx, read, Some(true));
+    assert_eq!(shown_refusal(cx).as_deref(), Some(CHANGED));
+    // The session listed there gets its tunnels read. A wake or a create would show beside that.
+    let sent = helm.commands();
+    assert!(
+        sent.iter()
+            .all(|command| command.path == "/api/sessions/a/tunnels"),
+        "nothing was launched: {sent:?}"
+    );
+}
+
+/// A press that Launch ignores is not kept to launch later. Specified: Enter on Grok Build 2.x while the host's YOLO
+/// setting is being saved launches nothing, also once the save has ended and the setup setting is read (R-JGR7C).
+#[gpui::test]
+fn a_press_during_a_yolo_save_is_not_remembered(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx);
+    let saving = |cx: &mut VisualTestContext, count| {
+        cx.update(|_, cx| {
+            let launcher = layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+            launcher.update(cx, |launcher, cx| {
+                launcher.yolo_writes_in_flight = count;
+                cx.notify();
+            });
+        });
+        settle(cx);
+    };
+    saving(cx, 1);
+    let read = enter_on_grok(&mut helm, cx);
+    saving(cx, 0);
+    answer_read(&mut helm, cx, read, Some(true));
+    assert!(helm.commands().is_empty(), "nothing was launched");
+    assert!(is_open(cx));
+    assert_eq!(shown_refusal(cx), None);
+}
+
+/// Another key or click does not cancel the launch but counts as moving on, so the session must not take over what the
+/// user is doing now (R-8E0C9). Switching to another app and back is no input to Farhelm. Specified: after Enter on Grok
+/// Build 2.x and a click into the name field, or on the agent already chosen, which also goes through the launcher's edit
+/// path, one session starts and the open one stays selected; after a switch to another app instead, the new session
+/// opens.
+#[gpui::test]
+fn input_that_edits_nothing_still_launches_without_taking_focus(cx: &mut TestAppContext) {
+    for clicked in [Some("launcher-name"), Some(GROK), None] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = new_in_tmp(&mut app);
+        let before = super::launch_tests::selected(cx);
+        let read = enter_on_grok(&mut helm, cx);
+        if let Some(clicked) = clicked {
+            click_in_body(cx, clicked);
+            assert!(!has_node(cx, "launcher-canceled"), "{clicked}");
+        } else {
+            cx.deactivate_window();
+            settle(cx);
+            cx.update(|window, _| window.activate_window());
+            settle(cx);
+        }
+        answer_read(&mut helm, cx, read, Some(true));
+        let creates = super::launch_tests::creates(&mut helm, cx);
+        let [create] = creates.as_slice() else {
+            panic!("one create after {clicked:?}, not {creates:?}");
+        };
+        super::launch_tests::created(&mut helm, cx, create.id, "b");
+        let expected = if clicked.is_some() {
+            before
+        } else {
+            Some("b".into())
+        };
+        assert_eq!(super::launch_tests::selected(cx), expected, "{clicked:?}");
+    }
+}
+
+/// Enter on the Agent tab launches, also where the tab has just brought back an agent whose setup setting is read again.
+/// Specified: Grok Build 2.x chosen, the Command tab shown, then Left to the Agent tab and Enter there, with the answer
+/// (setup on) arriving before the next frame: one session starts.
+#[gpui::test]
+fn enter_on_the_agent_tab_launches_the_agent_it_brings_back(cx: &mut TestAppContext) {
+    const AGENT_TAB: &str = "launcher-tabs-Agent";
+    let (mut helm, cx) = new_in_tmp(cx);
+    test_support::click(cx, GROK);
+    let first = grok_read(&mut helm, cx);
+    test_support::click(cx, "launcher-tabs-Command");
+    answer_read(&mut helm, cx, first, Some(true));
+    super::replace_with_tests::tab_to_chip(cx, "launcher-tabs-Command");
+    keys(cx, "left");
+    assert_eq!(focused_id(cx).as_deref(), Some(AGENT_TAB), "the premise");
+    let read = grok_read(&mut helm, cx);
+    test_support::show_next_frame(cx);
+    cx.simulate_keystrokes("enter");
+    helm.reply(read, 200, Some(serde_json::json!({ "enabled": true })));
+    let creates = super::launch_tests::creates(&mut helm, cx);
+    let [create] = creates.as_slice() else {
+        panic!("one create, not {creates:?}");
+    };
+    assert_eq!(
+        create.body.as_ref().unwrap()["launch"]["harness"],
+        "grok-build"
+    );
+}
+
+/// Closing the launcher takes the press back. Specified: Cancel during the read, and the answer launches nothing.
+#[gpui::test]
+fn closing_the_launcher_drops_a_launch_waiting_for_the_setup_setting(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx);
+    let read = enter_on_grok(&mut helm, cx);
+    test_support::click(cx, "launcher-cancel");
+    answer_read(&mut helm, cx, read, Some(true));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    assert!(!test_support::any_open(cx), "the launcher stays closed");
 }
 
 /// The hook answer can authorize a suspended host's normal wake. Such a launch was available when answered even
