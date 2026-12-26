@@ -475,7 +475,7 @@ impl Launcher {
         {
             return;
         }
-        self.drop_waiting_templates();
+        self.drop_waiting_templates(cx);
         self.model_field.typed = !self.model_input.text(cx).is_empty();
         self.model_field.error = None;
         self.model_field.highlighted = None;

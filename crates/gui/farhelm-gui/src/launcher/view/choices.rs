@@ -41,7 +41,7 @@ use crate::components::{
 use crate::focus::{self, Mark};
 use crate::harness;
 use crate::host_text::{HostSentence, HostText, Line};
-use crate::launcher::draft::{Edit, Mode, RestartBaseline, harness_label};
+use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, harness_label};
 use crate::launcher::request::capitalized;
 use crate::launcher::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_PICKER_ORDER, PERMISSION_DOCS,
@@ -91,6 +91,20 @@ impl Launcher {
                         .eq(shown)
                 })
             })
+    }
+
+    /// The registered custom agents a launch has to be held to: those listed among the agent choices, in their order.
+    /// `None` where the form shows no such list.
+    pub(super) fn listed_custom_agents(&self, cx: &App) -> Option<Vec<String>> {
+        (self.draft.tab == Tab::Agent && !self.draft.holds(Field::AgentType)).then(|| {
+            self.store
+                .read(cx)
+                .collections()
+                .ordered::<CustomAgent>()
+                .into_iter()
+                .map(|agent| agent.id.clone())
+                .collect()
+        })
     }
 
     /// The agent-choice edit `edit` happened: its notice replaces the one shown (none clears it), the draft changed,

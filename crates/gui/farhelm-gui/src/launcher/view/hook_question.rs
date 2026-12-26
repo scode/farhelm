@@ -8,7 +8,8 @@ use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
 use super::model_field::RetryAfter;
-use super::{FailedRunPin, Launcher, SourceConsent};
+use super::yolo_question::StaleAnswer;
+use super::{FailedRunPin, Launcher, Note, SourceConsent};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
@@ -30,7 +31,7 @@ pub(super) struct HookQuestion {
 }
 
 /// The setting can save even when the displayed draft cannot launch. The launch half of an answer belongs to the
-/// destination and source warning shown together when the user pressed it.
+/// destination, source warning and list of custom agents shown together when the user pressed it.
 #[derive(Clone, PartialEq)]
 pub(super) struct HookAnswer {
     agent: HookAgent,
@@ -43,6 +44,10 @@ pub(super) struct HookAnswer {
 struct ShownHookLaunch {
     source: SourceConsent,
     destination: HookDestination,
+    /// Kept with the answer rather than read from the list's own frame ([`Launcher::custom_chips_changed`]). That one
+    /// asks whether the list drawn last was on screen, so it would also refuse an answer whose list changed and changed
+    /// back during the save, although the list is again the one the user saw.
+    custom_agents: Option<Vec<String>>,
 }
 
 /// Use the actual placement for a new environment. An existing host's ordinary folder follows its default until the
@@ -69,6 +74,14 @@ impl HookQuestion {
         self.failed_run.apply(source)
     }
 
+    /// The launcher is about to say that a waiting template was dropped. An answer launches too, so the open question
+    /// waits for the frame that says it (R-5BEXS).
+    pub(super) fn wait_for_dropped_template(&self, cx: &mut App) {
+        if let Some(inline) = &self.inline {
+            inline.wait_for_frame(cx);
+        }
+    }
+
     /// Keep the unanswered question in step with the launch drawn beside it. A save in flight keeps the earlier
     /// snapshot even if a read settles in the meantime.
     pub(super) fn show_launch(
@@ -86,6 +99,7 @@ impl HookQuestion {
                     .map(|destination| ShownHookLaunch {
                         source,
                         destination,
+                        custom_agents: launcher.listed_custom_agents(cx),
                     });
             inline.refresh_value(
                 HookAnswer {
@@ -137,6 +151,29 @@ impl Launcher {
                 can_wake,
             }
         })
+    }
+
+    /// Whether an answer may launch a draft that could launch now: the permission to stop or replace the source that was
+    /// shown with it, or what stops the launch. The answer covers the launch shown with it and nothing else (R-5BEXS), so
+    /// a draft that could not launch in that frame counts as changed.
+    fn answered_launch(
+        &self,
+        shown: Option<ShownHookLaunch>,
+        cx: &App,
+    ) -> Result<SourceConsent, StaleAnswer> {
+        let destination = self.hook_destination(cx);
+        let shown = shown
+            .filter(|shown| destination.as_ref() == Some(&shown.destination))
+            .ok_or(StaleAnswer::Setup)?;
+        if shown.custom_agents != self.listed_custom_agents(cx) {
+            Err(StaleAnswer::CustomAgents)
+        } else if self.yolo_in_flight(cx) {
+            // The save and the read that opens this question answer in the order they were sent, so the two do not
+            // overlap today. The check keeps a launch from passing that save should their order change (R-JGR7C).
+            Err(StaleAnswer::YoloSaving)
+        } else {
+            Ok(shown.source)
+        }
     }
 
     fn hook_agent(&self) -> Option<HookAgent> {
@@ -349,7 +386,10 @@ fn ask(
 /// Spend only the launch shown with this answer. A history read or a new selected session can settle the default
 /// before the next frame, so compare after settling it. A one-off answer runs inside the question's own update and
 /// a save settles later. In both cases identify the question by its pick without reading the inline prompt itself.
-/// Tell the user a confirmed save succeeded even when the launch needs a fresh press.
+///
+/// The question is gone by the time an answer gets here, so an answer that launches nothing has to say why, or it looks
+/// ignored (R-5BEXS). What Launch itself refuses shows as it does for any press; anything else is a line of its own. A
+/// confirmed save is always said, with the cause unless that is a changed setup, which the saved line covers.
 fn continue_launch(
     launcher: &WeakEntity<Launcher>,
     pick: u64,
@@ -379,22 +419,41 @@ fn continue_launch(
             return;
         }
         launcher.hook_question = None;
+        // The answer asks for a launch, like a press of Launch, so an earlier launch that an edit ended is old news.
+        launcher.launch_canceled = false;
         if launcher.settle_folder_default(cx) {
             launcher.sync_fields(window, cx);
         }
         launcher.refresh_custom_capabilities(cx);
-        let ready = launcher.refusal(cx).is_none();
-        if let Some(shown) = shown_launch.as_ref()
-            && ready
-            && launcher.hook_destination(cx).as_ref() == Some(&shown.destination)
-        {
-            // The helm checks this guard against the source it finds. A newer warning cannot widen the answer.
-            launcher.press_at(Some(shown.source), mark, window, cx);
-        } else if setting_saved {
-            launcher.hook_setup_saved = Some(shown_launch.is_some() || ready);
-        } else if !ready {
-            // Launch without is a press of Launch, so what refuses it shows beside the action, as for any press.
-            launcher.pressed = true;
+        if launcher.template_drop_unread() {
+            // The line about the template already says why, and a refusal would take its place. Only a finished save
+            // comes here: Launch without waits for that line with the question still up (`wait_for_dropped_template`).
+            if setting_saved {
+                launcher.hook_setup_saved = Some(false);
+            }
+        } else if launcher.refusal(cx).is_some() {
+            if setting_saved {
+                launcher.hook_setup_saved = Some(shown_launch.is_some());
+            } else {
+                // Launch without is a press of Launch, so what refuses it shows beside the action, as for any press.
+                // An older note would stand beside that reason or hide it.
+                launcher.note = None;
+                launcher.pressed = true;
+            }
+        } else {
+            match launcher.answered_launch(shown_launch, cx) {
+                // The helm checks this guard against the source it finds. A newer warning cannot widen the answer.
+                Ok(source) => launcher.launch(source, mark, window, cx),
+                Err(StaleAnswer::Setup) if setting_saved => {
+                    launcher.hook_setup_saved = Some(true);
+                }
+                Err(stale) => {
+                    if setting_saved {
+                        launcher.hook_setup_saved = Some(false);
+                    }
+                    launcher.launch_dropped(Note::StaleAnswer(stale), cx);
+                }
+            }
         }
         cx.notify();
     });

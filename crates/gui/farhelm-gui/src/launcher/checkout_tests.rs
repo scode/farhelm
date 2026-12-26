@@ -2603,6 +2603,40 @@ fn choosing_the_same_agent_asks_nothing_beside_the_waiting_launch(cx: &mut TestA
     assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
 }
 
+/// Choosing another agent ends the waiting launch, and the launcher says so. An answer to the setup question that follows
+/// asks for a launch of its own. Why: when that is refused, "Launch canceled" beside the new reason would be about
+/// another launch. Specified: after Grok Build ends the wait and the host fails to name the new checkout's folder, "Launch
+/// without" sends no create, shows its own reason and takes the line away.
+#[gpui::test]
+fn a_refused_setup_answer_takes_the_canceled_line_away(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    click_in_body(cx, "launcher-harness-Grok Build 2.x");
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED),
+        "the premise: the choice ended the waiting launch"
+    );
+    // The helm answers these in the order they were sent, so the folder lookups before the setup read go first.
+    let after = sent(&mut helm, cx);
+    let read = after
+        .iter()
+        .position(|command| command.path == "/api/agent-hook-setup/grok")
+        .expect("the choice read the setup setting");
+    let failed = || Some(json!("The test refused the lookup"));
+    helm.reply(preview.id, 500, failed());
+    for command in &after[..read] {
+        assert_eq!(command.path, PREVIEW);
+        helm.reply(command.id, 500, failed());
+    }
+    helm.reply(after[read].id, 200, Some(json!({ "enabled": false })));
+    settle(cx);
+    test_support::click(cx, "prompt-alternative-1");
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    let reason = shown_refusal(cx).expect("the answer says why it did not launch");
+    assert!(reason.starts_with("Not launched. "), "{reason}");
+    assert_eq!(canceled_line(cx), None);
+}
+
 /// A second press of Launch asks for the launch that already waits for its checkout folder. Why: it used to be refused
 /// with "wait before launching" while the launch still went out, and the press then counted as the user moving on, so the
 /// session started without opening (R-C6E1B). Specified: a second press during the wait shows no refusal and sends

@@ -494,6 +494,287 @@ fn save_as_template_does_nothing_while_hook_setup_is_saving(cx: &mut TestAppCont
     assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
 }
 
+/// New on Grok Build 2.x in `/tmp`, with the setup question on screen. Nothing the launcher sent is left unanswered but
+/// what the caller's answer sends.
+fn grok_setup_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "/tmp".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    answer_grok_setup(&mut helm, cx, false);
+    assert_eq!(
+        name_of(cx, "prompt-alternative-1").as_deref(),
+        Some("Launch without"),
+        "the premise: the question is open"
+    );
+    test_support::show_next_frame(cx);
+    (helm, cx)
+}
+
+/// Answer the one read of Grok Build 2.x's setup setting.
+fn answer_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext, enabled: bool) {
+    cx.run_until_parked();
+    let reads = helm.commands();
+    let [read] = reads.as_slice() else {
+        panic!("one setup read: {reads:?}")
+    };
+    assert_eq!(read.path, "/api/agent-hook-setup/grok");
+    helm.reply(
+        read.id,
+        200,
+        Some(serde_json::json!({ "enabled": enabled })),
+    );
+    settle(cx);
+}
+
+/// Press "Set up and launch" and return the setting's write, unanswered.
+fn save_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    test_support::click(cx, "prompt-confirm");
+    cx.run_until_parked();
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("one setup write: {writes:?}")
+    };
+    assert_eq!(write.path, "/api/agent-hook-setup/grok");
+    write.id
+}
+
+/// The line that says the setting was saved, for a launch that did not go out with it.
+const SETUP_SAVED: &str = "Restart setup saved. Press Launch when you're ready.";
+
+/// The setup question closes when it is answered, so an answer that could not launch used to look ignored. Specified:
+/// "Launch without" sends nothing and shows the reason Launch itself gives, on the Command tab with an empty command and
+/// on the Agent tab with a wrapper prefix that cannot be read.
+#[gpui::test]
+fn launch_without_says_what_launch_would(cx: &mut TestAppContext) {
+    for command in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, LaunchDraft::new(Some(1), "/tmp".into(), None));
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        if command {
+            test_support::click(cx, "launcher-tabs-Command");
+            test_support::click(cx, "launcher-command-agent");
+            test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+        } else {
+            test_support::click(cx, "launcher-harness-Grok Build 2.x");
+        }
+        answer_grok_setup(&mut helm, cx, false);
+        if !command {
+            cx.update(|_, cx| {
+                let launcher = layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+                launcher.update(cx, |launcher, cx| {
+                    launcher.draft.edit_wrapper("env 'open".into());
+                    cx.notify();
+                });
+            });
+            settle(cx);
+        }
+        assert_eq!(shown_refusal(cx), None, "the premise: nothing pressed yet");
+        test_support::click(cx, "prompt-alternative-1");
+        let reason = shown_refusal(cx).expect("the answer says why it did not launch");
+        assert!(reason.starts_with("Not launched. "), "{reason}");
+        assert!(helm.commands().is_empty(), "nothing was launched");
+        assert!(!has_node(cx, "hook-setup-consent"));
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(
+            shown_refusal(cx),
+            Some(reason),
+            "the reason is Launch's own"
+        );
+        assert!(helm.commands().is_empty());
+    }
+}
+
+/// An answer launches only what the user saw beside it (R-5BEXS). Specified: the folder changes in the instant before
+/// "Launch without" is clicked, with no frame between; nothing is sent, the launcher says that the setup changed, and the
+/// next press of Launch sends one create into the new folder.
+#[gpui::test]
+fn launch_without_says_that_the_setup_changed(cx: &mut TestAppContext) {
+    let (mut helm, cx) = grok_setup_question(cx);
+    let at = test_support::center(cx, "prompt-alternative-1");
+    cx.update(|window, cx| {
+        let launcher = layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+        launcher.update(cx, |launcher, cx| {
+            launcher.draft.edit_folder("/srv/other".into());
+            cx.notify();
+        });
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert!(helm.commands().is_empty(), "nothing was launched");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. The session's setup changed before it could launch. Review it and press Launch again."
+        )
+    );
+    test_support::click(cx, "launcher-launch");
+    let creates = super::launch_tests::creates(&mut helm, cx);
+    let [create] = creates.as_slice() else {
+        panic!("the next press sends one create: {creates:?}")
+    };
+    assert_eq!(create.body.as_ref().unwrap()["cwd"], "/srv/other");
+}
+
+/// New on host1's `/tmp`, with [`acme_agent`] listed among the agents.
+fn launcher_with_custom_agent(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let agent = acme_agent();
+    launcher_over(
+        cx,
+        LaunchDraft::new(Some(1), "/tmp".into(), None),
+        vec![
+            listing(&["a"], &[session("a")]),
+            hosts(),
+            preferences(&[], None),
+            CollectionState {
+                collection: Collection::CustomAgents,
+                meta: meta(&[&agent.id]),
+                entries: vec![KeyedEntry {
+                    key: agent.id.clone(),
+                    value: serde_json::to_value(&agent).unwrap(),
+                }],
+            },
+        ],
+    )
+}
+
+/// The custom agents are listed beside the question, so an answer covers the list the user saw with it. Specified: the
+/// registered agent goes away in the instant before "Launch without" is clicked, with no frame between, or while "Set up
+/// and launch" saves. Nothing is launched and the launcher says that the list changed, after a save also that the setting
+/// was saved. The next press of Launch launches once.
+#[gpui::test]
+fn a_changed_list_of_custom_agents_stops_a_setup_answer(cx: &mut TestAppContext) {
+    use farhelm_proto::custom_agents::CustomAgent;
+
+    for save in [false, true] {
+        let mut app = cx.new_app();
+        let agent = acme_agent();
+        let (mut helm, cx) = launcher_with_custom_agent(&mut app);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::click(cx, "launcher-harness-Grok Build 2.x");
+        answer_grok_setup(&mut helm, cx, false);
+        test_support::show_next_frame(cx);
+        if save {
+            let write = save_grok_setup(&mut helm, cx);
+            cx.update(|_, cx| {
+                test_support::withdraw_presented_choice::<CustomAgent>(&agent.id, cx);
+            });
+            settle(cx);
+            helm.reply(write, 204, None);
+        } else {
+            let at = test_support::center(cx, "prompt-alternative-1");
+            cx.update(|window, cx| {
+                test_support::withdraw_presented_choice::<CustomAgent>(&agent.id, cx);
+                test_support::click_before_redraw(at, window, cx);
+            });
+        }
+        settle(cx);
+        assert!(
+            super::launch_tests::creates(&mut helm, cx).is_empty(),
+            "nothing was launched"
+        );
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some(
+                "Not launched. The list of custom agents changed. Review your agent choice and press Launch again."
+            )
+        );
+        assert_eq!(
+            name_of(cx, "launcher-hook-setup-saved").as_deref(),
+            save.then_some(SETUP_SAVED)
+        );
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+    }
+}
+
+/// An answer is held to the list of custom agents the user saw, not to every change since (R-5BEXS). Why: a list that is
+/// again the one shown gives no reason to refuse the launch. Specified: "Set up and launch" pressed by key, the
+/// registered agent removed and added back while the setting saves, and the save done before that last frame is shown:
+/// one create goes out.
+#[gpui::test]
+fn a_list_of_custom_agents_that_changed_back_does_not_stop_a_setup_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_custom_agent(cx);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    answer_grok_setup(&mut helm, cx, false);
+    keys(cx, "tab tab tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-confirm"),
+        "the premise: focus is on Set up and launch"
+    );
+    keys(cx, "enter");
+    cx.run_until_parked();
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("one setup write: {writes:?}")
+    };
+    assert_eq!(write.path, "/api/agent-hook-setup/grok");
+
+    let agent = acme_agent();
+    let chip = "launcher-custom-acme-code";
+    assert!(has_node(cx, chip), "the premise: the agent is listed");
+    for listed in [false, true] {
+        let entry = KeyedEntry {
+            key: agent.id.clone(),
+            value: serde_json::to_value(&agent).unwrap(),
+        };
+        helm.push(CollectionChanges {
+            collection: Collection::CustomAgents,
+            meta: if listed {
+                meta(&[&agent.id])
+            } else {
+                meta(&[])
+            },
+            upsert: listed.then_some(entry).into_iter().collect(),
+            remove: (!listed).then(|| agent.id.clone()).into_iter().collect(),
+        });
+        settle(cx);
+        assert_eq!(has_node(cx, chip), listed, "the premise: the list followed");
+    }
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+}
+
+/// While the host's YOLO setting is being saved nothing may launch (R-JGR7C), and the answers have to say so. The save is
+/// staged by its count, because the app sends it and the read that opens this question in order, so a real one has always
+/// ended by then. Specified: "Launch without" sends nothing and gives that reason; "Set up and launch" gives it beside the
+/// line that the setting was saved.
+#[gpui::test]
+fn a_setup_answer_waits_for_a_yolo_save_and_says_so(cx: &mut TestAppContext) {
+    const REASON: &str = "Not launched. Farhelm was still saving the host's YOLO setting. Press Launch again once it finishes.";
+    let hold = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let launcher = layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+            launcher.update(cx, |launcher, cx| {
+                launcher.yolo_writes_in_flight = 1;
+                cx.notify();
+            });
+        });
+        settle(cx);
+    };
+    for save in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = grok_setup_question(&mut app);
+        if save {
+            let write = save_grok_setup(&mut helm, cx);
+            hold(cx);
+            helm.reply(write, 204, None);
+            settle(cx);
+        } else {
+            hold(cx);
+            test_support::click(cx, "prompt-alternative-1");
+        }
+        assert!(helm.commands().is_empty(), "nothing was launched");
+        assert_eq!(shown_refusal(cx).as_deref(), Some(REASON));
+        assert_eq!(
+            name_of(cx, "launcher-hook-setup-saved").as_deref(),
+            save.then_some(SETUP_SAVED)
+        );
+    }
+}
+
 /// The hook answer can authorize a suspended host's normal wake. Such a launch was available when answered even
 /// though the launcher could not yet compile a request on a connected host.
 #[gpui::test]

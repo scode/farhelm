@@ -417,16 +417,24 @@ impl Launcher {
     }
 }
 
-/// What changed under a YOLO question, so that its answer could start nothing (R-Y0FQK). The launcher keeps which one
-/// it was and not the finished sentence, because the sentence names the main button, whose name can change while the
-/// sentence is shown: Restart with's is "Restart" or "Stop and restart" as its agent stops or starts working (R-V600X).
+/// What changed under a question, so that its answer could start nothing: the YOLO question (R-Y0FQK) or the one that
+/// offers Restart setup (R-5BEXS). The launcher keeps which one it was and not the finished sentence, because the
+/// sentence names the main button, whose name can change while the sentence is shown: Restart with's is "Restart" or
+/// "Stop and restart" as its agent stops or starts working (R-V600X).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StaleAnswer {
     /// The host may be another installation now. Both answers explain that in the same words, since only a current
     /// answer can consent for an installation.
     Installation,
-    /// The host is the same but the launch is not the one shown with the question.
+    /// The host is the same but the launch is not the one shown with the YOLO question.
     Launch,
+    /// The launch is not the one shown with the setup offer. Its words do not blame the session's settings, as
+    /// [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can move by itself.
+    Setup,
+    /// The registered custom agents are not the ones listed beside the setup offer.
+    CustomAgents,
+    /// A permanent YOLO answer's host write is still out, and no launch may pass it.
+    YoloSaving,
 }
 
 impl StaleAnswer {
@@ -447,6 +455,18 @@ impl StaleAnswer {
                 .text("Your session settings changed. Review them and press ")
                 .text(button)
                 .text(" again."),
+            StaleAnswer::Setup => HostSentence::new("launcher-setup-offer-launch-changed")
+                .text("The session's setup changed before it could launch. Review it and press ")
+                .text(button)
+                .text(" again."),
+            StaleAnswer::CustomAgents => HostSentence::new("launcher-setup-offer-agents-changed")
+                .text("The list of custom agents changed. Review your agent choice and press ")
+                .text(button)
+                .text(" again."),
+            StaleAnswer::YoloSaving => HostSentence::new("launcher-setup-offer-yolo-saving")
+                .text("Farhelm was still saving the host's YOLO setting. Press ")
+                .text(button)
+                .text(" again once it finishes."),
         }
         .into()
     }

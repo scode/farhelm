@@ -39,6 +39,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-5BEXS, R-Q8HQG): the maintainer decided that an action that is refused or dropped says so where the user
+  is looking, and approved both texts. Until then "Launch without" could close the setup question and do nothing: for a
+  draft that was not ready, a changed destination, a changed list of custom agents, or a YOLO setting still being saved.
+  The rules now name each cause and what is said for it. The one exception was approved with them: while the line about
+  a dropped template is not on screen yet, the press does nothing and the question stays, because a launch would hide
+  that line. The sentence after it, about an answer pressed too early, was added later and only points to R-45WFZ. This
+  extends the decision of 2026-12-13 about R-Q8HQG's alert to these answers. Source: triage outcome
+  `launch-without-setup-does-nothing-silently.md`, plan `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-BFTM7): the maintainer decided that what the user typed or chose last wins, and that focus and typed
   text stay where they are. Until then a visit to another app, such as one to copy a model id, discarded text still
   being typed in the model field, which the rule had recorded as a known gap. The rule now says that switching to

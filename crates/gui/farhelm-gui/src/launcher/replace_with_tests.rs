@@ -17,6 +17,7 @@ use super::draft::{Mode, Tab};
 use super::entry::{open_clone, open_new, open_replace_with, quick_launch_available};
 use super::entry_tests::{destination, window_with};
 use super::folder_default_tests::edit_draft;
+use super::view::Launcher;
 use super::view_tests::{
     answer_catalog, click_in_body, draft, launch_help, name_of, read, shown_refusal,
 };
@@ -759,6 +760,35 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
     assert_eq!(
         replace.body.as_ref().unwrap()["only_if_nothing_alive"],
         json!(true)
+    );
+}
+
+/// A setup answer that cannot replace the session names the button that is shown, Replace, not Launch. Why: the sentence
+/// tells the user what to press, and the dialog has no Launch. Specified: with the host's YOLO setting still being saved
+/// (staged by its count, as in `a_setup_answer_waits_for_a_yolo_save_and_says_so`), "Launch without" replaces nothing and
+/// says so in those words.
+#[gpui::test]
+fn a_stopped_hook_setup_answer_names_the_replace_button(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    assert!(replaces(&mut helm, cx).is_empty());
+    offer_grok_setup(&mut helm, cx);
+    test_support::show_next_frame(cx);
+    cx.update(|_, cx| {
+        let launcher = crate::layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+        launcher.update(cx, |launcher, cx| {
+            launcher.yolo_writes_in_flight = 1;
+            cx.notify();
+        });
+    });
+    settle(cx);
+    test_support::click(cx, "prompt-alternative-1");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. Farhelm was still saving the host's YOLO setting. Press Replace again once it finishes."
+        )
     );
 }
 

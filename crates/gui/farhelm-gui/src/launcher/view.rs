@@ -315,7 +315,8 @@ pub enum Note {
     /// mode's own lead ("Not launched." or "Restart error."). One with a link goes away when Settings closes over this
     /// launcher ([`Launcher::settings_closed`]).
     WakeRefusal(Refusal),
-    /// Why a YOLO answer could no longer start the launch it was given for. Drawn where a [`Note::WakeRefusal`] is.
+    /// Why an answer to the YOLO question or to the setup offer could no longer start the launch it was given for.
+    /// Drawn where a [`Note::WakeRefusal`] is.
     StaleAnswer(yolo_question::StaleAnswer),
     /// An edit dropped the templates still waiting for the model list ([`Launcher::drop_waiting_templates`]). Drawn on
     /// [`Note::Refusal`]'s line. Unlike the others it stays through further edits, since the next typed character would
@@ -803,7 +804,7 @@ pub(crate) struct Launcher {
     /// The permanent answers' host writes still waiting for their reply. Kept apart from `yolo`, which an edit clears,
     /// so the launcher holds still until every write it started has said whether the host's setting changed
     /// (`yolo_question`, "The hold outlives the question").
-    yolo_writes_in_flight: usize,
+    pub(in crate::launcher) yolo_writes_in_flight: usize,
     /// What became of a permanent YOLO answer's host setting when the answer no longer had its question or its launch:
     /// that the setting was saved, or why it was not (R-Y0FQK). It remains visible alongside newer questions or
     /// refusals until the next edit or submit.
@@ -1218,7 +1219,7 @@ impl Launcher {
         self.retire_hook_answer(cx);
         self.hook_setup_saved = None;
         if self.draft_at_pick.as_deref() != Some(&self.draft) {
-            self.drop_waiting_templates();
+            self.drop_waiting_templates(cx);
         }
         // A quick launch's banner or refusal speaks of the draft as it opened, a shortcut's refusal of the press before.
         // That a template was dropped is news of this edit or a recent one, and has to be read.
@@ -1237,7 +1238,7 @@ impl Launcher {
     ///
     /// Only for what the user did. The catalog's answer takes the queue before it touches the draft ([`read_catalog`]),
     /// so what follows from it, kept model text applied included, never drops the templates it is about to apply.
-    fn drop_waiting_templates(&mut self) {
+    fn drop_waiting_templates(&mut self, cx: &mut Context<Self>) {
         if self.waiting_batches.is_empty() {
             return;
         }
@@ -1249,6 +1250,9 @@ impl Launcher {
         self.note = Some(Note::TemplateDropped);
         // An earlier drop's line may have been read. This one has not.
         self.template_dropped_frame.clear();
+        if let Some(state) = &self.hook_question {
+            state.wait_for_dropped_template(cx);
+        }
     }
 
     /// Whether the launcher still has to show that a template was dropped, so a press now would launch without the user
@@ -1800,8 +1804,7 @@ impl Launcher {
         }
     }
 
-    /// A button, shortcut or hook answer carries the permission it was shown. Without it a press can
-    /// still explain a refusal. The input mark stays with the press through any setting write.
+    /// A button or shortcut carries the permission it was shown. Without it a press can still explain a refusal.
     ///
     /// Every press of Launch comes here after the edit it made, if it made one (Enter on a choice button or a recent
     /// setup), so this is where a press that dropped a waiting template stops. The YOLO question's guarded answer
@@ -1837,6 +1840,19 @@ impl Launcher {
             }
             _ => SourceConsent::default(),
         };
+        self.launch(source, mark, window, cx);
+    }
+
+    /// Launch the draft for a press that has passed its checks, with the permission to stop or replace the source that
+    /// the press was shown. [`Self::press_at`] checks a press by the frames it was made on. An answer to the setup
+    /// question checks what it was shown by itself (`continue_launch`) and comes straight here.
+    fn launch(
+        &mut self,
+        source: SourceConsent,
+        mark: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.submit(None, None, source, mark, window, cx);
     }
 
@@ -3877,9 +3893,15 @@ impl Launcher {
         reason: impl Into<Refusal>,
         cx: &mut Context<Self>,
     ) {
+        self.launch_dropped(Note::WakeRefusal(reason.into()), cx);
+    }
+
+    /// End the launch under way with `why` beside the action. Nothing of it may go out later: after "Not launched."
+    /// only a new press starts a session, so a launch still waiting for its folder or checkout ends too.
+    fn launch_dropped(&mut self, why: Note, cx: &mut Context<Self>) {
         self.folder_wait = None;
         self.disarm_checkout_launch();
-        self.note = Some(Note::WakeRefusal(reason.into()));
+        self.note = Some(why);
         cx.notify();
     }
 

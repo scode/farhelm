@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-45WFZ): the rule now also names something its owner puts beside an inline question that the user must
+  see first. It follows from the exception to R-5BEXS approved on 2026-12-24: "Launch without" waits until the line
+  about a dropped template is on screen. Source: plan `launcher-finds-agents-and-models`.
 - 2026-11-15 (R-HJR7J, R-VMEW7): the move to Cancel after a refusal came in as the port of the old host remove dialog's
   behavior; source: I0138.6.
 - 2026-11-16 (R-HJR7J, R-53Q3V): the maintainer directed that a refusal not take focus back from a user who moved on,
