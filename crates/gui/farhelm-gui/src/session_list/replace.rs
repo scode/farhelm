@@ -78,11 +78,10 @@ const SUCCESSOR: &str = "a fresh session with the same settings takes its place:
 
 /// What happens to the source's agent, by its status, under the old app's no-guessing rule: a live status says the agent
 /// is killed, an unknown one only that it may be, and an ended one claims no kill. A directly integrated agent's Error
-/// counts as live until the listing shows its agent ended ([`super::stop::shows_agent_ended`]), and then says it failed
-/// and has ended. A terminal agent's or a shell's Error says that the launch failed, not that the program never started,
-/// which a session kept after its create failed can make false (R-NDD3T). Every arm also says the conversation is
-/// discarded, because that is what Replace costs even when nothing runs; an agent whose launch failed may still have an
-/// earlier run's conversation to resume.
+/// counts as live until the listing shows its agent ended ([`super::stop::shows_agent_ended`]). Then name only the
+/// failure, since cleanup can still be unconfirmed (R-CF6Z6). For terminal agents and shells, the launch failed
+/// but the program may have run (R-NDD3T). Always warn about losing the conversation. Even a session whose
+/// latest launch failed may have an earlier run's conversation to resume.
 fn replaced_program(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         return match row.info.status {
@@ -113,7 +112,7 @@ fn replaced_program(row: &SessionRow) -> &'static str {
         SessionStatus::Error { .. }
             if super::stop::may_run_after_error(row) && super::stop::shows_agent_ended(row) =>
         {
-            "the agent failed and has ended, but replacing still discards any conversation the session could resume"
+            "the agent failed, but replacing still discards any conversation the session could resume"
         }
         SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
             "the agent failed and may still be running — replacing kills it and discards any conversation the \

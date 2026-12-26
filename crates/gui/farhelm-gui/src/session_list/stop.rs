@@ -84,7 +84,8 @@ pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
 /// as ended (R-NDD3T), except for a directly integrated agent, whose program can start and its protocol session still
 /// fail (the supervisor's R-N0Z5E). That row stays in Error even after the process exits, so it shows its
 /// agent ended only once its listing says so (`agent_ended`). Until then Delete and Replace warn that it may still run,
-/// and all three actions guard the run the row showed (R-9BG71); after, they take the ended-agent guards and wording.
+/// and all three actions guard the run the row showed (R-9BG71). After that they take the ended-agent guards.
+/// Delete and Replace say only that the agent failed, since cleanup can still be unconfirmed (R-CF6Z6).
 pub(crate) fn shows_agent_ended(row: &SessionRow) -> bool {
     row.info.agent_known_ended()
 }

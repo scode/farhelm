@@ -61,12 +61,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   next send so it does not contradict a ready editor after Restart. Leave the rare multi-viewer retraction quirk alone.
   From plan `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
 
-- **Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace prompts.** Update the failed
-  Antigravity (Farhelm) confirmation wording in `session_list/delete.rs` and `session_list/replace.rs` (for example,
-  "The agent failed; deleting discards the session:" and "The agent failed, but replacing still discards any
-  conversation the session could resume") so kept sessions with unconfirmed cleanup do not contradict the adjacent error
-  message. From plan `failed-create-keeps-session`. Plan: `plans/queue/failed-agent-delete-replace-words.md`.
-
 - **Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom
   agent ID into Add custom agent for Restart with…** Keep both pieces in one plan:
   - When closing Settings removes a focused launcher Settings button (`open_setup` on New sandbox's setup line from
