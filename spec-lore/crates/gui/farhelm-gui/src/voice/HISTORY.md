@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-25 (R-22S1P, R-37E83) The maintainer adopted the council's reserved recommendation in
+  `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` to preserve the earlier recording on Cancel or
+  Escape during a continuation. The earlier stop belongs to the recording across input switches. Restoring its host path
+  before shortening the file could leave the next Send silently omitting audio after a crash.
+
 - 2026-12-26 (R-37E83, R-06NS4) GPUI blocks the main thread while it waits for quit handlers. Running the entire writer
   in the background lets it finish queued deletions in that time, even if a recording's own writes are still queued.
   This follows the council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and

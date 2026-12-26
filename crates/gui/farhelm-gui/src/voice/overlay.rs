@@ -201,6 +201,8 @@ impl RenderOnce for SaveWarning {
 pub(crate) enum Controls {
     Hint,
     Buttons,
+    /// Same buttons, but Cancel discards only the new take.
+    Continuing,
     Neither,
 }
 
@@ -246,6 +248,7 @@ pub(crate) fn indicator(
     }
     let controls = match &status.phase {
         _ if status.cancel_hint() => Controls::Hint,
+        Phase::Opening | Phase::Listening { .. } if status.continuing => Controls::Continuing,
         Phase::Opening | Phase::Listening { .. } if status.toggle => Controls::Buttons,
         _ => Controls::Neither,
     };
@@ -397,11 +400,15 @@ pub(crate) fn draw(
                 .child(CANCEL_HINT),
         );
     }
-    if controls == Controls::Buttons {
+    if matches!(controls, Controls::Buttons | Controls::Continuing) {
         let cancel = Button::new(
             "voice-cancel",
             "Cancel",
-            HoverHelp::tooltip("Discard this recording"),
+            HoverHelp::tooltip(if controls == Controls::Continuing {
+                "Discard only the new audio and keep what you already recorded"
+            } else {
+                "Discard this recording"
+            }),
             Role::Button,
         )
         .compact()

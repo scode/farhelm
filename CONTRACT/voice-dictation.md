@@ -34,7 +34,8 @@ connection for dictation.
   recording, warn and announce it once without disturbing readiness.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
-  held modifier's cancel gesture (R-6VHWT) throw speech away. Everything else that ends a recording closes the
+  held modifier's cancel gesture (R-6VHWT) throw speech away. While continuing a kept recording, Cancel and plain Escape
+  drop only the newly added audio and return to the kept recording. Everything else that ends a recording closes the
   microphone, releases the hold (R-AM9XZ) and keeps what was recorded (R-3J7J9): a failed microphone (also one sending
   no audio within five seconds of macOS starting the recording), a suspended host, a lost target, a UI reset,
   displacement, quit, window deactivation during a hold, and ten minutes opening any microphone (including a live
@@ -43,19 +44,23 @@ connection for dictation.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is delivered (the
   host has the file, and it is in the agent's terminal or the session's chat draft) or the user discards it. Its session
   shows why it was kept, its length, Send, Continue and Discard, and warns plainly if it was recovered and audio may be
-  missing. While that isn't shown, a window notice names it and gives the same warning. If the session is gone, the
-  notice still warns and offers to send it to the open session. A kept recording is never sent unasked. One that is
-  recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until then.
+  missing. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the
+  recording stops again (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the
+  session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
+  unasked. One that is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this
+  computer until then.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If a listening microphone doesn't close
   within ten seconds of Send, send nothing, keep the recording and say so (R-3J7J9). If the upload fails, keep the
-  recording with the reason, Send to retry and Discard. At ten minutes of audio send automatically and tell the user.
-  Never upload empty audio.
+  recording with the reason, Send to retry and Discard. If the upload may have arrived, warn of a possible second copy
+  even after later failures until audio is added and kept or the recording goes to another session. At ten minutes of
+  audio send automatically and tell the user. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting or ended status at delivery or after a switch, detach or inert state. An
   upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
-  uploading again unless the recording was continued. Otherwise paste the preamble and shell-safe path into the live
-  terminal it was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff) through
-  upload any terminal input but buttonless pointer motion arrives, a focus-taking layer is ever open, or marked text is
-  present at either end or when the audio is handed over for upload. A missed permission prompt can still get Enter.
+  uploading again unless audio was added to the recording since. Otherwise paste the preamble and shell-safe path into
+  the live terminal it was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff)
+  through upload any terminal input but buttonless pointer motion arrives, a focus-taking layer is ever open, or marked
+  text is present at either end or when the audio is handed over for upload. A missed permission prompt can still get
+  Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown or
   is inert, or no slot is left (R-3J7J9). Insert the preamble literally even for a later Enter, except during
@@ -194,15 +199,18 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_read
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_errors_above_a_composer_are_announced,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_announces_the_restored_reason,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone, review
 
 ### R-2P4J5: Stopping, keeping and discarding
 
-Cancel, or plain Escape while recording, discards the recording without uploading and closes the microphone. For a
-continued recording that includes what was kept before. Discard throws away a kept one (R-3J7J9), and the cancel gesture
-of a held modifier an open one (R-6VHWT). Armed keyboard capture, open focus-taking layers and the half-second Escape
-guard take precedence (R-ZTWH0, R-Y35VV, R-REG31). When Escape discards a recording, it also cancels any sidebar drag or
-Shift sweep.
+Cancel, or plain Escape while recording, closes the microphone without uploading. It discards the whole recording unless
+this is a continuation of a kept one (by Continue or the microphone choice on its bar). Then it drops only the audio
+added since, also across a live microphone switch, and the kept recording is back as it was, with its reason and what is
+known about a copy on the host. Quit doesn't bring dropped audio back, within the limits R-3J7J9 gives for a deletion.
+Discard throws away a kept recording whole (R-3J7J9), and the cancel gesture of a held modifier an open one (R-6VHWT).
+Armed keyboard capture, open focus-taking layers and the half-second Escape guard take precedence (R-ZTWH0, R-Y35VV,
+R-REG31). When Escape discards a recording, it also cancels any sidebar drag or Shift sweep.
 
 Anything else that ends an open recording closes the microphone at once and keeps what was recorded: a failed
 microphone, switching sessions or tabs, an agent that ends, a lost connection, UI-session reset, displacement and Quit.
@@ -233,6 +241,11 @@ correct the reason if the suspension is confirmed during that outage while the s
 hasn't been rebuilt. If nothing was heard yet, show a window notice with the reason instead.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancelling_a_continuation_restores_the_kept_recording,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_restores_the_uploaded_copy,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_restores_the_previous_take_and_upload_warning,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_cancels_a_sidebar_sweep_and_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancellation_drops_pending_streams,
@@ -280,7 +293,7 @@ While another session or tab is open, a card stands in for the agent, or the rec
 about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
 the reason, with Open session, Discard and, set apart from it, Hide notice. Open session shows the session's main tab.
 Leave it out when that is already open, as behind an unavailable card. Hide notice discards nothing. It hides the notice
-until the recording stops again or Farhelm restarts.
+until the recording stops again or Farhelm restarts. Cancelling a continuation counts as stopping again.
 
 If the session is gone, nothing else can show the recording. The notice says so, comes back even after Hide notice, and
 can't be hidden. It offers Discard and to send the recording to the open session, by its title if any. With no running
@@ -310,6 +323,7 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_choice_does_no
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_choice_continues_only_the_recording_it_was_made_for,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_brings_back_a_hidden_notice,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_finishes_discard_in_order,
@@ -317,6 +331,7 @@ test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_skips_writes_for_a_deleted_
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_finishes_even_when_deletion_fails,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_without_a_folder_is_ready_immediately,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_waits_for_neither_writes_nor_uploads_without_a_removal,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_announces_the_restored_reason,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
@@ -354,9 +369,10 @@ encoded in memory). At ten minutes of audio stop and send what was recorded with
 recording. The usual file lifetime on the host applies (R-3N6VC, R-A24HN, R-FGZ0Q). A failed or interrupted upload keeps
 the recording (R-3J7J9) instead of leaving a notice. Nothing retries it but the user's own Send. Give the host's own
 reason if there is one. When the outcome is unknown, say that sending again may add a second copy. Keep saying so if a
-later attempt fails too, until audio is added or the recording goes to another session.
+later attempt fails too, until audio is added and kept (R-2P4J5) or the recording goes to another session.
 
 enforced_by: test:crates/gui/farhelm-gui/src/voice/tests.rs::ten_minute_limit,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_restores_the_previous_take_and_upload_warning,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_gives_up_on_a_microphone_that_never_closes,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_waits_for_a_slow_close,
@@ -376,9 +392,10 @@ When the upload succeeds, check the status the session row carries at delivery, 
 the status reads Waiting or ended (exited, failed or interrupted), type nothing and keep the recording with the reason
 (R-3J7J9). Do the same if the terminal detached, became inert or the user switched tabs or sessions during upload.
 Switching back does not restore permission to type. Only a new Send does. If the session's host already has the file,
-that Send inserts its path without uploading again. If the user continued the recording since, the host's copy lacks the
-new part, so that Send uploads the whole recording again. Sending to another session uploads the recording there. An
-ended status alone refuses neither a new recording nor Send on a kept one, since the row can lag after a Restart.
+that Send inserts its path without uploading again. If the user has added audio since, the host's copy lacks the new
+part, so that Send uploads the whole recording again. Audio dropped by Cancel or Escape doesn't count (R-2P4J5). Sending
+to another session uploads the recording there. An ended status alone refuses neither a new recording nor Send on a kept
+one, since the row can lag after a Restart.
 
 A sent recording still uploads after its terminal is gone, even if other uploads were ahead of it. Quitting (R-W5BYY)
 and a window reset (R-EYM56) end the upload instead.
@@ -416,6 +433,7 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_watches_for_inp
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_retry_after_a_failed_send_watches_from_the_new_send,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_never_types_through_a_reconnect,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_continued_recording_uploads_again,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_restores_the_uploaded_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_switch_disarms_pending_voice_uploads,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_leaving_right_after_send_still_uploads,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_leaving_during_the_upload_finishes_it,
@@ -426,17 +444,17 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_agent_exit_right_af
 Check for room under the 32-attachment limit (R-PRYFD) before opening the microphone. After upload, add the WAV as a
 removable chip and insert the preamble without replacing draft text. If the agent ended during the upload or no slot is
 left, add nothing to the draft and keep the recording with the reason. A new Send attaches the uploaded file, or uploads
-the whole recording again if the user has continued it (R-D30DP). Auto-send only if the editor was empty, no history
-walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready to send and
-no focus-taking layer, permission request (R-N40W8) or waiting form (R-YC4WY, open or put away) is present. Otherwise,
-while that surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload ends, or
-the user left before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a new Send
-(R-3J7J9). A `/clear` that Farhelm runs between Send and delivery counts too, including while the microphone delivers
-its last audio. The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A fresh
-conversation also makes the surface attach again. That stops a recording whose microphone is still open or closing and
-keeps it for a new Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens no
-new conversation leaves an open recording alone, with its ordinary Send. The ten-minute automatic send counts from its
-handoff. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
+the whole recording again if the user has added audio since (R-D30DP). Auto-send only if the editor was empty, no
+history walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready to
+send and no focus-taking layer, permission request (R-N40W8) or waiting form (R-YC4WY, open or put away) is present.
+Otherwise, while that surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload
+ends, or the user left before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a
+new Send (R-3J7J9). A `/clear` that Farhelm runs between Send and delivery counts too, including while the microphone
+delivers its last audio. The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A
+fresh conversation also makes the surface attach again. That stops a recording whose microphone is still open or closing
+and keeps it for a new Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens
+no new conversation leaves an open recording alone, with its ordinary Send. The ten-minute automatic send counts from
+its handoff. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
 started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
 Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
 When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).

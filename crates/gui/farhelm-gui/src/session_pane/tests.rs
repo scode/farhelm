@@ -2580,11 +2580,14 @@ mod voice {
     }
 
     /// The interrupted recording's own Mic offers to continue it. The
-    /// choice starts hands-free only after the save, with both samples kept.
+    /// choice starts hands-free only after the save. Cancel must get both
+    /// earlier samples back just as it would after Continue.
     #[gpui::test]
     fn voice_kept_mic_continues_after_save(cx: &mut TestAppContext) {
         let (mut fleet, mic, _transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
         lose_the_microphone(&mut fleet, &mic, 0);
+        let before = kept(&mut fleet).unwrap();
         crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
         settle(fleet.cx);
         click(fleet.cx, "voice-kept-input");
@@ -2601,6 +2604,12 @@ mod voice {
                 .update(|_, cx| controller::status(cx).unwrap().toggle)
         );
         assert_eq!(kept(&mut fleet), None);
+        say(&mut fleet, &mic, 1, vec![3]);
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0]);
+        assert_eq!(kept(&mut fleet), Some(before));
     }
 
     /// A held key can outlast the tap deadline before the device opens.
@@ -3691,6 +3700,33 @@ mod voice {
         );
     }
 
+    /// Cancelling a continuation is a fresh stop even though the reason is the same. Hiding the earlier
+    /// notice mustn't leave the user without a way back while looking at another session.
+    #[gpui::test]
+    fn voice_cancel_brings_back_a_hidden_notice(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        let original = kept_notices(fleet.cx);
+        assert_eq!(original.len(), 1);
+        press_notice(fleet.cx, "dismiss");
+        assert!(kept_notices(fleet.cx).is_empty());
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        click(fleet.cx, "voice-continue");
+        ready(&mut fleet, &mic, 1);
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(3);
+        assert_eq!(kept_notices(fleet.cx), original);
+    }
+
     /// Without audio there is nothing to keep, and leaving is no news to the
     /// user who just did it.
     #[gpui::test]
@@ -3862,6 +3898,63 @@ mod voice {
         return_to_the_upload(&mut fleet, &mut transfers, answer);
     }
 
+    /// An upload that finished while the user was away already covers the kept audio. After Cancel the
+    /// next Send must insert its path without uploading a second copy. A restart needs the path on disk too.
+    #[gpui::test]
+    fn voice_cancel_restores_the_uploaded_copy(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        let before = kept(&mut fleet).unwrap();
+        let path = |cx: &mut gpui::App| recordings::host_path(before.id, cx);
+        assert_eq!(
+            fleet.cx.update(|_, cx| path(cx)).as_deref(),
+            Some("/state/voice.wav")
+        );
+        click(fleet.cx, "voice-continue");
+        ready(&mut fleet, &mic, 1);
+        say(&mut fleet, &mic, 1, vec![42]);
+        assert_eq!(fleet.cx.update(|_, cx| path(cx)), None);
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert_eq!(kept(&mut fleet).as_ref(), Some(&before));
+        assert_eq!(
+            fleet.cx.update(|_, cx| path(cx)).as_deref(),
+            Some("/state/voice.wav")
+        );
+        assert_eq!(saved_audio(&folder, before.id), [17, 0]);
+        // Read the saved path independently. Keep the original holder and its observers for the real Send.
+        let saved: voice::files::Description = serde_json::from_slice(
+            &std::fs::read(
+                folder
+                    .path()
+                    .join("voice-recordings")
+                    .join(format!("{}.json", before.id)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.uploaded.unwrap().path, "/state/voice.wav");
+        assert_eq!(saved.stopped, before.reason);
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        assert!(matches!(fleet.input(2).as_slice(),
+            [(GridInput::Paste { data, .. }, true), ..] if data.contains("/state/voice.wav")));
+        assert_eq!(kept(&mut fleet), None);
+    }
+
     /// Sending to an agent that ends in that moment still gets the file to the
     /// host, and gives the true reason why nothing was typed.
     #[gpui::test]
@@ -3883,7 +3976,8 @@ mod voice {
 
     /// A chat's draft is as invisible behind a shell tab as a terminal is. The
     /// recording waits for the user to come back, and then becomes an ordinary
-    /// prompt of theirs.
+    /// prompt of theirs. If they cancel a continuation before sending it,
+    /// the file already on the host is still the right one.
     #[gpui::test]
     fn voice_leaving_a_chat_right_after_send_still_uploads(cx: &mut TestAppContext) {
         let (cx, view, mic, mut agent, mut helm, mut transfers) = live_chat(cx);
@@ -3914,6 +4008,16 @@ mod voice {
             words.starts_with("Not sent to the agent because you switched away."),
             "{words}"
         );
+        let id = cx.update(|_, cx| recordings::kept("a", cx).unwrap().id);
+        click(cx, "voice-continue");
+        for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![3])] {
+            mic.starts.borrow()[1].events.try_send(event).unwrap();
+        }
+        settle(cx);
+        assert_eq!(cx.update(|_, cx| recordings::recorded(id, cx)), 3);
+        click(cx, "voice-cancel");
+        settle(cx);
+        assert_eq!(cx.update(|_, cx| recordings::recorded(id, cx)), 2);
         agent.received();
         click(cx, "voice-kept-send");
         settle(cx);
@@ -6071,9 +6175,88 @@ mod voice {
         );
     }
 
-    /// Escape, Cancel and Discard are the ways to throw speech away, and they
-    /// have to mean it: nothing left to send, in memory or on disk. While a
-    /// kept recording is being added to, they throw away all of it.
+    /// Read the private copy without asking the holder, which could still have the entire recording in memory.
+    fn saved_audio(folder: &tempfile::TempDir, id: recordings::RecordingId) -> Vec<u8> {
+        std::fs::read(
+            folder
+                .path()
+                .join("voice-recordings")
+                .join(format!("{id}.pcm")),
+        )
+        .unwrap()
+    }
+
+    /// Cancel and Escape only take back the continuation. Opening alone can already have replaced the old
+    /// stop reason on disk. A switch can add audio from both devices before the user cancels.
+    #[gpui::test]
+    fn voice_cancelling_a_continuation_restores_the_kept_recording(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let before = kept(&mut fleet).unwrap();
+        let description = folder
+            .path()
+            .join("voice-recordings")
+            .join(format!("{}.json", before.id));
+        let saved = std::fs::read(&description).unwrap();
+        for switch in [false, true] {
+            for escape in [false, true] {
+                let index = mic.starts.borrow().len();
+                click(fleet.cx, "voice-continue");
+                settle(fleet.cx);
+                assert_eq!(kept(&mut fleet), None);
+                assert_eq!(fleet.helm.recording_host(), Some(2));
+                assert_eq!(
+                    hover_help(fleet.cx, "voice-cancel").as_deref(),
+                    Some("Discard only the new audio and keep what you already recorded")
+                );
+                if switch {
+                    ready(&mut fleet, &mic, index);
+                    switch_while_recording(&mut fleet, &mic, index);
+                    assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0, 3, 0, 4, 0]);
+                }
+                if escape {
+                    keys(fleet.cx, "escape");
+                } else {
+                    click(fleet.cx, "voice-cancel");
+                }
+                settle(fleet.cx);
+                assert_kept(&mut fleet, "Unplugged.");
+                assert_eq!(kept(&mut fleet).as_ref(), Some(&before));
+                assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0]);
+                assert_eq!(std::fs::read(&description).unwrap(), saved);
+                // The next Escape belongs to the next take only after the closing guard expires.
+                test_support::advance(fleet.cx, Duration::from_millis(600));
+            }
+        }
+        assert!(transfers.take().is_empty());
+    }
+
+    /// End one stream with a final buffer and start its replacement on the same recording. This mustn't
+    /// move the boundary between what was kept and what Cancel can still discard.
+    fn switch_while_recording(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
+        fleet
+            .cx
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
+        assert!(mic.starts.borrow()[index].stopped.get());
+        mic.starts.borrow()[index]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![3],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow()[index + 1].uid.as_deref(), Some("usb"));
+        ready(fleet, mic, index + 1);
+        say(fleet, mic, index + 1, vec![4]);
+    }
+
+    /// Discard on the bar and cancellation of a first recording still leave nothing on disk. Switching
+    /// microphones on that first recording doesn't make it a continuation.
     #[gpui::test]
     fn voice_discarding_deletes_the_recording_from_disk(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -6087,8 +6270,8 @@ mod voice {
             "Escape while recording",
             "Cancel while recording",
             "another key during a hold",
-            "Escape while continuing",
-            "Cancel while continuing",
+            "Escape after switching",
+            "Cancel after switching",
         ] {
             match how {
                 "Discard" => lose_the_microphone(&mut fleet, &mic, index),
@@ -6100,10 +6283,9 @@ mod voice {
                     ready(&mut fleet, &mic, index);
                 }
                 _ => {
-                    lose_the_microphone(&mut fleet, &mic, index);
+                    listen(&mut fleet, &mic, index);
+                    switch_while_recording(&mut fleet, &mic, index);
                     index += 1;
-                    click(fleet.cx, "voice-continue");
-                    ready(&mut fleet, &mic, index);
                 }
             }
             if how != "Discard" {
@@ -6114,6 +6296,12 @@ mod voice {
                 settle(fleet.cx);
             }
             assert_eq!(saved_files(&folder), 2, "{how}");
+            if how.starts_with("Cancel") {
+                assert_eq!(
+                    hover_help(fleet.cx, "voice-cancel").as_deref(),
+                    Some("Discard this recording")
+                );
+            }
             match how {
                 "Discard" => click(fleet.cx, "voice-discard"),
                 "another key during a hold" => {
@@ -6308,6 +6496,32 @@ mod voice {
         fleet.cx.simulate_click(at, none);
         settle(fleet.cx);
         assert_eq!(kept(&mut fleet), None);
+    }
+
+    /// A fresh dictation silences the old stop reason. Cancelling a continuation stops the kept
+    /// recording itself again, so a screen reader needs that reason even if the words haven't changed.
+    #[gpui::test]
+    fn voice_cancel_announces_the_restored_reason(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        lose_the_microphone(&mut fleet, &mic, 0);
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        listen(&mut fleet, &mic, 1);
+        fleet.cx.update(|_, cx| controller::cancel(cx));
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(test_support::announced(fleet.cx, "voice-kept-reason"), None);
+
+        click(fleet.cx, "voice-continue");
+        settle(fleet.cx);
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-kept-reason"),
+            Some(("Unplugged.".to_owned(), Live::Polite))
+        );
     }
 
     /// Dictating again while a recording waits starts a second one. Neither

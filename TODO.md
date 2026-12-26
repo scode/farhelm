@@ -302,41 +302,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   retry window so an un-timed waiting report cannot block Restart indefinitely. From plan
   `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
 
-- **Stop Settings and session-bar microphone menus from auto-continuing an idle kept recording.** Choosing a microphone
-  in Settings or the session bar should only save your preferred microphone (and switch an already-live recording). Only
-  the kept recording bar's own **Mic** button or **Continue** should start recording again on an idle kept recording.
-  Update the product rule and test that currently expect Settings to restart an interrupted recording. From plan
-  `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
-
-- **Ignore the second click of a double-click on kept-recording controls and distinguish Dismiss from Discard.** Ignore
-  the second click of a double-click (`first_click_only(true)`) on **Discard**, **Send**, and **Continue** in the kept
-  recording bar and on **Discard** and **Send** in kept-recording window notices so another recording sliding into the
-  same spot is never deleted or sent by accident, while keeping a single deliberate Discard immediate. Also rename
-  **Dismiss** on kept-recording window notices (for example to **Hide notice**) and visually separate it from
-  **Discard** so hiding a notice is not confused with permanently deleting speech. From plan `keep-dictated-speech`.
-  Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
-
-- **Warn clearly when a kept dictation recording may be missing audio.** Reword the recovery message on the kept
-  recording bar and window notice for recordings recovered after closing without a clean stop so it warns plainly that
-  the ending may be missing (without attempting to write a new marker to a full disk). Also warn while actively
-  dictating if saving audio to disk fails, and remember that save failure even if disk space frees up before a normal
-  stop so an ordinary stop reason (such as switching sessions) cannot hide that part of the recording was not saved.
-  From plan `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
-
-- **Finish pending local dictation deletions on ordinary Quit.** Make deliberate Discard and completed dictation
-  delivery survive an immediate ordinary Quit so a just-discarded or just-sent recording does not reappear as unsent on
-  next start. Remove audio samples before metadata, ensure queued background writes cannot recreate a deleted recording,
-  and settle pending local deletions during ordinary Quit without waiting on unfinished network uploads or noticeably
-  delaying Quit. From plan `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
-
-- **Make Cancel and Escape while continuing a kept recording drop only newly added audio.** When you click **Continue**
-  on a kept recording and then press **Cancel** or **Escape**, drop only the audio added since **Continue** and return
-  to the kept recording instead of deleting the entire recording. Keep **Discard** on the kept bar deleting the whole
-  recording, and keep **Cancel** and **Escape** during a first, uninterrupted recording discarding all of it. On
-  2026-12-25 the maintainer adopted the council's reserved recommendation for this change, revising the earlier approved
-  plan rule (`R-2P4J5` / `keep-dictated-speech`). From plan `keep-dictated-speech`. Plan:
-  `plans/queue/dictation-kept-recording-follow-ups.md`.
-
 - **Fix two failed-start launch-helper cleanup gaps for chat sessions.** Handle both in one small follow-up:
   - On a failed Restart of a chat-interface agent (especially on a Mac), when the launch helper disappears before
     reporting which agent process it started, warn and treat cleanup as unconfirmed instead of reporting cleanup
