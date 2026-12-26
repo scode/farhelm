@@ -23,7 +23,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `close-chat-speech.md` — Close the screen reader announcement report.
 - [complete] `close-dialog-scroll.md` — Close the dialog scrolling report.
 - [in-flight b5e2a7] `close-request-length.md` — Close the long permission request report.
-- [pending] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
+- [in-flight f5f5ae] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
 - [pending] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
 - [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [pending] `edit-hidden-command.md` — Keep templates with hidden commands intact.
