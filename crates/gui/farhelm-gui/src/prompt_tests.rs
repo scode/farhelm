@@ -18,9 +18,9 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, TestAppContext, VisualTestContext, Window, div, point,
-    px, size,
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 
 use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
@@ -4090,4 +4090,310 @@ fn a_question_given_a_scroll_stop_lets_the_keyboard_reach_its_text(cx: &mut Test
     );
     keys(cx, "escape");
     assert!(!is_open(cx, asked.layer), "Escape closed it");
+}
+
+// ---- Inline questions in a page that scrolls (R-930QX) ---------------------------------------------------------------
+
+/// An inline question on a page region that scrolls, with room to scroll on both sides of it. The region is so narrow
+/// that each answer has a row of its own, Cancel first and Confirm last, so that a test can hide one answer and not
+/// another.
+struct Scrolling {
+    scroll: ScrollHandle,
+    inline: prompt::Inline<String>,
+    ran: Ran,
+    attempts: Attempts,
+}
+
+/// Ask [`question`] "alpha" with one extra answer ("kept") in such a region 400 pixels high. Confirming can fail when
+/// `fallible`; its attempts then wait in `attempts`. Focus starts on Cancel, and the question has been shown.
+fn open_scrolling(cx: &mut TestAppContext, fallible: bool) -> (&mut VisualTestContext, Scrolling) {
+    let scroll = ScrollHandle::new();
+    let cell: InlineCell = Rc::default();
+    let (region, drawn) = (scroll.clone(), cell.clone());
+    let cx = open(cx, move |_, _| {
+        focus::scroll_region(
+            div()
+                .id("region")
+                .debug_selector(|| "region".into())
+                .w(px(110.))
+                .h(px(400.))
+                .overflow_y_scroll()
+                .child(div().h(px(600.)))
+                .children(drawn.borrow().clone())
+                .child(div().h(px(600.))),
+            &region,
+        )
+        .into_any_element()
+    });
+    let (ran, attempts): (Ran, Attempts) = Default::default();
+    let kept = ran.clone();
+    let asked = question("alpha")
+        .alternative(keep_it_answer(), move |frozen, _, _| {
+            kept.borrow_mut().push(format!("kept {frozen}"))
+        })
+        .starts_on_cancel();
+    let (confirmed, attempt) = (ran.clone(), attempting("tried", &ran, &attempts));
+    let inline = cx.update(move |window, cx| {
+        let mark = Mark::take(cx);
+        let inline = if fallible {
+            prompt::ask_inline_fallible(asked, &mark, attempt, window, cx)
+        } else {
+            let confirm = move |frozen: String, _: &mut Window, _: &mut gpui::App| {
+                confirmed.borrow_mut().push(format!("confirmed {frozen}"))
+            };
+            prompt::ask_inline(asked, &mark, confirm, window, cx)
+        };
+        cell.replace(Some(inline.clone()));
+        inline
+    });
+    redraw(cx);
+    show_next_frame(cx);
+    let tops = ["prompt-cancel", "prompt-alternative-0", "prompt-confirm"]
+        .map(|answer| bounds(cx, answer).top());
+    assert!(
+        tops[0] < tops[1] && tops[1] < tops[2],
+        "the premise: each answer has its own row: {tops:?}"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let scrolling = Scrolling {
+        scroll,
+        inline,
+        ran,
+        attempts,
+    };
+    (cx, scrolling)
+}
+
+impl Scrolling {
+    /// Scroll so that `answer` reaches `below` pixels past the region's bottom edge (a negative number leaves room
+    /// under it), and draw that. The frame isn't shown yet: [`show_next_frame`] does that.
+    fn put(&self, cx: &mut VisualTestContext, answer: &'static str, below: f32) {
+        self.scroll_until(cx, below, |cx| {
+            bounds(cx, answer).bottom() - bounds(cx, "region").bottom()
+        });
+    }
+
+    /// [`Self::put`] for the other edge: `answer` reaches `above` pixels past the region's top.
+    fn put_above(&self, cx: &mut VisualTestContext, answer: &'static str, above: f32) {
+        self.scroll_until(cx, -above, |cx| {
+            bounds(cx, answer).top() - bounds(cx, "region").top()
+        });
+    }
+
+    /// Scroll and draw so that `distance`, which moves with the page, becomes `wanted` pixels.
+    fn scroll_until(
+        &self,
+        cx: &mut VisualTestContext,
+        wanted: f32,
+        distance: impl Fn(&mut VisualTestContext) -> gpui::Pixels,
+    ) {
+        let mut offset = self.scroll.offset();
+        offset.y += px(wanted) - distance(cx);
+        self.scroll.set_offset(offset);
+        redraw(cx);
+        let reached = distance(cx);
+        assert!(
+            (reached - px(wanted)).abs() < px(0.1),
+            "the premise: scrolled to {wanted}, not {reached:?}"
+        );
+    }
+
+    /// Whether the region shows the whole height of `answer`, as last drawn.
+    fn shows(&self, cx: &mut VisualTestContext, answer: &'static str) -> bool {
+        let (answer, region) = (bounds(cx, answer), bounds(cx, "region"));
+        answer.top() >= region.top() && answer.bottom() <= region.bottom()
+    }
+}
+
+/// With half a button in view, the words that say what it does can be cut off, and Enter would still run it. A frame
+/// that was only drawn to handle the key is no better: the user has not seen it (R-930QX, R-TS3VJ). Specified for Enter
+/// and Space: on a focused confirming answer whose lower or upper half is hidden, the first press runs nothing and brings
+/// all of it into view, a second press before that is on screen runs nothing, and the next one confirms.
+#[gpui::test]
+fn a_key_on_a_partly_hidden_answer_only_brings_it_into_view(cx: &mut TestAppContext) {
+    for (key, hidden) in [("enter", "lower"), ("space", "lower"), ("enter", "upper")] {
+        let (cx, page) = open_scrolling(cx, false);
+        keys(cx, "tab tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        let half = f32::from(bounds(cx, "prompt-confirm").size.height) / 2.;
+        if hidden == "lower" {
+            page.put(cx, "prompt-confirm", half);
+        } else {
+            page.put_above(cx, "prompt-confirm", half);
+        }
+
+        keys(cx, key);
+        assert!(
+            page.ran.borrow().is_empty(),
+            "{key} with the {hidden} half hidden runs nothing"
+        );
+        redraw(cx);
+        assert!(page.shows(cx, "prompt-confirm"), "{key} brought it back");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        cx.simulate_keystrokes(key);
+        assert!(
+            page.ran.borrow().is_empty(),
+            "{key} before the whole answer was on screen"
+        );
+        keys(cx, key);
+        assert_eq!(*page.ran.borrow(), ["confirmed alpha"], "{key}");
+    }
+}
+
+/// A reveal leaves a margin around a control, so a check that used the reveal's measure would swallow presses on
+/// answers that are all there. Specified: an answer that ends exactly at the region's edge answers the first press, and
+/// nothing scrolls.
+#[gpui::test]
+fn a_whole_answer_at_the_regions_edge_answers_at_once(cx: &mut TestAppContext) {
+    let (cx, page) = open_scrolling(cx, false);
+    keys(cx, "tab tab");
+    page.put(cx, "prompt-confirm", 0.);
+    show_next_frame(cx);
+    let before = page.scroll.offset();
+    keys(cx, "enter");
+    assert_eq!(*page.ran.borrow(), ["confirmed alpha"]);
+    assert_eq!(page.scroll.offset(), before);
+}
+
+/// The wait is about the answer being pressed. Were it kept for the question as a whole, scrolling would make a visible
+/// button ignore a press because of its neighbor. Specified: the extra answer has been on screen all along, and
+/// Confirm below it comes wholly into view in a frame that is not shown yet. Enter on the extra answer still runs it.
+#[gpui::test]
+fn an_answer_scrolling_into_view_does_not_hold_back_another(cx: &mut TestAppContext) {
+    let (cx, page) = open_scrolling(cx, false);
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-alternative-0"));
+    page.put(cx, "prompt-confirm", 10.);
+    assert!(
+        page.shows(cx, "prompt-alternative-0") && !page.shows(cx, "prompt-confirm"),
+        "the premise: only Confirm is cut off"
+    );
+    show_next_frame(cx);
+    page.put(cx, "prompt-confirm", -10.);
+    assert!(page.shows(cx, "prompt-alternative-0") && page.shows(cx, "prompt-confirm"));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(*page.ran.borrow(), ["kept alpha"]);
+}
+
+/// People who know a question press Tab and Enter in one go. When nothing has to scroll, both answers have been on
+/// screen, so no press may be lost (R-TS3VJ). Specified: Tab from Cancel, then Enter with no frame between, runs the
+/// extra answer.
+#[gpui::test]
+fn tab_then_enter_answers_without_a_frame_between(cx: &mut TestAppContext) {
+    let (cx, page) = open_scrolling(cx, false);
+    page.put(cx, "prompt-confirm", -50.);
+    assert!(page.shows(cx, "prompt-cancel"));
+    show_next_frame(cx);
+    cx.simulate_keystrokes("tab enter");
+    settle(cx);
+    assert_eq!(*page.ran.borrow(), ["kept alpha"]);
+}
+
+/// Confirm, refused, with the region's edge just below it, so that the refusal's words push it out of view and leave
+/// Cancel in view. The frame with the refusal is drawn but not shown.
+fn refused_at_the_edge(cx: &mut TestAppContext) -> (&mut VisualTestContext, Scrolling) {
+    let (cx, page) = open_scrolling(cx, true);
+    keys(cx, "tab tab");
+    page.put(cx, "prompt-confirm", 0.);
+    keys(cx, "enter");
+    assert_eq!(*page.ran.borrow(), ["tried alpha"]);
+    settle_attempt(
+        cx,
+        &page.attempts,
+        Some(HostSentence::new("refused").text("Refused.")),
+    );
+    redraw(cx);
+    assert!(
+        page.shows(cx, "prompt-cancel") && !page.shows(cx, "prompt-confirm"),
+        "the premise: the refusal pushed Confirm, not Cancel, past the edge"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    (cx, page)
+}
+
+/// Backing out must never wait for a frame, least of all because a refusal has just moved the other answers (R-GYPW2,
+/// R-VMEW7). Specified: a refusal pushes Confirm out of view and leaves Cancel in view. Going back to Cancel and
+/// pressing Enter, with no frame shown since the refusal, closes the question and runs nothing.
+#[gpui::test]
+fn cancel_in_view_after_a_refusal_answers_before_the_next_frame(cx: &mut TestAppContext) {
+    let (cx, page) = refused_at_the_edge(cx);
+    cx.simulate_keystrokes("shift-tab shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(!cx.update(|_, cx| page.inline.is_open(cx)));
+    assert_eq!(*page.ran.borrow(), ["tried alpha"]);
+}
+
+/// Cancel goes by the last drawing alone, where the other answers wait until they were on screen (R-VMEW7). Specified:
+/// with Cancel wholly out of view on screen, a scroll that is drawn but not shown brings it back, and Enter on it closes
+/// the question.
+#[gpui::test]
+fn cancel_scrolled_into_view_answers_before_it_is_on_screen(cx: &mut TestAppContext) {
+    let (cx, page) = open_scrolling(cx, false);
+    let height = f32::from(bounds(cx, "prompt-cancel").size.height);
+    page.put(cx, "prompt-cancel", height + 20.);
+    show_next_frame(cx);
+    page.put(cx, "prompt-cancel", -10.);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(!cx.update(|_, cx| page.inline.is_open(cx)));
+    assert!(page.ran.borrow().is_empty());
+}
+
+/// Focus stays on a refused inline answer, so the user's next Enter would retry a button that the refusal has just
+/// moved out of sight. Specified: with the refusal on screen, Enter on the refused answer only brings it into view, and
+/// another press once that is on screen retries.
+#[gpui::test]
+fn an_answer_a_refusal_pushed_out_of_view_is_shown_before_it_retries(cx: &mut TestAppContext) {
+    let (cx, page) = refused_at_the_edge(cx);
+    keys(cx, "enter");
+    assert_eq!(
+        *page.ran.borrow(),
+        ["tried alpha"],
+        "nothing retried unseen"
+    );
+    redraw(cx);
+    assert!(
+        page.shows(cx, "prompt-confirm"),
+        "the press brought it back"
+    );
+    keys(cx, "enter");
+    assert_eq!(*page.ran.borrow(), ["tried alpha", "tried alpha"]);
+}
+
+/// Cancel undoes nothing by itself, so it is held back less than the others: a user who sees any part of it gets out at
+/// once, and Escape always works (R-930QX, R-VMEW7). Specified: with half of Cancel hidden, Enter on it closes the
+/// question. Wholly hidden, the first Enter only brings it into view and the next one closes the question. Escape
+/// closes it at once either way. Nothing runs in any of them.
+#[gpui::test]
+fn cancel_answers_while_any_of_it_is_in_view(cx: &mut TestAppContext) {
+    for (hidden, key) in [
+        ("half", "enter"),
+        ("wholly", "enter"),
+        ("half", "escape"),
+        ("wholly", "escape"),
+    ] {
+        let (cx, page) = open_scrolling(cx, false);
+        let height = f32::from(bounds(cx, "prompt-cancel").size.height);
+        let below = if hidden == "half" {
+            height / 2.
+        } else {
+            height + 20.
+        };
+        page.put(cx, "prompt-cancel", below);
+        keys(cx, key);
+        let open = cx.update(|_, cx| page.inline.is_open(cx));
+        if (hidden, key) == ("wholly", "enter") {
+            assert!(open, "a Cancel out of view is only brought back");
+            redraw(cx);
+            assert!(page.shows(cx, "prompt-cancel"));
+            keys(cx, key);
+            assert!(!cx.update(|_, cx| page.inline.is_open(cx)));
+        } else {
+            assert!(!open, "{key} on a Cancel {hidden} hidden");
+        }
+        assert!(page.ran.borrow().is_empty());
+    }
 }

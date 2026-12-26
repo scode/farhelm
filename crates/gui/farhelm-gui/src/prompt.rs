@@ -165,7 +165,7 @@ use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled, WeakEntity,
-    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
+    WeakFocusHandle, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions::Dismiss;
@@ -794,6 +794,10 @@ pub struct Prompt<T: 'static> {
     alternative_focus: Vec<FocusHandle>,
     /// The link's, made whether or not there is one, so an inline question can tell focus is on it ([`Prompt::close`]).
     link_focus: FocusHandle,
+    /// Each answer but Cancel, with whether its owner's page showed the whole of it, as an inline question was last
+    /// drawn ([`Prompt::note_in_view`]). A key gives an answer only once a `true` has been on screen (R-930QX). One
+    /// snapshot per answer, so that one answer scrolling into view never makes another wait for a frame.
+    in_view: Vec<(FocusHandle, ActionFrame<bool>)>,
     /// The anchored question's first host-value line's scroll state, which Page Up, Page Down, Home and End move from
     /// a focused answer. Kept here because the line is rebuilt on every draw.
     text_scroll: ScrollHandle,
@@ -1004,6 +1008,27 @@ impl<T: Clone + 'static> Prompt<T> {
                 move_for_question(&opener, &mark, window, cx);
             }
             cx.notify();
+        }
+    }
+
+    /// Take down, for each answer but Cancel, whether the frame being prepared shows the whole of it. Call it once the
+    /// answers are prepainted: that is when the focus coordinator knows where this frame puts them.
+    fn note_in_view(&mut self, window: &Window, cx: &App) {
+        for (answer, frame) in &mut self.in_view {
+            frame.capture(focus::wholly_in_view(answer, window, cx), (), window);
+        }
+    }
+
+    /// Whether Enter or Space on this inline question's control `focused` must do nothing but scroll it into view
+    /// (R-930QX). Cancel and the link give nothing away and must never wait for a frame, so for them only the last
+    /// drawing counts, and any part of them in view is enough.
+    fn holds_back(&self, focused: &FocusHandle, window: &Window, cx: &App) -> bool {
+        match self.in_view.iter().find(|(answer, _)| answer == focused) {
+            Some((_, frame)) => {
+                let latest = frame.current();
+                latest.as_ref().and_then(ShownAction::shown) != Some(&true)
+            }
+            None => focus::fully_clipped(focused, window, cx),
         }
     }
 
@@ -1288,7 +1313,8 @@ impl<T> ShownAction<T> {
 }
 
 /// Keep a single action snapshot per drawing site. Using the same data across unrelated redraws avoids an extra
-/// frame request and keeps a key pressed during such a redraw eligible to act.
+/// frame request and keeps a key pressed during such a redraw eligible to act. An inline question keeps one per answer
+/// for whether that answer is wholly in view ([`Prompt::note_in_view`]).
 pub(crate) struct ActionFrame<T, Offer = ()>(Option<(ShownAction<T>, Offer)>);
 
 impl<T, Offer> Default for ActionFrame<T, Offer> {
@@ -1358,11 +1384,12 @@ fn body_lines(lines: &[Line]) -> Vec<AnyElement> {
 /// module docs). Escape inside it, the link included, is Cancel, and is taken even while an attempt is in flight (then
 /// it does nothing), so it never reaches the owning dialog.
 ///
-/// Its owner's page may scroll, and scrolling back to read the question can leave focus on an answer that is out of
-/// view. Enter or Space then only brings the answer back, so that nobody confirms a button they can't see, and the next
-/// press acts on it (R-G9KB0). Every question inside a [`focus::scroll_region`] has this without its owner's doing.
-/// The session list scrolls its rows itself (R-7XZJY), so a question on a row gets the same from the list
-/// ([`crate::session_list::replace_yolo`]).
+/// Its owner's page may scroll and leave focus on an answer that is partly or wholly out of view. R-930QX says which
+/// presses of Enter and Space then only bring it back. It works for every question inside a [`focus::scroll_region`]
+/// without its owner's doing: an element drawn after the answers notes on every draw, scrolling alone included, which of
+/// them are wholly in view ([`Prompt::note_in_view`]), and a key is stopped here before the answer's button sees it.
+/// The session list scrolls its rows itself (R-7XZJY), so the coordinator knows of no region around a question on a row,
+/// and the list has a check of its own ([`crate::session_list::replace_yolo`]).
 fn inline<T: Clone + 'static>(
     prompt: &Prompt<T>,
     answers: Vec<Button>,
@@ -1372,6 +1399,13 @@ fn inline<T: Clone + 'static>(
     let question = &prompt.question;
     let loud = question.loud;
     let reason = prompt.reason(cx);
+    let drawn = cx.weak_entity();
+    let note_in_view = canvas(
+        move |_, window, cx| {
+            let _ = drawn.update(cx, |prompt, cx| prompt.note_in_view(window, cx));
+        },
+        |_, _, _, _| {},
+    );
     let element = div()
         .id("prompt")
         .debug_selector(|| "prompt".into())
@@ -1383,15 +1417,15 @@ fn inline<T: Clone + 'static>(
         })
         .aria_label(question.title.accessible_text())
         // Capture, to get there before the focused button's own Enter and Space.
-        .capture_key_down(|event, window, cx| {
+        .capture_key_down(cx.listener(|prompt, event, window, cx| {
             if components::activates_a_button(event)
                 && let Some(focused) = window.focused(cx)
-                && focus::fully_clipped(&focused, window, cx)
+                && prompt.holds_back(&focused, window, cx)
             {
                 cx.stop_propagation();
                 focus::reveal_control(&focused, window, cx);
             }
-        })
+        }))
         .on_action(cx.listener(|prompt, _: &Dismiss, window, cx| {
             prompt.answer(Which::Cancel, None, window, cx)
         }))
@@ -1419,7 +1453,9 @@ fn inline<T: Clone + 'static>(
                 .justify_end()
                 .gap(px(8.))
                 .children(answers),
-        );
+        )
+        // After the answers, whose places it reads. It takes no room and paints nothing.
+        .child(note_in_view.absolute().size_0());
     if loud {
         // `.yolo-confirmation`: a 2-pixel red edge on a 14% red wash, 10 by 12 pixels of padding, 6 between lines.
         element
@@ -1970,10 +2006,15 @@ fn build<T: Clone + 'static>(
     let confirm_focus = cx.focus_handle().tab_stop(true);
     let cancel_focus = cx.focus_handle().tab_stop(true);
     let link_focus = cx.focus_handle().tab_stop(true);
-    let alternative_focus = question
+    let alternative_focus: Vec<FocusHandle> = question
         .alternatives
         .iter()
         .map(|_| cx.focus_handle().tab_stop(true))
+        .collect();
+    let in_view = alternative_focus
+        .iter()
+        .chain([&confirm_focus])
+        .map(|answer| (answer.clone(), ActionFrame::default()))
         .collect();
     let on_alternatives = std::mem::take(&mut question.on_alternatives)
         .into_iter()
@@ -2010,6 +2051,7 @@ fn build<T: Clone + 'static>(
         cancel_focus,
         alternative_focus,
         link_focus,
+        in_view,
         text_scroll: ScrollHandle::new(),
     });
     (prompt, start)

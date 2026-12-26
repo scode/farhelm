@@ -75,6 +75,10 @@ never on what is current when the answer arrives.
 - R-0WP18: A question is centered over a veil, anchored beside its control, or inline in its owner, with the same rules.
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
 - R-KB8RG: Escape on an inline question is Cancel and does not reach the owner's dialog.
+- R-930QX: Enter or Space on an inline question's answer other than Cancel acts only when the whole answer is in view in
+  the frame on screen; otherwise it answers nothing and scrolls the answer into view if needed. Cancel and the
+  question's link are held back only when wholly out of view, and so is every answer of a question on a session's row
+  (detail).
 - R-66F7N: An anchored question's text stops at about twelve lines; a host-value line scrolls instead.
 - R-GQ2XD: An anchored question closes on a press outside it, its anchor and any menu opened over it, which nothing
   vetoes, when its subject is gone, and when its anchor goes. A press on its anchor does not close it.
@@ -101,7 +105,8 @@ never on what is current when the answer arrives.
   removal carries on is no refusal and closes it (accepted gap in detail).
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
   centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses immediately, while
-  non-Cancel answers wait until a frame showing the refusal is on screen before a fresh press retries or runs them
+  non-Cancel answers wait until a frame showing the refusal is on screen before a fresh press retries or runs them. In
+  an inline question, Enter or Space on an answer R-930QX holds back, Cancel included, first scrolls it into view
   (detail).
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
   by the product's test: any key press or click inside Farhelm since the answer was pressed.
@@ -334,6 +339,31 @@ the YOLO confirmation is.
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_questions_link_opens_without_answering_and_escape_on_it_cancels
 
+### R-930QX: A key answers only what is wholly in view
+
+Beyond R-G9KB0 and R-45WFZ: an inline question can stand in a region that scrolls, and scrolling back to read it can
+leave focus on an answer that is partly or wholly out of view. Enter or Space on an answer other than Cancel acts only
+when the whole answer is in view both in the frame last shown and in any frame drawn since (shown, not merely drawn,
+R-TS3VJ). Otherwise it answers nothing and scrolls the answer into view if needed. A fresh press after the scrolled
+frame is on screen acts. This holds for every inline question inside a `focus::scroll_region`.
+
+Cancel and the question's link are held back only when they were last drawn wholly out of view, so a Cancel that is in
+view, even partly, still acts at once after a refusal (R-GYPW2, R-VMEW7). Escape and pointer presses are not affected.
+The session list scrolls its own rows (R-7XZJY), so a question on a session's row has the list's own check instead:
+there an answer acts while any of it is in view. Accepted difference (R-KJ5VF): the same question can be held to the
+stricter check on another surface.
+
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_key_on_a_partly_hidden_answer_only_brings_it_into_view,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_whole_answer_at_the_regions_edge_answers_at_once,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_scrolling_into_view_does_not_hold_back_another,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_then_enter_answers_without_a_frame_between,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::cancel_answers_while_any_of_it_is_in_view,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::enter_cannot_confirm_a_sandbox_after_scrolling_the_answer_out_of_view,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::space_cannot_confirm_a_sandbox_after_scrolling_the_answer_out_of_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_after_the_listing_changed,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_below_a_row_still_in_view,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::cancel_scrolled_into_view_answers_before_it_is_on_screen
+
 ### R-66F7N: Anchored questions stay in the window
 
 An anchored question's text stops at about twelve lines so its answers stay in the window. Its own words are always
@@ -463,15 +493,21 @@ Cancel. After a failure an inline question leaves focus where it is, while a cen
 user has moved on (R-HJR7J). A retry takes a fresh press on the answer.
 
 Moving focus to Cancel prevents an accidental retry for a user who waited. Once the attempt has settled, Escape on the
-question or a fresh press on Cancel dismisses it immediately. Non-Cancel answers do nothing until a frame showing the
+question or a fresh press on Cancel dismisses it immediately, except that Enter or Space on an inline question's Cancel
+that is wholly out of view first scrolls it into view (R-930QX). Non-Cancel answers do nothing until a frame showing the
 refusal is on screen (shown, not merely drawn, as in R-TS3VJ and R-45WFZ), after which a fresh press on the refused
 answer retries (for example, when intervening input left focus there, R-53Q3V) or on another enabled answer, such as
-"Remove, don't ask again", runs that answer's action.
+"Remove, don't ask again", runs that answer's action. In an inline question, such a press first scrolls the answer into
+view if R-930QX holds it back, for example because the refusal pushed it down; a fresh press once that frame is on
+screen then runs it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refused_question_takes_only_cancel_until_the_refusal_is_shown,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible_confirmation_can_retry_after_a_refusal,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::cancel_in_view_after_a_refusal_answers_before_the_next_frame,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_a_refusal_pushed_out_of_view_is_shown_before_it_retries,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::cancel_answers_while_any_of_it_is_in_view
 
 ### R-HJR7J: The move to Cancel respects a user who moved on
 
