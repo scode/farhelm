@@ -28,7 +28,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `mac-uninstall-list.md` — Explain which processes block uninstall.
 - [in-flight 7aac34] `fresh-template-base.md` — Start direct template launches from built-in defaults.
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
-- [pending] `grant-reach.md` — Explain where Always allow applies.
+- [in-flight fe9047] `grant-reach.md` — Explain where Always allow applies.
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [pending] `settings-consent.md` — Keep explanations separate from consent.
 - [pending] `interrupt-jobs.md` — Explain which commands Stop can end.
