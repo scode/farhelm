@@ -81,3 +81,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Restart, a create still ends a host whose child cannot be read: it has no earlier run to go back to, and Delete
   refuses while such a host stays (R-1P2ZG); source: triage of `failed-direct-create-skips-pinning-agent`, plan
   direct-history-survives-restart, PR 4.
+- 2026-12-25 (R-NNGTQ, R-9K9QQ): the maintainer revised the 2026-12-24 ruling to accept a tab's launch record and
+  verified socket peer when Delete's warning covered the tabs. The 2026-12-12 directory check for hosts reached by name
+  covered only agent hosts because terminal discovery checked the directory on its scan. Delete reaches terminal hosts
+  by name too, without a scan. It must check the directory before fencing a start or contacting the socket. See
+  `spec-lore/HISTORY.md`, "Destructive consent", and the planning answers for `close-and-delete-frozen-shell-tabs`.

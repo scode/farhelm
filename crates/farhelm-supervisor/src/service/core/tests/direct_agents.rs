@@ -8419,19 +8419,376 @@ async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run()
     );
 }
 
+/// Ask for the displayed failed run and all tabs. Both routes owe the
+/// same checks, even when success would seal the environment (R-JGQCF).
+#[cfg(target_os = "linux")]
+async fn delete_failed_run(
+    sup: &Arc<Supervisor>,
+    id: &str,
+    run: farhelm_proto::FailedRun,
+    environment: bool,
+) -> ControlMsg {
+    let request = if environment {
+        ControlMsg::DeleteSessionOrSeal {
+            req_id: 1,
+            session_id: id.into(),
+            failed_run: Some(run),
+        }
+    } else {
+        ControlMsg::DeleteSession {
+            req_id: 1,
+            session_id: id.into(),
+            guard: farhelm_proto::DeleteGuard::FailedRun {
+                run,
+                refuse_if_tabs_open: false,
+            },
+            refuse_if_agent_request_in_flight: false,
+            bulk_replace: false,
+        }
+    };
+    super::host_terminals::control_reply_within(sup, request, WAIT).await
+}
+
+/// Keep the agent alive after it fails initialization. Otherwise the app
+/// would ask to delete an ended session and never send a failed-run guard.
+#[cfg(target_os = "linux")]
+fn incompatible_agent() -> String {
+    SH_AGENT.replace(r#""protocolVersion":1"#, r#""protocolVersion":2"#)
+}
+
+/// Wait for a failed chat that still has a running agent. A refusal for
+/// an unidentified run would tell us nothing about the tab guard.
+#[cfg(target_os = "linux")]
+async fn live_failed_run(
+    sup: &Supervisor,
+    id: &str,
+    runtime: &DirectAgentHandle,
+) -> farhelm_proto::FailedRun {
+    until(
+        runtime,
+        "the still-running agent to fail initialization",
+        |status| {
+            status.agent_running() == Some(true)
+                && matches!(status.session_status(), SessionStatus::Error { .. })
+        },
+    )
+    .await;
+    let shown = crate::service::status::entry_info(&sup.sessions.lock().await[id]);
+    let Some(run @ farhelm_proto::FailedRun::Id(_)) = shown.failed_run_guard() else {
+        panic!(
+            "premise: the row must guard its failed run: {:?}",
+            shown.status
+        );
+    };
+    run
+}
+
+/// Start a real tab before reload so that the supervisor can either
+/// adopt it or find it already frozen. The child carries the shell's
+/// markers, the only sweep evidence available in the second case.
+#[cfg(target_os = "linux")]
+async fn recorded_shell(
+    state: &StateDir,
+    id: &str,
+    tab_id: &str,
+) -> (crate::hosts::HostProcess, crate::hosts::HostProcess) {
+    use crate::hosts::{self, HostProcess};
+    let child = hosts::ChildSpec {
+        argv: vec!["/bin/sleep".into(), "600".into()],
+        cwd: state.path().into(),
+        env: vec![
+            (crate::launch::SESSION_ID_ENV_VAR.into(), id.into()),
+            (crate::launch::TAB_ID_ENV_VAR.into(), tab_id.into()),
+        ],
+        size: terminal_host::protocol::Size { cols: 80, rows: 24 },
+        journal_cap: hosts::DEFAULT_JOURNAL_CAP,
+        initial_snapshot: None,
+    };
+    let tag = hosts::HostTag {
+        session_id: id.into(),
+        created_ns: hosts::tag::creation_stamp(),
+        role: hosts::HostRole::Tab {
+            tab_id: tab_id.into(),
+            scoped: false,
+        },
+    };
+    let start = hosts::start_host(
+        &hosts::test_program::unit_test_host_program(),
+        state.path(),
+        hosts::free_host_name(state.path()).unwrap(),
+        child,
+        &tag,
+    )
+    .expect("start a tab");
+    let path = crate::launch::tab_host_record_path(state.path(), id, tab_id);
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: start.name().clone(),
+        starter: start.starter().expect("the first stage runs"),
+    };
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, record.encode()).unwrap();
+    let spawned = start.finish().await.expect("the tab started");
+    let mut connection = hosts::HostConnection::connect(&spawned.socket)
+        .await
+        .unwrap();
+    let info = connection.info().await.unwrap();
+    assert!(info.child_exit.is_none());
+    (
+        connection.peer().expect("the tab host's process"),
+        HostProcess::current(info.child_pid).expect("the tab's shell runs"),
+    )
+}
+
+/// A warning covering tabs suffices both for a tab the supervisor
+/// adopted and one already frozen at reload (R-9BG71). Verify the two
+/// real hosts, their children and both records go with the failed chat,
+/// including when it is the last session in an environment. A sealed
+/// reply alone would hide a teardown failure in its notice.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_run_delete_ends_verified_frozen_tabs() {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in};
+    use crate::hosts::{Liveness, Unavailability};
+    for environment in [false, true] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let agent = agent_host_in(state.path(), &id, 0, &incompatible_agent(), launch(None)).await;
+        // The row is enough for reload to find the agent, but Delete
+        // settles the host through its launch record.
+        let agent_record = write_agent_launch_record(&state, &id, 0, &agent);
+        plant_row(&state, confirmed_direct_row(&id, &agent), None).await;
+        let (recorded, first) = recorded_shell(&state, &id, "t1").await;
+        let (adopted, second) = recorded_shell(&state, &id, "t2").await;
+        let _frozen_at_reload = HeldStopped::stop(recorded.pid).await;
+        let sup = restarted_supervisor(&state).await;
+        let runtime = published_runtime(&sup, &id).await;
+        let run = live_failed_run(&sup, &id, &runtime).await;
+        let placeholder = sup
+            .tab_host_for_test(&id, "t1")
+            .await
+            .expect("a listed placeholder");
+        assert!(placeholder.is_startup_placeholder());
+        assert!(matches!(
+            placeholder.liveness(),
+            Liveness::Unavailable { .. }
+        ));
+        let host = sup
+            .tab_host_for_test(&id, "t2")
+            .await
+            .expect("an adopted tab");
+        assert_eq!(host.adopted_process(), Some(adopted));
+        let _frozen_after_reload = HeldStopped::stop(adopted.pid).await;
+        // Inject the result of losing contact, so the test does not
+        // depend on the runtime's probe schedule.
+        host.abort();
+        let entry = sup.sessions.lock().await[&id].clone();
+        {
+            let mut tabs = entry.session.host_tabs.lock().unwrap();
+            let tab = tabs.iter_mut().find(|tab| tab.tab_id == "t2").unwrap();
+            tab.host = host.unavailable_again(Unavailability::Busy, None);
+            assert_eq!(tab.host.adopted_process(), Some(adopted));
+        }
+        assert_eq!(sup.session_tabs(&entry).len(), 2);
+        let processes = [recorded, first, adopted, second];
+        for process in processes {
+            assert_eq!(process.is_running(), Ok(true), "premise: {process:?}");
+        }
+        let reply = delete_failed_run(&sup, &id, run, environment).await;
+        assert!(
+            matches!(
+                (environment, &reply),
+                (false, ControlMsg::SessionDeleted { .. })
+                    | (
+                        true,
+                        ControlMsg::SessionDeletedOrSealed {
+                            outcome: farhelm_proto::SealOutcome::Sealed,
+                            notice: None,
+                            ..
+                        }
+                    )
+            ),
+            "{reply:?}"
+        );
+        assert_eq!(sup.store.is_sealed().await.unwrap(), environment);
+        assert!(sup.store.session(&id).await.unwrap().is_none());
+        assert!(agent_host_ended(&agent).await);
+        assert!(!agent_record.exists());
+        for process in processes {
+            assert_eq!(process.is_running(), Ok(false), "{process:?}");
+        }
+        for tab in ["t1", "t2"] {
+            assert!(!crate::launch::tab_host_record_path(state.path(), &id, tab).exists());
+        }
+    }
+}
+
+/// A matching run never authorizes ending an unidentified process or
+/// a tab the strip hid. Both Deletes must refuse before sealing or
+/// stopping the agent. Only the hidden tab can clear on a reap.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
+    use crate::hosts::{HostProcess, HostTerminal, Unavailability};
+    let state = StateDir::new();
+    let stored =
+        stored_direct_session_running(&state, &incompatible_agent(), launch(None), None).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    let run = live_failed_run(&stored.sup, &stored.id, &runtime).await;
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    let process = HostProcess::current(std::process::id()).expect("this process");
+    for (host, hidden, reason) in [
+        (
+            HostTerminal::unnamed_for_test(Unavailability::Busy),
+            false,
+            "terminal tab t1",
+        ),
+        (
+            HostTerminal::gone_for_test(process),
+            true,
+            "lost its connection",
+        ),
+    ] {
+        assert!(!host.is_startup_placeholder());
+        assert_eq!(host.adopted_process(), hidden.then_some(process));
+        entry
+            .session
+            .host_tabs
+            .lock()
+            .unwrap()
+            .push(super::super::host_tabs::HostTab {
+                tab_id: "t1".into(),
+                created_ns: 1,
+                scoped: false,
+                host,
+                end_failed: false,
+                host_ended: false,
+                failed_ends: 0,
+                retry_at: None,
+            });
+        assert_eq!(stored.sup.session_tabs(&entry).is_empty(), hidden);
+        for environment in [false, true] {
+            let reply = delete_failed_run(&stored.sup, &stored.id, run, environment).await;
+            let ControlMsg::Error {
+                kind: ErrorKind::Conflict,
+                message,
+                ..
+            } = &reply
+            else {
+                panic!("expected a conflict for {reason}: {reply:?}");
+            };
+            assert!(message.contains(reason), "{message}");
+            assert_eq!(message.contains("try again"), hidden, "{message}");
+            assert_untouched(&stored, &runtime, &[]).await;
+            assert_eq!(runtime.status().agent_running(), Some(true));
+            assert!(!stored.sup.store.is_sealed().await.unwrap());
+        }
+        entry.session.host_tabs.lock().unwrap().clear();
+    }
+}
+
+/// A tab record names a socket in a directory that has lost its privacy.
+/// Even unconditional consent cannot vouch for the listener. Check the
+/// first-stage fence separately from the connection, since it can signal
+/// a process before a single connection attempt (R-9K9QQ).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_terminal_directory_blocks_every_delete_before_contact() {
+    use crate::hosts::terminal::test_host::start_test_host_at;
+    use crate::hosts::{HostName, HostProcess, ensure_hosts_dir};
+    use farhelm_proto::DeleteGuard;
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = StateDir::new();
+    let fencing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new({
+            let fencing = Arc::clone(&fencing);
+            move || fencing.store(true, std::sync::atomic::Ordering::SeqCst)
+        })),
+        ..Default::default()
+    };
+    let stored = stored_direct_session_with(&state, "exit 0", launch(None), None, faults).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    let run = until_failed_run_shown(&stored, &runtime)
+        .await
+        .failed_run()
+        .unwrap();
+    let dir = ensure_hosts_dir(state.path()).unwrap();
+    let name = HostName::random().unwrap();
+    let socket = name.socket_in(&dir);
+    let starter = stand_in_first_stage(&socket);
+    let process = HostProcess::current(starter.0.id()).expect("the first stage runs");
+    let peer = start_test_host_at(&socket, Vec::new(), true);
+    let child = HostProcess::current(peer.child_pid()).expect("the tab's child runs");
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: name,
+        starter: process,
+    };
+    let path = crate::launch::tab_host_record_path(state.path(), &stored.id, "t1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, record.encode()).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o750);
+
+    // The environment route can seal with or without a failed-run guard.
+    // It has no ended-agent variant.
+    for guard in [
+        DeleteGuard::AgentEnded,
+        DeleteGuard::FailedRun {
+            run,
+            refuse_if_tabs_open: false,
+        },
+        DeleteGuard::Unconditional,
+    ] {
+        for environment in [false, true] {
+            let reply = match (environment, guard) {
+                (false, _) => delete_reply(&stored.sup, &stored.id, guard).await,
+                (true, DeleteGuard::AgentEnded) => continue,
+                (true, _) => {
+                    super::host_terminals::control_reply(
+                        &stored.sup,
+                        ControlMsg::DeleteSessionOrSeal {
+                            req_id: 1,
+                            session_id: stored.id.clone(),
+                            failed_run: (guard != DeleteGuard::Unconditional).then_some(run),
+                        },
+                    )
+                    .await
+                }
+            };
+            let ControlMsg::Error { message, .. } = &reply else {
+                panic!("the directory must refuse {guard:?}: {reply:?}");
+            };
+            assert!(
+                message.contains("0700") && !message.contains("try again"),
+                "{message}"
+            );
+            assert!(!fencing.load(std::sync::atomic::Ordering::SeqCst));
+            assert_eq!(process.is_running(), Ok(true));
+            assert_eq!(peer.connections(), 0);
+            assert!(!peer.shutdown_seen());
+            assert_eq!(child.is_running(), Ok(true));
+            assert_untouched(&stored, &runtime, &[&path]).await;
+            assert!(!stored.sup.store.is_sealed().await.unwrap());
+        }
+    }
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    peer.close().await;
+}
+
 /// Why: a Delete drawn from a failed run on screen names that run rather
 /// than an ended agent. If the run's host goes before the request arrives,
 /// the request falls back to the checks of an ended agent, and must then
 /// treat a hung tab as those do: end it when the user was told about the
-/// tabs and Farhelm knows its process, refuse when it never reached that
-/// tab (R-9BG71).
+/// tabs and Farhelm knows its process (R-9BG71).
 ///
 /// Specified: a reloaded direct session whose agent failed and whose agent
 /// host is then killed, with one tab whose host does not answer usefully,
 /// and a Delete guarded on that run whose warning covered the tabs. When
 /// the tab's runtime had adopted its host, the guard passes and teardown
-/// keeps the tab's shell as a root. When the tab is a placeholder left by
-/// startup, the Delete is refused, naming the host its record names.
+/// keeps the tab's shell as a root. For a placeholder, the stand-in
+/// server runs inside this test process. Its command line cannot verify
+/// it as the recorded host, so both routes must refuse before teardown.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents() {
@@ -8440,8 +8797,7 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
     use super::host_terminals::wait_for;
     use crate::hosts::terminal::test_host::{adopt_test_host_at, start_test_host_at};
     use crate::hosts::{
-        HostName, HostProcess, HostRole, HostTag, HostTerminal, Liveness, Unavailability,
-        ensure_hosts_dir,
+        HostName, HostRole, HostTag, HostTerminal, Liveness, Unavailability, ensure_hosts_dir,
     };
 
     for adopted in [true, false] {
@@ -8473,20 +8829,13 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
         }
         .encode()
         .expect("the tab's tag");
-        let mut starter = std::process::Command::new("true")
-            .spawn()
-            .expect("start a first stage that ends");
         let record = LaunchHostRecord {
             socket: name,
-            starter: HostProcess {
-                pid: starter.id(),
-                start: 0,
-            },
+            starter: super::host_terminals::ended_starter(),
         };
-        starter.wait().expect("reap it");
         let path = crate::launch::tab_host_record_path(state.path(), &stored.id, "t1");
         std::fs::create_dir_all(path.parent().unwrap()).expect("the launch directory");
-        std::fs::write(path, record.encode()).expect("the tab's record");
+        std::fs::write(&path, record.encode()).expect("the tab's record");
         let (host, peer) = if adopted {
             let (host, peer) = adopt_test_host_at(&socket, tag, None).await;
             peer.become_unreadable();
@@ -8513,6 +8862,30 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
             retry_at: None,
         });
 
+        if !adopted {
+            for environment in [false, true] {
+                let reply = delete_failed_run(&stored.sup, &stored.id, run, environment).await;
+                let ControlMsg::Error { message, .. } = &reply else {
+                    panic!("expected the stand-in to fail verification: {reply:?}");
+                };
+                assert!(
+                    message.contains("not the terminal host") && !message.contains("try again"),
+                    "{message}"
+                );
+                assert!(!stored.sup.store.is_sealed().await.unwrap());
+                assert!(
+                    stored
+                        .sup
+                        .store
+                        .session(&stored.id)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                assert!(path.exists() && !peer.shutdown_seen());
+            }
+            continue;
+        }
         let _admission = stored.sup.working_copy_operations.lock().await;
         let _lifecycle = stored.sup.lifecycle_locks.claim(&stored.id).await;
         let (refused, hosts) = stored
@@ -8526,23 +8899,13 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
             )
             .await
             .expect("the check itself succeeds");
-        if adopted {
-            assert_eq!(refused, None);
-            assert!(hosts.is_some(), "the guarded Delete settled its hosts");
-            let Ok(prepared) = stored.sup.prepare_teardown(&entry, &stored.id, hosts).await else {
-                panic!("the user agreed to close this tab");
-            };
-            let roots: Vec<u32> = prepared.tab_roots().iter().map(|root| root.pid).collect();
-            assert_eq!(roots, [peer.child_pid()]);
-        } else {
-            let refused = refused.expect("nothing says what runs in this tab");
-            assert!(
-                refused.contains(&socket.display().to_string())
-                    && refused.contains("cannot be read"),
-                "{refused}"
-            );
-            assert!(hosts.is_none(), "a refusal must not authorize teardown");
-        }
+        assert_eq!(refused, None);
+        assert!(hosts.is_some(), "the guarded Delete settled its hosts");
+        let Ok(prepared) = stored.sup.prepare_teardown(&entry, &stored.id, hosts).await else {
+            panic!("the user agreed to close this tab");
+        };
+        let roots: Vec<u32> = prepared.tab_roots().iter().map(|root| root.pid).collect();
+        assert_eq!(roots, [peer.child_pid()]);
     }
 }
 
@@ -8696,7 +9059,7 @@ async fn kill_until_gone(host: libc::pid_t, child: libc::pid_t) {
     .await;
 }
 
-/// An agent host process held stopped with SIGSTOP for as long as this
+/// An agent or terminal host held stopped with SIGSTOP for as long as this
 /// lives: it keeps its socket bound but answers nothing, as a wedged or
 /// debugger-stopped host does. Dropping it sends SIGCONT, so a test that
 /// fails before Delete ends the host leaves an ordinary running host for
@@ -8722,7 +9085,7 @@ impl HeldStopped {
         let process =
             crate::hosts::HostProcess::current(host).expect("premise: the host to stop runs");
         let pid = libc::pid_t::try_from(host).unwrap();
-        // SAFETY: `kill` takes no pointers; `pid` is an agent host this test
+        // SAFETY: `kill` takes no pointers. `pid` is a host this test
         // started and read back from that host or its runtime.
         assert_eq!(
             unsafe { libc::kill(pid, libc::SIGSTOP) },
@@ -8796,11 +9159,9 @@ impl Drop for HeldStopped {
 /// while a terminal host in that state gets the verified signal (R-JTD92,
 /// R-FYA95). A guarded Delete still cannot tell whether that earlier run is
 /// alive, so it must keep refusing; only the unconditional one ends it.
-/// That holds for the failed-run guard whose warning covered every tab too,
-/// which skips the general unreadable-host check to keep recovering
-/// unreadable tabs: it once relied on the earlier-run refusal Delete no
-/// longer has (R-9BG71), and dropping that must not turn it into the
-/// unconditional consent that signals such a host.
+/// That holds for the failed-run guard whose warning covered every tab
+/// too. Consent to close a frozen tab never covers an unreadable agent
+/// host (R-9BG71), even on the route that can seal the environment.
 ///
 /// Specified: a reloaded direct session whose current run failed before its
 /// session opened and whose agent has exited, with its current run's record
@@ -8808,7 +9169,7 @@ impl Drop for HeldStopped {
 /// and then held stopped with SIGSTOP. A Delete guarded on the agent having
 /// ended, one guarded on no open tabs, and one guarded on the failed run
 /// shown with and without the tabs condition, are each refused with a
-/// message naming the earlier host's socket as one that cannot be read; the
+/// message naming the earlier host's socket without retry advice. The
 /// row, both records and the runtime stay, and the stopped host still runs.
 /// An unconditional Delete then deletes the session: the stopped host's
 /// process is gone, the current host ended and both records removed.
@@ -8837,19 +9198,28 @@ async fn a_stopped_earlier_agent_host_is_guarded_and_then_signalled() {
     let _stopped = HeldStopped::stop(host).await;
 
     for guard in [
-        DeleteGuard::AgentEnded,
-        DeleteGuard::NoTabs,
-        DeleteGuard::FailedRun {
+        Some(DeleteGuard::AgentEnded),
+        Some(DeleteGuard::NoTabs),
+        Some(DeleteGuard::FailedRun {
             run,
             refuse_if_tabs_open: true,
-        },
-        DeleteGuard::FailedRun {
+        }),
+        Some(DeleteGuard::FailedRun {
             run,
             refuse_if_tabs_open: false,
-        },
+        }),
+        None,
     ] {
-        let refused = delete_reply(&stored.sup, &stored.id, guard).await;
-        let ControlMsg::Error { message, .. } = &refused else {
+        let refused = match guard {
+            Some(guard) => delete_reply(&stored.sup, &stored.id, guard).await,
+            None => delete_failed_run(&stored.sup, &stored.id, run, true).await,
+        };
+        let ControlMsg::Error {
+            kind: ErrorKind::Conflict,
+            message,
+            ..
+        } = &refused
+        else {
             panic!("a guarded Delete is refused ({guard:?}): {refused:?}");
         };
         assert!(
@@ -8857,6 +9227,8 @@ async fn a_stopped_earlier_agent_host_is_guarded_and_then_signalled() {
                 && message.contains("cannot be read"),
             "the refusal names the unreadable earlier host ({guard:?}): {message}"
         );
+        assert!(!message.contains("try again"), "{message}");
+        assert!(!stored.sup.store.is_sealed().await.unwrap());
         assert_untouched(&stored, &runtime, &[&current, &earlier]).await;
         assert!(
             HostProcess::current(host).is_some(),

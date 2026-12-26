@@ -2106,7 +2106,7 @@ fn record_s1(state: &StateDir, socket: &Path) {
 }
 
 /// The identity of a first stage that has already ended.
-fn ended_starter() -> crate::hosts::HostProcess {
+pub(super) fn ended_starter() -> crate::hosts::HostProcess {
     let mut ended = std::process::Command::new("true")
         .spawn()
         .expect("start a process to end");
@@ -4607,7 +4607,9 @@ fn a_runtime_dropped_with_its_tokio_runtime_cancels_its_encode() {
 /// With consent to end the agent, a no-tabs Delete can prepare teardown
 /// if the host now identifies itself as this session's agent. Even at
 /// the agent's recorded socket a live tab counts, and an unreadable tag
-/// leaves the role uncertain. Both must refuse before teardown.
+/// leaves the role uncertain. Both must refuse before teardown. Only the
+/// open tab can be covered by a fresh question. The unreadable host has
+/// to be named as a possible tab even though the record is the agent's.
 #[farhelm_testtrace::test]
 async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
     let tab_tag = crate::hosts::HostTag {
@@ -4645,18 +4647,34 @@ async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
         let _lifecycle = sup.lifecycle_locks.claim("s1").await;
         assert!(runs(test_host.child_pid()), "premise: the child runs");
 
-        let (refused, checked) = sup
+        let result = sup
             .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NoTabs)
-            .await
-            .expect("settle the main terminal's record");
-        if let Some(reason) = reason {
-            let refused = refused.expect("uncertain or open tabs refuse Delete");
-            assert!(refused.contains(reason), "{refused}");
-            assert!(checked.is_none());
-        } else {
-            assert_eq!(refused, None);
-            assert!(checked.is_some(), "the guard kept the settled host");
-            assert!(sup.prepare_teardown(&entry, "s1", checked).await.is_ok());
+            .await;
+        match reason {
+            Some("cannot be read") => {
+                let refusal = result.err().expect("standing refusal");
+                let error = refusal
+                    .downcast_ref::<RequestError>()
+                    .expect("whole refusal");
+                assert_eq!(error.kind, ErrorKind::Conflict);
+                assert!(
+                    error.message.contains("main program or a terminal tab"),
+                    "{error:?}"
+                );
+                assert!(!error.message.contains("try again"), "{error:?}");
+            }
+            Some(open) => {
+                let (refused, checked) = result.expect("retryable refusal");
+                let refused = refused.expect("an open tab refuses Delete");
+                assert!(refused.contains(open), "{refused}");
+                assert!(checked.is_none());
+            }
+            None => {
+                let (refused, checked) = result.expect("settle the main terminal's record");
+                assert_eq!(refused, None);
+                assert!(checked.is_some(), "the guard kept the settled host");
+                assert!(sup.prepare_teardown(&entry, "s1", checked).await.is_ok());
+            }
         }
         assert_eq!(test_host.connections(), 1, "settle the socket once");
         assert!(runs(test_host.child_pid()));

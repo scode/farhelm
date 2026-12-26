@@ -1091,23 +1091,13 @@ async fn close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab() {
     );
 }
 
-/// A tab host that cannot be read at restart is kept as a placeholder:
-/// listed, its close refused, and ended by an unconditional Delete through
-/// its record.
+/// The restarted supervisor lists a frozen tab and can end it on the
+/// strength of its record and the process at its socket (R-9BG71).
 ///
-/// Why: a host the restarted supervisor cannot read may still run, so it
-/// must neither vanish from the strip (a running shell nobody can see) nor
-/// be closed blind; Delete is the one verb that ends it, from what the
-/// session records (the decision for unreadable tabs, after PR 17's
-/// placeholder rules). Spec: a host tab's host is stopped (SIGSTOP) across
-/// a restart; the next supervisor lists the tab and holds a placeholder for
-/// it; closing it is refused as a conflict saying the tab can't be read and
-/// that a Delete while the agent runs may end it; once the agent is stopped,
-/// a Delete guarded on nothing alive is refused for the same reason, and so
-/// is the one the listed row offers, whose warning covers the tab, since
-/// this supervisor never learned which process the tab's is (R-9BG71); an
-/// unconditional Delete succeeds with the tab's host process gone and its
-/// record removed.
+/// A stale confirmation might predate the tab. After Stop ends the agent
+/// and the healthy sibling, Delete must leave the frozen tab alone until
+/// the user confirms the warning that covers it. The offered Delete must
+/// work even though this supervisor has never heard from the host.
 #[farhelm_testtrace::test]
 async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     let stack = Stack::new().await;
@@ -1135,7 +1125,7 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
         .expect_err("an unreadable tab is not closed");
     assert!(
         format!("{refused:#}").contains("can't be read")
-            && format!("{refused:#}").contains("deleting the session while it's running"),
+            && format!("{refused:#}").contains("Deleting the session may end it"),
         "{refused:#}"
     );
     assert_eq!(
@@ -1177,21 +1167,20 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     );
     let offered = offered_delete(&client, &session.id).await;
     assert_eq!(offered, farhelm_proto::DeleteGuard::AgentEnded, "premise");
-    for guard in [farhelm_proto::DeleteGuard::NothingAlive, offered] {
-        let guarded = client
-            .delete_session_with(&session.id, guard)
-            .await
-            .expect_err("whether the tab runs cannot be told");
-        assert!(
-            format!("{guarded:#}").contains("cannot be read"),
-            "{guard:?}: {guarded:#}"
-        );
-        assert!(
-            !process_is_gone(tab_pid),
-            "a refused Delete left the tab alone ({guard:?})"
-        );
-    }
-    client.delete_session(&session.id).await.expect("delete");
+    let guarded = client
+        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::NothingAlive)
+        .await
+        .expect_err("the stale confirmation did not cover the tab");
+    let guarded = format!("{guarded:#}");
+    assert!(
+        guarded.contains("cannot be read") && guarded.contains("Check the session and try again."),
+        "{guarded}"
+    );
+    assert!(!process_is_gone(tab_pid), "the refusal left the tab alone");
+    client
+        .delete_session_with(&session.id, offered)
+        .await
+        .expect("the listed tab was covered");
     assert!(
         process_is_gone(tab_pid),
         "the unreadable tab's host is gone"
@@ -1260,7 +1249,8 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
         .await
         .expect_err("Delete reads the same record");
     assert!(
-        format!("{undeleted:#}").contains(name.as_str()),
+        format!("{undeleted:#}").contains(name.as_str())
+            && !format!("{undeleted:#}").contains("Check the session and try again"),
         "{undeleted:#}"
     );
     assert!(!process_is_gone(tab_pid), "nothing ended the tab's host");
@@ -1276,13 +1266,9 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
 /// that ends it, and that Delete does.
 ///
 /// Why: a host started by a newer release looks like this after a rollback.
-/// Its close used to give no way out, although a Delete while the agent runs
-/// ends such a host (R-JTD92). Spec: a session's launch directory holds a
-/// tab record naming a live host with a tag that is none of Farhelm's; the
-/// next supervisor lists the tab, its refused close says the terminal
-/// couldn't be identified and suggests deleting the session while it's
-/// running, and that Delete, with the agent running, ends the host and
-/// removes the record.
+/// The tab's record and the process at its socket still identify the host
+/// (R-JTD92). The Delete suggested by Close must end that host and remove
+/// the record even after the agent has stopped.
 #[farhelm_testtrace::test]
 async fn a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names() {
     let stack = Stack::new().await;
@@ -1322,17 +1308,22 @@ async fn a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_name
     let refused = format!("{refused:#}");
     assert!(
         refused.contains("couldn't identify this terminal")
-            && refused.contains("deleting the session while it's running"),
+            && refused.contains("Deleting the session may end it"),
         "{refused}"
     );
     assert!(!process_is_gone(pid), "the refused close left the host");
-    let agent = agent_host(&sup, &session.id).await;
-    assert!(
-        matches!(agent.liveness(), Liveness::Running { child: Some(_) }),
-        "premise: the agent runs, as the advice asks"
-    );
-    drop(agent);
-    client.delete_session(&session.id).await.expect("delete");
+    client
+        .stop_session_guarded(&session.id, false, false, None)
+        .await
+        .expect("stop the agent");
+    let offered = offered_delete(&client, &session.id).await;
+    assert_eq!(offered, farhelm_proto::DeleteGuard::AgentEnded, "premise");
+    assert!(tab_host(&sup, &session.id, tab_id).await.is_placeholder());
+    assert!(!process_is_gone(pid), "the host survived Stop");
+    client
+        .delete_session_with(&session.id, offered)
+        .await
+        .expect("the confirmation covered the tab");
     assert!(process_is_gone(pid), "Delete ended the tab's host");
     assert!(tab_records(stack.state.path()).is_empty());
     retire(stack.state.path(), sup, client).await;
