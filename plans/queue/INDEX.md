@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
 - [complete] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [complete] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
-- [pending] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
+- [in-flight 6a8865] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
 - [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
 - [complete] `launcher-and-template-form-polish.md` — Launcher name escaping, Save as template guards, permission-reset banner, and template form notices.
 - [in-flight 882b3e] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
