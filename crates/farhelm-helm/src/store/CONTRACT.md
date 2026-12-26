@@ -98,8 +98,8 @@ what it holds, and how durable a write is once it returns.
   transaction, keeping this installation's identity, own host and its grants, and per-install state except tunnel
   consent, which it resets; an imported SSH host matching this machine's identity arrives unpinned with its permission
   grants, credential choices and outbound tunnels cleared and container templates pointing at it disabled; environment
-  hosts, recipe artifacts, live work, or this machine's own identity not being recorded or being known to differ from
-  what its supervisor reports block it (detail).
+  hosts, recipe artifacts, live work, or this machine's own identity not being recorded or having an unresolved conflict
+  seen in this helm run on the same protocol version (changed or duplicate, failed Retries included) block it (detail).
 
 ## Rules
 
@@ -357,10 +357,14 @@ excluding any cleared on a colliding row (R-1Z8ZE).
 
 Import refuses while the destination has an environment host or a recipe whose state needs cleanup, when the caller
 reports live work, and as busy unless the SSH hosts it would delete are exactly those the caller locked; unused Podman
-probe claims do not block. It also refuses while this machine's own row has no recorded identity, or while the helm
-knows that its supervisor reports a different one (R-NEN0F, R-K156Q), because an SSH host in the bundle that is this
-same machine could then not be recognized and would keep its trust (R-CC2S1). Another Farhelm version's bundle needs the
-user's explicit acceptance. The result names what the running helm must reconcile (module docs).
+probe claims do not block. It also refuses while this machine's own row has no recorded identity, or once this helm run
+has frozen its host as an identity mismatch or a duplicate (R-NEN0F, R-K156Q), until that host connects again or its new
+identity is adopted, because an SSH host in the bundle that is this same machine could then not be recognized and would
+keep its trust (R-CC2S1). A failed Retry, a revived actor or removing the other entry of a duplicate does not lift that
+refusal. On another protocol version the reported identity is unconfirmed and refuses nothing (R-NEN0F). The conflict is
+remembered in memory only, so a helm restarted while the host stays unreachable allows an import, as in any ordinary
+outage. Another Farhelm version's bundle needs the user's explicit acceptance. The result names what the running helm
+must reconcile (module docs).
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
@@ -383,4 +387,10 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_when_the_
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_version_mismatch_needs_explicit_acceptance,
 test:crates/farhelm-helm/src/store/config_bundle.rs::every_setting_arrives_in_its_own_column,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_reports_another_identity,
-test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_failed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::adopting_the_local_identity_allows_an_import_before_reconnection,
+test:crates/farhelm-helm/src/config_routes_tests.rs::reviving_the_local_actor_keeps_an_import_blocked_after_a_mismatch,
+test:crates/farhelm-helm/src/manager.rs::a_retry_after_failed_setup_sends_the_newly_recorded_identity,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_local_identity_does_not_block_import

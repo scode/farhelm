@@ -213,7 +213,8 @@ enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owne
 
 Why: so an endpoint that has since changed cannot be claimed or taken over by mistake.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover, review
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
+test:crates/farhelm-helm/src/manager.rs::a_retry_after_failed_setup_sends_the_newly_recorded_identity, review
 
 ### R-Q8FVZ: A new revision per ownership change
 

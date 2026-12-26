@@ -48,8 +48,8 @@
 //!   (R-MSEN9).
 //! - It takes its locks, then passes everything only the running helm knows
 //!   (active recipe builds or deletions, busy provisioning, in-flight launches
-//!   or registry changes, this machine's own host reporting another identity
-//!   than the recorded one) as `extra_blockers` to
+//!   or registry changes, this machine's own host having an unresolved
+//!   identity conflict) as `extra_blockers` to
 //!   [`HelmStore::apply_config_bundle`]; the database blockers (environment
 //!   hosts, recipes with recorded artifacts, no recorded identity for this
 //!   machine) are re-checked inside the apply transaction.

@@ -98,7 +98,6 @@ use farhelm_proto::gui_api::config_bundle::{
 use serde::Deserialize;
 
 use crate::AppState;
-use crate::manager::HostState;
 use crate::store::config_bundle::{
     BundleHostRole, ConfigBundleError, ConfigImportApplied, ExportNotImportable, ExportTooLarge,
     MAX_BUNDLE_BYTES, REMOTE_HOSTS_CHANGED, StateDirNotUtf8,
@@ -197,7 +196,7 @@ pub(crate) async fn inspect(State(state): State<Arc<AppState>>, body: Bytes) -> 
 
 /// The running helm's own reasons to refuse an import right now, read
 /// without taking anything: an import already running, this machine's own host
-/// reporting another identity than the recorded one, hosts whose provisioning
+/// having an unresolved identity conflict, hosts whose provisioning
 /// lock is in use, recipes with work in flight, and provisioning work that
 /// holds no host lock yet.
 ///
@@ -602,17 +601,9 @@ async fn sorted_rows(state: &AppState) -> anyhow::Result<Vec<HostRow>> {
     Ok(rows)
 }
 
-/// The blocker for this machine's own host while the helm knows that it
-/// reports another identity than the one recorded in `rows` (R-NEN0F,
-/// R-K156Q). The import compares SSH hosts in the bundle with the recorded
-/// identity, so it would miss one that is this machine under its new identity
-/// and leave that host its trust (R-YQD2C).
-///
-/// A host with no recorded identity is the database's own blocker, so the two
-/// never name the same thing twice. Only the state shown now is read, so a
-/// host that is connecting or unreachable is not refused, even if it reported
-/// another identity before the user pressed Retry: refusing on those states
-/// would keep a user whose supervisor is down from importing at all.
+/// Check the running helm's evidence against this machine's recorded
+/// identity (R-CC2S1, R-YQD2C). The database supplies the same blocker
+/// when there is no recorded identity, so only one of the two can fire.
 fn outdated_local_identity(state: &AppState, rows: &[HostRow]) -> Option<ConfigImportBlocker> {
     let local = rows
         .iter()
@@ -620,12 +611,10 @@ fn outdated_local_identity(state: &AppState, rows: &[HostRow]) -> Option<ConfigI
             BundleHostRole::ThisMachine => true,
             BundleHostRole::RemoteHost | BundleHostRole::Excluded => false,
         })?;
-    local.host_identity.as_ref()?;
-    matches!(
-        state.manager.state_for_registry_row(local)?,
-        HostState::IdentityMismatch { .. } | HostState::Duplicate { .. }
-    )
-    .then_some(ConfigImportBlocker::LocalHostUnidentified)
+    state
+        .manager
+        .has_unresolved_identity_conflict_for_row(local)
+        .then_some(ConfigImportBlocker::LocalHostUnidentified)
 }
 
 /// The blocker for a host whose provisioning lock is taken.
