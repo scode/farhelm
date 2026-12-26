@@ -75,3 +75,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`close-dialog-scroll`](reports/close-dialog-scroll.report.md) landed 2026-12-26 in #6870: Close the dialog scrolling report.
 - [`close-request-length`](reports/close-request-length.report.md) landed 2026-12-26 in #6873: Close the long permission request report.
 - [`session-activity-and-status-follow-ups`](reports/session-activity-and-status-follow-ups.report.md) landed 2026-12-26 in #6865, #6871, #6879, #6890: Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording.
+- [`close-and-delete-frozen-shell-tabs`](reports/close-and-delete-frozen-shell-tabs.report.md) landed 2026-12-26 in #6851, #6867: Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
