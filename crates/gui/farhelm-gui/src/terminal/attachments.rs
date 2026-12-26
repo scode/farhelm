@@ -21,8 +21,8 @@
 //!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
 //!   recording bar says what became of it, and it is never lost with the terminal (R-MC1DX).
 //! - Every failure is shown in the strip ([`Strip`]) and says whether the upload was definitely not attached or its
-//!   outcome cannot be told ([`TransferError::upload_outcome`]). A failure stays until a later paste or drop uploads
-//!   something ([`Attachments::supersede`]), never on a timer, and outlives its terminal ([`Carried`]).
+//!   outcome cannot be told ([`TransferError::upload_outcome`]). A later upload can supersede a failure, but never a
+//!   path shown instead of typed. Both outlive the terminal ([`Carried`]) and Dismiss puts both away (R-FSQB0).
 //! - The strip lies over the bottom right of a terminal, where it takes no room from the grid ([`Place::Overlay`]). On a
 //!   direct agent's surface it is a row of its own below the transcript ([`Place::Row`]), so it never covers the newest
 //!   rows. Either way its height is capped, it has its newest line in view, and Tab reaches it and the scroll keys
@@ -49,6 +49,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -56,13 +57,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
 use gpui::{
-    App, Axis, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global, Image,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
-    Window, accesskit::Live, div, px, relative,
+    App, Axis, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter,
+    Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    Task, WeakEntity, Window, accesskit::Live, canvas, div, px, relative,
 };
 
-use crate::components::{Ring, Role, SCROLLBAR_WIDTH, overflow_cue, scroll_stop_on_axis};
+use crate::components::{
+    Button, HoverHelp, Ring, Role, SCROLLBAR_WIDTH, Tier, activates_a_button, copy_button,
+    overflow_cue, scroll_from_controls, scroll_stop_on_axis,
+};
 use crate::focus;
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state::{self, LocalState};
@@ -265,8 +269,8 @@ pub(crate) fn shell_safe_path(path: &str) -> String {
 
 // ---- Wording ---------------------------------------------------------------------------------------------------------
 
-/// After a directory's name: the old `DIRECTORY_TEXT`.
-const DIRECTORY_TEXT: &str = " is a folder — only files can be attached, so nothing was uploaded";
+/// Speak only for this directory. Files in the same drop can still upload.
+const DIRECTORY_TEXT: &str = " is a folder — only files can be attached, so it wasn't uploaded";
 
 /// After the path of a file whose name, or whose folder's, isn't valid UTF-8 (R-039HR).
 const NOT_UTF8_TEXT: &str =
@@ -341,8 +345,7 @@ impl Unready {
 /// start). The file is published, so the line names the path.
 const LANDED_AT: &str = " uploaded to ";
 
-/// The end of that line. The old line said "terminal detached" and "copy it from here"; this one is shown for a
-/// terminal that is reconnecting or inert too, and the strip's text cannot be selected, so it says neither.
+/// The end of the shown-path line for a terminal that isn't ready, including while reconnecting or inert.
 pub(crate) const LANDED_NOT_TYPED: &str =
     " — the terminal wasn't ready for input, so the path wasn't inserted";
 
@@ -365,7 +368,8 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 
 // ---- The strip -------------------------------------------------------------------------------------------------------
 
-/// The strip: what is uploading, then the failures and refusals, oldest first (the old `.attach-status`).
+/// Progress and standing messages, oldest first. Copy scrolls with its path. Dismiss stays beside the scroller so it
+/// is always in reach, even in the two lines a chat has to spare.
 ///
 /// It is drawn in one of two places ([`Place`]) and in both takes a bounded part of its owner's area and scrolls past
 /// that, so a batch of failures (one per file of an offer) hides neither the terminal nor the transcript and still keeps
@@ -374,7 +378,7 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 ///
 /// - It is the component layer's scroll stop (R-A06TZ, R-KNSJK): Tab reaches it, the scroll keys scroll it, and its
 ///   accessible name reads every line. Its role is the status role, not the region role other scroll stops take, as
-///   it is one. Each new failure is announced (R-2ZY9Q's exception, R-EDBS2). It is a stop whenever it is drawn on a
+///   it is one. Each new standing message is announced (R-2ZY9Q's exception, R-EDBS2). It is a stop whenever drawn on a
 ///   surface that is not inert, short content included, as the permission details beside a chat's and a `ScrollBox` are;
 ///   under the inert veil it is the same status with no stop, since an inert surface draws no Tab stop (R-40VYY,
 ///   R-CZFGC).
@@ -388,14 +392,16 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 pub(crate) struct Strip {
     /// What is uploading now, drawn first ([`Attachments::busy`]). `None` with nothing running.
     busy: Option<HostSentence>,
-    /// The failures and refusals standing, oldest first, drawn below the busy line in the danger color.
-    lines: Vec<HostSentence>,
+    /// Standing messages, oldest first, including the raw paths for Copy.
+    lines: Vec<Line>,
     /// The owner's scroll state for the strip ([`Attachments::scroll`]), so a line added between frames can ask for the
     /// end before the next draw.
     scroll: ScrollHandle,
     place: Place,
-    /// Whether the strip is a Tab stop: everywhere but under the inert veil.
-    stop: bool,
+    /// Where paint records the whole strip's area for [`Attachments::covers`].
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// An inert surface has neither controls nor a stop. A drawn button mustn't keep a retired queue alive.
+    owner: Option<WeakEntity<Attachments>>,
 }
 
 /// Where a [`Strip`] is drawn, which settles its size, its colors and what a press on it does.
@@ -411,8 +417,8 @@ enum Place {
     /// It stays clear of the terminal's own scrollbar ([`SCROLLBAR_WIDTH`], a column the grid leaves free), or the thumb
     /// that says the strip has more to show would lie on the bar, and dragging it would scroll the terminal.
     ///
-    /// The terminal is under it, so it doesn't take focus from a press ([`focus::OnPress::Keep`]) and blocks nothing
-    /// from the pointer. The terminal still gets every press and asks what the strip covers: a click there does
+    /// The terminal is under it, so it doesn't take focus from a press ([`focus::OnPress::Keep`]). Outside the
+    /// buttons the terminal still gets every press and asks what the strip covers. A click there does
     /// nothing, while a drag is the terminal's as if the strip weren't there ([`Attachments::covers`], R-QGTVP). A
     /// wheel turn is the strip's while it has more to show ([`Attachments::takes_wheel`]).
     ///
@@ -436,6 +442,45 @@ const OVERLAY_SHARE: f32 = 1. / 3.;
 impl RenderOnce for Strip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = strip_label(self.busy.as_ref(), &self.lines);
+        let interactive = self.owner.is_some();
+        let dismiss = self.owner.zip(self.lines.last()).map(|(owner, last)| {
+            // A completion can arrive before a click on this frame is delivered. Leave the new message for the
+            // user to see (R-G9KB0). The busy line belongs to the upload itself and is never in this list.
+            let through = last.number;
+            let scroll = self.scroll.clone();
+            let button = Button::new(
+                DISMISS_ID,
+                "Dismiss",
+                HoverHelp::tooltip("Dismiss all upload messages"),
+                Role::Button,
+            )
+            .tier(Tier::Neutral)
+            .on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |attachments, cx| {
+                    attachments.lines.retain(|line| line.number > through);
+                    cx.notify();
+                });
+            });
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .pr(px(8.))
+                // This column sits outside GPUI's scroll hitbox, but a wheel turn anywhere over an overflowing
+                // strip belongs to it (R-QGTVP). Use the same line units and vertical fallback as the scroller.
+                .on_scroll(move |event, window, _| {
+                    let hidden = scroll.max_offset().y;
+                    if hidden > px(0.) {
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        let dy = if delta.y == px(0.) { delta.x } else { delta.y };
+                        let mut offset = scroll.offset();
+                        offset.y = (offset.y + dy).clamp(-hidden, px(0.));
+                        scroll.set_offset(offset);
+                        window.refresh();
+                    }
+                })
+                .child(self.place.button(button))
+        });
         // A row sits directly on the transcript's dark ground in both appearances; the overlay brings its own ground,
         // which follows the window's.
         let palette = theme::palette(cx);
@@ -454,16 +499,24 @@ impl RenderOnce for Strip {
             .id(STRIP_SCROLLER_ID)
             .flex()
             .flex_col()
-            .flex_shrink_1()
+            .flex_grow(1.)
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .px(match self.place {
                 Place::Overlay => STRIP_PADDING.1,
                 Place::Row { .. } => px(8.),
             })
             .py(STRIP_PADDING.0)
-            .children(strip_lines(self.busy, &self.lines, progress, danger));
+            .children(strip_lines(
+                self.busy,
+                self.lines,
+                progress,
+                danger,
+                self.place,
+                interactive,
+            ));
+        let bounds = self.bounds;
         let strip = div()
             .id(STRIP_ID)
             .debug_selector(|| STRIP_ID.into())
@@ -471,8 +524,14 @@ impl RenderOnce for Strip {
             .relative()
             .flex_none()
             .flex()
-            .flex_col()
-            .child(scroller)
+            .flex_row()
+            .child(focus::scroll_region(scroller, &self.scroll))
+            .children(dismiss)
+            .child(
+                canvas(|_, _, _| (), move |area, (), _, _| bounds.set(area))
+                    .absolute()
+                    .inset_0(),
+            )
             .child(overflow_cue(&self.scroll, cue));
         let strip = match self.place {
             Place::Overlay => strip
@@ -484,7 +543,7 @@ impl RenderOnce for Strip {
                 .text_color(theme::color(palette.fg_0)),
             Place::Row { max_height } => strip.line_height(px(17.)).max_h(max_height),
         };
-        if !self.stop {
+        if !interactive {
             return strip.role(Role::Status).aria_label(label);
         }
         let press = match self.place {
@@ -495,7 +554,7 @@ impl RenderOnce for Strip {
         let focus =
             focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx);
         scroll_stop_on_axis(
-            strip,
+            scroll_from_controls(strip, &self.scroll),
             &id,
             &focus,
             &self.scroll,
@@ -513,41 +572,94 @@ impl RenderOnce for Strip {
     }
 }
 
+impl Place {
+    /// Only the button itself takes the press. The padding around it still belongs to the grid for a selection drag.
+    fn button(self, button: Button) -> Div {
+        let button = button.compact();
+        let button = match self {
+            Self::Overlay => button.keeps_focus_on_press(),
+            Self::Row { .. } => button.on_dark(true),
+        };
+        div()
+            .flex_none()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .child(button)
+    }
+}
+
+pub(crate) const DISMISS_ID: &str = "terminal-attachment-dismiss";
+
 /// The strip's padding, vertical then horizontal, in both placements.
 const STRIP_PADDING: (Pixels, Pixels) = (px(2.), px(10.));
 
 /// The strip's accessible name: every line, the busy one first, each host value escaped (R-BHA03). A screen reader
 /// hears the whole strip from it, whatever part of it is scrolled into view.
-fn strip_label(busy: Option<&HostSentence>, lines: &[HostSentence]) -> SharedString {
+fn strip_label(busy: Option<&HostSentence>, lines: &[Line]) -> SharedString {
     busy.into_iter()
-        .chain(lines)
+        .chain(lines.iter().map(|line| &line.sentence))
         .map(HostSentence::accessible_name)
         .collect::<Vec<_>>()
         .join("\n")
         .into()
 }
 
-/// Both placements show progress first, then failures and refusals oldest first. Each supplies
-/// colors for its own background.
-///
-/// Each failure or refusal is announced when its line appears (R-EDBS2), and the line keeps its id ([`line_id`]), so
-/// a redraw does not repeat it. The `Attaching …` line is not announced: it comes with every attachment.
+/// Announce each new message, with Copy beside the live label so only the words are announced (R-EDBS2).
+/// The line keeps its id ([`line_id`]) so a redraw does not repeat it. The `Attaching …` line comes with every
+/// attachment and stays silent.
 fn strip_lines(
     busy: Option<HostSentence>,
-    lines: &[HostSentence],
+    lines: Vec<Line>,
     progress: theme::Token,
     danger: theme::Token,
+    place: Place,
+    interactive: bool,
 ) -> impl Iterator<Item = Div> + use<> {
-    let busy = busy.map(move |busy| div().text_color(theme::color(progress)).child(busy));
-    let lines: Vec<Div> = lines
-        .iter()
-        .cloned()
-        .map(|line| {
+    let busy = busy.map(move |busy| {
+        div()
+            .flex_none()
+            .text_color(theme::color(progress))
+            .child(busy)
+    });
+    let lines = lines.into_iter().map(move |line| {
+        let words = div()
+            .min_w_0()
+            .text_color(theme::color(danger))
+            .child(line.sentence.announced(Live::Polite));
+        if interactive && let LineKind::Landed(path) = line.kind {
+            let copy = copy_button(
+                format!("terminal-attachment-copy-{}", line.number),
+                "Copy",
+                HoverHelp::tooltip("Copy the uploaded file's path"),
+                path.raw().to_owned(),
+            )
+            .accessible_name(
+                HostSentence::new("copy-uploaded-path")
+                    .text("Copy ")
+                    .mono(&path)
+                    .accessible_name(),
+            )
+            // Scrolling can leave focus on a Copy button the user can no longer see. The first
+            // press then shows which path would replace the clipboard (R-G9KB0).
+            .on_key_down(|event, window, cx| {
+                if activates_a_button(event)
+                    && let Some(focused) = window.focused(cx)
+                    && focus::fully_clipped(&focused, window, cx)
+                {
+                    cx.stop_propagation();
+                    focus::reveal_control(&focused, window, cx);
+                }
+            });
             div()
-                .text_color(theme::color(danger))
-                .child(line.announced(Live::Polite))
-        })
-        .collect();
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(words)
+                .child(place.button(copy))
+        } else {
+            words.flex_none()
+        }
+    });
     busy.into_iter().chain(lines)
 }
 
@@ -646,9 +758,9 @@ impl Uploaded {
 /// The old app kept a pane's messages on its status element, which outlived the terminal a reconnect or a restart
 /// remounted into it (R-EDBS2: an attachment must never disappear silently). Here a terminal goes away whole when its
 /// session is closed, its tab closes or the window's connection resets. Lines that were already shown wait for that
-/// session's next terminal. An interrupted upload becomes a window notice when the selection moves on or the selected
-/// pane settles without a terminal set, or on the recovery card in the main tab's place. A reset keeps the selection
-/// through its disconnected window.
+/// session's next terminal, with the raw paths their Copy buttons need. An interrupted upload becomes a window notice
+/// when the selection moves on or the selected pane settles without a terminal set, or on the recovery card in the
+/// main tab's place. A reset keeps the selection through its disconnected window.
 ///
 /// A store that proves a session is gone can prune its already-shown lines ([`prune_carried`]). Pending
 /// interruptions are promoted by the selection and pane observers, independently of listing completeness.
@@ -657,10 +769,10 @@ pub(crate) struct Carried(HashMap<String, CarriedLines>);
 
 impl Global for Carried {}
 
-/// The already visible failures and the structured interruptions waiting for their first delivery.
+/// Already visible failures and paths, and interruptions waiting for their first delivery.
 #[derive(Default)]
 struct CarriedLines {
-    lines: Vec<HostSentence>,
+    lines: Vec<Line>,
     interrupted: Vec<Interrupted>,
 }
 
@@ -784,8 +896,7 @@ pub(crate) struct Attachments {
     queue: VecDeque<Queued>,
     /// The upload in flight.
     running: Option<Running>,
-    /// The lines on screen, oldest first: a refusal, and what became of each file since the last offer that uploaded
-    /// something was made ([`Self::supersede`]).
+    /// Standing messages, oldest first. Only a landed path survives a later successful upload.
     lines: Vec<Line>,
     /// How many lines were ever added, which numbers them ([`Line::number`]).
     added: u64,
@@ -795,6 +906,8 @@ pub(crate) struct Attachments {
     /// must ask for the strip's end ([`Self::add`]) before the next draw, and because the terminal under the strip has
     /// to know which wheel turns are the strip's ([`Self::takes_wheel`]).
     scroll: ScrollHandle,
+    /// Dismiss sits outside the scroller. The terminal needs the whole painted strip for hit testing.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Hands the lines over when the entity goes, and (for an agent terminal) takes those carried for it.
     _carry: Vec<Subscription>,
     /// Prunes the carried lines of gone sessions whenever the current UI session's store changes ([`prune_carried`]).
@@ -810,7 +923,7 @@ struct Queued {
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
     source: Source,
-    /// [`Attachments::added`] when it was offered: the lines this offer replaces once it uploads something.
+    /// [`Attachments::added`] when offered. Only failures already standing then can give way to this upload.
     supersedes: u64,
 }
 
@@ -836,13 +949,24 @@ enum Work {
 }
 
 /// One line of the strip.
+#[derive(Clone)]
 struct Line {
     sentence: HostSentence,
     /// Its place among all lines ever added here, which tells the lines that stood when an offer was made from those
     /// that came later ([`Attachments::supersede`]).
     number: u64,
-    /// The refusal of an offer ([`Unready`]), which goes once the terminal is live and never moves to another terminal.
-    refusal: bool,
+    kind: LineKind,
+}
+
+/// What can retire the line besides Dismiss. A path shown instead of typed can be the only record of where a file
+/// landed. Keep the host's value for Copy separately from the escaped sentence the user sees.
+#[derive(Clone)]
+enum LineKind {
+    /// Specific to this terminal. Goes when it is live again.
+    Refusal,
+    /// A later successful offer can supersede this.
+    Failure,
+    Landed(HostText),
 }
 
 /// Where a queued upload's bytes come from.
@@ -899,6 +1023,7 @@ impl Attachments {
             added: 0,
             retired: false,
             scroll: ScrollHandle::new(),
+            bounds: Rc::default(),
             _carry: carry,
             _prune: prune,
         };
@@ -914,10 +1039,10 @@ impl Attachments {
         self.queue.len() + usize::from(self.running.is_some())
     }
 
-    /// Queue a recording, paste or drop behind earlier uploads. The new offer replaces the lines standing now, but only
-    /// once one of its items is uploaded ([`Self::supersede`]): an offer of which nothing is uploaded leaves them,
-    /// since one can be the only record of where an earlier file landed (R-EDBS2). A path that isn't valid UTF-8
-    /// is refused here, by name, and the other items go on (R-039HR). A directory is found later ([`Self::next`]).
+    /// Queue a recording, paste or drop behind earlier uploads. The new offer replaces earlier failures only once one
+    /// of its items is uploaded ([`Self::supersede`]). A shown path stays until dismissed (R-FSQB0). A path that
+    /// isn't valid UTF-8 is refused here, by name, and the other items go on (R-039HR). A directory is found later
+    /// ([`Self::next`]).
     ///
     /// Take generated names now so they follow the order offered.
     pub(crate) fn attach(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
@@ -1018,11 +1143,12 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// Drop the lines that stood when an offer was made, `added` being the count then. Lines added since stay, those
+    /// Drop failures that stood when an offer was made, `added` being the count then. Lines added since stay, those
     /// about the offer's own items included. Called as each item of the offer is uploaded. After the first, nothing is
     /// left to drop.
     fn supersede(&mut self, added: u64) {
-        self.lines.retain(|line| line.number >= added);
+        self.lines
+            .retain(|line| line.number >= added || matches!(line.kind, LineKind::Landed(_)));
     }
 
     /// Files, an image or text to upload were offered to a terminal or a direct agent's surface that can't take a path:
@@ -1030,8 +1156,12 @@ impl Attachments {
     /// record of where a file landed, and the state that refuses this offer is one that also leaves landed paths
     /// untyped. Only the previous refusal gives way, so repeated ones don't pile up.
     pub(crate) fn refuse(&mut self, why: Unready, cx: &mut Context<Self>) {
-        self.lines.retain(|line| !line.refusal);
-        self.add(HostSentence::new(line_id()).text(why.refusal()), true);
+        self.lines
+            .retain(|line| !matches!(line.kind, LineKind::Refusal));
+        self.add(
+            HostSentence::new(line_id()).text(why.refusal()),
+            LineKind::Refusal,
+        );
         cx.notify();
     }
 
@@ -1039,7 +1169,8 @@ impl Attachments {
     /// line stays.
     pub(crate) fn live(&mut self, cx: &mut Context<Self>) {
         let before = self.lines.len();
-        self.lines.retain(|line| !line.refusal);
+        self.lines
+            .retain(|line| !matches!(line.kind, LineKind::Refusal));
         if self.lines.len() != before {
             cx.notify();
         }
@@ -1220,7 +1351,7 @@ impl Attachments {
             .text(LANDED_AT)
             .mono(&path)
             .text(why);
-        self.add(line, false);
+        self.add(line, LineKind::Landed(path));
         cx.notify();
     }
 
@@ -1230,9 +1361,12 @@ impl Attachments {
     /// alike, and one line for both would hide a failure (R-EDBS2).
     fn push(&mut self, sentence: HostSentence, offered: u64) {
         let read = sentence.accessible_name();
-        self.lines
-            .retain(|line| line.number >= offered || line.sentence.accessible_name() != read);
-        self.add(sentence, false);
+        self.lines.retain(|line| {
+            line.number >= offered
+                || !matches!(line.kind, LineKind::Failure)
+                || line.sentence.accessible_name() != read
+        });
+        self.add(sentence, LineKind::Failure);
     }
 
     /// Show `sentence` below the others, and scroll the strip to its end at its next layout, so the newest line
@@ -1241,11 +1375,11 @@ impl Attachments {
     /// away and in the strip's accessible name. Deliberately, this also scrolls the busy line (`Attaching …`, drawn
     /// first) out of view once the failures overflow the slot: the newest failure wins, the busy line stays in the
     /// accessible name and one scroll key away, and the strip's thumb shows there is more ([`Strip`]).
-    fn add(&mut self, sentence: HostSentence, refusal: bool) {
+    fn add(&mut self, sentence: HostSentence, kind: LineKind) {
         self.lines.push(Line {
             sentence,
             number: self.added,
-            refusal,
+            kind,
         });
         self.added += 1;
         self.scroll.scroll_to_bottom();
@@ -1253,7 +1387,7 @@ impl Attachments {
 
     /// The terminal is going away (retired with its window's connection, or dropped): stop the running upload, which
     /// abandons its request, and leave the original upload facts for the still-open terminal or the notice center.
-    /// Already-shown failures wait for the session's next terminal. A refusal was specific to this terminal.
+    /// Already-shown failures and paths wait for the session's next terminal. A refusal was specific to this terminal.
     /// Once only; nothing starts afterwards.
     ///
     /// Recordings are in neither. They upload without this queue, also those still waiting their turn, and then wait at
@@ -1262,11 +1396,10 @@ impl Attachments {
         if std::mem::replace(&mut self.retired, true) {
             return;
         }
-        let lines: Vec<HostSentence> = self
+        let lines: Vec<Line> = self
             .lines
             .drain(..)
-            .filter(|line| !line.refusal)
-            .map(|line| line.sentence)
+            .filter(|line| !matches!(line.kind, LineKind::Refusal))
             .collect();
         let mut queued = Vec::new();
         for waiting in self.queue.drain(..) {
@@ -1345,11 +1478,15 @@ impl Attachments {
         if entry.is_empty() {
             carried.0.remove(&self.session);
         }
-        for sentence in lines {
-            self.add(sentence, false);
+        // Renumber in the receiving queue. Its outstanding offers predate these lines.
+        for line in lines {
+            self.add(line.sentence, line.kind);
         }
         for upload in interrupted {
-            self.add(interrupted_line(&upload.name, upload.sent), false);
+            self.add(
+                interrupted_line(&upload.name, upload.sent),
+                LineKind::Failure,
+            );
         }
         cx.notify();
     }
@@ -1377,7 +1514,7 @@ impl Attachments {
     }
 
     /// The strip's lines, as assistive technology reads them (each host value escaped): the busy line first, then the
-    /// failures and refusals, oldest first. Test builds only; the strip names itself the same way.
+    /// standing messages, oldest first. Test builds only. The strip names itself the same way.
     #[cfg(test)]
     pub(crate) fn lines_shown(&self) -> Vec<SharedString> {
         self.busy()
@@ -1388,24 +1525,31 @@ impl Attachments {
     }
 
     /// The strip over a terminal ([`Place::Overlay`]), for the owner to draw in a box as large as the terminal; `None`
-    /// when there is nothing to say. `stop` makes it a Tab stop, which the owner withholds while inert.
-    pub(crate) fn strip_over(&self, stop: bool) -> Option<Strip> {
-        self.strip(Place::Overlay, stop)
+    /// when there is nothing to say. Withhold the owner while inert to draw only the messages.
+    pub(crate) fn strip_over(&self, owner: Option<WeakEntity<Self>>) -> Option<Strip> {
+        self.strip(Place::Overlay, owner)
     }
 
     /// The strip as a row in the owner's layout ([`Place::Row`]), at most `max_height` tall, for a direct agent's
     /// surface, which places it below its transcript rather than over it. Otherwise as [`Self::strip_over`].
-    pub(crate) fn strip_in_flow(&self, max_height: Pixels, stop: bool) -> Option<Strip> {
-        self.strip(Place::Row { max_height }, stop)
+    pub(crate) fn strip_in_flow(
+        &self,
+        max_height: Pixels,
+        owner: Option<WeakEntity<Self>>,
+    ) -> Option<Strip> {
+        self.strip(Place::Row { max_height }, owner)
     }
 
-    fn strip(&self, place: Place, stop: bool) -> Option<Strip> {
+    /// Snapshot the messages together with the actions for this frame. The scroll position and hit area belong to
+    /// the terminal or chat and must survive a redraw.
+    fn strip(&self, place: Place, owner: Option<WeakEntity<Self>>) -> Option<Strip> {
         self.shown().then(|| Strip {
             busy: self.busy(),
-            lines: self.sentences(),
+            lines: self.lines.clone(),
             scroll: self.scroll.clone(),
+            bounds: self.bounds.clone(),
             place,
-            stop,
+            owner,
         })
     }
 
@@ -1416,7 +1560,7 @@ impl Attachments {
     }
 
     /// Whether a wheel turn at `position` (window coordinates) is the strip's rather than the terminal's under it: over
-    /// a strip with more lines than it shows. GPUI scrolls the strip but passes the event on, so without this the same
+    /// a strip with more lines than it shows. Both the scroller and Dismiss pass the event on, so without this the same
     /// turn would also scroll the terminal's history or reach its program. A strip already at the end it is turned
     /// toward keeps the turn too, or a user reading to its last line would start moving the terminal without noticing.
     pub(crate) fn takes_wheel(&self, position: Point<Pixels>) -> bool {
@@ -1426,24 +1570,16 @@ impl Attachments {
     /// Whether the strip is drawn over `position` (window coordinates), so that a click there is on a message and not
     /// on what the terminal shows under it (R-QGTVP).
     ///
-    /// The bounds are the ones the strip was last drawn at, kept by its scroll state for as long as this lives, so they
+    /// The bounds are the ones the strip was last drawn at, kept for as long as this lives, so they
     /// count only while a strip is shown.
     pub(crate) fn covers(&self, position: Point<Pixels>) -> bool {
-        self.shown() && self.scroll.bounds().contains(&position)
+        self.shown() && self.bounds.get().contains(&position)
     }
 
     /// The strip's scroll state, for tests that check what it shows.
     #[cfg(test)]
     pub(crate) fn strip_scroll(&self) -> ScrollHandle {
         self.scroll.clone()
-    }
-
-    /// The failure and refusal lines the strip shows, oldest first.
-    fn sentences(&self) -> Vec<HostSentence> {
-        self.lines
-            .iter()
-            .map(|line| line.sentence.clone())
-            .collect()
     }
 }
 

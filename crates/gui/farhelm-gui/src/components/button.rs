@@ -690,6 +690,7 @@ impl Button {
     /// - one that stands in for the window system's own, whose clicks never take focus: the Linux window's drawn title
     ///   bar (`desktop::linux_title_bar`; the migration's coordinator granted the exception on 2026-11-14);
     /// - one beside a field that the user goes on typing in: the SSH sign-in form's;
+    /// - Copy and Dismiss over a terminal, so typing can continue there after either click (R-PQ114);
     /// - one whose own question is open beside it, which it does not ask again: a shell tab's × (`terminal::set`);
     /// - one in the approval area, which goes away with its card. Focus left on it would then move to whichever control
     ///   of the dialog underneath is nearest, which can be Delete in a question that started on Cancel (R-EN4P4).

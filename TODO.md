@@ -397,13 +397,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
   `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
-- **Fix the error message when copying a remote file's contents to the clipboard is cut short.** When copying a file's
-  contents from a remote host fails partway through after transfer begins, report that the file could not be read to the
-  end, note that the host may have disconnected, and tell the user to try again—leaving the clipboard unchanged and
-  keeping the helm-connection error when reaching the local helm itself fails. Closes
-  `review_feedback_queue/cut-short-copy-blames-helm.md`. From plan `config-transfer-is-safe`. Plan:
-  `plans/queue/file-transfer-errors-and-banners.md`.
-
 - **Cancel chat permission requests with blank choice labels or missing, empty, or duplicate answer IDs.** Cancel any
   permission request in the chat interface whose answer choices include a missing, empty, or whitespace-only label, or a
   missing, empty, or duplicate agent answer identifier, explaining why. Apply the same check when restoring saved
@@ -429,24 +422,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   activity updates) stop silently dropping clicks. From plan `containers-leave-nothing-behind`. Plan:
   `plans/queue/sidebar-width-drag-and-read-state.md`.
 
-- **Use the reserve-and-replace fallback for Mac downloads to drives with companion download-mark files.** When a Mac's
-  Downloads folder sits on a network drive that supports hard links while storing macOS's download mark in a separate
-  companion file, Farhelm currently downloads the whole file and then refuses to save it because hard-linking leaves the
-  companion file behind. Route those drives straight to the existing reserve-and-replace fallback used for exFAT and FAT
-  drives, remove the fragile trial-link probe, and treat I/O errors when checking for a companion file as errors rather
-  than silently bypassing the check. Note the caveats: this extends the brief empty-file overwrite window between
-  reserving the name and replacing it to shared network drives (only a program overwriting that exact name without
-  checking can lose a file, and a crash at that instant can leave an empty file), and whether AppleDouble companion
-  files keep the download mark across rename on SMB/NFS has not been verified on a real Mac; keep refusing if the mark
-  does not hold. From plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
-
-- **Add a neutral top-banner style for successful background downloads.** Successful background downloads (including
-  downloads that saved and opened cleanly) currently use the red alert top-banner style, training users to ignore real
-  alerts. Add one reusable neutral (non-error) top-banner style with readable text and buttons in both themes for
-  successful completion notices, while keeping failures, refusals, and downloads that saved but failed to open in the
-  existing red alert style. Leave other top banners alone. From plan `files-arrive-whole`. Plan:
-  `plans/queue/file-transfer-errors-and-banners.md`.
-
 - **Show a compact active-downloads list with progress, Cancel, and unseen finished results.** Downloads now continue
   after switching sessions or closing a tab, leaving no way to see whether a transfer is progressing or hung, or to
   cancel it from another session. Add one compact, keyboard-accessible list of active downloads reachable from any
@@ -456,36 +431,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   (`review_feedback_queue/download-result-fades-unseen.md`; council majority 2–1, with the minority alternative of
   keeping the list strictly to active downloads and pausing the five-second in-session fade until the window is active).
   From plan `files-arrive-whole`. Plan: `plans/queue/active-downloads-list.md`.
-
-- **Deliver the host's real refusal reason when a large upload fails before or partway through transfer.** When a large
-  upload is refused early or mid-stream (for example because the host's disk fills up), dropping the unread request body
-  closes the local loopback connection while the client is still writing, turning the host's refusal and "not uploaded"
-  outcome into a misleading lost-connection or "couldn't confirm" message
-  (`review_feedback_queue/refused-large-upload-hides-reason.md`). Fix the client/helm transfer path so early and
-  mid-stream refusals reliably deliver the host's actual reason and not-uploaded outcome for uploads of any size. From
-  plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
-
-- **Add a Copy button for shown-only uploaded paths and a Dismiss control for the attachment strip.** When Farhelm shows
-  an uploaded file's remote path in the strip floating over a terminal instead of typing it in (such as while an agent
-  waits on a question or after a terminal program ends), the strip has no Copy button, its text cannot be selected
-  (dragging selects terminal text underneath), later uploads replace earlier paths, and nothing dismisses it. In one
-  coordinated change, add a keyboard-accessible Copy button on shown-only uploaded paths and a Dismiss control for
-  messages in that strip, keep shown-only paths visible across later uploads and session switches until dismissed, and
-  keep drag-to-select working on the terminal underneath (`review_feedback_queue/uploaded-path-cannot-be-copied.md`,
-  `review_feedback_queue/attachment-failure-line-cannot-be-dismissed.md`). From plan `files-arrive-whole`. Plan:
-  `plans/queue/file-transfer-errors-and-banners.md`.
-
-- **Fix the mixed dropped-folder message so it does not claim nothing was uploaded.** Dropping ordinary files alongside
-  a folder uploads the files while skipping the folder, yet the error strip falsely says nothing was uploaded
-  (`review_feedback_queue/dropped-folder-says-nothing-uploaded.md`). Reword the message when files were also dropped so
-  it speaks only of the skipped folder. From plan `files-arrive-whole`. Plan:
-  `plans/queue/file-transfer-errors-and-banners.md`.
-
-- **Report when switching sessions or losing a host cancels a file-contents copy.** Copying a remote file's contents to
-  the clipboard is currently dropped silently if you switch sessions or the host becomes unreachable mid-read, leaving
-  stale clipboard contents with no word (`review_feedback_queue/session-switch-drops-contents-copy-silently.md`). Post a
-  clear notice naming the file instead of failing silently, without letting a late copy overwrite newer clipboard text.
-  From plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Let ordinary file uploads finish across session switches.** Downloads and dictated voice recordings now survive
   switching sessions, while ordinary file uploads are still cancelled on switch

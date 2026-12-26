@@ -39,9 +39,9 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   survives, and an explicit choice ends restoration.
 - R-6YTCT: A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload
   is abandoned the same way, but its holder keeps the recording and no interruption notice is left (R-MC1DX). Shown
-  attachment failures and pending upload interruptions survive the reset and go to the restored terminal; interruptions
-  with no terminal to take them become window notices, so the user sees each once (conditions in detail). A direct
-  agent's surface takes them as a terminal does.
+  attachment failures, uploaded paths that were shown rather than typed, and pending upload interruptions survive the
+  reset and go to the restored terminal; interruptions with no terminal to take them become window notices, so the user
+  sees each once (conditions in detail). A direct agent's surface takes them as a terminal does.
 - R-P79B4: While a remembered tab being restored is still attaching or automatically reconnecting, carried upload
   notices wait and go to the terminal finally shown; leaving before restoration settles promotes interrupted uploads to
   window notices.
@@ -201,24 +201,27 @@ remembered choice survives the fallback. An explicit choice ends restoration.
 enforced_by: test:set/tests.rs::a_closed_remembered_tab_routes_the_upload_notice_to_main,
 test:set/tests.rs::a_remembered_shell_tab_falls_back_after_a_retry_is_refused
 
-### R-6YTCT: Carried attachment failures and upload interruptions
+### R-6YTCT: Carried attachment messages and upload interruptions
 
 A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload is abandoned
 the same way, but its holder (R-37E83) keeps the recording, and no interruption notice is left (R-MC1DX). The terminal's
-shown attachment failures and pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a
-session that stays open, the new terminal set gives them to its shown terminal once it knows which tab to restore. The
-notice center gets the interruptions when the selection moves on, or when a connected pane settles without a terminal
-set or on the recovery card in the main tab's place (R-S4T8H), including when a filtered listing cannot prove the
-session gone. Each notice names the original files and session title and says whether the upload was sent. Once posted,
-those interruptions are out of `Carried`, so the user sees them once. A complete listing that proves the session gone
-still prunes its already-shown failures when a terminal's attachments check the store.
+shown attachment failures, uploaded paths that were shown rather than typed (with what their Copy buttons need), and
+pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a session that stays open, the new
+terminal set gives them to its shown terminal once it knows which tab to restore. The notice center gets the
+interruptions when the selection moves on, or when a connected pane settles without a terminal set or on the recovery
+card in the main tab's place (R-S4T8H), including when a filtered listing cannot prove the session gone. Each notice
+names the original files and session title and says whether the upload was sent. Once posted, those interruptions are
+out of `Carried`, so the user sees them once. A complete listing that proves the session gone still prunes its
+already-shown failures and paths when a terminal's attachments check the store.
 
 A directly integrated agent's session has the direct-agent surface as its main surface (R-GB343), whose own attachments
 take the carried notices as an agent terminal's do: the set hands them to the surface while no shell tab is chosen, and
 to the shown shell tab otherwise. While the recovery card is shown in the main tab's place (R-S4T8H), of either kind of
-agent, interruptions become window notices and shown failures wait for the next surface.
+agent, interruptions become window notices, and shown failures and paths wait for the next surface.
 
 enforced_by: test:attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
+test:set/tests.rs::a_shown_path_survives_switch_reset_and_recovery,
+test:set/tests.rs::a_chat_copies_the_path_left_by_a_closed_shell,
 test:set/tests.rs::an_interrupted_upload_is_reported_once_across_a_tab_restore,
 test:set/tests.rs::leaving_during_tab_restore_posts_the_pending_upload_notice,
 test:set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once,

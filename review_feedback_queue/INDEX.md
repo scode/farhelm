@@ -1980,10 +1980,6 @@ consequences.
   a space after it but none before, so "look at" becomes "look at/home/…", and a slow upload can land in the middle of a
   word.
 
-- [`dropped-folder-says-nothing-uploaded.md`](dropped-folder-says-nothing-uploaded.md) — When a folder is dropped
-  together with files, the message says "nothing was uploaded" although the files uploaded, so the user may drop them
-  again and make second copies.
-
 - [`mac-drop-needs-saved-file.md`](mac-drop-needs-saved-file.md) — On a Mac, dragging a picture from Photos or a web
   page, a mail attachment, or selected text onto a session is ignored without a word; only files already on disk are
   accepted.

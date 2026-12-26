@@ -2615,8 +2615,7 @@ impl Render for AttachedTerminal {
             .or_else(|| self.files_line(cx));
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         // The attachments' strip, over the bottom right of the grid's area: it takes no room, so it never resizes the
-        // program. It blocks no press, but a click there does nothing ([`AttachedTerminal::press`]). Under the veil it
-        // is no Tab stop.
+        // program. Only its buttons take presses. Elsewhere a drag can still select text ([`AttachedTerminal::press`]).
         // While dictating, stack both in the same absolute box. A failure
         // can wrap to several lines and must not cover the Send button.
         let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
@@ -2643,7 +2642,10 @@ impl Render for AttachedTerminal {
             )),
             (None, None) => None,
         };
-        let attachment_strip = self.attachments.read(cx).strip_over(!self.inert);
+        let attachment_strip = self
+            .attachments
+            .read(cx)
+            .strip_over((!self.inert).then(|| self.attachments.downgrade()));
         let bottom = match voice {
             Some(voice) => Some(voice.children(attachment_strip).into_any_element()),
             // Outside the grid's element, as the overlay below is, so that the terminal's key context doesn't reach the
@@ -4429,10 +4431,10 @@ impl AttachedTerminal {
         Some(Position { line, col })
     }
 
-    /// A press of any button in the terminal. One on the attachment messages is only remembered: a click there is on a
-    /// message, whatever lies under it, so nothing is selected, opened or reported unless the press turns out to start
-    /// a drag ([`AttachedTerminal::strip_press_moved`]). Any other is the grid's at once
-    /// ([`AttachedTerminal::grid_press`]).
+    /// A press of any button in the terminal. Copy and Dismiss consume their own presses. A press on the attachment
+    /// text is only remembered. A click there is on a message, whatever lies under it, so nothing is selected,
+    /// opened or reported unless the press turns out to start a drag ([`AttachedTerminal::strip_press_moved`]).
+    /// Any other is the grid's at once ([`AttachedTerminal::grid_press`]).
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.hidden {
             return;

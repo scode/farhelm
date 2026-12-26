@@ -83,9 +83,10 @@ hovers and clicks) is in `INTERNALS.md`.
 
 **Attachment messages**
 
-- R-QGTVP: A terminal's attachment messages cover a bounded part of it and scroll past that, with every line reachable
-  by pointer and by keyboard unless the terminal is inert (R-W4PPP). A click on them opens no link, selects no text
-  under them and is not passed to the program; a drag that starts or ends there is the terminal's.
+- R-QGTVP: A terminal's attachment messages cover a bounded part of it and scroll past that, with every line and control
+  reachable by pointer and by keyboard unless the terminal is inert (R-W4PPP). Copy and Dismiss act on a click. A click
+  elsewhere on the messages opens no link, selects no text under them and is not passed to the program. A drag starting
+  on the grid or on the strip outside those buttons belongs to the terminal, even if it ends on the strip.
 
 **Text size and host frame**
 
@@ -250,24 +251,31 @@ test:files/tests.rs::the_modifier_click_opens_only_what_the_helm_offered
 
 The strip lies over the bottom right of the terminal, clear of its scrollbar, at most a third of its height and 80% of
 its width. The strip never drops a line to make room: a line that says a file wasn't attached, or where one went without
-its path being typed, can be the only record of the file (R-EDBS2). So it scrolls, and has neither a count nor a dismiss
-button.
+its path being typed, can be the only record of the file (R-EDBS2). So it scrolls and has no count, and a line goes only
+when it stops applying or the user dismisses it. An uploaded path that was shown rather than typed has a Copy button and
+stays until dismissed. One Dismiss clears every message and leaves an `Attaching …` line alone. An inert terminal draws
+neither button.
 
 The terminal's key context doesn't cover the strip, so Shift+Tab from the controls after the terminal reaches it, and
 Tab in the terminal stays the program's (R-Y35VV). A wheel turn over a strip that has more to show is the strip's alone;
 over one that shows everything it is the terminal's.
 
-A click there is on a message, whatever lies under it: text and links the user can't see are not what was clicked
-(R-2VP7A). A drag passes through because the strip covers rows the user may want to copy, or that a program with the
-mouse drew. It starts where the button went down, and that press counts as a single one, never as a double or triple
-click or an Alt-click that moves the cursor. Small pointer jitter is still a click (R-Y6G4A).
+A click outside the buttons is on a message, whatever lies under it: text and links the user can't see are not what was
+clicked (R-2VP7A). A drag that starts outside the buttons passes through because the strip covers rows the user may want
+to copy, or that a program with the mouse drew. It starts where the button went down, and that press counts as a single
+one, never as a double or triple click or an Alt-click that moves the cursor. Small pointer jitter is still a click
+(R-Y6G4A).
 
 enforced_by: test:attached/tests.rs::many_attachment_messages_leave_most_of_the_terminal_in_view,
+test:attachments/tests.rs::tab_reveals_copy_and_dismiss_leaves_the_upload_running,
+test:attachments/tests.rs::dismiss_spares_a_path_that_has_not_been_drawn,
+test:attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
 test:attached/tests.rs::a_wheel_turn_over_an_overflowing_strip_is_the_strips,
 test:attached/tests.rs::a_wheel_turn_over_a_strip_that_fits_is_the_terminals,
 test:attached/tests.rs::a_click_on_an_attachment_message_opens_no_link_under_it,
 test:attached/tests.rs::a_click_on_an_attachment_message_selects_and_types_nothing,
 test:attached/tests.rs::a_drag_from_or_to_an_attachment_message_selects,
+test:attached/tests.rs::dismiss_takes_its_press_before_the_grid,
 test:attached/tests.rs::a_program_with_the_mouse_hears_drags_on_an_attachment_message_and_no_clicks,
 test:attachments/tests.rs::a_recordings_upload_draws_no_strip_over_the_terminal,
 test:attachments/tests.rs::the_strip_is_read_with_the_keyboard_from_outside_the_terminal,

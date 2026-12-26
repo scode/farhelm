@@ -56,10 +56,11 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 
 - R-FSQB0: An upload must not block the terminal or prompt editor: typing continues, and the path is inserted at the
   cursor position current when the transfer completes (or becomes a chip on the next prompt). If the terminal can't take
-  it then (its agent reads waiting, its program has ended, or it is unavailable or not connected), the path is shown and
-  not typed.
-- R-EDBS2: Upload failures must be visible, and those shown in an upload strip are announced to assistive technology; an
-  attachment must never disappear silently.
+  it then (its agent reads waiting, its program has ended, or it is unavailable or not connected), the path is shown
+  instead of typed and stays until dismissed, with a Copy button except while the terminal is dimmed as unavailable.
+- R-EDBS2: Upload failures must be visible and an attachment must never disappear silently. The strip announces each
+  failure, refusal or shown path politely, leaving upload progress silent. Dismiss clears the messages without hiding or
+  cancelling an upload in progress.
 - R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
   titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
 - R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
@@ -146,6 +147,7 @@ test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_typed_ctrl_c_is_still_
 ### R-9A5T9: Directories are refused
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_dropped_directory_is_refused_visibly,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_offer_replaces_the_lines_it_found_once_it_uploads_something,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_directory_is_refused_visibly
 
 ### R-6KW0W: Interception is unconditional
@@ -236,25 +238,33 @@ directly integrated agent's session the prompt editor stays usable during the up
 completes.
 
 Waiting is the status the session row carries, ignoring the blocked mark (R-3N5WK). Running, idle and unknown don't
-withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later.
+withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later. It stays through later
+uploads and session switches until the user dismisses it or its session is gone (R-6YTCT).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_that_lands_with_no_live_terminal_shows_its_path,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shown_path_survives_switch_reset_and_recovery,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_chat_copies_the_path_left_by_a_closed_shell,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shell_tab_of_a_waiting_agent_still_gets_the_path
 
 ### R-EDBS2: Failures are visible
 
-Each failure or refusal line in a terminal's or a directly integrated agent's upload strip is announced politely when it
-appears. The `Attaching …` line is not announced. A line drawn anew, because the user came back to its tab or its
-session, it moved to another terminal of its session or the window reconnected to the helm, may be announced again. A
-refusal shown beside a directly integrated agent's prompt instead of in the strip (R-PRYFD, R-1S9PD) is readable but not
-announced.
+Each failure, refusal or shown path in a terminal's or a directly integrated agent's upload strip is announced politely
+when it appears. Dismissing them doesn't cancel or hide an upload in progress. The `Attaching …` line is not announced.
+A line drawn anew, because the user came back to its tab or its session, it moved to another terminal of its session or
+the window reconnected to the helm, may be announced again. A refusal shown beside a directly integrated agent's prompt
+instead of in the strip (R-PRYFD, R-1S9PD) is readable but not announced.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says_whether_the_file_was_attached,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::tab_reveals_copy_and_dismiss_leaves_the_upload_running,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::dismiss_spares_a_path_that_has_not_been_drawn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::dismiss_leaves_the_upload_and_returns_to_the_editor,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::with_no_helm_client_a_paste_fails_visibly,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_offer_that_uploads_nothing_keeps_the_earlier_lines,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_failure_and_a_cut_off_upload_outlive_their_terminal,
