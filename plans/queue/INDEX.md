@@ -21,7 +21,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 6ece96] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [in-flight eef551] `recipe-reconnect.md` — Correct the advice after editing a recipe.
 - [complete] `close-chat-speech.md` — Close the screen reader announcement report.
-- [pending] `close-dialog-scroll.md` — Close the dialog scrolling report.
+- [in-flight 465608] `close-dialog-scroll.md` — Close the dialog scrolling report.
 - [pending] `close-request-length.md` — Close the long permission request report.
 - [pending] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
 - [pending] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
