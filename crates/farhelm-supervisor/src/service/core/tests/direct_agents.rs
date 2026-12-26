@@ -11216,14 +11216,13 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     );
 }
 
-/// Why: a connection lost while the old host is read says nothing about the
-/// conversation being gone, so Restart must neither go on without it nor send
-/// the user to Delete (R-BQ832, R-0GZCQ).
+/// A connection lost while reading the history says nothing about the
+/// conversation being gone. Restart leaves the host alone, says to try
+/// again first and explains the cost of deleting the session (R-BQ832).
 ///
 /// Specified: the old host answers for its tag and its child and then hangs
-/// up when asked for its output. A plain Restart is refused, ending in "try
-/// again" and not naming Delete, with nothing stopped and that host not asked
-/// to shut down.
+/// up when asked for its output. This is past the point where a guarded
+/// Delete would also have refused the connection.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_old_host_that_hangs_up_refuses_the_restart_for_now() {
@@ -11253,13 +11252,152 @@ async fn an_old_host_that_hangs_up_refuses_the_restart_for_now() {
 
     let refused = left.refused().await;
     assert!(
-        refused.starts_with("Farhelm couldn't read this session's conversation history (")
-            && refused.ends_with("), so nothing was restarted. Try again.")
-            && !refused.contains("delete"),
+        refused.starts_with(
+            "Farhelm lost its connection to the process holding the conversation history, \
+             so nothing was restarted. Try again."
+        ) && !refused.contains("terminal host")
+            && !refused.contains("ended"),
         "{refused}"
     );
+    assert_delete_fallback(&refused);
     assert!(!host.shut_down.load(std::sync::atomic::Ordering::SeqCst));
     host.task.abort();
+}
+
+/// Deleting a session can destroy the agent's own copy too. The retry
+/// must come first and the fallback must say what can be lost.
+fn assert_delete_fallback(message: &str) {
+    assert!(
+        message.ends_with(
+            "Try again. If it keeps failing, you can try deleting the session. That removes the \
+             session and the conversation history shown in Farhelm. The agent's own copy stays \
+             on disk unless a sandbox or container is deleted with the session."
+        ),
+        "{message}"
+    );
+}
+
+/// The app has no run ID for either Error. Only the one that may still
+/// be running requires it. A transient read failure must omit the fallback
+/// then, and a permanent refusal must qualify it (R-BQ832, R-399SH).
+#[farhelm_testtrace::test]
+fn history_read_advice_tracks_the_guard_on_an_unidentified_error() {
+    use crate::direct_agent::runtime::{HostRunUnread, Stopped, conversation_read_error};
+    use crate::hosts::client::ClientError;
+    use crate::service::core::direct_agents::history_read_refusal;
+
+    let mut shown = entry_with(None, LastOutcome::Running).info;
+    shown.agent_kind = AgentKind::AntigravityAcp;
+    for agent_ended in [true, false] {
+        shown.status = SessionStatus::Error {
+            detail: "failed".into(),
+            failed_run: None,
+            agent_ended,
+        };
+        for (error, cause) in [
+            (
+                ClientError::Timeout,
+                "The process holding the conversation history didn't answer in time",
+            ),
+            (
+                ClientError::Io("terminal host ended".into()),
+                "Farhelm couldn't read the conversation history from the process holding it",
+            ),
+        ] {
+            let why = conversation_read_error(Path::new("unused"), error);
+            assert_eq!(why, cause);
+            let message = history_read_refusal(&shown, HostRunUnread::NotNow(why.into()));
+            assert!(
+                message.starts_with(&format!("{cause}, so nothing was restarted. Try again.")),
+                "{message}"
+            );
+            assert!(
+                !message.contains("terminal host") && !message.contains("ended"),
+                "{message}"
+            );
+            if agent_ended {
+                assert_delete_fallback(&message);
+            } else {
+                assert!(
+                    message.ends_with("Try again.") && !message.contains("delet"),
+                    "{message}"
+                );
+            }
+        }
+        let message = history_read_refusal(
+            &shown,
+            HostRunUnread::Unusable {
+                reason: "newer checkpoint".into(),
+                stopped: Stopped::NewerCheckpoint,
+            },
+        );
+        assert!(message.contains("or delete the session"), "{message}");
+        assert_eq!(
+            message.contains("deletion is blocked"),
+            !agent_ended,
+            "{message}"
+        );
+    }
+}
+
+/// A guarded Delete has to verify the recorded process too. If Restart
+/// cannot connect or loses the connection while pinning the child, offer
+/// only a retry. Neither failure establishes that the process ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_that_cannot_check_an_old_process_offers_only_retry() {
+    use crate::direct_agent::runtime::tests::StandInAgentHost;
+    use crate::hosts::{HostRole, HostTag};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = unserved_agent_socket(&state);
+    // A stream connect to a datagram socket fails with EPROTOTYPE on
+    // Linux. A missing socket would count as a host known to be gone.
+    let datagram = std::os::unix::net::UnixDatagram::bind(&socket).unwrap();
+    let left = FailedRestart::around(&state, id, socket, "s1").await;
+    let refused = left.refused().await;
+    assert!(
+        refused.starts_with(
+            "Farhelm couldn't connect to the process holding the conversation history."
+        ),
+        "{refused}"
+    );
+    drop(datagram);
+    std::fs::remove_file(&left.socket).unwrap();
+
+    let tag = HostTag {
+        session_id: left.id.clone(),
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: HostRole::Agent { generation: 1 },
+    }
+    .encode()
+    .unwrap();
+    let host = StandInAgentHost::dying_before_its_child_is_read(&left.socket, tag, 1);
+    let lost = left.refused().await;
+    assert!(!left.socket.exists(), "the host received the pin's Info");
+    assert!(
+        lost.starts_with(
+            "Farhelm lost its connection to the process holding the conversation history."
+        ),
+        "{lost}"
+    );
+    host.task.abort();
+    for message in [refused, lost] {
+        assert!(
+            message.ends_with(
+                ". That process may still be running, so nothing was restarted. Try again."
+            ),
+            "{message}"
+        );
+        assert!(
+            !message.contains("terminal host")
+                && !message.contains("agent host")
+                && !message.contains("ended")
+                && !message.contains("delet"),
+            "{message}"
+        );
+    }
 }
 
 /// Why: an older host still recorded holds the history without the session's
