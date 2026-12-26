@@ -60,7 +60,7 @@ Tensorlake hosts in the tensorlake-hosts part.
   red phase keeps its red, R-X5SGW) with a bounded, control-escaped, secret-free reason, and retries only on next
   connection or replacement. See detail for required command diagnostics and settings parse locations.
 - R-GS2BM: Saving a replacement commits first, waits at most 20 seconds for delivery, and reports
-  `Saved; not delivered to <host>: <reason>` for failed or late hosts.
+  `Saved, but couldn't deliver to <host>: <reason>` for failed or late hosts.
 - R-T5PPV: Ending a host's connected phase cancels its pending credential pushes before further transport work.
 
 **The recipe list**
@@ -394,14 +394,15 @@ review
 
 Saving a replacement commits its value first, then waits at most the helm's 20-second host reply bound, counted from the
 start of the save and including lock waits, rather than the SSH timeout. It reports
-`Saved; not delivered to <host>: <reason>` when delivery to a selected slot failed or could not start. A host still
-being delivered to when the bound passes is reported as not delivered because it did not answer in time, while its
+`Saved, but couldn't deliver to <host>: <reason>` when delivery to a selected slot failed or could not start. A host
+still being delivered to when the bound passes is reported as not delivered because it did not answer in time, while its
 delivery carries on until it finishes or meets the SSH timeout and shows its outcome only in the host's warning.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::the_save_route_answers_at_the_reply_bound_while_a_host_is_held,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_host_is_reported_at_the_reply_bound_while_its_delivery_carries_on,
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_deadline_includes_waiting_for_the_host_lock
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_deadline_includes_waiting_for_the_host_lock,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach
 
 ### R-T5PPV: Disconnecting cancels pending pushes
 

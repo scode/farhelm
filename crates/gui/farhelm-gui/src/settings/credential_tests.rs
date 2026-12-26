@@ -985,9 +985,9 @@ fn a_new_credential_saves_its_name_kind_and_secret_and_the_list_reads_again(
 /// saved value", and R-JTP60: "A successful save with failed deliveries closes and clears the secret editor, and shows
 /// the delivery failures on the Credentials overview". Specified: Edit shows the name read-only and an empty secret;
 /// Save sends `PUT /api/credentials/ci-token` with only the typed secret; an answer listing a host it did not reach
-/// closes the editor and shows "Saved; not delivered to Example host: could not install the agent settings"; a second
-/// replacement left blank sends an empty secret (the helm keeps the saved value), and its answer with no failures
-/// clears the line; with the line shown again, Edit and Back clear it too.
+/// closes the editor and shows "Saved, but couldn't deliver to Example host: could not install the agent settings"; a
+/// second replacement left blank sends an empty secret (the helm keeps the saved value), and its answer with no
+/// failures clears the line; with the line shown again, Edit and Back clear it too.
 #[gpui::test]
 fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
     cx: &mut TestAppContext,

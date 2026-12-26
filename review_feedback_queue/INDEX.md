@@ -1625,10 +1625,6 @@ consequences.
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.
 
-- [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
-  "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't
-  deliver to \<host>: \<reason>" since #5669.
-
 - [`container-delete-drops-keyboard-focus.md`](container-delete-drops-keyboard-focus.md) — Leftover container Delete and
   Refresh are drawn disabled, not busy, while a deletion runs (`settings/containers.rs:457`), so a confirmed Delete
   loses keyboard focus (`R-DK175`); the sandbox list does it right.
