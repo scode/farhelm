@@ -14,3 +14,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
 - [complete] `replies-match-session-changes.md` — Make automatic selection, Replace, New group, Stop and tunnels follow what happened to a session in the meantime.
 - [complete] `agent-commands-answer-cleanly.md` — Make agents' `farhelm` commands return their answer, name the real reason for a refusal and show hidden characters in JSON.
+- [pending] `direct-agent-reply-spacing.md` — Keep each reply’s bullet and age beside its first line in the Farhelm interface.
