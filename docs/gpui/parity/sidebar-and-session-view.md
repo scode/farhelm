@@ -2046,9 +2046,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 - An avatar's menu opens on a secondary click (a right press, or a Ctrl+click on macOS) and on Shift+F10, but not on the
   keyboard's ContextMenu key, which GPUI names on neither platform.
 - The old count line's unsupported-filter wording (" — this helm does not support filtering, so the filter was ignored")
-  is not ported, though R-CYJQ1 still names the warning: it answered an old helm that ignored a filter, and the UI
-  channel's helm applies its query or refuses it, so its listings carry nothing that could call for it (the `filters`
-  module's NOTE).
+  is not ported: it answered an old helm that ignored a filter, and the UI channel's helm applies its query or refuses
+  it, so its listings carry nothing that could call for it (the `filters` module's NOTE).
 - A refused write of the list's order is logged and shows nothing, and the list and its title stay in the stored order.
   R-D9AFP counts the order among the best-effort preferences: a failed save is logged but stays silent, and the choice
   stays in effect only until the next read from the helm. The old page re-sorted itself and kept the order until its

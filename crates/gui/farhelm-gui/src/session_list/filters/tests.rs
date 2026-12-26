@@ -363,8 +363,8 @@ fn each_link_clears_its_own_filter_and_focuses_all(cx: &mut TestAppContext) {
 
 /// R-W4RZH: "a truncated listing keeps its qualified no-match message": a listing the helm's cap cut was not read to
 /// the end, so it cannot claim that no session matches. Specified: Waiting answered with a cut, empty listing (0 of 2
-/// matched, truncated) shows the sentence "No matches among the sessions that could be read — the list could not be
-/// read to the end" and no link, beside the count line's own warning.
+/// matched, truncated) shows the sentence "No matches found in the loaded sessions (the full list couldn't be loaded)."
+/// and no link, beside the count line's own warning.
 #[gpui::test]
 fn a_cut_empty_answer_says_only_what_could_be_read(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());

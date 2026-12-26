@@ -25,8 +25,7 @@ sessions-lifecycle, and the main pane in session-view.
   and accessible names; New is the sidebar's one filled control.
 - R-DQE51: Without effective marks, the list shows a count beside its title: N, or N of M when narrowed, M being the
   whole fleet.
-- R-CYJQ1: A truncated reply or an unsupported filter keeps its explicit warning instead of claiming a complete matching
-  count.
+- R-CYJQ1: A truncated reply keeps its explicit warning instead of claiming a complete matching count.
 - R-B2FTA: A local (Mac) session is created the same way as a remote one, and local and remote sessions appear in one
   session list.
 - R-MYHGM: Sessions on an unreachable host stay listed from the helm's last-known data, with a neutral cause mark,
@@ -273,8 +272,8 @@ sessions-lifecycle, and the main pane in session-view.
 
 - R-H5R6G: The session list is served and held whole at every layer, for a fleet of tens of sessions across a few hosts;
   the client builds only the rows near the view, and every row is reachable by scrolling.
-- R-39S32: Each listing reply is cut at a fixed cap of a few hundred rows; a cut list says "could not read to the end",
-  which means only that the cap was hit.
+- R-39S32: Each listing reply is cut at a fixed cap of a few hundred rows; a cut list's count line says "list
+  truncated", which means only that the cap was hit.
 - R-BC26T: No pagination, cursors, streaming, incremental listing or per-order server-side indexing at any layer;
   holding the whole fleet in memory is fine.
 - R-EQ5F2: A fleet that outgrows the cap is out of scope; the count's warning and a bell notice asking for feedback are
@@ -431,8 +430,8 @@ enforced_by: review
 ### R-XDAA9: The marked bar
 
 The bar shows **N marked**, **Stop** (R-RY01J), **Restart/Replace** (R-3V5KZ), applicable **Stop and suspend**,
-**Suspend** and **Resume** (R-KS7NC), **Delete**, a metadata menu and Clear. The filters and any truncation or
-unsupported-filter warning remain available.
+**Suspend** and **Resume** (R-KS7NC), **Delete**, a metadata menu and Clear. The filters and any truncation warning
+remain available.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_the_heading_and_the_cut_band_stays
@@ -1256,8 +1255,8 @@ review
 ### R-39S32: The listing cap
 
 The cap applies to each reply (a supervisor's listing, the helm's merged listing). A cut list says so in the same place
-the count lives, rather than presenting a partial list as the whole one. The wording "could not read to the end" means
-exactly that the cap was hit, never that something went wrong reading.
+the count lives, rather than presenting a partial list as the whole one. The wording "list truncated" means exactly that
+the cap was hit, never that something went wrong reading.
 
 enforced_by: test:crates/farhelm-helm/src/aggregate.rs::the_cap_cuts_the_sorted_filtered_array_and_flags_it,
 test:crates/farhelm-supervisor/src/service/listing.rs::the_cap_keeps_the_newest_rows_and_flags_only_a_real_cut,

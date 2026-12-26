@@ -594,9 +594,9 @@ fn created_session_from(
 /// whether the supervisor's cap cut it.
 ///
 /// A struct rather than a bare `Vec<SessionInfo>` specifically so
-/// `truncated` survives this call — a caller needs it to say "could not
-/// read to the end" instead of quietly presenting a cut list as a whole
-/// one (R-39S32).
+/// `truncated` survives this call — a caller needs it to show the cut-list
+/// notice (R-39S32) instead of quietly presenting a cut list as a whole
+/// one.
 ///
 /// This is ONE HOST's answer, and it is not what `GET /api/sessions`
 /// serializes: that body is the merged, multi-host list
@@ -5574,8 +5574,7 @@ mod tests {
     /// directions. Nothing is synthesized from counts any more (there is
     /// no `total` to compare against), so this pins that a cut a
     /// supervisor reports is neither dropped nor invented on the way to
-    /// the REST body that tells the user the list could not be read to the
-    /// end.
+    /// the REST body behind the cut-list notice (R-39S32).
     #[farhelm_testtrace::test]
     async fn list_sessions_passes_the_supervisors_truncated_flag_through() {
         for sent in [true, false] {

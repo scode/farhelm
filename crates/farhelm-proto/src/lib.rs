@@ -456,8 +456,8 @@ impl std::fmt::Debug for SecretText {
 /// truncation notice is the whole of the answer.
 ///
 /// The helm's own listing applies the same cap to its merged view, so the
-/// notice a client shows when the cap was hit is the one R-39S32 calls
-/// "could not read to the end" — nothing else produces it.
+/// cut-list notice (R-39S32) a client shows means that this cap was hit —
+/// nothing else produces it.
 pub const LIST_SESSIONS_CAP: usize = 500;
 
 /// The least time between two [`ControlMsg::SessionsChanged`] hints, and
@@ -4479,7 +4479,7 @@ pub enum ControlMsg {
     /// Without it a capped reply is shaped exactly like a complete one,
     /// and "that session does not exist" would be indistinguishable from
     /// "that session is past the cut"; the helm carries the flag through
-    /// to every client so R-39S32's "could not read to the end" notice can
+    /// to every client so the cut-list notice (R-39S32) can
     /// say so on screen. A reply that reaches the cap with nothing left
     /// behind it is not truncated — the flag means rows were left out, not
     /// that the count happened to land on the ceiling.

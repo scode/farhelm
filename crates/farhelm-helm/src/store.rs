@@ -1654,8 +1654,8 @@ pub struct HostRow {
     /// this module's job).
     pub host_identity: Option<String>,
     /// Whether this host's cached session list was cut at the wire's cap
-    /// when it was last written — the persisted half of R-39S32's "could
-    /// not read to the end" notice, read by the merged list for every host
+    /// when it was last written — the persisted half of the cut-list notice
+    /// (R-39S32), read by the merged list for every host
     /// that serves from its cache, connected or not. Set by
     /// [`HelmStore::replace_host_sessions`] and nothing else; a failed
     /// refresh leaves it as it was, exactly as it leaves the rows.
@@ -2556,8 +2556,8 @@ impl SessionFilter {
     ///
     /// Read by the merge to SCOPE the truncation notice, not the rows: a
     /// request for one host's sessions cannot be missing rows another
-    /// host's cap cut, so only the named host's flag may raise "could not
-    /// read to the end" there (`crate::aggregate`). The rows themselves are
+    /// host's cap cut, so only the named host's flag may raise the cut-list
+    /// notice (R-39S32) there (`crate::aggregate`). The rows themselves are
     /// still read fleet-wide — `total` is the whole view's size whatever
     /// the filter says — and [`Self::matches`] still checks the host per
     /// row.
@@ -3593,7 +3593,7 @@ pub struct HelmStore {
 ///   backfills what it adds, since this step drops it again in the same
 ///   transaction. The same step adds `hosts.cache_truncated`: whether a
 ///   host's cached list was cut at the wire's cap, kept with the cache so
-///   the "could not read to the end" notice outlives the connection.
+///   the cut-list notice (R-39S32) outlives the connection.
 /// - 14: the `preferences` singleton — the list order and last-selected
 ///   session the helm remembers for every client at once (R-0SDB4). Nothing
 ///   migrates INTO it: the per-client copies it replaces
@@ -16678,7 +16678,7 @@ mod tests {
     /// The migration adds `hosts.cache_truncated` with a false default; a
     /// defect that initialized existing hosts to true would pass the
     /// schema-equivalence test while showing every upgraded, currently
-    /// unreachable host a "could not read to the end" notice no refresh
+    /// unreachable host the cut-list notice (R-39S32), which no refresh
     /// could clear. Read back through `HostRow`, which is the read the
     /// merge actually uses.
     #[farhelm_testtrace::test]
@@ -16713,8 +16713,8 @@ mod tests {
     /// Identity adoption resets the cap flag along with the cache it purges.
     ///
     /// The flag is the predecessor install's word about rows the adoption
-    /// deletes; carried over, an empty successor cache would show "could
-    /// not read to the end" until a refresh succeeded — indefinitely, for a
+    /// deletes; carried over, an empty successor cache would show the cut-list
+    /// notice (R-39S32) until a refresh succeeded — indefinitely, for a
     /// host whose first post-adoption refresh fails.
     #[farhelm_testtrace::test]
     async fn adoption_clears_the_cap_flag_with_the_cache() {
