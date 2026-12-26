@@ -54,3 +54,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`tests-gui-sessions`](reports/tests-gui-sessions.report.md) landed 2026-12-26 in #6729, #6730, #6731, #6732, #6733: Repair or add seven checks of the session list, the unreachable-host card, dictation, focus and file links.
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
 - [`direct-agent-reply-spacing`](reports/direct-agent-reply-spacing.report.md) landed 2026-12-26 in #6742: Keep each reply’s bullet and age beside its first line in the Farhelm interface.
+- [`direct-agent-usage`](reports/direct-agent-usage.report.md) landed 2026-12-26 in #6749: Show reported context usage beside the prompt in Antigravity (Farhelm).
