@@ -109,6 +109,9 @@
 //!   (`components::ScrollBox`, `components::DialogFrame::scroll_stop`), which a region can tell whether it needs
 //!   ([`ScrollRegion::report`]).
 //!
+//!   The same [`scroll_region`] also follows edits in a focused text field. A growing box can be taller than the
+//!   region, so an edit reveals just the typing line (R-D4YBF).
+//!
 //!   A control focused before it is first drawn (a layer's start, or a control [`focus_control`] focuses in the same
 //!   update that shows it) has no position yet and is not scrolled to, and [`move_within_control`] scrolls nothing. A
 //!   move to another control of the open dialog goes through [`focus_in_layer`], which moves and scrolls only once a
@@ -1597,10 +1600,12 @@ fn distance_squared(a: gpui::Point<Pixels>, b: gpui::Point<Pixels>) -> f32 {
 
 // ---- Scrolling the focused control into view -------------------------------------------------------------------------
 
-/// Opt the scrolling `container` in to ensure-visible: when the keyboard or the app moves focus onto a control drawn
-/// inside it, it scrolls so the whole control shows (see the module docs for which moves count). `handle` becomes the
-/// container's scroll state (`track_scroll`); keep it across frames (in the view, or in keyed element state), or the
-/// scroll position resets on every draw.
+/// When the keyboard or the app moves focus onto a control drawn inside `container`, scroll it so the whole control
+/// shows (see the module docs for which moves count). A user edit in a focused text field also scrolls the container
+/// as needed to show the typing line (R-D4YBF).
+///
+/// `handle` becomes the container's scroll state (`track_scroll`). Keep it across frames (in the view, or in keyed
+/// element state), or the scroll position resets on every draw.
 ///
 /// For a container that scrolls vertically and draws every control in it at its place, such as a dialog's body. What it
 /// leaves out can't take focus and has space of its exact height instead (a direct agent's transcript). Not for a
@@ -1740,6 +1745,20 @@ fn reveal_focused(window: &mut Window, cx: &mut App) {
 /// Bring a drawn control into its scrolling regions without changing focus. This also prepares a popover whose
 /// anchor is clipped, so it can open beside its own control in the next frame.
 pub(crate) fn reveal_control(target: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if let Some(bounds) = control_bounds(target, window, cx) {
+        reveal_bounds(target, bounds, window, cx);
+    }
+}
+
+/// Reveal part of a drawn control (e.g. the line being edited) without moving focus. Give `bounds` in window
+/// coordinates from the last drawn frame, even if a region has scrolled since. Each enclosing region sees the
+/// movement already made by the inner ones. An undrawn control has no current regions, even if still recorded.
+pub(crate) fn reveal_bounds(
+    target: &FocusHandle,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if !is_drawn(target, window, cx) {
         return;
     }
@@ -1760,7 +1779,7 @@ pub(crate) fn reveal_control(target: &FocusHandle, window: &mut Window, cx: &mut
             sum + (region.handle.offset().y - region.offset_y)
         })
     };
-    let mut control = entry.bounds;
+    let mut control = bounds;
     control.origin.y += moved(&entry.regions);
     let mut scrolled = false;
     for level in (0..entry.regions.len()).rev() {

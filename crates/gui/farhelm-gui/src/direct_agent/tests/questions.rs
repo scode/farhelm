@@ -1857,6 +1857,185 @@ fn typing_a_hidden_character_keeps_the_text_box_in_view(cx: &mut TestAppContext)
     assert!(h.whole(DOCK_INPUT_ID));
 }
 
+/// Start with the answer at the lower edge of a full form. Otherwise the form can grow with the answer and a test
+/// would see the caret stay in view without ever needing to scroll.
+fn answer_at_edge(
+    h: &mut Harness<'_>,
+    fields: Vec<QuestionField>,
+) -> crate::components::TextInputState {
+    h.cx.update(|_, cx| text_size::step(5, cx));
+    h.size_pane(720., 340.);
+    let mut asked = request("q1", fields);
+    asked.message = vec!["A long line of explanation."; 30].join("\n");
+    h.ask_open(asked);
+    assert!(!h.whole(DOCK_INPUT_ID));
+    h.tab_to_text_box();
+    h.present();
+    assert!(h.whole(DOCK_INPUT_ID));
+    h.read(|view, _| view.question_input_state())
+        .unwrap_or_else(|| panic!("no text box"))
+}
+
+/// These edits all append. The composer starts at one row and has no vertical padding, so the bottom of the
+/// drawn box locates the last row independently of the caret geometry used to scroll it. Allow for pixel rounding
+/// at the two edges. A jump to the top of a tall answer would leave that row below the viewport.
+fn check_answer_end(
+    h: &mut Harness<'_>,
+    state: &crate::components::TextInputState,
+    answer: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    settle(h.cx);
+    let frame = test_support::frame(h.cx);
+    h.cx.update(|window, cx| {
+        assert!(state.focus_handle(cx).is_focused(window));
+        assert_eq!(state.text(cx).as_ref(), answer);
+        assert_eq!(state.selected_range(cx).end, answer.len());
+    });
+    let field = node_bounds(&frame, DOCK_INPUT_ID);
+    let body = node_bounds(&frame, DOCK_BODY_ID);
+    let gap = body.bottom() - field.bottom();
+    assert!(
+        gap >= px(0.) && gap <= focus::REVEAL_MARGIN + px(2.),
+        "answer {field:?} in {body:?}, gap {gap:?}"
+    );
+    field
+}
+
+/// A box taller than the scrolling body can't be revealed whole. Pasting several lines, wrapping the last one
+/// without a line break and adding a blank line with Shift+Enter must each leave that last row just in view.
+#[test]
+fn the_form_follows_the_typing_line_across_wraps_and_shift_enter() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        let state = answer_at_edge(&mut h, vec![text("name", "Which name?")]);
+        let mut answer = "line\n".repeat(8);
+        answer.push('a');
+        h.paste_text(&answer);
+        let pasted = check_answer_end(&mut h, &state, &answer);
+        let body = test_support::bounds(h.cx, DOCK_BODY_ID);
+        assert!(pasted.top() < body.top(), "answer {pasted:?} in {body:?}");
+
+        let more = " word".repeat(16);
+        h.cx.simulate_input(&more);
+        answer.push_str(&more);
+        let wrapped = check_answer_end(&mut h, &state, &answer);
+        assert!(wrapped.size.height > pasted.size.height, "no soft wrap");
+
+        keys(h.cx, "shift-enter");
+        answer.push('\n');
+        let broken = check_answer_end(&mut h, &state, &answer);
+        assert!(
+            broken.size.height > wrapped.size.height,
+            "already at the row cap"
+        );
+    });
+}
+
+/// A hidden character can add several rows above an unchanged box without adding a single newline. Both an
+/// ordinary edit and an uncommitted composition that wrap the existing escaped line must leave the end of a
+/// tall answer or a one-line date in view. Waiting for a committed change would lose the composition.
+#[test]
+fn a_wrapping_escaped_answer_keeps_the_typing_line_in_view() {
+    for date in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = Harness::waiting(cx);
+            let mut field = text("when", "When?");
+            if date {
+                let QuestionFieldKind::Text { format, .. } = &mut field.kind else {
+                    panic!("not a text field");
+                };
+                *format = Some(farhelm_proto::direct_agent::QuestionTextFormat::Date);
+            }
+            let state = answer_at_edge(&mut h, vec![field]);
+            let mut answer = if date {
+                String::new()
+            } else {
+                "line\n".repeat(8)
+            };
+            let copy = format!("{DOCK_ID}-shown-0-{}", answer.lines().count());
+            answer.push_str("a\u{200b}");
+            h.paste_text(&answer);
+            let original = check_answer_end(&mut h, &state, &answer);
+            let mut height = node_bounds(&test_support::frame(h.cx), &copy).size.height;
+            // The spaces give the escaped copy places to wrap. The zero-width spaces cost nothing in the box.
+            let more = " \u{200b}".repeat(16);
+            for composing in [false, true] {
+                if composing {
+                    h.cx.update(|window, cx| state.compose_for_test(Some(&more), window, cx));
+                } else {
+                    h.cx.simulate_input(&more);
+                }
+                answer.push_str(&more);
+                let field = check_answer_end(&mut h, &state, &answer);
+                assert_eq!(
+                    h.cx.update(|window, cx| state.is_composing(window, cx)),
+                    composing
+                );
+                assert_eq!(field.size.height, original.size.height);
+                let wrapped = node_bounds(&test_support::frame(h.cx), &copy).size.height;
+                assert!(
+                    wrapped > height,
+                    "escaped line did not wrap, date={date}, composing={composing}"
+                );
+                height = wrapped;
+                assert!(h.whole("direct-agent-question-hidden-0"));
+            }
+        });
+    }
+}
+
+/// Cancelling a composition can remove the whole escaped answer without a change event. By the time the form
+/// sees the shorter text the field no longer reports a composition, but the last row still needs revealing,
+/// this time at the top of the viewport.
+#[test]
+fn cancelling_a_composition_keeps_the_typing_line_in_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        let fields = vec![
+            optional(text("name", "Which name?")),
+            choice("size", "Which size?", &["Size"; 20]),
+        ];
+        let state = answer_at_edge(&mut h, fields);
+        let row = node_bounds(&test_support::frame(h.cx), DOCK_INPUT_ID)
+            .size
+            .height;
+        let answer = "line\n".repeat(8) + "last";
+        h.paste_text(&answer);
+        check_answer_end(&mut h, &state, &answer);
+        h.cx.update(|window, cx| state.compose_for_test(Some("\u{200b}"), window, cx));
+        let marked = check_answer_end(&mut h, &state, &format!("{answer}\u{200b}"));
+        assert!(h.cx.update(|window, cx| state.is_composing(window, cx)));
+
+        // Without the choices below, shrinking the content would clamp the scroll offset and put the box back
+        // in view even if nothing asked for a reveal.
+        let frame = test_support::frame(h.cx);
+        let copy = node_bounds(&frame, &format!("{DOCK_ID}-shown-0-0"));
+        let body = node_bounds(&frame, DOCK_BODY_ID);
+        let last = node_bounds(&frame, &format!("{DOCK_ROW_ID}-1-19"));
+        let removed = marked.top() - copy.top();
+        assert!(removed > body.size.height);
+        assert!(last.bottom() - body.bottom() > removed);
+
+        h.cx.update(|window, cx| state.compose_for_test(Some(""), window, cx));
+        settle(h.cx);
+        let frame = test_support::frame(h.cx);
+        h.cx.update(|window, cx| {
+            assert!(!state.is_composing(window, cx));
+            assert!(state.focus_handle(cx).is_focused(window));
+            assert_eq!(state.text(cx).as_ref(), answer.as_str());
+            assert_eq!(state.selected_range(cx).end, answer.len());
+        });
+        assert!(!h.has_element("direct-agent-question-hidden-0"));
+        let field = node_bounds(&frame, DOCK_INPUT_ID);
+        let body = node_bounds(&frame, DOCK_BODY_ID);
+        let gap = field.bottom() - row - body.top();
+        assert!(
+            gap >= px(0.) && gap <= focus::REVEAL_MARGIN + px(2.),
+            "answer {field:?} in {body:?}, row {row:?}, gap {gap:?}"
+        );
+    });
+}
+
 /// Why: with a choice and a text both filled in, a user can take the text for a replacement of the choice. The words
 /// must be there before the answer goes, and both values must go.
 ///

@@ -2816,6 +2816,76 @@ fn tab_in_a_dialog_whose_card_scrolls_scrolls_body_and_card_until_the_control_sh
     );
 }
 
+/// A line in a control taller than either viewport must reach both bottom edges without taking focus. Revealing the
+/// whole control would leave the line hidden. A second request before the next frame must count both scrolls already
+/// made, and once the line shows, the request must stop causing frames.
+#[gpui::test]
+fn reveal_bounds_scrolls_only_for_the_requested_part_of_a_drawn_control(cx: &mut TestAppContext) {
+    let target = Rc::new(RefCell::new(None::<FocusHandle>));
+    let draws = Rc::new(Cell::new(0));
+    let (drawn, renders) = (target.clone(), draws.clone());
+    let (inner, outer) = (ScrollHandle::new(), ScrollHandle::new());
+    let cx = open(cx, move |_, _| {
+        renders.set(renders.get() + 1);
+        // Keep the geometry when the control goes away, so a stale reveal would still have room to scroll.
+        let mut field = div()
+            .h(px(400.))
+            .child(div().h(px(200.)))
+            .child(div().debug_selector(|| "line".into()).h(px(20.)));
+        if let Some(handle) = drawn.borrow().as_ref() {
+            field = focus::track(field, handle, OnPress::Focus);
+        }
+        let region = |id: &'static str, height| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .w(px(200.))
+                .h(px(height))
+                .overflow_y_scroll()
+        };
+        let body = focus::scroll_region(region("body", 120.).child(field), &inner);
+        // Leave room below the body. A card that scrolls first would use it to overshoot the line.
+        let card = region("card", 80.).child(body).child(div().h(px(200.)));
+        focus::scroll_region(card, &outer).into_any_element()
+    });
+    let field = handle(cx);
+    target.replace(Some(field.clone()));
+    redraw(cx);
+    let line = bounds(cx, "line");
+    let before = cx.update(|window, cx| window.focused(cx));
+    assert!(before.is_some() && !focused(cx, &field));
+    assert!(line.top() > bounds(cx, "body").bottom());
+    assert!(bounds(cx, "body").bottom() > bounds(cx, "card").bottom());
+    cx.update(|window, cx| {
+        focus::reveal_bounds(&field, line, window, cx);
+        focus::reveal_bounds(&field, line, window, cx);
+    });
+    settle(cx);
+    for view in ["body", "card"] {
+        assert_eq!(
+            bounds(cx, view).bottom() - bounds(cx, "line").bottom(),
+            focus::REVEAL_MARGIN
+        );
+    }
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+
+    let visible = bounds(cx, "line");
+    let count = draws.get();
+    cx.update(|window, cx| focus::reveal_bounds(&field, visible, window, cx));
+    settle(cx);
+    assert_eq!(draws.get(), count, "a visible line needs no frame");
+
+    // Reuse the offscreen coordinates to catch a request left over from the frame that drew the field.
+    target.take();
+    redraw(cx);
+    assert_eq!(bounds(cx, "line"), visible);
+    let count = draws.get();
+    cx.update(|window, cx| focus::reveal_bounds(&field, line, window, cx));
+    settle(cx);
+    assert_eq!(draws.get(), count, "an undrawn control needs no frame");
+    assert_eq!(bounds(cx, "line"), visible);
+}
+
 /// A pointer press that focuses a partly hidden control leaves the scroll where it is: browsers do the same, and
 /// scrolling would move the very control under the pointer while the user clicks it. A focus move the app then makes
 /// onto that control, which already holds focus, does scroll it into view, in a frame of its own: GPUI draws nothing

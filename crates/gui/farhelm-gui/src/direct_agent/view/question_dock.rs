@@ -84,16 +84,12 @@ fn aside(id: impl Into<ElementId>, words: &'static str) -> gpui::Stateful<gpui::
         .child(words)
 }
 
-/// How many lines of its own the answer `typed` has if it is spelled out above its text box, and none unless it holds a
-/// character its box can't show. Rows that a long line wraps onto are not counted. Asked line by line, since a line break
-/// is no hidden character here.
-fn spelled_out_lines(typed: &str) -> usize {
-    let lines = layout_lines(typed);
-    if lines.iter().any(|line| needs_spelling_out(line)) {
-        lines.len()
-    } else {
-        0
-    }
+/// Show the escaped answer and its footer notice together. Check the same lines as the copy draws, since a line
+/// break or a tab used for layout doesn't count as a hidden character.
+fn show_escaped_answer(typed: &str) -> bool {
+    layout_lines(typed)
+        .iter()
+        .any(|line| needs_spelling_out(line))
 }
 
 /// Said when Enter tries to send a draft past a waiting form. The agent couldn't take it before the answer anyway.
@@ -164,8 +160,7 @@ pub(super) struct Dock {
     pressed: Option<(Act, Point<Pixels>)>,
     /// The text box on screen and the field it is for.
     input: Option<FieldInput>,
-    /// The text box has to be scrolled into view if it has focus: it has not been drawn yet, so focus on it couldn't
-    /// scroll to it, or a change to its answer put lines above it, which can push it out of view.
+    /// Focus can reach a new field before it has bounds. Its first draw gets one chance to reveal it.
     input_unseen: bool,
     /// On the whole dock, to tell whether focus is anywhere in it. No tab stop.
     frame: FocusHandle,
@@ -185,8 +180,6 @@ pub(super) struct Dock {
     tabs: ScrollHandle,
     /// The body's child the first option is, to scroll to the highlighted one.
     first_row: usize,
-    /// The body's child the text box is, to scroll to it.
-    text_row: Option<usize>,
     /// What the next answer goes out as, or the one under way did. The supervisor's refusal names it.
     submission: String,
     sending: bool,
@@ -235,7 +228,6 @@ impl Dock {
             scroll: ScrollHandle::new(),
             tabs: ScrollHandle::new(),
             first_row: 0,
-            text_row: None,
             submission: submission_id(),
             sending: false,
             refused: false,
@@ -631,10 +623,8 @@ impl DirectAgentView {
         }
     }
 
-    /// Bring the focused text box into view after it got focus before it was ever drawn, or after its answer's
-    /// spelled-out copy gained or lost a line above it. Focus scrolls to a control only as it arrives, and only where the
-    /// control already has a place, and a long message or copy can fill the pane above the box. Not after every edit: a
-    /// box taller than the view would jump to its top at each key.
+    /// Reveal a field focused before its first draw once the coordinator has its bounds. After that, leave edits to
+    /// [`TextInput`]. Revealing the whole box on each edit could scroll a tall answer back to its first line.
     fn reveal_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dock) = self.dock.as_mut().filter(|dock| dock.input_unseen) else {
             return;
@@ -647,19 +637,15 @@ impl DirectAgentView {
         else {
             return;
         };
-        let view = cx.weak_entity();
-        crate::prompt::when_shown(window, move |window, cx| {
-            let _ = view.update(cx, |view, cx| {
-                if let Some(dock) = &view.dock
-                    && let Some(row) = dock.text_row.filter(|_| focus.is_focused(window))
-                {
-                    dock.scroll.scroll_to_item(row);
-                    cx.notify();
-                }
-            });
+        window.defer(cx, move |window, cx| {
+            if focus.is_focused(window) {
+                focus::reveal_control(&focus, window, cx);
+            }
         });
     }
 
+    /// A change reported after a step switch mustn't clear the new step's errors. A report for the current field
+    /// counts even if a draw already picked up the same text during composition.
     fn field_changed(&mut self, field: usize, cx: &mut Context<Self>) {
         if self
             .dock
@@ -672,8 +658,8 @@ impl DirectAgentView {
         }
     }
 
-    /// Take over what the text box holds now, and say whether that is news. Its change event alone is not enough: text
-    /// an input method still holds reports no change, and the answer would go out without it.
+    /// Keep the answer in sync with the box and report whether it changed. Read it again before sending or leaving
+    /// the step because an input method can have marked text the change event hasn't reported yet.
     fn read_field(&mut self, cx: &App) -> bool {
         let Some(dock) = &mut self.dock else {
             return false;
@@ -685,8 +671,11 @@ impl DirectAgentView {
         let before = dock.form.typed(input.field);
         let changed = before != text;
         if changed {
-            if spelled_out_lines(before) != spelled_out_lines(&text) {
-                dock.input_unseen = true;
+            // An input method can change the escaped copy without a change event, even on cancellation when
+            // there's no marked text left to check for. A difference here is an edit. The dock only calls
+            // set_text to seed a new field from this very answer. Ordinary edits already requested the same reveal.
+            if show_escaped_answer(before) || show_escaped_answer(&text) {
+                input.state.request_edit_reveal();
             }
             dock.form.set_typed(input.field, text);
         }
@@ -1210,10 +1199,8 @@ impl DirectAgentView {
         if self.inert || self.transcript.ask().is_some() || !self.dock_open() {
             return None;
         }
-        let (body, first_row, text_row) = self.dock_body(window, cx)?;
-        let dock = self.dock.as_mut()?;
-        dock.first_row = first_row;
-        dock.text_row = text_row;
+        let (body, first_row) = self.dock_body(window, cx)?;
+        self.dock.as_mut()?.first_row = first_row;
         let dock = self.dock.as_ref()?;
         let review = dock.form.stage() == Stage::Review;
         let line = self.metrics.line_height();
@@ -1377,12 +1364,12 @@ impl DirectAgentView {
         )
     }
 
-    /// What scrolls in the open form, and which of these children are the first option and the text box.
+    /// What scrolls in the open form and where the options start, so the arrows can reveal the highlighted one.
     fn dock_body(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(Vec<AnyElement>, usize, Option<usize>)> {
+    ) -> Option<(Vec<AnyElement>, usize)> {
         let dock = self.dock.as_ref()?;
         let request = dock.form.request();
         let dim = tone_color(Tone::Dim);
@@ -1407,10 +1394,9 @@ impl DirectAgentView {
                 .flat_map(|text| self.dock_prose("description", text, dim)),
         );
         let mut first_row = 0;
-        let mut text_row = None;
         if dock.form.stage() == Stage::Review {
             body.extend((0..dock.form.len()).map(|field| self.review_row(field, cx)));
-            return Some((body, first_row, text_row));
+            return Some((body, first_row));
         }
         for field in dock.form.on_screen() {
             let asked = dock.form.field(field);
@@ -1483,10 +1469,9 @@ impl DirectAgentView {
                 // above the box, where a short one comes into view with it. The footer says that it is there, since a
                 // long one doesn't fit in view with the box.
                 let typed = dock.form.typed(field);
-                if spelled_out_lines(typed) > 0 {
+                if show_escaped_answer(typed) {
                     body.extend(self.dock_prose(&format!("shown-{field}"), typed, plain));
                 }
-                text_row = Some(body.len());
                 body.push(
                     div()
                         .my(px(2.))
@@ -1516,7 +1501,7 @@ impl DirectAgentView {
                 );
             }
         }
-        Some((body, first_row, text_row))
+        Some((body, first_row))
     }
 
     /// The options of field `field`, one per row: the mark, the number its key is, and the agent's label with its
@@ -1757,7 +1742,7 @@ impl DirectAgentView {
         let hidden = dock
             .input
             .as_ref()
-            .filter(|input| spelled_out_lines(dock.form.typed(input.field)) > 0)
+            .filter(|input| show_escaped_answer(dock.form.typed(input.field)))
             .map(|input| {
                 let id = ElementId::named_usize("direct-agent-question-hidden", input.field);
                 aside(id, HIDDEN_TEXT)

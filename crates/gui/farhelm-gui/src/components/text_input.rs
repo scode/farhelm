@@ -15,6 +15,13 @@
 //! says whether it was a held key's repeat (the section "A held Enter" below). A state takes one subscriber at a time,
 //! which debug builds check ([`TextInputState::subscribe`] says why).
 //!
+//! ## Keeping the typing line in view
+//!
+//! A user edit in a focused field asks each enclosing [`crate::focus::scroll_region`] to show the typing line
+//! (R-D4YBF). For a single line that means the whole field. A growing box may be taller than the panel, so it asks
+//! for just the caret line, measured after the edit has wrapped. The request lasts one draw so the user can scroll
+//! away and read the rest of the form until the next edit.
+//!
 //! ## Line breaks
 //!
 //! Kit's single-line input never holds a line break. A paste turns each one into a space, as a browser's one-line field
@@ -205,6 +212,7 @@ use gpui_component::input::{
 use gpui_component::{Sizable as _, Size, ThemeStyled as _};
 
 use super::HoverHelp;
+use crate::focus;
 use crate::theme::{self, metrics};
 
 /// The field owns Ctrl+F even at the end of its text, where Kit's ordinary MoveRight can propagate.
@@ -446,6 +454,28 @@ enum Field {
     Composer(Entity<TextareaState>),
 }
 
+impl Field {
+    /// Reveal only the typing line when the box can outgrow the surrounding panel. Asking for the whole box then
+    /// could bring its first line into view and leave the caret below the fold.
+    fn reveal_edit(&self, handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+        match self {
+            Field::Line(_) | Field::Row(_) => focus::reveal_control(handle, window, cx),
+            Field::Area(area) | Field::Composer(area) => {
+                let state = area.read(cx);
+                let input = state.input_bounds();
+                let at = state.selected_range().end;
+                let mut line = state.range_to_bounds(&(at..at)).unwrap_or(input);
+                // Once the box scrolls internally, Kit owns which part of the document it shows. Keep the full
+                // line inside that viewport even when Kit reports a position beyond its edge.
+                line.size.height = line.size.height.min(input.size.height);
+                let last_top = input.top() + (input.size.height - line.size.height);
+                line.origin.y = line.top().clamp(input.top(), last_top);
+                focus::reveal_bounds(handle, line, window, cx);
+            }
+        }
+    }
+}
+
 /// How tall a growing box ([`TextInputState::new_growing`]) gets before it scrolls, in rows of text. The old boxes had
 /// no cap (their resize corner let the user drag them taller); twelve rows keeps a long prompt readable inside a dialog
 /// whose body scrolls anyway.
@@ -454,14 +484,15 @@ pub(crate) const GROWING_MAX_ROWS: usize = 12;
 /// The editable state behind a [`TextInput`]: the text, the selection and the undo history, owned by the view that
 /// shows the input for as long as it shows it.
 ///
-/// Clones share the state, and with it the text as last reported or set, which [`TextInputEvent::Changed`] is judged
+/// Clones share the state, and with it the text as last observed or set, which [`TextInputEvent::Changed`] is judged
 /// against, whether the field is read-only ([`TextInputState::set_read_only`]), and the held flag of the last Enter
 /// key-down that passed [`TextInput`] and no submission has read yet (the module docs, "A held Enter"). An Enter that
 /// submits nothing, such as Alt+Enter, leaves its flag there until the next Enter key-down overwrites it or a
 /// submission reads or clears it. They also share how many of the state's subscriptions are kept, since a state takes
 /// only one at a time ([`TextInputState::subscribe`]), the field's paste revision ([`PasteTarget`]) and the one
 /// handed-back Paste the field's interceptor lets through to Kit, named by the revision it was handed back at
-/// ([`PasteTarget::paste_via_kit`]).
+/// ([`PasteTarget::paste_via_kit`]). The last flag is the pending reveal shared by all edits before the next draw
+/// (`request_edit_reveal`).
 #[derive(Clone)]
 pub struct TextInputState(
     Field,
@@ -471,6 +502,7 @@ pub struct TextInputState(
     Rc<Cell<usize>>,
     Rc<Cell<u64>>,
     Rc<Cell<Option<u64>>>,
+    Rc<Cell<bool>>,
 );
 
 /// Where a paste the field handed to its owner ([`TextInput::on_paste`]) lands, taken as the user pasted, so that
@@ -591,30 +623,58 @@ fn count_paste_revision(revision: &Cell<u64>, event: &InputEvent) {
 
 impl TextInputState {
     /// A state around a new Kit `field`, with nothing reported, editable, no Enter seen, no subscription kept, no paste
-    /// handed back and its paste revision counting Kit's events from now on ([`PasteTarget`]). The counting
-    /// subscription is detached: it holds only the count, and GPUI drops it with the field's entity.
+    /// handed back and its paste revision counting Kit's events from now on ([`PasteTarget`]). The detached
+    /// subscription also watches for edits in fields whose owners need no events. It holds no reference to the
+    /// field, so GPUI drops it with the field's entity.
     fn assemble(field: Field, cx: &mut App) -> Self {
         let revision = Rc::new(Cell::new(0));
         let counted = revision.clone();
-        let counting = match &field {
-            Field::Line(input) => cx.subscribe(input, move |_, event: &InputEvent, _| {
-                count_paste_revision(&counted, event)
+        let last = Rc::new(RefCell::new(SharedString::default()));
+        let kept = Rc::new(Cell::new(0));
+        let reveal = Rc::new(Cell::new(false));
+        let (previous, subscribers, pending) = (last.clone(), kept.clone(), reveal.clone());
+        let observe = move |event: &InputEvent, text: &input::Rope| {
+            count_paste_revision(&counted, event);
+            match event {
+                // Kit also reports edits that left the text alone and the replacement in set_text_at_end.
+                // GPUI delivers events in subscription order. We see the previous value before the owner's
+                // subscriber updates it. With no owner listening, keep that value current here.
+                InputEvent::Change if text != previous.borrow().as_ref() => {
+                    pending.set(true);
+                    if subscribers.get() == 0 {
+                        previous.replace(SharedString::new(text.to_string()));
+                    }
+                }
+                InputEvent::Blur => pending.set(false),
+                InputEvent::Focus | InputEvent::PressEnter { .. } | InputEvent::Change => {}
+            }
+        };
+        let events = match &field {
+            Field::Line(input) => cx.subscribe(input, move |input, event: &InputEvent, cx| {
+                observe(event, input.read(cx).text())
             }),
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => cx
-                .subscribe(area, move |_, event: &InputEvent, _| {
-                    count_paste_revision(&counted, event)
+                .subscribe(area, move |area, event: &InputEvent, cx| {
+                    observe(event, area.read(cx).text())
                 }),
         };
-        counting.detach();
+        events.detach();
         TextInputState(
             field,
-            Rc::new(RefCell::new(SharedString::default())),
+            last,
             Rc::new(Cell::new(false)),
             Rc::new(Cell::new(None)),
-            Rc::new(Cell::new(0)),
+            kept,
             revision,
             Rc::new(Cell::new(None)),
+            reveal,
         )
+    }
+
+    /// Include an uncommitted input-method edit in the next draw's reveal. Kit waits until commit to report a
+    /// change, but the escaped copy above a question field can already have moved the field.
+    pub(crate) fn request_edit_reveal(&self) {
+        self.7.set(true);
     }
 
     /// Where a paste the user makes now lands ([`PasteTarget`]). Taking it is itself a move of the revision, so every
@@ -868,6 +928,8 @@ impl TextInputState {
     /// What [`TextInputEvent::Changed`] is judged against afterwards is the text the field then holds, not `text`: the
     /// single-line field strips line breaks and tabs from what it is given (see the module docs).
     pub fn set_text(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        // Kit's set_value emits no change. Any pending reveal belonged to the old value.
+        self.7.set(false);
         let text: SharedString = text.into();
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.set_value(text, window, cx)),
@@ -897,6 +959,7 @@ impl TextInputState {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.7.set(false);
         let text: SharedString = text.into();
         if self.text(cx) != text {
             // Kit's `replace_all` records an undo step but emits its change event. GPUI delivers the event once the
@@ -944,7 +1007,10 @@ impl TextInputState {
             return;
         }
         let caret = respell(&text[..self.selected_range(cx).end]).len();
+        // Spelling changes how the user's edit is displayed. It still needs its reveal.
+        let pending = self.7.get();
         self.set_text(respelled, window, cx);
+        self.7.set(pending);
         match &self.0 {
             Field::Line(input) => {
                 input.update(cx, |state, cx| state.set_selected_range(caret..caret, cx))
@@ -1645,6 +1711,18 @@ impl RenderOnce for TextInput {
         // Kit tracks the input's focus itself; the coordinator only records where it is drawn, so a field can take over
         // focus when the control beside it disappears.
         let handle = self.state.focus_handle(cx);
+        // Consume the edit even if focus has left. Later draws (including a manual scroll) must leave the panel
+        // alone. Defer from this render so Kit and the surrounding regions have both laid out the edited text
+        // and a scroll can request a redraw outside prepaint.
+        if self.state.7.take() && handle.is_focused(window) {
+            let field = self.state.0.clone();
+            let target = handle.clone();
+            window.defer(cx, move |window, cx| {
+                if target.is_focused(window) {
+                    field.reveal_edit(&target, window, cx);
+                }
+            });
+        }
         let wrapper = crate::focus::record_position(wrapper, &handle);
         let wrapper = super::with_hover_help(
             wrapper,

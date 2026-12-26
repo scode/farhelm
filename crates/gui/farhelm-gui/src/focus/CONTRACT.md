@@ -69,6 +69,9 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   before the layer opened, the button only if it held focus then.
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
 - R-4XB1H: A keyboard or app focus move scrolls opted-in containers around the control by the least distance.
+- R-3ZXYP: Give `focus::reveal_bounds` last-drawn window bounds. For a drawn control it scrolls opted-in regions
+  innermost first by the least distance with margin, counting scrolls since draw, without moving focus. Only an offset
+  change requests a redraw.
 - R-7XZJY: Virtualized lists keep their own reveal.
 - R-RQADB: The coordinator does not scroll to a control focused before it is first drawn: a layer's start (known gap),
   or a page control focused in the update that shows it.
@@ -275,6 +278,17 @@ does.
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_scrolls_the_least_distance_and_not_at_all_for_a_control_already_in_view,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_press_leaves_a_partly_hidden_control_where_it_is_and_the_apps_focus_move_reveals_it
+
+### R-3ZXYP: Revealing part of a control
+
+Give `focus::reveal_bounds` the control's handle and the bounds to show in window coordinates from the last drawn frame.
+It ignores a control that frame didn't draw (R-RQADB). Each enclosing `focus::scroll_region`, innermost first, scrolls
+vertically by the least distance that shows those bounds with the usual reveal margin, as far as it can. Count any
+scrolling since that frame, including what the inner regions just did (R-SDZDW). Request a redraw only if an offset
+changed.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::reveal_bounds_scrolls_only_for_the_requested_part_of_a_drawn_control
 
 ### R-7XZJY: Virtualized lists reveal themselves
 
