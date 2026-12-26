@@ -416,7 +416,7 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
             Err(refused(404, "no such session on this host entry"))
         );
         assert_eq!(
-            within_step(transfers.download(&session, "a.txt", false)).await,
+            within_step(transfers.download(&session, "a.txt", false).0).await,
             Err(refused(404, "native Downloads save is unavailable"))
         );
         assert_eq!(

@@ -1,7 +1,7 @@
 //! Authenticated file reads routed to the host that owns the session.
 //! A relayed body streams through the helm, which never buffers it.
-//! The embedded desktop helm instead stages in Downloads and publishes only
-//! after EOF. An explicit open request may dispatch only that completed save,
+//! A native save streams progress while staging in Downloads and publishes
+//! only after EOF. An explicit open request may dispatch only that completed save,
 //! under one shared extension policy. Neither a hover nor a previous successful
 //! read reserves a file.
 
@@ -11,10 +11,14 @@ use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use axum::{Json, body::Body};
 use farhelm_common::files::{FaultSeam, RealFs, StagedStream};
-use farhelm_proto::file_transfers::{DownloadReply, FileRequest, FileStat};
+use farhelm_proto::file_transfers::{
+    DownloadProgressEvent as Event, DownloadReply, FileRequest, FileStat,
+};
 use farhelm_proto::open_extensions::OpenExtensions;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+use tokio::sync::mpsc;
+use tokio::time::{Duration, Instant};
 
 /// Weak owners bound tracking to live saves without delaying their ordinary cleanup.
 /// None closes admission before Quit removes directories; creation and publication hold
@@ -108,8 +112,8 @@ fn same_type(requested: &Path, saved: &Path) -> bool {
     }
 }
 
-// The routes' bodies (`FileRequest`, `FileStat`, `DownloadReply`) are `farhelm_proto::file_transfers` types, shared
-// with the GUI's helm client so the two cannot drift apart. The request's path text is agent-provided data, never a
+// Use R-X1SRH's shared types here so the two sides cannot drift apart.
+// The request's path text is agent-provided data, never a
 // shell expression; save mode is an explicit request to the desktop capability, which server helms refuse, and opening
 // is meaningful only with a native save and never names a local path.
 
@@ -155,10 +159,9 @@ pub(crate) async fn stat_file(
     }
 }
 
-/// Reopen on click and either relay bytes or save natively. An error
-/// after the headers becomes a body error, so a client must read a relayed
-/// body to its end before treating the file as saved. No opening Content-Length
-/// is promised: a file may grow or shrink while it is read, up to the cap.
+/// Reopen on click. Admission failures still decide the HTTP status. After
+/// admission a relay must reach clean EOF and a save must report `Saved`
+/// (R-ESSR9). Neither can promise the opening length.
 pub(crate) async fn download_file(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -189,43 +192,47 @@ pub(crate) async fn download_file(
         Err(error) => return http_error(error),
     };
     if request.save_to_downloads {
-        return match save_download(download, state.downloads_dir.clone().unwrap()).await {
-            Ok(path) => {
-                // Publication is already successful. An opener refusal or OS
-                // error must never tell the user that this saved file was lost.
-                let mut body = DownloadReply {
-                    path: path.to_string_lossy().into_owned(),
-                    opened: None,
-                    open_error: None,
-                };
-                if request.open {
-                    // A preference read failure is an opening failure, not a
-                    // download failure: publication has already succeeded.
-                    let policy = state.store.preferences().await.map(|preferences| {
-                        OpenExtensions::from_stored(preferences.open_extensions.as_deref())
-                    });
-                    let result = match policy {
-                        Err(error) => Err(format!("could not read opening settings: {error}")),
-                        Ok(None) => Err("opening settings are invalid; no file types can be opened".into()),
-                        Ok(Some(list)) if !may_open(&path, &list) => Err(open_refusal(&list)),
-                        Ok(Some(_)) if !same_type(Path::new(&request.path), &path) => {
-                            Err("the file changed type after it was checked, so it was saved but not opened".into())
-                        }
-                        Ok(Some(_)) => {
-                            let opener = state.file_opener.clone().unwrap();
-                            tokio::task::spawn_blocking(move || opener(&path))
-                                .await
-                                .unwrap_or_else(|error| Err(format!("file opener failed: {error}")))
-                        }
-                    };
-                    body.opened = Some(result.is_ok());
-                    body.open_error = result.err();
-                }
-                Json(body).into_response()
-            }
-            Err(error) => http_error(error),
-        };
+        return save_response(download, state, request, RealFs);
     }
+    relay(download)
+}
+
+/// Opening is a separate outcome within a successful save (R-NQW57).
+/// Read the policy again even when the hover already offered to open.
+async fn saved_reply(state: &AppState, request: &FileRequest, path: PathBuf) -> DownloadReply {
+    let mut body = DownloadReply {
+        path: path.to_string_lossy().into_owned(),
+        opened: None,
+        open_error: None,
+    };
+    if request.open {
+        let policy =
+            state.store.preferences().await.map(|preferences| {
+                OpenExtensions::from_stored(preferences.open_extensions.as_deref())
+            });
+        let result = match policy {
+            Err(error) => Err(format!("could not read opening settings: {error}")),
+            Ok(None) => Err("opening settings are invalid; no file types can be opened".into()),
+            Ok(Some(list)) if !may_open(&path, &list) => Err(open_refusal(&list)),
+            Ok(Some(_)) if !same_type(Path::new(&request.path), &path) => Err(
+                "the file changed type after it was checked, so it was saved but not opened".into(),
+            ),
+            Ok(Some(_)) => {
+                let opener = state.file_opener.clone().unwrap();
+                tokio::task::spawn_blocking(move || opener(&path))
+                    .await
+                    .unwrap_or_else(|error| Err(format!("file opener failed: {error}")))
+            }
+        };
+        body.opened = Some(result.is_ok());
+        body.open_error = result.err();
+    }
+    body
+}
+
+/// The relay still answers with the bytes themselves. A host error after
+/// the headers invalidates the entire body.
+fn relay(download: DownloadGuard) -> axum::response::Response {
     let filename = match basename(&download.info.path) {
         Ok(name) => name,
         Err(error) => return http_error(error),
@@ -303,9 +310,22 @@ struct SaveFiles {
     directory: Arc<tempfile::TempDir>,
 }
 
+impl SaveFiles {
+    /// Try both removals before reporting a failed save, even if the
+    /// staged stream has already removed its file after a failed write.
+    /// Run on the blocking pool, like the write itself.
+    fn cleanup(self) -> anyhow::Result<()> {
+        let stream = self.file.abandon(&RealFs);
+        let directory = std::fs::remove_dir_all(self.directory.path());
+        stream?;
+        directory?;
+        Ok(())
+    }
+}
+
 /// Async ownership must not turn a failed transfer into synchronous filesystem
 /// cleanup on a Tokio worker. Drop schedules that cleanup on the blocking pool;
-/// reported receive failures await the same cleanup before answering.
+/// receive and write failures wait for that cleanup before reporting the error.
 struct NativeSave(Option<SaveFiles>);
 
 impl NativeSave {
@@ -338,8 +358,15 @@ impl NativeSave {
 
     /// Consume and return the entire owner, so cancellation of the caller's
     /// await cannot remove the staging source while this blocking write runs.
-    fn write_chunk(mut self, bytes: Vec<u8>) -> anyhow::Result<Self> {
-        self.0.as_mut().unwrap().file.write_chunk(&RealFs, &bytes)?;
+    fn write_chunk(mut self, seam: &dyn FaultSeam, bytes: Vec<u8>) -> anyhow::Result<Self> {
+        if let Err(error) = self.0.as_mut().unwrap().file.write_chunk(seam, &bytes) {
+            // Drop would only schedule removal. The error event must wait for it.
+            if let Err(cleanup) = self.0.take().unwrap().cleanup() {
+                return Err(anyhow::Error::new(error)
+                    .context(format!("download cleanup failed: {cleanup}")));
+            }
+            return Err(error.into());
+        }
         Ok(self)
     }
 
@@ -413,14 +440,7 @@ impl NativeSave {
     /// Attempt both removals even when one fails, preserving cleanup evidence.
     async fn cleanup(mut self) -> anyhow::Result<()> {
         let files = self.0.take().unwrap();
-        tokio::task::spawn_blocking(move || {
-            let stream = files.file.abandon(&RealFs);
-            let directory = std::fs::remove_dir_all(files.directory.path());
-            stream?;
-            directory?;
-            Ok::<_, anyhow::Error>(())
-        })
-        .await?
+        tokio::task::spawn_blocking(move || files.cleanup()).await?
     }
 }
 
@@ -432,23 +452,112 @@ impl Drop for NativeSave {
     }
 }
 
-/// Private staging shares the Downloads filesystem, so a save's contents
-/// appear whole even when the system temp directory is on another volume. The
-/// owned temp directory and StagedStream clean up on errors and task
-/// cancellation; no partially received file is published under a user-visible
-/// save name.
-async fn save_download(mut download: DownloadGuard, directory: PathBuf) -> anyhow::Result<PathBuf> {
+/// Keep the save future in the response body. A spawned producer could
+/// outlive Cancel indefinitely while waiting for a silent host (R-ESSR9).
+/// One slot lets the future yield an event without queuing a progress history.
+fn save_response(
+    download: DownloadGuard,
+    state: Arc<AppState>,
+    request: FileRequest,
+    seam: impl FaultSeam + Send + Sync + 'static,
+) -> axum::response::Response {
+    let (events, mut receiver) = mpsc::channel(1);
+    let mut work = Box::pin(async move {
+        let directory = state.downloads_dir.clone().unwrap();
+        let outcome = match save_download(download, directory, &events, Arc::new(seam)).await {
+            Ok(path) => Event::Saved(saved_reply(&state, &request, path).await),
+            Err(error) => save_error(error),
+        };
+        let _ = events.send(outcome).await;
+    });
+    let mut done = false;
+    let stream = futures_util::stream::poll_fn(move |cx| {
+        if !done {
+            done = work.as_mut().poll(cx).is_ready();
+        }
+        receiver.poll_recv(cx).map(|event| {
+            event.map(|event| {
+                let mut line = serde_json::to_vec(&event)?;
+                line.push(b'\n');
+                Ok::<_, serde_json::Error>(line)
+            })
+        })
+    });
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// The response already has its headers. Keep the same refusal and its
+/// origin-sensitive status as the ordinary HTTP path (R-CMWST).
+fn save_error(error: anyhow::Error) -> Event {
+    let (_, status, message) = crate::refusal(&error);
+    Event::Error {
+        status: status.as_u16(),
+        message,
+    }
+}
+
+/// Flush an unreported count even if the next chunk never arrives. Each
+/// new chunk replaces the pending count without postponing the deadline.
+async fn report_progress(
+    events: &mpsc::Sender<Event>,
+    received: u64,
+    total: Option<u64>,
+    last: Instant,
+) -> anyhow::Result<()> {
+    tokio::time::sleep_until(last + Duration::from_millis(100)).await;
+    events.send(Event::Progress { received, total }).await?;
+    Ok(())
+}
+
+/// The opening size is advisory. Only successful EOF commits the save
+/// to publication, even when the host has sent more bytes than it advertised.
+async fn save_download(
+    mut download: DownloadGuard,
+    directory: PathBuf,
+    events: &mpsc::Sender<Event>,
+    seam: Arc<dyn FaultSeam + Send + Sync>,
+) -> anyhow::Result<PathBuf> {
+    let total = download.info.size;
+    let mut received = 0;
+    let mut reported = 0;
+    events.send(Event::Progress { received, total }).await?;
+    let mut last = Instant::now();
     let name = basename(&download.info.path)?;
     let mut save =
         tokio::task::spawn_blocking(move || NativeSave::create(directory, &NATIVE_STAGING))
             .await??;
     loop {
-        match download.recv().await {
+        // Keep the same read across a progress update. It may have taken
+        // a chunk and still owe the supervisor its credit.
+        let next = download.recv();
+        tokio::pin!(next);
+        let chunk = tokio::select! {
+            biased;
+            sent = report_progress(events, received, total, last), if received != reported => {
+                sent?;
+                last = Instant::now();
+                reported = received;
+                next.await
+            }
+            chunk = &mut next => chunk,
+        };
+        match chunk {
             Ok(Some(bytes)) => {
-                save = tokio::task::spawn_blocking(move || save.write_chunk(bytes)).await??;
+                received += bytes.len() as u64;
+                let writer = seam.clone();
+                save =
+                    tokio::task::spawn_blocking(move || save.write_chunk(writer.as_ref(), bytes))
+                        .await??;
             }
             Ok(None) => break,
             Err(error) => {
+                if received != reported {
+                    events.send(Event::Progress { received, total }).await?;
+                }
                 if let Err(cleanup) = save.cleanup().await {
                     return Err(error.context(format!("download cleanup failed: {cleanup}")));
                 }
@@ -456,8 +565,17 @@ async fn save_download(mut download: DownloadGuard, directory: PathBuf) -> anyho
             }
         }
     }
-    tokio::task::spawn_blocking(move || save.publish(name, &NATIVE_STAGING, &RealFs, SYSTEM_MARK))
-        .await?
+    if received != reported {
+        events.send(Event::Progress { received, total }).await?;
+    }
+    // Queue Publishing and hand the whole file to the blocking pool in
+    // the same poll. By the time the reader sees it, dropping the body
+    // can no longer interrupt publication (R-ESSR9).
+    events.send(Event::Publishing).await?;
+    tokio::task::spawn_blocking(move || {
+        save.publish(name, &NATIVE_STAGING, seam.as_ref(), SYSTEM_MARK)
+    })
+    .await?
 }
 
 /// Keep all three platform calls together so tests can exercise a drive
@@ -562,7 +680,9 @@ mod tests {
         let registry = NativeStaging(Mutex::new(Some(Vec::new())));
         let other = NativeStaging(Mutex::new(Some(Vec::new())));
         let create = |registry| NativeSave::create(downloads.path().into(), registry).unwrap();
-        let save = create(&registry).write_chunk(b"partial".to_vec()).unwrap();
+        let save = create(&registry)
+            .write_chunk(&RealFs, b"partial".to_vec())
+            .unwrap();
         let staging = save.0.as_ref().unwrap().directory.path().to_path_buf();
         let partial = std::fs::read_dir(&staging)
             .unwrap()
@@ -571,10 +691,12 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(std::fs::read(partial).unwrap(), b"partial");
-        let foreign = create(&other).write_chunk(b"other".to_vec()).unwrap();
+        let foreign = create(&other)
+            .write_chunk(&RealFs, b"other".to_vec())
+            .unwrap();
         let foreign_path = foreign.0.as_ref().unwrap().directory.path().to_path_buf();
         let published = create(&registry)
-            .write_chunk(b"complete".to_vec())
+            .write_chunk(&RealFs, b"complete".to_vec())
             .unwrap()
             .publish("saved.txt".into(), &registry, &RealFs, SYSTEM_MARK)
             .unwrap();
@@ -654,7 +776,7 @@ mod tests {
             let create = || {
                 NativeSave::create(downloads.path().into(), &registry)
                     .unwrap()
-                    .write_chunk(b"complete".to_vec())
+                    .write_chunk(&RealFs, b"complete".to_vec())
                     .unwrap()
             };
             let (save, late) = (create(), create());
@@ -706,7 +828,7 @@ mod tests {
             let marked = std::cell::Cell::new(0);
             let error = NativeSave::create(downloads.path().into(), &registry)
                 .unwrap()
-                .write_chunk(b"complete".to_vec())
+                .write_chunk(&RealFs, b"complete".to_vec())
                 .unwrap()
                 .publish(
                     "saved.txt".into(),
@@ -783,7 +905,7 @@ mod tests {
         };
         let result = NativeSave::create(downloads.path().into(), &registry)
             .unwrap()
-            .write_chunk(b"complete".to_vec())
+            .write_chunk(&RealFs, b"complete".to_vec())
             .unwrap()
             .publish("saved.txt".into(), &registry, &CompanionDrive, mark)
             .unwrap();
@@ -808,7 +930,7 @@ mod tests {
         };
         let error = NativeSave::create(downloads.path().into(), &registry)
             .unwrap()
-            .write_chunk(b"complete".to_vec())
+            .write_chunk(&RealFs, b"complete".to_vec())
             .unwrap()
             .publish("saved.txt".into(), &registry, &CompanionDrive, mark)
             .unwrap_err();
@@ -860,7 +982,7 @@ mod tests {
             };
             let error = NativeSave::create(downloads.path().into(), &registry)
                 .unwrap()
-                .write_chunk(b"complete".to_vec())
+                .write_chunk(&RealFs, b"complete".to_vec())
                 .unwrap()
                 .publish(
                     "saved.txt".into(),
@@ -904,7 +1026,7 @@ mod tests {
         };
         let error = NativeSave::create(downloads.path().into(), &registry)
             .unwrap()
-            .write_chunk(b"complete".to_vec())
+            .write_chunk(&RealFs, b"complete".to_vec())
             .unwrap()
             .publish(
                 "saved.txt".into(),
@@ -983,7 +1105,7 @@ mod tests {
             let registry = NativeStaging(Mutex::new(Some(Vec::new())));
             let saved = NativeSave::create(downloads.path().into(), &registry)
                 .unwrap()
-                .write_chunk(b"complete".to_vec())
+                .write_chunk(&RealFs, b"complete".to_vec())
                 .unwrap()
                 .publish(
                     "saved.txt".into(),
@@ -1018,6 +1140,7 @@ mod tests {
     use crate::rest_harness::{FakeSupervisor, session, spliced_helm_listing};
     use axum::http::{Request, StatusCode};
     use farhelm_proto::{ControlMsg, DownloadFileInfo, DownloadFileStatus, Frame};
+    use futures_util::StreamExt;
     use tower::ServiceExt;
 
     /// Collision numbering must keep ordinary names and the final extension
@@ -1204,9 +1327,8 @@ mod tests {
 
     /// Host refusal states must stay typed and the disclosed path must come
     /// from that host, rather than from the request or the helm filesystem.
-    /// The answer's bytes are pinned exactly, as a server helm writes them
-    /// (no `can_open`, the refusal in snake_case), because desktop apps of
-    /// other releases decode them.
+    /// Pin the bytes so a change to the shared types cannot silently change
+    /// the refusal spelling or add an opening hint without an opener.
     #[farhelm_testtrace::test]
     async fn stat_routes_and_returns_fresh_host_evidence() {
         let (client, server) = tokio::io::duplex(65536);
@@ -1273,6 +1395,10 @@ mod tests {
         assert_eq!(
             response.headers()[axum::http::header::CONTENT_DISPOSITION],
             "attachment; filename*=UTF-8''report%2Epdf"
+        );
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/octet-stream"
         );
         assert_eq!(
             axum::body::to_bytes(response.into_body(), 4096)
@@ -1440,13 +1566,30 @@ mod tests {
         req
     }
 
+    /// Read a complete native save, including the final newline. Check
+    /// the actual lines so a missing delimiter cannot hide in a body frame.
+    async fn save_lines(response: axum::response::Response) -> Vec<String> {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/x-ndjson"
+        );
+        let raw = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&raw).unwrap();
+        text.strip_suffix('\n')
+            .unwrap()
+            .split('\n')
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Successful saves stay successful after an open refusal or OS failure.
     /// The observer sees only the completed, uniquely named private save, which
     /// proves neither request text nor the host's absolute path reaches it.
-    /// The answer's bytes are pinned exactly (`path`, then `opened`, then
-    /// `open_error` only on a refusal or failure, the order the desktop helm
-    /// has always written), because desktop apps of other releases decode
-    /// them.
+    /// Pin the saved event's bytes so changing the optional opening fields
+    /// on both sides at once takes a deliberate change here too.
     #[farhelm_testtrace::test]
     async fn native_open_uses_only_published_allowlisted_save_and_preserves_failures() {
         // The fourth case is a swap between hover and click: the user chose
@@ -1517,26 +1660,24 @@ mod tests {
                 .oneshot(qualified(&h, open_request_for(true, requested)))
                 .await
                 .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            let raw = axum::body::to_bytes(response.into_body(), 4096)
-                .await
-                .unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            let lines = save_lines(response).await;
+            let raw = lines.last().unwrap();
+            let body: serde_json::Value = serde_json::from_str(raw).unwrap();
             let saved = Path::new(body["path"].as_str().unwrap());
             // serde_json only quotes the two strings; the keys and their order are the literal.
             let quoted = |text: &str| serde_json::to_string(text).unwrap();
             let expected = match body["open_error"].as_str() {
                 None => format!(
-                    r#"{{"path":{},"opened":true}}"#,
+                    r#"{{"event":"saved","path":{},"opened":true}}"#,
                     quoted(saved.to_str().unwrap())
                 ),
                 Some(reason) => format!(
-                    r#"{{"path":{},"opened":false,"open_error":{}}}"#,
+                    r#"{{"event":"saved","path":{},"opened":false,"open_error":{}}}"#,
                     quoted(saved.to_str().unwrap()),
                     quoted(reason)
                 ),
             };
-            assert_eq!(std::str::from_utf8(&raw).unwrap(), expected);
+            assert_eq!(raw, &expected);
             assert_eq!(std::fs::read(saved).unwrap(), b"report-body");
             assert_eq!(
                 std::fs::read(downloads.path().join(name)).unwrap(),
@@ -1634,9 +1775,8 @@ mod tests {
 
     /// Save twice without overwriting the earlier file, then fail after bytes
     /// arrive. Only successful EOF may publish, and staging must be cleaned.
-    /// A save not asked to open answers exactly `{"path":...}`, with no open
-    /// fields, because desktop apps of other releases read their absence as
-    /// "not asked".
+    /// Pin the event order and literal JSON. The final count here exceeds
+    /// the host's opening size and only a successful read reaches publication.
     #[farhelm_testtrace::test]
     async fn desktop_save_uses_unique_names_and_cleans_a_failed_transfer() {
         let downloads = tempfile::tempdir().unwrap();
@@ -1659,17 +1799,49 @@ mod tests {
                 .await
                 .unwrap();
             if failure {
-                assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-            } else {
                 assert_eq!(response.status(), StatusCode::OK);
-                let raw = axum::body::to_bytes(response.into_body(), 4096)
-                    .await
-                    .unwrap();
-                let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+                let mut body = response.into_body().into_data_stream();
+                assert_eq!(
+                    next_event(&mut body).await,
+                    Event::Progress {
+                        received: 0,
+                        total: Some(3)
+                    }
+                );
+                assert_eq!(
+                    next_event(&mut body).await,
+                    Event::Progress {
+                        received: 11,
+                        total: Some(3)
+                    }
+                );
+                assert_eq!(
+                    next_event(&mut body).await,
+                    Event::Error {
+                        status: 500,
+                        message: "read failed sentinel".into()
+                    }
+                );
+                assert!(
+                    std::fs::read_dir(downloads.path())
+                        .unwrap()
+                        .all(|entry| entry.unwrap().file_type().unwrap().is_file())
+                );
+                assert!(body.next().await.is_none());
+            } else {
+                let lines = save_lines(response).await;
+                assert_eq!(lines.len(), 4);
+                assert_eq!(lines[0], r#"{"event":"progress","received":0,"total":3}"#);
+                assert_eq!(lines[1], r#"{"event":"progress","received":11,"total":3}"#);
+                assert_eq!(lines[2], r#"{"event":"publishing"}"#);
+                let body: serde_json::Value = serde_json::from_str(&lines[3]).unwrap();
                 let saved = body["path"].as_str().unwrap();
                 assert_eq!(
-                    std::str::from_utf8(&raw).unwrap(),
-                    format!(r#"{{"path":{}}}"#, serde_json::to_string(saved).unwrap())
+                    lines[3],
+                    format!(
+                        r#"{{"event":"saved","path":{}}}"#,
+                        serde_json::to_string(saved).unwrap()
+                    )
                 );
                 assert_eq!(std::fs::read(saved).unwrap(), b"report-body");
                 #[cfg(target_os = "macos")]
@@ -1692,8 +1864,285 @@ mod tests {
         );
     }
 
-    /// Cancellation after staged bytes have reached the receiver must abort
-    /// upstream and remove the private staging directory, with no final file.
+    /// The in-process body yields one line per frame. Read only that far
+    /// so a test can inspect staging or cancel without driving the next step.
+    async fn next_event(body: &mut axum::body::BodyDataStream) -> Event {
+        let bytes = tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("the save stalled")
+            .expect("the save ended early")
+            .unwrap();
+        assert_eq!(bytes.last(), Some(&b'\n'));
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// A runnable task keeps Tokio from advancing the paused clock while
+    /// the real staging writes finish. Bound that wait in wall time since
+    /// the test drives virtual time only when the host has received credit.
+    async fn hold_clock_during_io() {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            tokio::task::yield_now().await;
+        }
+        panic!("save did not reach its next credit or progress event");
+    }
+
+    /// Several chunks in each of two intervals must produce one cumulative
+    /// update per interval. Reporting every chunk would flood the window,
+    /// and postponing the deadline on every chunk would starve it.
+    #[farhelm_testtrace::test]
+    async fn progress_reports_the_latest_count_after_one_tenth_of_a_second() {
+        let (client, server) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(async move {
+            let mut peer = FakeSupervisor::accept(server).await;
+            let ControlMsg::BeginDownload {
+                req_id, channel, ..
+            } = peer.recv().await
+            else {
+                panic!("expected begin");
+            };
+            peer.send(&ControlMsg::DownloadStarted {
+                req_id,
+                channel,
+                info: info(),
+            })
+            .await;
+            (peer, channel)
+        });
+        let downloads = tempfile::tempdir().unwrap();
+        let mut h = spliced_helm_listing(client, vec![session("sess-1", 1)]).await;
+        Arc::get_mut(&mut h.state).unwrap().downloads_dir = Some(downloads.path().into());
+        let response = h
+            .router()
+            .oneshot(qualified(&h, request("download", true)))
+            .await
+            .unwrap();
+        let mut body = response.into_body().into_data_stream();
+        let (mut peer, channel) = peer.await.unwrap();
+        let progress = |received| Event::Progress {
+            received,
+            total: Some(3),
+        };
+        tokio::time::pause();
+        let transfer = async {
+            assert_eq!(next_event(&mut body).await, progress(0));
+            let mut received = 0;
+            for _ in 0..2 {
+                let start = Instant::now();
+                for delay in [30, 30, 39] {
+                    tokio::time::advance(Duration::from_millis(delay)).await;
+                    peer.send_frame(&Frame::data(channel, vec![b'x'])).await;
+                    received += 1;
+                    // Polling the body drives the read. Wait for credit on
+                    // this exact chunk before allowing the clock to advance.
+                    tokio::select! {
+                        biased;
+                        early = next_event(&mut body) => panic!("early update at {:?}: {early:?}", start.elapsed()),
+                        ack = peer.recv() => assert!(matches!(ack,
+                            ControlMsg::DownloadAck { channel: id, received: count } if id == channel && count == received)),
+                    }
+                }
+                assert_eq!(start.elapsed(), Duration::from_millis(99));
+                // Allow one tick for Tokio's deadline rounding.
+                tokio::time::advance(Duration::from_millis(2)).await;
+                assert_eq!(next_event(&mut body).await, progress(received));
+                assert_eq!(start.elapsed(), Duration::from_millis(101));
+            }
+        };
+        tokio::select! {
+            () = transfer => {}
+            () = hold_clock_during_io() => unreachable!(),
+        }
+        tokio::time::resume();
+        peer.send(&ControlMsg::DownloadEnded {
+            channel,
+            reason: None,
+        })
+        .await;
+        assert_eq!(next_event(&mut body).await, Event::Publishing);
+        assert!(matches!(next_event(&mut body).await, Event::Saved(_)));
+        assert_eq!(
+            std::fs::read(downloads.path().join("report.pdf")).unwrap(),
+            b"xxxxxx"
+        );
+    }
+
+    /// A typed supervisor refusal is possible at admission. It is an
+    /// upstream error, never a request to renew the desktop's credential.
+    /// Pin the same translation on the event path even though today's
+    /// DownloadEnded carries only a reason string.
+    #[farhelm_testtrace::test]
+    async fn supervisor_unauthorized_is_a_gateway_error_before_or_after_headers() {
+        let (client, server) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(async move {
+            let mut peer = FakeSupervisor::accept(server).await;
+            let ControlMsg::BeginDownload { req_id, .. } = peer.recv().await else {
+                panic!("expected begin");
+            };
+            peer.send(&ControlMsg::Error {
+                req_id,
+                kind: farhelm_proto::ErrorKind::Unauthorized,
+                message: "host refused".into(),
+                create_unaccepted: false,
+            })
+            .await;
+        });
+        let downloads = tempfile::tempdir().unwrap();
+        let mut h = spliced_helm_listing(client, vec![session("sess-1", 1)]).await;
+        Arc::get_mut(&mut h.state).unwrap().downloads_dir = Some(downloads.path().into());
+        let response = h
+            .router()
+            .oneshot(qualified(&h, request("download", true)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let text = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&text).unwrap().contains("host refused"));
+        let error = crate::client::supervisor_reply_error_for_test(
+            farhelm_proto::ErrorKind::Unauthorized,
+            "host refused".into(),
+        );
+        assert_eq!(
+            save_error(error.into()),
+            Event::Error {
+                status: 502,
+                message: String::from_utf8(text.to_vec()).unwrap()
+            }
+        );
+        peer.await.unwrap();
+    }
+
+    /// Admit a real host read, injecting only the local filesystem
+    /// operation at which the test needs to fail or hold the save.
+    async fn save_with_seam(
+        directory: &Path,
+        seam: impl FaultSeam + Send + Sync + 'static,
+    ) -> (
+        crate::rest_harness::Harness,
+        tokio::task::JoinHandle<()>,
+        axum::body::BodyDataStream,
+    ) {
+        let (client, server) = tokio::io::duplex(65536);
+        let peer = tokio::spawn(async move {
+            let mut peer = FakeSupervisor::accept(server).await;
+            reply_download(&mut peer, false).await;
+        });
+        let mut h = spliced_helm_listing(client, vec![session("sess-1", 1)]).await;
+        Arc::get_mut(&mut h.state).unwrap().downloads_dir = Some(directory.into());
+        let key = resolve_session_ref(&h.state, &h.local_session_ref("sess-1"))
+            .await
+            .unwrap();
+        let (_, client) = route_active_session(&h.state, &key).await.unwrap();
+        let request = FileRequest {
+            path: "out/report.pdf".into(),
+            save_to_downloads: true,
+            open: false,
+        };
+        let download = client
+            .begin_download(&key.session_id, &request.path)
+            .await
+            .unwrap();
+        let response = save_response(download, h.state.clone(), request, seam);
+        (h, peer, response.into_body().into_data_stream())
+    }
+
+    /// A partial local write leaves a real staged file. Its whole directory
+    /// must be gone when the reader sees Error, without waiting for body drop.
+    #[farhelm_testtrace::test]
+    async fn write_failure_removes_staging_before_reporting_error() {
+        struct FailWrite;
+        impl FaultSeam for FailWrite {
+            fn write(&self, file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+                use std::io::Write;
+                file.write_all(&bytes[..3])?;
+                Err(std::io::Error::other("write failed sentinel"))
+            }
+        }
+        let downloads = tempfile::tempdir().unwrap();
+        let (_h, peer, mut body) = save_with_seam(downloads.path(), FailWrite).await;
+        assert!(matches!(
+            next_event(&mut body).await,
+            Event::Progress { received: 0, .. }
+        ));
+        assert_eq!(
+            next_event(&mut body).await,
+            Event::Error {
+                status: 500,
+                message: "write failed sentinel".into()
+            }
+        );
+        assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+        assert!(body.next().await.is_none());
+        peer.await.unwrap();
+    }
+
+    /// Hold publication at the flush, before taking the destination name.
+    /// Losing the response here must leave all the bytes in Downloads and
+    /// remove staging without another poll from the client.
+    #[farhelm_testtrace::test]
+    async fn publication_finishes_after_the_body_is_dropped() {
+        // The worker drops the last seam reference after publish returns.
+        // Only then is it safe to inspect the final directory contents.
+        struct HoldFlush {
+            resume: Mutex<std::sync::mpsc::Receiver<()>>,
+            done: Arc<tokio::sync::Notify>,
+            started: Arc<tokio::sync::Notify>,
+        }
+        impl FaultSeam for HoldFlush {
+            fn fsync_file(&self, file: &std::fs::File) -> std::io::Result<()> {
+                self.started.notify_one();
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                file.sync_all()
+            }
+        }
+        impl Drop for HoldFlush {
+            fn drop(&mut self) {
+                self.done.notify_one();
+            }
+        }
+        let downloads = tempfile::tempdir().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let done = Arc::new(tokio::sync::Notify::new());
+        let (resume, wait) = std::sync::mpsc::channel();
+        let seam = HoldFlush {
+            resume: Mutex::new(wait),
+            done: done.clone(),
+            started: started.clone(),
+        };
+        let (_h, peer, mut body) = save_with_seam(downloads.path(), seam).await;
+        assert!(matches!(
+            next_event(&mut body).await,
+            Event::Progress { received: 0, .. }
+        ));
+        assert!(matches!(
+            next_event(&mut body).await,
+            Event::Progress { received: 11, .. }
+        ));
+        assert_eq!(next_event(&mut body).await, Event::Publishing);
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap();
+        let path = downloads.path().join("report.pdf");
+        assert!(!path.exists());
+        drop(body);
+        resume.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), done.notified())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"report-body");
+        assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 1);
+        peer.await.unwrap();
+    }
+
+    /// A host silent after one chunk must still show its last progress.
+    /// Dropping the HTTP body then aborts upstream and removes the private
+    /// directory even though the opening size has already been exceeded.
     #[farhelm_testtrace::test]
     async fn cancelled_desktop_save_removes_staging_and_aborts_the_host() {
         let downloads = tempfile::tempdir().unwrap();
@@ -1725,13 +2174,31 @@ mod tests {
         });
         let mut h = spliced_helm_listing(client, vec![session("sess-1", 1)]).await;
         Arc::get_mut(&mut h.state).unwrap().downloads_dir = Some(downloads.path().into());
-        let handler = tokio::spawn(h.router().oneshot(qualified(&h, request("download", true))));
+        let response = h
+            .router()
+            .oneshot(qualified(&h, request("download", true)))
+            .await
+            .unwrap();
+        let mut body = response.into_body().into_data_stream();
+        assert_eq!(
+            next_event(&mut body).await,
+            Event::Progress {
+                received: 0,
+                total: Some(3)
+            }
+        );
+        assert_eq!(
+            next_event(&mut body).await,
+            Event::Progress {
+                received: 7,
+                total: Some(3)
+            }
+        );
         tokio::time::timeout(std::time::Duration::from_secs(5), ready)
             .await
             .unwrap()
             .unwrap();
-        // Ack proves the native consumer is active; its private directory is
-        // already owned, but a blocking chunk write may still be finishing.
+        // Both the host's credit and the body's progress have arrived.
         use std::os::unix::fs::PermissionsExt;
         let entries: Vec<_> = std::fs::read_dir(downloads.path())
             .unwrap()
@@ -1743,8 +2210,7 @@ mod tests {
             0o700
         );
         assert!(!downloads.path().join("report.pdf").exists());
-        handler.abort();
-        assert!(handler.await.unwrap_err().is_cancelled());
+        drop(body);
         tokio::time::timeout(std::time::Duration::from_secs(5), peer)
             .await
             .unwrap()

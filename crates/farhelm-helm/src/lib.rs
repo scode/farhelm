@@ -1914,8 +1914,8 @@ pub(crate) async fn run_owned<T: Send + 'static>(
     }
 }
 
-/// Render an error as an HTTP response whose body is the error chain in
-/// full and whose status is [`error_kind`]'s classification, mapped onto
+/// Ordinary HTTP refusals and streamed save errors (R-ESSR9) carry the same
+/// full error chain and [`error_kind`]'s classification, mapped onto
 /// the closest HTTP status for each kind (`Unavailable`→503,
 /// `Timeout`→504, both gateway-shaped rather than lumped into `Internal`).
 /// Both were born for the agent relay's own request/reply pair; a REST call
@@ -1938,23 +1938,29 @@ pub(crate) async fn run_owned<T: Send + 'static>(
 /// therefore still keeps credentials out of its context. The UI displays the
 /// body as text rather than interpreting it, which is what makes a remote
 /// supervisor's message safe to pass through verbatim.
+fn refusal(e: &anyhow::Error) -> (ErrorKind, axum::http::StatusCode, String) {
+    let kind = error_kind(e);
+    let status = if find_cause::<sessions::CreateUnanswered>(e).is_some() {
+        helm_status(ErrorKind::Timeout)
+    } else if error_kind_is_a_supervisor_reply(e) {
+        supervisor_reply_status(kind)
+    } else {
+        helm_status(kind)
+    };
+    (kind, status, format!("{e:#}"))
+}
+
+/// Only an ordinary HTTP refusal can carry the headers that steer the client.
 fn http_error(e: anyhow::Error) -> axum::response::Response {
-    let kind = error_kind(&e);
+    let (kind, status, message) = refusal(&e);
     let yolo_refused = find_cause::<yolo_guard::YoloNeedsConfirmation>(&e).is_some();
     let unaccepted = e.downcast_ref::<FreshCreateUnaccepted>().is_some()
         || e.downcast_ref::<SettledCreateUnaccepted>().is_some()
         || kind == ErrorKind::CheckoutConflict
         || yolo_refused;
-    let status = if find_cause::<sessions::CreateUnanswered>(&e).is_some() {
-        helm_status(ErrorKind::Timeout)
-    } else if error_kind_is_a_supervisor_reply(&e) {
-        supervisor_reply_status(kind)
-    } else {
-        helm_status(kind)
-    };
     let stale = precondition::is_stale(&e);
     // The UI shows this body verbatim.
-    let mut response = (status, format!("{e:#}")).into_response();
+    let mut response = (status, message).into_response();
     // Set only from the helm's own typed refusal, never from anything a
     // supervisor wrote: this is what tells a client to discard its intent and
     // re-read (see `precondition`'s module docs).

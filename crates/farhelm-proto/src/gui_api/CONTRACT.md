@@ -137,7 +137,8 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   ID and Stop guards, then each Stop result and one Suspend outcome for the host.
 - R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
   helm's `detached` notice; a desktop that recognizes it waits for Reconnect, and an older helm may omit it.
-- R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
+- R-X1SRH: File-transfer JSON bodies and a save's streamed events are `farhelm_proto::file_transfers` types shared by
+  helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
   reinterprets saved values and unknown words are refused at HTTP.
 - R-KRECB: Only ordinary SSH hosts carry named credential choices; Save replaces all if the required opened identity
@@ -248,8 +249,8 @@ test:crates/farhelm-proto/src/terminal_socket.rs::unknown_and_codeless_notices_s
 
 ### R-X1SRH: Shared transfer bodies
 
-The stat and download JSON bodies and the attachment upload's answer are these types, so neither side restates the
-other's.
+The request and stat bodies, the events of a save into Downloads and the attachment upload's answer are these types, so
+neither side restates the other's.
 
 enforced_by: test:crates/farhelm-proto/src/file_transfers.rs::every_body_decodes_from_and_encodes_to_its_literal_json,
 review

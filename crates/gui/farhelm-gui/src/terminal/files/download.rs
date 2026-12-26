@@ -145,7 +145,7 @@ impl FileLinks {
             operations.run(
                 &key,
                 Work::Download,
-                || transfers.download(&self.session, &path, open),
+                || transfers.download(&self.session, &path, open).0,
                 cx,
                 move |saved, cx| {
                     let end = ended(saved, open, requested);

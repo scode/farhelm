@@ -127,8 +127,8 @@ enforced_by: review
 
 This is R-R73TB (no error code is equivalent across levels by default) at the helm's HTTP boundary. `SupervisorError`
 records whether the helm decided the kind itself or built it from a supervisor's `ControlMsg::Error` reply, and
-`http_error` translates a supervisor-decided kind through `supervisor_reply_status`, where each arm says why its status
-is right given that the supervisor is untrusted.
+`refusal` translates a supervisor-decided kind through `supervisor_reply_status` for both HTTP errors and a save's
+streamed error (R-ESSR9). Each arm says why its status is right given that the supervisor is untrusted.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_maps_conflict_supervisor_error_to_409,
 test:crates/farhelm-helm/src/lib.rs::error_kind_prefers_the_host_store_family_over_a_supervisor_error_in_the_same_chain,

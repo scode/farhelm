@@ -44,8 +44,8 @@ pub use channel::{
 pub use collections::{Collections, Pushed, PushedChanges, PushedEntry, PushedState};
 pub use farhelm_proto::ui_channel::{ApiPath, PathError};
 pub use transfers::{
-    FileStat, OpenOutcome, SavedDownload, Transfer, TransferError, Transfers, UploadOutcome,
-    UploadSource, cleanup_partial_exports,
+    DownloadProgress, DownloadProgressUpdates, FileStat, OpenOutcome, SavedDownload, Transfer,
+    TransferError, Transfers, UploadOutcome, UploadSource, cleanup_partial_exports,
 };
 pub use ws::{ConnectError, HelmEndpoint};
 
