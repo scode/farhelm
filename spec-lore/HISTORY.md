@@ -411,6 +411,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-24 (R-7PYY6): following the maintainer's decision on "Ignore stray input everywhere", the repeats of an Escape
   still held after it cancelled a drag no longer clear the marked sessions. Source: triage outcome
   `held-escape-after-drag-clears-marks.md`, plan `session-pane-cards-offer-help`.
+- 2026-12-24 (R-CCZG5): the maintainer decided to fix this among the separate, ordinary bugs, so the card of an
+  interrupted session, or of one without a terminal, offers Suspend beside a message that Stop and suspend suspended
+  nothing, as the row and the banner do. Source: triage outcome `trailing-recovery-card-omits-suspend-button.md`, plan
+  `session-pane-cards-offer-help`.
 - 2026-12-23 (R-VZRF9): the maintainer chose to keep refusing `farhelm agent create --recipe` when the recipe runs only
   in a container and no container host is named, and to have the refusal say how to fix it. Starting it on the host New
   container would pick was the alternative; that host can be the user's own machine, though the agent never named it.

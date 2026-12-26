@@ -615,6 +615,7 @@ fn session_recovery_cards(
             focus: &state.ring,
             question: None,
             launcher_wait: None,
+            recovery: None,
             step: 0,
         };
         let card = div()

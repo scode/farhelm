@@ -8,7 +8,8 @@
 //! GPUI's driver record of the frame. The card is `session-interrupted-card`; its buttons are `session-card-restart`
 //! and `session-card-replace` (`session-card-replace-with` for a legacy launch or retired agent). Its wait line is
 //! `session-card-<restart|replace>-progress-label-<key>`, and the refusal it draws is the header's line,
-//! `session-header-outcome-<key>`. The first session of every snapshot is the open one.
+//! `session-header-outcome-<key>`, whose Suspend, when it offers one, is `session-card-recover-suspend-<key>`. The
+//! first session of every snapshot is the open one.
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::terminal::FakePhase;
@@ -22,11 +23,15 @@ use crate::actions::{DELETE_SESSION_CHORD, FocusNextControl};
 use crate::launcher::draft::{LaunchDraft, Mode, Tab};
 use crate::launcher::launch_tests::{HostChange, creates_answering, start_host_change};
 use crate::launcher::view_tests::fixture_hosts;
+use crate::operations::{HelmMarker, Tone};
+use crate::session_list::environment_tests::{
+    self, Provider, connected, environment_host, one, pending, send_stop_and_suspend,
+};
 use crate::session_list::host_rail::tests::panel_shown;
 use crate::session_list::lifecycle_tests::{consented, drawn_inside, refuse_for_yolo, replace};
 use crate::session_list::menu;
 use crate::session_list::menu_tests::{any_layer, drawn, label_of, plain_snapshot, push, snapshot};
-use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
+use crate::session_list::outcome::{self, PROGRESS_SHOWS_AFTER};
 use crate::session_list::tests::{
     Fixture, change, launcher_drawn, listing_meta, painted, selected, session,
 };
@@ -951,6 +956,101 @@ fn a_refusal_shows_under_the_top_row_while_a_tab_is_shown_beside_the_card(cx: &m
     test_support::click(main.cx, AGENT_TAB_ID);
     assert_eq!(refusals(&mut main), 1);
     assert!(drawn_inside(main.cx, "session-header-outcome-a", CARD));
+}
+
+/// How many elements were drawn under `id` in a fresh frame.
+fn count(cx: &mut gpui::VisualTestContext, id: &str) -> usize {
+    frame(cx)
+        .iter()
+        .filter(|node| node.element_id.as_deref() == Some(id))
+        .count()
+}
+
+/// Why this matters: Stop and suspend can stop an interrupted session and leave its sandbox running and billing. The
+/// card takes the header's line then, and without the line's button it named the problem with nothing beside it to press
+/// (R-CCZG5, R-ZW3YM).
+///
+/// Specified, with a in its own sandbox, interrupted or missing its terminal, after a Stop and suspend that left
+/// cleanup unfinished and after one whose Suspend failed: the card shows the message once with one Suspend button beside
+/// it, and nothing shows below the top row. The button reads the host's activity and asks; while its question is open
+/// the message still shows once, on the card. Confirm sends one Suspend of the host and never another Stop.
+#[gpui::test]
+fn the_card_offers_suspend_after_a_stop_that_suspended_nothing(cx: &mut TestAppContext) {
+    const RECOVER: &str = "session-card-recover-suspend-a";
+    let host = environment_host(Provider::Sandbox, connected());
+    let markers = [
+        (HelmMarker::StopAndSuspendCleanupIncomplete, 409),
+        (HelmMarker::StopAndSuspendSuspendFailed, 504),
+    ];
+    for fixture in [interrupted("a"), missing_terminal("a")] {
+        let (mut fake, cx) = environment_tests::open(cx, &[(fixture, 0)], true, &host);
+        pending(&mut fake);
+        for (marker, status) in markers {
+            assert!(drawn(cx, CARD), "the premise: a's card is shown");
+            let id = send_stop_and_suspend(&mut fake, cx);
+            fake.reply_marked(
+                id,
+                status,
+                vec![marker],
+                Some(json!("The sandbox may still bill.")),
+            );
+            test_support::settle(cx);
+            assert_eq!(
+                label_of(cx, "session-header-outcome-a").as_deref(),
+                Some("The sandbox may still bill.")
+            );
+            let once_on_the_card = |cx: &mut gpui::VisualTestContext| {
+                assert_eq!(count(cx, "session-header-outcome-a"), 1, "one message");
+                assert!(drawn_inside(cx, "session-header-outcome-a", CARD));
+                assert!(!drawn(cx, "session-header-recover-suspend-a"));
+            };
+            once_on_the_card(cx);
+            assert_eq!(count(cx, RECOVER), 1, "one Suspend");
+            assert_eq!(label_of(cx, RECOVER).as_deref(), Some("Suspend"));
+            assert!(drawn_inside(cx, RECOVER, CARD));
+
+            test_support::click(cx, RECOVER);
+            let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+            // Busy work on the host makes the check ask.
+            fake.reply(
+                read,
+                200,
+                Some(environment_tests::listing(&[session("a")], false)),
+            );
+            test_support::settle(cx);
+            assert_eq!(label_of(cx, "prompt").as_deref(), Some("Suspend sandbox?"));
+            once_on_the_card(cx);
+            test_support::click(cx, "prompt-confirm");
+            let (id, _) = one(&mut fake, Method::Post, "/api/hosts/2/suspend");
+            fake.reply(id, 200, None);
+            test_support::settle(cx);
+        }
+    }
+}
+
+/// Why this matters: Suspend beside a Stop that itself failed would freeze a session that is still running, so only the
+/// two outcomes in which every Stop finished may offer it (R-CCZG5, R-J29DE).
+///
+/// Specified: a refused Stop and suspend without a marker shows its reason on a's card in the ink of a refusal, with no
+/// Suspend beside it on the card or below the top row.
+#[gpui::test]
+fn the_card_offers_no_suspend_after_a_refused_stop(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = environment_tests::open(cx, &[(interrupted("a"), 0)], true, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply(id, 409, Some(json!("not now")));
+    test_support::settle(cx);
+    assert!(drawn_inside(cx, "session-header-outcome-a", CARD));
+    assert_eq!(
+        label_of(cx, "session-header-outcome-a").as_deref(),
+        Some("Stop: not now")
+    );
+    let tone = cx.update(|_, cx| outcome::current_line("a", cx).map(|line| line.tone));
+    assert_eq!(tone, Some(Tone::Danger), "the premise: an ordinary refusal");
+    for surface in ["session-card", "session-header"] {
+        assert_eq!(count(cx, &format!("{surface}-recover-suspend-a")), 0);
+    }
 }
 
 /// R-1QBY8: the YOLO question shows "with the control or surface that started the launch", and the

@@ -79445,3 +79445,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. The finding's later notes, which this decision doesn't cover, stay in its narrowed file.
   Change `wxslkopyolpz`, bookmark `plan/session-pane-cards-offer-help/03-sidebar-small-fixes`,
   [#6602](https://github.com/scode/farhelm/pull/6602/changes).
+
+## trailing-recovery-card-omits-suspend-button.md
+
+- Outcome: `fix code`
+- Assessment: A sandbox session was interrupted, so its pane shows the recovery card. You choose Stop and suspend, the
+  stop works but the suspend fails. The card shows the failure without the Suspend button that the sidebar row and the
+  normal view offer beside the same message, so the sandbox may keep running until you find Suspend elsewhere.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_pane/header.rs, header_lines:
+  returns nothing while the card shows, and otherwise adds the button with outcome::recovery and with_recovery (about
+  705-711). card.rs, draw (about 444) adds only outcome::pane_line. The header's own Suspend, the row's button and the
+  menus remain. Not verified: That Stop and suspend is offered on an interrupted session was not traced. Bucket:
+  `other`. 'other' is right: Suspend is still in the header, the row and the menu.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Build the recovery button in the pane and pass it to the card, which wraps its failure line as
+  the header does. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `zmxvmpyyrkrr`, bookmark `plan/session-pane-cards-offer-help/04-card-suspend`,
+  [#6603](https://github.com/scode/farhelm/pull/6603/changes).

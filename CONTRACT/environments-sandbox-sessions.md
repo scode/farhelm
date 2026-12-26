@@ -963,10 +963,11 @@ review
 ### R-CCZG5: Suspend only after a clean Stop
 
 For one session the helm marks incomplete cleanup with `StopAndSuspendCleanupIncomplete` and a failed Suspend after a
-clean Stop with `StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row and the
-banner below the open session's header offer Suspend alongside it. The menu already has Suspend. Recovery checks host
-activity afresh, including the clicked session, and never retries Stop. It clears when the host is suspended or
-deleting, or when the user starts another action on the session.
+clean Stop with `StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row offers
+Suspend alongside it, and so does the open session: in the banner below its header, or on the interrupted or
+missing-terminal card that shows the message in the banner's place (R-2DFP2, R-ZW3YM). The menu already has Suspend.
+Recovery checks host activity afresh, including the clicked session, and never retries Stop. It clears when the host is
+suspended or deleting, or when the user starts another action on the session.
 
 For grouped Stops, `SkippedCleanupIncomplete` and `Failed` after clean Stops offer the same recovery on each affected
 row. Preserve the cleanup notice on each session that has one. If any Stop fails, `SkippedStopFailed` takes precedence
@@ -976,6 +977,7 @@ siblings explain why suspension was withheld without a Stop prefix, alongside an
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_post_stop_failures_offer_recovery,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_offers_suspend_after_a_stop_that_suspended_nothing,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
 
 ### R-KND66: A slow Stop and suspend

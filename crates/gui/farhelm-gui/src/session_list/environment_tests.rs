@@ -1243,7 +1243,7 @@ pub(crate) const STOP_AND_SUSPEND_NOTICE: &str = "Stop and suspend did not finis
 
 /// Send Stop and suspend for session a on host 2 to isolate reply handling. Separate tests drive the buttons
 /// and questions that lead to this request.
-pub(super) fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+pub(crate) fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| {
         super::environment::stop_and_suspend("a", 2, Default::default(), cx);
     });

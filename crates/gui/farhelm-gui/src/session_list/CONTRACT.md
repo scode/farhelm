@@ -456,8 +456,9 @@ test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 ### R-VFSWX: A failed Suspend can itself be a timeout
 
 For one session check `StopAndSuspendSuspendFailed` and `StopAndSuspendCleanupIncomplete` before interpreting a 504.
-Both suppress the Stop prefix and offer Suspend with a fresh activity check in the row and open-session header banner.
-The row menu already offers Suspend. Clear recovery on Suspended, Deleting or the next session action (R-CCZG5).
+Both suppress the Stop prefix and offer Suspend with a fresh activity check in the row and in the open session's pane:
+its header banner, or the recovery card while that stands in for the banner. The row menu already offers Suspend. Clear
+recovery on Suspended, Deleting or the next session action (R-CCZG5).
 
 For a grouped request, HTTP 200 carries a `HostSuspendOutcome` and a Stop result per session. `Suspended` clears the
 operation. `Failed` after clean Stops and `SkippedCleanupIncomplete` offer the same recovery, preserving each row's
@@ -469,6 +470,7 @@ On either route only a 504 with `StopAndSuspendReplyBound` means the outcome is 
 stays a Stop failure (R-J29DE). Neither gets a recovery button.
 
 enforced_by: test:environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_offers_suspend_after_a_stop_that_suspended_nothing,
 test:environment_tests.rs::suspension_retires_filtered_sessions_recovery,
 test:environment_tests.rs::a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends,
 test:environment_tests.rs::an_unmarked_stop_and_suspend_timeout_is_a_stop_failure,

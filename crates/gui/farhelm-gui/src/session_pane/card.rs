@@ -51,15 +51,18 @@
 //!   kept earlier is read.
 //! - **The lines move in.** While the card is drawn, a long Restart's or Replace's wait, the session's refusal or
 //!   notice, and the YOLO question its Replace met are drawn in the card and not below the top row, so nothing shows
-//!   twice; the wait line is the one copy announced, as the header's is otherwise. While a shell tab is shown instead,
-//!   they are below the top row, as without a card.
+//!   twice; the wait line is the one copy announced, as the header's is otherwise. A notice that offers Suspend (a Stop
+//!   and suspend that stopped the session but suspended nothing) brings its button along (R-CCZG5), or the message would
+//!   name a problem with nothing beside it to press. While a shell tab is shown instead, they are below the top row, as
+//!   without a card.
 //! - **Focus.** The card is home while it is drawn (R-KE5VJ: "When the selected session has stopped, focus rests on its
 //!   card while the main tab is shown"; the migration's orchestrator decided on 2026-11-14 that the stopped session's
 //!   card is this one), and a shown shell tab is home instead. The card is a tab stop with nothing bound to Enter, so
-//!   typing already under way cannot restart anything, with Restart and Replace the next stops after it. The old card
-//!   was never a stop; R-KE5VJ was written after the old app. It is the component layer's focus stop
-//!   (`components::focus_stop`) on a handle the pane keeps, so the pane can make it home before its first frame. It has
-//!   no hover help: a tooltip over the whole card would cover the explanation it is there to show.
+//!   typing already under way cannot restart anything, with the notice's Suspend when it offers one, then Restart and
+//!   Replace the next stops after it. The old card was never a stop; R-KE5VJ was written after the old app. It is the
+//!   component layer's focus stop (`components::focus_stop`) on a handle the pane keeps, so the pane can make it home
+//!   before its first frame. It has no hover help: a tooltip over the whole card would cover the explanation it is
+//!   there to show.
 
 use std::collections::HashSet;
 
@@ -424,7 +427,7 @@ impl Follow {
 
 /// What the card draws for the open session filed under `key`: its row as the store holds it, the focus handle the
 /// card tracks (home while it shows), the question it asked if one is kept, why the launcher cannot open now
-/// if it cannot, and the spinner's step.
+/// if it cannot, the notice's Suspend if it offers one, and the spinner's step.
 pub(crate) struct Drawn<'a> {
     pub(crate) key: &'a str,
     pub(crate) row: &'a SessionRow,
@@ -436,6 +439,9 @@ pub(crate) struct Drawn<'a> {
     /// [`menu::launcher_wait`], read by the caller, which has the `&mut App` it needs (the pane's render, as for the
     /// header's `Shown::launcher_wait`), so that drawing keeps to `&App`.
     pub(crate) launcher_wait: Option<&'static str>,
+    /// [`outcome::recovery`]'s Suspend for the session's notice, built by the caller for the same reason. Drawn only
+    /// beside that notice.
+    pub(crate) recovery: Option<Button>,
     pub(crate) step: u8,
 }
 
@@ -459,6 +465,7 @@ pub(crate) fn draw(
         focus,
         question,
         launcher_wait,
+        recovery,
         step,
     } = drawn;
     let palette = theme::palette(cx);
@@ -491,7 +498,11 @@ pub(crate) fn draw(
         }
     }
     if let Some(line) = outcome::pane_line(key, cx) {
-        lines.push(line.w_full().into_any_element());
+        lines.push(
+            outcome::with_recovery(line, recovery)
+                .w_full()
+                .into_any_element(),
+        );
     }
     let mut buttons: Vec<AnyElement> = Vec::new();
     if restart::offered(row) {
