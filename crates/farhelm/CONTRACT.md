@@ -59,7 +59,8 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
 - R-H2BKR: After its socket connect succeeds, `farhelm internal stdio` writes one exact
   `farhelm-supervisor-connected-v1` line to stderr before copying; the line proves only that the socket accepted.
 - R-XWR3K: `farhelm internal stdio` exits 75 when its initial socket dial finds no socket or is refused, and 1 on any
-  other initial dial failure; positive absence also needs the probe's start marker and empty stdout.
+  other initial dial failure. Positive absence requires empty command stdout, measured after the stdout start marker
+  over SSH. Every wrapped probe also needs its stderr start marker and a tagged exit 75.
 - R-4KHFN: Only stdin bytes reset `farhelm internal stdio`'s input watchdog, which runs outside the copy pump; expiry
   exits with status 1 and closes the socket.
 - R-39S58: Clean stdin EOF disables the stdio proxy's watchdog, half-closes the socket and drains pending replies.
@@ -139,9 +140,14 @@ test:crates/farhelm/tests/stdio_exit.rs::connected_marker_is_stderr_only_and_soc
 
 ### R-XWR3K: Exit statuses of the stdio proxy
 
-A remote provisioning probe reads exit 75 from its tagged command status record.
+A remote provisioning probe reads exit 75 from its tagged command status record. Over SSH, strip a bounded remote shell
+startup banner before the per-invocation stdout start marker before checking that command stdout is empty. Non-empty
+stdout without a matching start marker fails the probe even at exit 75.
 
-enforced_by: test:crates/farhelm/tests/stdio_exit.rs::stdio_exit_75_is_reserved_for_positive_absence, review
+enforced_by: test:crates/farhelm/tests/stdio_exit.rs::stdio_exit_75_is_reserved_for_positive_absence,
+test:/crates/farhelm-helm/src/provisioning.rs::setup_ignores_a_banner_before_hello_absence_and_command_output,
+test:/crates/farhelm-helm/src/provisioning.rs::a_startup_exit_is_neither_absence_nor_an_unreadable_version,
+test:/crates/farhelm-helm/src/provisioning/backend.rs::a_probe_record_starts_on_its_own_stderr_line, review
 
 ### R-4KHFN: The input watchdog
 

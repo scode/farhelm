@@ -362,7 +362,18 @@ pub(crate) fn provisioning_error(error: anyhow::Error) -> Response {
         return reply;
     }
     if error.is::<BackendFailure>() {
-        return (StatusCode::BAD_GATEWAY, format!("{error:#}")).into_response();
+        // The plan can wrap a backend failure in the step that failed.
+        // Preserve that context while adding the excerpt only here.
+        let message = error
+            .chain()
+            .map(|cause| {
+                cause
+                    .downcast_ref::<BackendFailure>()
+                    .map_or_else(|| cause.to_string(), BackendFailure::rendered_for_app)
+            })
+            .collect::<Vec<_>>()
+            .join(": ");
+        return (StatusCode::BAD_GATEWAY, message).into_response();
     }
     if let Some(request) = error.downcast_ref::<ProvisioningRequestError>() {
         let status = match request {

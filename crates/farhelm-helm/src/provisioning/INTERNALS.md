@@ -30,7 +30,9 @@ payload cache and key files, and the one test that runs it against another distr
   missing or invalid record fails the step, and SSH exit 255 is a transport failure.
 - R-6GT58: A local transport terminated by a signal takes precedence over a received status record.
 - R-AY3TB: A finished probe hello proves a supervisor answered, so the probe can stop without waiting for the record.
-- R-WSWT6: The status wrapper leaves stdout unchanged: it carries the same data and framed messages as without it.
+- R-WSWT6: The status record goes to stderr only. SSH provisioning routes prepend a per-invocation
+  `farhelm-stdout-start-v1` line on stdout and strip a bounded prefix through it, leaving the command's payload data and
+  framed messages unchanged.
 
 **Service files**
 
@@ -214,11 +216,15 @@ enforced_by: test:backend.rs::transport_failure_takes_precedence_over_a_recorded
 
 enforced_by: review
 
-### R-WSWT6: Stdout is untouched
+### R-WSWT6: The command's stdout is untouched
 
-The status record goes to stderr only.
+The status record goes to stderr only. On SSH routes the helm strips stdout up to and including the start marker before
+it reads command output, transfer size reports (R-6TQR6) or protocol frames. Local routes stay unmarked.
 
-enforced_by: review
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::setup_ignores_a_banner_before_hello_absence_and_command_output,
+test:/crates/farhelm-helm/src/provisioning.rs::transfer_capture_uses_remote_bytes_after_slow_setup,
+test:backend.rs::startup_output_is_private_on_upload_and_environment_failures, review
 
 ### R-689M8: Bounds that include the stop
 

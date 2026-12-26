@@ -228,7 +228,6 @@ pub(crate) struct ProcessCommand {
     pub(crate) args: Vec<String>,
     /// Only the outer SSH login shell emits a marker. Use the lowered command's
     /// marker for capture so a local route always passes stdout straight through.
-    #[allow(dead_code)] // Until the first caller opts in.
     pub(crate) marker: Option<StdoutStartMarker>,
     scrub_environment: bool,
 }
@@ -312,6 +311,22 @@ impl RemoteRoute {
                 ..
             }
             | Self::PodmanExec { .. } => Some(STDIN_IDLE_LIMIT_SECS),
+        }
+    }
+
+    /// Only ordinary host setup can quote stdout to the user. An agent can
+    /// start environment setup and receive the same failure as the app (R-J2P84).
+    pub(crate) fn may_show_setup_stdout(&self) -> bool {
+        match self {
+            Self::Ssh {
+                access: SshAccessKind::UserConfig | SshAccessKind::Tailscale,
+                ..
+            } => true,
+            Self::Ssh {
+                access: SshAccessKind::Tensorlake,
+                ..
+            }
+            | Self::PodmanExec { .. } => false,
         }
     }
 
