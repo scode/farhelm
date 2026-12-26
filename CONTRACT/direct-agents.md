@@ -109,14 +109,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle, or
   by opening or closing any other drawer, a work group or an inner exploration group, waits for pointer movement
   (whole-target and fold rules in detail). Keep an unfinished or unsupported inline `[label](target)` literal, including
-  the path. Copying gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line
-  with long paths still shortened, and a folded or narrowed work-group header its full untruncated summary row with
-  displayed timing (never hidden bodies). A cut folded row's links do nothing. In a table (R-PW8TS), copy the displayed
-  spelling across all columns, including those outside the viewport. Separate explicit cells with tabs and rows with
-  newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus line as
-  one escaped literal line. Selection keeps stats and visible times. Copy table takes the completed table including
-  headings without reply metadata. Neither includes a destination hidden behind a closed label. Only fully visible table
-  targets act. A link moved under the pointer by table layout or panning waits for pointer movement too.
+  the path. Copying gives what the surface shows, except that a folded row that doesn't fit the pane copies its whole
+  line, counts and status with long paths still shortened, and a folded or narrowed work-group header its full
+  untruncated summary row with displayed timing (never hidden bodies). While a folded row doesn't fit, its counts and
+  status included, its links do nothing. In a table (R-PW8TS), copy the displayed spelling across all columns, including
+  those outside the viewport. Separate explicit cells with tabs and rows with newlines. Keep explicit empties, omit
+  implicit trailing cells, syntax, padding and wraps, and copy a surplus line as one escaped literal line. Selection
+  keeps stats and visible times. Copy table takes the completed table including headings without reply metadata. Neither
+  includes a destination hidden behind a closed label. Only fully visible table targets act. A link moved under the
+  pointer by table layout or panning waits for pointer movement too.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
   indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
@@ -768,9 +769,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 
 Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
 clickable. A folded row copies its whole summary line with long paths still shortened, even where the pane's edge cuts
-it. A work group's row always copies its whole summary, also where a narrow pane shows a shorter one, and nothing the
-group holds. An open row copies its content. The gutter and a quote's rule are never copied. While a folded row is cut,
-its links do nothing. They work once the row is open.
+it. That includes its counts and status in full, also where a narrow pane cuts them or leaves some out (R-F20D9). A work
+group's row always copies its whole summary, also where a narrow pane shows a shorter one, and nothing the group holds.
+An open row copies its content. The gutter and a quote's rule are never copied. While the pane cuts a folded row, its
+counts or its status, or leaves some of them out, its links do nothing. They work once the row is open. An edit marked
+`shortened` or `partial` keeps its links as long as the row itself fits.
 
 In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
 or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
@@ -781,12 +784,13 @@ and unfinished links show as written.
 When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
 target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
 through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line, a drawer (its `… N more lines` included) or a group brings under the pointer can't be clicked until
-the pointer moves. The same goes for a link that a table's layout or panning moved there. In a table, only links, labels
-and shortened paths that are fully visible act. Clicking a link that is cut off there does nothing, not even close its
-line. A cut-off label or shortened path doesn't open its line, but a click on a cut-off label still closes an open one.
-Assistive technology gets the target with the label even while the line is closed. A web address or path shown in full
-follows the rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
+or closing a line, a drawer (its `… N more lines` with or without a `shortened` or `partial` label included) or a group
+brings under the pointer can't be clicked until the pointer moves. The same goes for a link that a table's layout or
+panning moved there. In a table, only links, labels and shortened paths that are fully visible act. Clicking a link that
+is cut off there does nothing, not even close its line. A cut-off label or shortened path doesn't open its line, but a
+click on a cut-off label still closes an open one. Assistive technology gets the target with the label even while the
+line is closed. A web address or path shown in full follows the rules below. A `file://` address never opens, and
+Farhelm never treats it as the same file as a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just

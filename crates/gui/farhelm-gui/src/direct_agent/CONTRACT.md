@@ -83,13 +83,16 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts and recordings in
   prompts (R-MQKCY) start folded. A completed command without a documented exit status says `exit unknown` and never
   suggests success. Click to expand or collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows
-  its whole first title line once open. A turn's start draws no row. Plain replies without work leave no normal footer;
-  a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
-  known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show host-queued and
-  in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and never splits
-  it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
-  connected, the activity line above the editor shows what became of the user's stop while the turn it was for still
-  runs, else a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
+  its whole first title line once open. A tool call marked as cut for length (R-BGGMT, R-PS4ZX) says so wherever its
+  counts show. It says `shortened` beside an edit's `+/−` totals from before the cut, `partial` when it lacks those
+  totals, and how many parts were left out. A narrow folded row gives up the counts before it would show them without
+  that word (gap for older saved calls in detail). A turn's start draws no row. Plain replies without work leave no
+  normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact
+  duration when known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show
+  host-queued and in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and
+  never splits it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line.
+  While connected, the activity line above the editor shows what became of the user's stop while the turn it was for
+  still runs, else a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
   `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
   line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
   idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt
@@ -589,6 +592,24 @@ completion may show success. Neither the title nor the output is evidence of sta
 When a folded command's count and status don't fit their share of the row, cut the line count first. `exit unknown` and
 the duration stay readable down to a 720×560 window at the default text size.
 
+A tool call can reach the app cut for length (R-BGGMT, R-PS4ZX). Its row then shows an edit's `+/−` totals from before
+the cut with `shortened`, as in `+1234 −567 · shortened · 12 parts not shown · failed`. If such a call has no totals,
+the counts are of what is left and the row says `partial` instead. That goes for a call with left-out parts and no edit,
+and for an edit saved by an older build with the sentence that it is too long to show in full. Only a final text part
+that matches `CUT_DIFF_TEXT` exactly counts as that sentence, even if the agent wrote it. Leave it out of the line
+count. A call with no sign of a cut shows its counts without a word. Say `parts`, since one file can have several.
+
+If that doesn't fit a folded row's share, leave out the counts first, then the number of parts, then the word if a
+status remains. Only then cut what is left with `…`. Never drop it. A row with any of it cut or left out counts as cut
+for its links and its copy (R-Z6HX9), and its accessible name keeps everything. The words that open the rest of a
+preview carry `shortened` or `partial` too, because the lines they count are only those that are left.
+
+In the open drawer, a note directly under each shortened file says that some of its changed text is missing, and a last
+line says how many parts were left out. Both are the app's own words and never links. An older edit keeps its one
+sentence at the end, since nothing says which of its files was cut. A call saved before parts past the 64th were counted
+can have lost some without a word. Nothing saved tells it from a whole one, so its counts show without `partial`
+(accepted gap).
+
 Inside an open work group, put two or more adjacent completed reads and searches under one folded count of reads and
 searches, without quoting targets. Any intervening item, a refused call and a manually opened call break the group. A
 lone call, a fetch and a think call each keep their own row. Opening a group reveals the individual drawers with their
@@ -598,8 +619,9 @@ A thought starts folded from its first chunk to a dim first-line preview with it
 group takes one line at every pane width, cut with `…` if needed. A work group's header stays one line when it is open.
 Shorten long paths in a folded tool title first (R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its
 header wraps to show the title's whole first line. Any remaining title lines lead the body and count toward the 12.
-Clicking `… N more lines` shows the whole retained body, including paths, output and the changed lines of inline edits
-(R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
+Clicking `… N more lines` (for a cut call, `… N more lines (shortened)` or `… N more lines (partial)`, with `line` for
+one) shows the whole retained body, including paths, output and the changed lines of inline edits (R-BGGMT). The same
+control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
 the file name from the last component of its host path in every state. Only a local copy keeps the original chip name
@@ -762,7 +784,9 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by:
+enforced_by: test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
+test:tests.rs::a_shortened_drawer_marks_each_cut_file_and_the_preview,
+test:tests.rs::a_partial_call_counts_only_the_output_it_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_withdrawn_form_does_not_repeat_the_announcement,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_stop_before_the_turn_starts_counts_from_the_press,

@@ -1402,11 +1402,12 @@ Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows
 rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). The
 copy joins each selected row's sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so
 markdown markers are gone and host values are escaped), plus its stat and visible timing. A folded row cut at the pane's
-edge copies its whole sentence, without the edge's `…` but keeping the `…` in each shortened path (R-Z6HX9). A
-work-group header copies its full untruncated summary with the time it displays, even when a narrow pane shortens the
-counts, the label or the failures on screen, and never what the group holds. Use the row's timing metadata and the clock
-reading from the draw so a copy between ticks matches the display. Omit the gutter, disclosure marks, body rule and
-hover-only text. Write with `components::write_clipboard`, which counts the write (R-1JGRX).
+edge copies its whole sentence, without the edge's `…` but keeping the `…` in each shortened path (R-Z6HX9). Its stat is
+copied whole too, whatever a narrow pane cuts or leaves out of it (R-F20D9). A work-group header copies its full
+untruncated summary with the time it displays, even when a narrow pane shortens the counts, the label or the failures on
+screen, and never what the group holds. Use the row's timing metadata and the clock reading from the draw so a copy
+between ticks matches the display. Omit the gutter, disclosure marks, body rule and hover-only text. Write with
+`components::write_clipboard`, which counts the write (R-1JGRX).
 
 Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
 Selection keeps the usual metadata. Copy table writes the complete retained table including headings without metadata
@@ -1439,10 +1440,11 @@ Beyond R-Z6HX9, recognize complete addresses and paths in the row's displayed ho
 (`farhelm_grid_model::text_links`). A fragment recognized only when a styled span is read in isolation is ambiguous and
 gets no separate link. For example, `**https://one.example**:bad/docs` offers no link to `https://one.example`. Keep
 only matches that neither contain nor touch an escape in the whole row (`HostText::plain_stretches`). A printed address
-that `web_target`'s strict rule refuses is no link. While a folded row is cut at the pane's edge, none of its links gets
-a hover, check or click. Judge that from the painted layout. The ask bar's copy of a request's own details offers none.
-The file name in a recording's header, open or closed, offers no link (R-MQKCY). It could resolve to another file in the
-session's directory. The full path inside is never shortened and links only as a whole, like an attachment row's.
+that `web_target`'s strict rule refuses is no link. While a folded row is cut at the pane's edge, or its stat is cut or
+partly left out (R-F20D9), none of its links gets a hover, check or click. Judge that from the painted layout. The ask
+bar's copy of a request's own details offers none. The file name in a recording's header, open or closed, offers no link
+(R-MQKCY). It could resolve to another file in the session's directory. The full path inside is never shortened and
+links only as a whole, like an attachment row's.
 
 Within tables recognize across styles only inside one cell, applying length limits to the original line. Never link an
 altered target or fragment. Use clipped painted probes and require the whole target in view. Discard stale hits, checks
@@ -1453,12 +1455,13 @@ A shortened path and a label that differs from its target are controls that reve
 touch either one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target
 spelled out in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a
 Markdown target. An attachment links only as one recognized path, with no suffix exception. Opening or closing a line,
-any drawer or its `… N more lines`, or a group of either level, and a table's layout or pan, hold back whatever link
-lands under the pointer until the pointer moves. It gets no hover or check, and a click there does nothing, without a
-refusal. Neither a rebuild that draws the same link there nor a key press ends this hold. A different link that
-scrolling or new output brings there later responds as usual. This keeps the second click of a double-click from
-following a link the first click just moved into place. Otherwise, in an opened line, a click on a live link belongs to
-the link, a click on a table's address or path that is cut off does nothing, and a click anywhere else closes the line.
+any drawer or its `… N more lines` (with or without a `shortened` or `partial` label), or a group of either level, and a
+table's layout or pan, hold back whatever link lands under the pointer until the pointer moves. It gets no hover or
+check, and a click there does nothing, without a refusal. Neither a rebuild that draws the same link there nor a key
+press ends this hold. A different link that scrolling or new output brings there later responds as usual. This keeps the
+second click of a double-click from following a link the first click just moved into place. Otherwise, in an opened
+line, a click on a live link belongs to the link, a click on a table's address or path that is cut off does nothing, and
+a click anywhere else closes the line.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A

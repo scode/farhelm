@@ -24,12 +24,12 @@ use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{SavedDownload, TransferError, UploadSource};
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, IfWaiting,
-    ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
-    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptEntry, PromptState,
-    RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolKind, ToolLocation,
-    ToolOutcome, clear_refused,
+    ActiveTurn, CUT_DIFF_TEXT, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice,
+    ConfigOption, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
+    IfWaiting, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptEntry,
+    PromptState, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolDiffTotals,
+    ToolKind, ToolLocation, ToolOutcome, clear_refused,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -12133,7 +12133,7 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
     h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     settle(h.cx);
-    let stat = rows[1].stat.clone().unwrap_or_default();
+    let stat = rows[1].stat_text().unwrap();
     let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(
         copied.as_deref(),
@@ -32640,6 +32640,228 @@ fn held_prompts_leave_the_pane_when_the_session_is_lost(cx: &mut TestAppContext)
     assert!(h.read(|view, _| view.transcript().held().is_empty()));
 }
 
+/// A short, linkable title leaves just the stat to run out of room. The sent totals include
+/// changes the drawer can't show, so counting its lines would give a different answer.
+fn shortened_edit(body: Vec<ToolBody>) -> DirectAgentOutput {
+    DirectAgentOutput::ToolCallStarted {
+        id: "t1".into(),
+        kind: ToolKind::Edit,
+        title: "https://x.io".into(),
+        locations: Vec::new(),
+        started_at_ms: None,
+        body,
+        diff_totals: Some(ToolDiffTotals {
+            added: 12345,
+            removed: 6789,
+        }),
+        omitted_parts: 12,
+    }
+}
+
+/// Losing the word beside the totals would pass off an excerpt as the whole change. The folded row
+/// gives up the totals, then the number of parts. Even at maximum zoom it shows some of the cue.
+/// Only the complete row offers its link, and a copy and the spoken label always keep the full stat.
+#[test]
+fn a_shortened_edit_keeps_its_cue_before_its_counts() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![
+                shortened_edit(notes_edit()),
+                read_finished("t1"),
+                long_reply(1),
+            ],
+            None,
+            vec![],
+        ));
+        h.open_work();
+        let full = "+12345 −6789 · shortened · 12 parts not shown";
+        for (width, expected) in [
+            (900., full),
+            (650., "shortened · 12 parts not shown"),
+            (320., "shortened"),
+        ] {
+            h.cx.update(|_, cx| {
+                h.pane.update(cx, |pane, cx| {
+                    pane.width = px(width);
+                    cx.notify();
+                })
+            });
+            h.present();
+            let (lines, _) = h.painted();
+            assert!(lines.iter().any(|s| s == expected), "{width}: {lines:?}");
+            assert!(
+                lines
+                    .iter()
+                    .any(|s| s.contains("https://x.io") && !s.contains('…')),
+                "{lines:?}"
+            );
+            assert_eq!(
+                h.read(|view, _| view.links.link_point(1, 0)).is_some(),
+                expected == full
+            );
+            assert!(
+                test_support::frame(h.cx)
+                    .iter()
+                    .any(|node| test_support::spoken(node) == Some(full))
+            );
+            let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+            h.drag_rows("edit https://x.io", "line 1");
+            assert_ne!(
+                h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+                writes
+            );
+            assert_eq!(
+                h.clipboard_text(),
+                Some(format!("edit https://x.io  {full}\nline 1"))
+            );
+        }
+        h.minimum_pane();
+        h.cx.update(|_, cx| text_size::step(14, cx));
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.text_size()).points(),
+            crate::terminal::TextSize::MAX
+        );
+        let lines = h.painted().0;
+        assert!(
+            lines
+                .iter()
+                .any(|s| s.ends_with("ed") && (s.starts_with('…') || s == "shortened")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|s| s.contains("12345") || s.contains("6789")),
+            "{lines:?}"
+        );
+    });
+}
+
+/// The closing count alone can be below the preview. Each cut file needs its own note while reading
+/// down the drawer, and the toggle must say that opening it still won't reveal every change. A request
+/// for the same call continues to show its own, whole action.
+#[test]
+fn a_shortened_drawer_marks_each_cut_file_and_the_preview() {
+    use super::transcript::RowText;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let file = |path: &str| ToolBody::Diff {
+            truncated: true,
+            path: path.into(),
+            old_text: None,
+            new_text: "excerpt".into(),
+        };
+        let body = vec![
+            file("a"),
+            ToolBody::Text {
+                text: "1\n2\n3\n4\n5\n6".into(),
+            },
+            file("b"),
+        ];
+        h.attach(snapshot(vec![shortened_edit(body)], None, vec![]));
+        h.open_work();
+        h.click_drawer(1);
+        let note = "Shortened to fit: some of this file's changed text is not shown.";
+        let rows = h.rows();
+        assert_eq!(rows.len(), 15);
+        for i in [4, 13] {
+            assert_eq!(rows[i - 1].text, RowText::Host("excerpt".into()));
+            assert_eq!(rows[i].text, RowText::App(note.into()));
+            assert!(h.read(|view, _| view.links.link_point(i, 0)).is_none());
+        }
+        assert_eq!(
+            rows[14].text,
+            RowText::App("… 1 more line (shortened)".into())
+        );
+        h.click_drawer(14);
+        let rows = h.rows();
+        assert_eq!(rows[14].text, RowText::App("12 parts not shown".into()));
+        assert_eq!(rows[15].text, RowText::App("Show first 12 lines".into()));
+        h.send(DirectAgentOutput::PermissionRequested(trimmed_ask()));
+        let labels = ask_detail_labels(&mut h);
+        assert!(shows_whole_trimmed_ask(&labels), "{labels:?}");
+        assert!(
+            labels.iter().all(|s| !s.contains("shortened")
+                && !s.contains("partial")
+                && !s.contains("not shown")),
+            "{labels:?}"
+        );
+    });
+}
+
+/// The totals and omission count belong to one version of the body. A title update keeps them, a
+/// replacement drops them. Without totals, a marked file, a legacy closing sentence and missing text
+/// parts each qualify only the lines left. The same sentence inside output is ordinary text.
+#[test]
+fn a_partial_call_counts_only_the_output_it_kept() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![shortened_edit(notes_edit())], None, vec![]));
+        h.open_work();
+        let update = |body, omitted_parts| DirectAgentOutput::ToolCallUpdated {
+            id: "t1".into(),
+            title: Some("edit".into()),
+            locations: None,
+            body,
+            diff_totals: None,
+            omitted_parts,
+        };
+        let check = |h: &mut Harness<'_>, name: &str| {
+            assert!(
+                test_support::frame(h.cx)
+                    .iter()
+                    .any(|node| test_support::spoken(node) == Some(name)),
+                "{name}"
+            );
+        };
+        h.send(update(None, 0));
+        check(
+            &mut h,
+            "+12345 −6789 · shortened · 12 parts not shown · running",
+        );
+        h.send(update(Some(notes_edit()), 0));
+        check(&mut h, "+1 −1 · running");
+        let mut cut = long_edit_body();
+        let ToolBody::Diff { truncated, .. } = &mut cut[0] else {
+            unreachable!()
+        };
+        *truncated = true;
+        h.send(update(Some(cut), 0));
+        check(&mut h, "+20 −0 · partial · running");
+        h.click_drawer(1);
+        assert!(
+            h.painted()
+                .0
+                .iter()
+                .any(|s| s == "… 10 more lines (partial)")
+        );
+        h.click_drawer(1);
+        let legacy = ToolBody::Text {
+            text: CUT_DIFF_TEXT.into(),
+        };
+        let line = ToolBody::Text { text: "one".into() };
+        h.send(update(Some(vec![legacy.clone(), line.clone()]), 0));
+        check(&mut h, "2 lines · running");
+        h.send(update(Some(vec![line.clone(), legacy.clone()]), 0));
+        check(&mut h, "1 line · partial · running");
+        let mut older = notes_edit();
+        older.push(legacy);
+        h.send(update(Some(older), 0));
+        check(&mut h, "+1 −1 · partial · running");
+        h.send(DirectAgentOutput::ToolCallFinished {
+            id: "t1".into(),
+            outcome: ToolOutcome::Completed,
+            finished_at_ms: None,
+            body: Some(vec![line]),
+            diff_totals: None,
+            omitted_parts: 1,
+        });
+        check(&mut h, "1 line · partial · 1 part not shown");
+    });
+}
+
 /// The title fits at both widths. Narrowing the pane cuts only the count but still
 /// disables the link. Opening the drawer shows the whole count again.
 #[test]
@@ -32688,25 +32910,33 @@ fn a_cut_stat_disables_a_fully_visible_link() {
 ///
 /// Spec: in a 720×560 window at the default text size, a completed command with a title far wider than the pane, 1000
 /// lines of output and a duration folds to one line. At the pane's 320 px floor the line count is cut, with
-/// `exit unknown` and the duration drawn whole. With the window's full width the whole stat is drawn. This holds for a
+/// `exit unknown` and the duration drawn whole. At full width an uncut command shows its whole stat. This holds for a
 /// command that ran for a minute and for ones that ran for over an hour and over ten hours, whose wider durations make
-/// the stat's usual share of the row too small for `exit unknown`.
+/// the stat's usual share of the row too small for `exit unknown`. A call with missing parts keeps
+/// the cue beside the status at full width and only the status at the floor.
 #[test]
 fn a_narrow_folded_command_cuts_its_line_count_before_its_status() {
     for (seconds, duration) in [(65, "1:05"), (3_922, "1:05:22"), (36_322, "10:05:22")] {
-        narrow_folded_command(seconds, duration);
+        narrow_folded_command(seconds, duration, 0);
     }
+    narrow_folded_command(36_322, "10:05:22", 1);
 }
 
 /// One duration of [`a_narrow_folded_command_cuts_its_line_count_before_its_status`], in an app of its own.
-fn narrow_folded_command(seconds: u64, duration: &str) {
+fn narrow_folded_command(seconds: u64, duration: &str, omitted: u32) {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let title = "npm test -- --reporter=verbose ".repeat(8);
         let mut command = running_command("c1", title.trim_end(), 1000);
         let mut done = read_finished("c1");
-        if let DirectAgentOutput::ToolCallStarted { started_at_ms, .. } = &mut command {
+        if let DirectAgentOutput::ToolCallStarted {
+            started_at_ms,
+            omitted_parts,
+            ..
+        } = &mut command
+        {
             *started_at_ms = Some(1_000);
+            *omitted_parts = omitted;
         }
         if let DirectAgentOutput::ToolCallFinished { finished_at_ms, .. } = &mut done {
             *finished_at_ms = Some(1_000 + seconds * 1_000);
@@ -32745,8 +32975,14 @@ fn narrow_folded_command(seconds: u64, duration: &str) {
                 text.text.to_string()
             };
             let stat = shown(&|text| text.ends_with("exit unknown"));
-            assert_eq!(stat == "1000 lines · exit unknown", whole, "{stat:?}");
-            assert!(whole || stat.starts_with('…'), "{stat:?}");
+            if omitted == 0 {
+                assert_eq!(stat == "1000 lines · exit unknown", whole, "{stat:?}");
+                assert!(whole || stat.starts_with('…'), "{stat:?}");
+            } else if !whole {
+                assert_eq!(stat, "exit unknown");
+            } else {
+                assert_eq!(stat, "partial · exit unknown");
+            }
             shown(&|text| text == duration);
             let row = frame
                 .iter()
@@ -33266,7 +33502,7 @@ fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut T
     settle(h.cx);
     assert!(h.paints("3 reads"));
     h.click_drawer(4);
-    assert_eq!(h.rows()[5].stat.as_deref(), Some("1 line"));
+    assert_eq!(h.rows()[5].stat_text().as_deref(), Some("1 line"));
     // Return to the bottom and scroll back into the long reply. This keeps the lower group's finish below
     // the viewport regardless of how tall the text above the reply turned out to be.
     h.wheel(-100_000.);
