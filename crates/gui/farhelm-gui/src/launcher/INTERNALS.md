@@ -393,16 +393,19 @@ the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch:
 directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
 opens nothing, and neither names a harness (R-48XTJ).
 
-The conversation field is required while the session's offer is not `resume`, the only thing the app knows about the
-capture. For a terminal agent that means nothing resumable is captured. For a directly integrated agent it can mean,
-among other states the app cannot tell apart, that nothing is captured yet (the agent never answered its first session
-request), that the current run's agent can continue no conversation and so captures none, or that the session keeps a
-conversation an earlier run captured which its current run cannot continue, whose ID the failed Restart's error names
-(the supervisor's `direct_agent` R-A6JEC). While the current run can continue no conversation, the supervisor refuses a
-Restart with the same launch, named or not (R-A6JEC; `service/core` R-8J5JV). So the field's explanation is chosen by
-stream kind in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs`. The directly integrated one is worded to be
-true in every state: Farhelm has no conversation it can resume, the conversation entered needs a launch whose agent can
-continue it, and the error of a start or Restart that could not continue a conversation names the ID to enter.
+The conversation field is required while the session's offer is not `resume`. The offer alone decides this requirement,
+even when the app shows an unsaved conversation ID (R-1DHJ0). For a terminal agent an offer other than `resume` means
+nothing resumable is captured. For a directly integrated agent it can mean, among other states the offer cannot tell
+apart, that nothing is captured yet (the agent never answered its first session request), that the current run's agent
+can continue no conversation and so captures none, or that the session keeps a conversation an earlier run captured
+which its current run cannot continue. The failed Restart's error names the conversation it tried to open, which can
+differ from the one the session kept (the supervisor's `direct_agent` R-A6JEC).
+
+The conversation entered needs a launch whose agent can continue it. While the current run can continue no conversation,
+the supervisor refuses a Restart with the same launch, named or not (R-A6JEC, `service/core` R-8J5JV). The field's
+explanation is chosen by stream kind in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs`. For a directly
+integrated agent it must hold in every state. Farhelm has no conversation it can resume, and the user can look in a
+continuation error for the ID that attempt used.
 
 What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
 send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.

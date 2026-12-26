@@ -110,10 +110,12 @@ filters in the session-list part, and the terminal's own behavior in the termina
   tooltips and accessible descriptions giving the specific reason (an independently available Restart with stays
   available: R-CTR2H).
 - R-1DHJ0: Unavailable-Restart reasons name the agent and when Restart becomes available (or point to Restart with… for
-  direct agents, or Replace with for incompatible old Grok Build 2.x sessions) and invite feedback (wording in detail).
+  direct agents, with the listed unsaved ID when none was saved, even across pending or failed starts, or Replace with
+  for incompatible old Grok Build 2.x sessions) and invite feedback (wording in detail).
 - R-C34JG: Supervisor refusals and agent instructions match the UI's timing or old-Grok 2.x compatibility explanation
-  without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session (or name the kept
-  conversation for a direct agent, R-A6JEC; detail).
+  without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session. For a direct agent,
+  refusals name the kept conversation (R-A6JEC) or a recordable unsaved one last seen before its agent host went (even
+  across pending or failed starts) or read from an earlier launch's agent host, beside any saved one (R-BQ832, detail).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -494,17 +496,21 @@ ended session's explanation says its conversation was never captured. An ended G
 that Farhelm couldn't find a saved conversation to resume, because Grok can have reported the conversation while only
 the check of its saved records failed. All of them invite the user to send feedback if that is not what happened.
 
-A directly integrated agent's explanation is the same whether the session runs or ended: it names the agent, says
-Farhelm has no conversation it can resume for the session, and says that Restart with… in the Restart menu can restart
-the session on a conversation named by ID, with a launch whose agent can continue it, before saying Replace starts the
-session over. It invites feedback if the user expected Restart. It claims no timing and no capture, because the same
-offer stands for a run that has not reported yet, for one whose agent can continue no conversation, where the timing
-never comes true, and for a session that kept an earlier run's capture, where "never captured" is false
-(`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC).
+A directly integrated agent's explanation names the agent, says Farhelm has no conversation it can resume for the
+session, and says that Restart with… in the Restart menu can restart the session on a conversation named by ID, with a
+launch whose agent can continue it, before saying Replace starts the session over. When no conversation was saved,
+include the recordable ID last seen before the agent host went beside the Restart with… pointer whenever the supervisor
+lists it. This includes an earlier run's ID when a later opening is pending or failed (R-09ZDC, R-BPTZ2). Otherwise the
+explanation is the same whether the session runs or ended. It invites feedback if the user expected Restart. It claims
+no timing and no capture, because the same offer stands for a run that has not reported yet, for one whose agent can
+continue no conversation, where the timing never comes true, and for a session that kept an earlier run's capture, where
+"never captured" is false (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC).
 
 Why: Farhelm cannot tell a report still to come from one that never will.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_help_names_the_unsaved_conversation_as_host_text,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_recovery_card_names_the_unsaved_conversation,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::an_ended_grok_build_session_is_not_called_never_captured,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::old_grok_restart_refusal_does_not_promise_a_callback_will_help,
@@ -521,14 +527,25 @@ directly integrated one uses the same timing as the UI explanation of R-1DHJ0. F
 supervisor's refusal gives the same reason as the UI.
 
 A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
-continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). The agent
-instructions keep the agent's timing: they say what normally happens, before any session exists.
+continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). When an unnamed
+Restart refuses over the last conversation seen before an agent host went, it names that conversation beside the saved
+one, if any, for Restart with…. This includes a previous run's conversation when a later opening is pending or failed
+(R-BPTZ2 has the exception for a clear). With a saved conversation, it does the same for a different, unsaved one read
+from the agent host of an earlier or unconfirmed launch. The refusal omits any unsaved ID Farhelm cannot record. With a
+saved conversation, it says that the other cannot be recorded and names the saved one
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). The agent instructions keep the agent's timing:
+they say what normally happens, before any session exists.
 
 Why: the same offer can stand for a run that has not reported yet and for one whose agent can continue no conversation,
 where the timing never comes true.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::every_reporting_kind_says_when_restart_becomes_available,
 test:crates/farhelm-proto/src/lib.rs::a_direct_agents_restart_refusal_names_no_timing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_read_from_an_earlier_launch_refuses_an_unnamed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
 review
 

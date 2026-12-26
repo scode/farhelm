@@ -586,6 +586,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_its_output_waits_leaves_it_unread,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_a_run_whose_output_was_never_all_read,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_an_unsaved_conversation_after_a_failed_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_catching_up_leaves_its_conversation_to_the_reading,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_conversation_named_furthest_into_the_output_is_kept,
 test:crates/farhelm-helm/src/sessions_tests.rs::bulk_replace_checks_the_live_offer_before_creating,

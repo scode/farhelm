@@ -2,7 +2,7 @@
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-claude","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
-implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF"]
+implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF","R-1DHJ0","R-C34JG"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -22,12 +22,12 @@ reason = "the supervisor heartbeat: sampling, capture passes, dead-tab reap; to 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 33 consumer rules (status readings, YOLO and trust flags, activity and work-start stamps, the excerpt, notifications on the wire); splitting needs a module redesign"
+reason = "39 consumer rules (status readings, YOLO and trust flags, unsaved conversation, activity and work-start stamps, the excerpt, notifications on the wire); splitting needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "33 rule summaries come to 5.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "39 rule summaries come to 7.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Session status
@@ -71,6 +71,12 @@ maps them onto replies.
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
   of status, false by default in old cached snapshots, reset with the run, shared across renames.
+
+**Unsaved conversation**
+
+- R-09ZDC: `unsaved_conversation` is an additive wire string, omitted when absent. With nothing saved, it names the
+  recordable conversation last seen before a direct agent's host went, even across pending or failed starts (detail). It
+  is for display only and never authorizes a resume.
 
 **Last activity**
 
@@ -323,6 +329,28 @@ shared flag to the session's structured launch, which decides whose hint to show
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::trust_evidence_reaches_replies_and_resets_with_the_run,
 test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roundtrips_independently, review
+
+### R-09ZDC: An unsaved conversation for Restart with…
+
+Set `SessionInfo.unsaved_conversation` only while Restart is `not_captured` with no saved conversation and the capture
+would record the ID. Use the last conversation seen before the runtime's host went. Keep using it across later starts
+until a new run reports a conversation (R-BQ832). That includes a failed start that left no runtime, and a pending or
+failed opening while the new runtime is connected or once its host is gone. A runtime still connecting, reconnecting,
+closed or done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-K32D7), nor
+does a cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none (R-A6JEC). Changes to
+the field owe a listing hint (R-MQYER), including when the host goes or a later save clears the field.
+
+The supervisor does not store the field, so restarting it clears the field. Older senders and rows the helm cached
+before the field existed read as absent. Helm cache merges take the incoming value. The supervisor decides whether to
+refuse a Restart (R-BQ832), and the app shows the value as host text (`CONTRACT/session-view.md`, R-1DHJ0).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::unsaved_conversation_is_optional_on_the_wire,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_opening_hints_when_the_previous_conversation_becomes_visible,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
+review
 
 ### R-8XQ6X: `last_activity_at` is dated by the ticker
 

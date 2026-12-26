@@ -2502,6 +2502,14 @@ retired: R-M5WZD
   general event log or clock-recovery protocol" (until commit `b14f3355c`), and the rule had lost it; source: triage
   outcome `grok-clock-step-back-keeps-old-conversation.md`.
 
+- 2026-12-26 (R-BPTZ2, R-C34JG, R-1DHJ0): the TODO entry "Refuse plain chat Restart and ended-launch mismatches with
+  both conversation IDs for \"Restart with…\"" changes two decisions. Naming only the saved conversation (2026-12-24,
+  R-KZ016, R-8Y3CF, R-BPTZ2) leaves the user no way to pick the other one from the refusal. When Farhelm can't count on
+  recording it, the refusal gives both IDs if it could record the other one. With nothing saved the app disables
+  Restart, so the user never sees that refusal. The explanation agreed on 2026-12-10 now gives the unsaved ID there too
+  once the agent host is gone. A failed attempt to open one by ID leaves the same choice to make on the next Restart.
+  Source: plan `chat-restart-and-helper-cleanup`, `pf-010`.
+
 ## Launch templates
 
 - 2026-10-10 (R-MHSFN, R-GAE06): the maintainer confirmed that a template's session name, launch command and resume

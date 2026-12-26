@@ -230,6 +230,13 @@ cited rule; nothing here is a current rule.
   check of the recorded processes keeps its narrower advice. A guarded Delete would also refuse a process it could not
   reach or whose child it could not read. Source: the history-read TODO from `failed-restart-keeps-conversation`, plan
   `chat-restart-and-helper-cleanup`.
+- 2026-12-26 (R-BQ832, R-05KGH, R-K32D7): the TODO entry on refusing plain chat Restart with both conversation IDs
+  (`pf-010` in plan `chat-restart-and-helper-cleanup`) narrows the 2026-12-11 decision that Restart of a run still
+  replaying goes ahead once its host is gone. Replay can have seen a different conversation. That is enough to refuse an
+  unnamed Restart and tell the user which ID they can name, even though it is too little to commit the switch. A clear
+  no accepted checkpoint holds still ends with its host. An ambiguous failure can leave even the runtime gone. The
+  session keeps the observation across such failures because claiming a new generation says nothing about which
+  conversation the agent opened. A supervisor restart loses the evidence.
 
 ## Startup reclaim
 

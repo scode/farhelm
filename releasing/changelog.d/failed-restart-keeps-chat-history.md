@@ -12,3 +12,10 @@ This only concerns sessions in the chat view (Antigravity (Farhelm)), not termin
 starts with an empty terminal in that case. The history cannot be brought back when the process holding it is gone,
 after a reboot for example. It is also not brought back when Farhelm had already caught up with the new agent of the
 failed restart and that agent's process has since ended.
+
+If the last conversation Farhelm saw in an ended chat differs from the saved one, Restart now stops and shows both
+IDs so you can choose in **Restart with…**. If nothing was saved, the disabled Restart shows the last ID Farhelm saw.
+
+This applies to IDs Farhelm can record. Farhelm forgets an unsaved ID when the supervisor on that host restarts.
+If the process holding the chat disappears before saving a switch made with `/clear`, Restart still uses the saved
+conversation.

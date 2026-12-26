@@ -1468,6 +1468,12 @@ pub struct SessionInfo {
     /// claim.
     #[serde(default)]
     pub restart_offer: RestartOffer,
+    /// The last conversation Farhelm saw an ended direct agent name, for the
+    /// Restart with… hint when no conversation was saved (R-1DHJ0). Display
+    /// only. The supervisor decides what Restart can resume (R-BQ832).
+    /// Older senders and cached rows can omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved_conversation: Option<String>,
     /// The session's terminal tabs, in creation order (PLAN_M4.md item 2). Read
     /// from the terminals themselves for every reply that carries a
     /// `SessionInfo` (the terminal hosts the supervisor holds for them) — never
@@ -1942,11 +1948,12 @@ impl RestartOffer {
 /// Why plain Restart is unavailable for a directly integrated agent's session whose offer is
 /// [`RestartOffer::NotCaptured`], in the supervisor's neutral words (R-C34JG), the same whether or not the agent ended.
 ///
-/// The words must stay true in every state that offer stands for, which nothing on the session tells apart: a run
+/// The listing can name an ended run's unsaved conversation ([`SessionInfo::unsaved_conversation`]), and the
+/// supervisor gives its own refusal in that case. The offer alone still can't distinguish a run
 /// that has not reported its conversation yet, a run whose agent can continue no conversation, and such a run in a
-/// session that kept an earlier run's capture. So they claim no timing and no capture: Farhelm has no conversation it
-/// can resume. The way back is Restart with, naming a conversation on a launch whose agent can continue it (the
-/// supervisor's `direct_agent` R-A6JEC refuses one whose agent cannot); Replace starts over. `name` is the agent's
+/// session that kept an earlier run's capture. The fallback gives no timing and makes no claim about a capture.
+/// The way back is Restart with, naming a conversation on a launch whose agent can continue it (the
+/// supervisor's `direct_agent` R-A6JEC refuses one whose agent cannot). Replace starts over. `name` is the agent's
 /// display name, left out when the kind has none.
 fn direct_not_captured_reason(name: Option<&str>) -> String {
     let session = match name {
@@ -6544,6 +6551,7 @@ mod tests {
         let info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -6601,6 +6609,32 @@ mod tests {
             serde_json::from_value::<SessionInfo>(encoded)
                 .unwrap()
                 .screen_yolo
+        );
+    }
+
+    /// A cached row or an older supervisor can lack the hint. Omit it in that case and preserve the exact ID
+    /// when present, since the user may need to enter it in the Restart with… dialog.
+    #[farhelm_testtrace::test]
+    fn unsaved_conversation_is_optional_on_the_wire() {
+        let mut info: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agy acp",
+            "agent_kind": "antigravity-acp", "status": {"state": "exited", "exit_code": 0},
+            "launch": {
+                "kind": "agent", "selection": {"harness": "antigravity-acp", "permissions": "guarded"},
+                "start": ["agy", "acp"], "resume": null
+            }
+        }))
+        .expect("a cached row without the hint decodes");
+        assert_eq!(info.unsaved_conversation, None);
+        let absent = serde_json::to_value(&info).unwrap();
+        assert!(absent.get("unsaved_conversation").is_none());
+
+        info.unsaved_conversation = Some("chat-123".into());
+        let present = serde_json::to_value(&info).unwrap();
+        assert_eq!(present["unsaved_conversation"], "chat-123");
+        assert_eq!(
+            serde_json::from_value::<SessionInfo>(present).unwrap(),
+            info
         );
     }
 
@@ -6947,6 +6981,7 @@ mod tests {
         let mut info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9022,6 +9057,7 @@ mod tests {
         let info = |agent_kind: crate::AgentKind, status: SessionStatus| SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9261,6 +9297,7 @@ mod tests {
         let info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9321,6 +9358,7 @@ mod tests {
         let bare = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9471,6 +9509,7 @@ mod tests {
         let at = |created_at: i64, last_activity_at: i64| SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9518,6 +9557,7 @@ mod tests {
         let mut info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9562,6 +9602,7 @@ mod tests {
         let info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9608,6 +9649,7 @@ mod tests {
         let info = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -10326,6 +10368,7 @@ mod tests {
                     reason: "cannot write the hook file".into(),
                 },
                 terminal_missing: false,
+                unsaved_conversation: None,
                 screen_yolo: false,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
@@ -10548,6 +10591,7 @@ mod tests {
             session: SessionInfo {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
+                unsaved_conversation: None,
                 screen_yolo: false,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
@@ -10696,6 +10740,7 @@ mod tests {
                     session: SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -11314,6 +11359,7 @@ mod tests {
             sessions: vec![SessionInfo {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
+                unsaved_conversation: None,
                 screen_yolo: false,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
