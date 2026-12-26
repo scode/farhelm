@@ -1327,8 +1327,8 @@ fn launch_action(cx: &mut VisualTestContext) -> String {
 /// words are the old menu items' (labels and descriptions), with hover help from the old header's Clone and the
 /// interrupted card's Replace with, since the old items had none. Specified, with a open: b's menu offers Clone,
 /// described "New session, keep this one", with the help "Clone: open the new-session form with these settings; this
-/// session keeps running", and Replace with…, described "Edit settings, then swap", with the help "Replace with: edit
-/// the settings, then swap this session for a new one"; choosing Clone closes the menu and opens the launcher with b's
+/// session keeps running", and Replace with…, described "Edit settings, then swap", with the help "Edit
+/// the settings, then swap this session for a new one" and the job warning. choosing Clone closes the menu and opens the launcher with b's
 /// title in its Name field and a "Launch" action; Escape closes it with focus on b's button; choosing Replace with…
 /// opens it with a "Replace" action. Opening either sends no Replace and nothing to b's routes.
 #[gpui::test]
@@ -1361,7 +1361,12 @@ fn the_menus_clone_and_replace_with_open_the_launcher_on_their_row(cx: &mut Test
     );
     assert_eq!(
         hover_help(cx, "session-menu-replace-with").as_deref(),
-        Some("Replace with: edit the settings, then swap this session for a new one")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Edit the settings, then swap this session for a new one"
+            )
+            .as_str()
+        )
     );
 
     test_support::click(cx, "session-menu-clone");
@@ -1484,6 +1489,31 @@ fn the_menus_rename_is_refused_while_a_delete_of_its_row_is_in_flight(cx: &mut T
     );
     assert!(!drawn(cx, "rename"));
     assert_eq!(sent(&mut fake), []);
+}
+
+/// Check the whole spoken or hovered help, including the separate paragraph that must survive a skipped question.
+pub(crate) fn with_cleanup_warning(words: &str) -> String {
+    format!("{words}\n\nThis action can stop background jobs even after the agent or shell exits.")
+}
+
+/// An exited session without tabs goes straight to Delete. Its menu must explain what can still stop
+/// before the click, even when confirmations are on.
+#[gpui::test]
+fn an_ended_sessions_delete_warns_about_background_jobs_before_the_click(cx: &mut TestAppContext) {
+    use super::host_rail::tests::hover_help;
+    let (mut fake, cx) = open_main(
+        cx,
+        plain_snapshot(&[(session("a"), 0), (ended("b"), 0)], false),
+    );
+    deletes(&mut fake);
+    test_support::click(cx, "session-menu-b");
+    assert_eq!(
+        hover_help(cx, "session-menu-delete").as_deref(),
+        Some(with_cleanup_warning("Remove this session").as_str())
+    );
+    test_support::click(cx, "session-menu-delete");
+    assert_eq!(deletes(&mut fake).len(), 1);
+    assert!(!drawn(cx, "prompt"));
 }
 
 /// Both shortcuts act on the open session. Its Rename needs only a chip, and its Delete can show one when the
@@ -1751,7 +1781,7 @@ fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppC
     choose_delete(cx, "session-menu-b");
     assert!(
         painted(&frame(cx)).iter().any(|text| text
-            == "2 terminal tabs are still open — deleting closes them and anything running inside. Delete anyway:"),
+            == "2 terminal tabs are still open — deleting closes them and anything running inside. Deleting can stop background jobs. Delete anyway:"),
         "an ended session's tabs are what it asks about"
     );
     test_support::click(cx, "prompt-confirm");

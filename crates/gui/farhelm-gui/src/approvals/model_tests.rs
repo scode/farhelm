@@ -1227,11 +1227,15 @@ fn stop_and_delete_cards_describe_the_target_program() {
         for (guard, expected) in [
             (
                 DeleteGuard::NothingAlive,
-                format!("nothing (cancels if the {program} or any terminal tab is still running)"),
+                format!(
+                    "any background jobs left running (cancels if the {program} or any terminal tab is still running)"
+                ),
             ),
             (
                 DeleteGuard::AgentEnded,
-                format!("terminal tabs (cancels if the {program} is running again)"),
+                format!(
+                    "terminal tabs and any background jobs left running (cancels if the {program} is running again)"
+                ),
             ),
             (
                 DeleteGuard::NoTabs,

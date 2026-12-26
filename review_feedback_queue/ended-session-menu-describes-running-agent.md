@@ -7,8 +7,8 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 A session shows Exited or Interrupted. Its menu still offers Stop in red with the words "Ends the agent and its
 processes, and closes terminal tabs", and hovering Clone says it "keeps this session running". Neither is true of a
 session that has ended. A user who picks Stop to make sure sees "Stopping…" briefly and then nothing, because there was
-no agent to end. The menu does not say what Stop would still do there, which is to close leftover tabs and background
-processes.
+no agent to end. Stop's hover help says it can stop background jobs after the agent exits, but its visible line still
+describes a running agent.
 
 ## Details
 
@@ -21,8 +21,8 @@ unconditionally by the row menu (:1152) and by the open session's header
 (`crates/gui/farhelm-gui/src/session_pane/header.rs:277`). The Stop question in the same module does word both cases,
 through `shows_agent_ended` (stop.rs:83, :119-130), so the information is at hand.
 
-Stop on an ended session has a use: it closes remaining terminal tabs and reaps background jobs the agent left. The menu
-does not say so, and a plain success reports nothing.
+Stop on an ended session has a use: it closes remaining terminal tabs and reaps background jobs the agent left. Only the
+hover help mentions the background jobs, and a plain success reports nothing.
 
 To verify, read those functions, or draw the menu for a row whose status is Exited.
 

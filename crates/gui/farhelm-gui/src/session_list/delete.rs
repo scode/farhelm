@@ -107,7 +107,9 @@ fn deleted_program(row: &SessionRow) -> String {
             format!("status unknown — the {program} may still be running and will be killed")
         }
         SessionStatus::Exited { .. } => {
-            format!("the {program} has already ended. Deleting removes the session")
+            format!(
+                "the {program} has already ended. Deleting removes the session and can stop background jobs"
+            )
         }
         SessionStatus::Interrupted => format!(
             "a host reboot or a Farhelm update ended the {program}. Deleting discards this session"
@@ -131,7 +133,7 @@ fn deleted_program(row: &SessionRow) -> String {
 /// Only a single Delete can introduce the quoted title with "Delete anyway".
 fn consequence(row: &SessionRow) -> String {
     let agent = if matches!(row.info.status, farhelm_proto::SessionStatus::Exited { .. }) {
-        "delete anyway:".to_owned()
+        "deleting can stop background jobs. Delete anyway:".to_owned()
     } else {
         format!("{}:", deleted_program(row))
     };

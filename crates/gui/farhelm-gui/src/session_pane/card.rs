@@ -557,9 +557,14 @@ pub(crate) fn draw(
         Button::new(
             "session-card-replace-with",
             "Replace with",
-            HoverHelp::tooltip(launch.reason().unwrap_or(
-                "Replace with: edit the settings, then swap this session for a new one",
-            )),
+            launch.reason().map_or_else(
+                || {
+                    crate::session_list::stop::cleanup_help(
+                        "Edit the settings, then swap this session for a new one",
+                    )
+                },
+                HoverHelp::tooltip,
+            ),
             Role::Button,
         )
         .help_below()
@@ -586,7 +591,10 @@ pub(crate) fn draw(
         Button::new(
             "session-card-replace",
             "Replace",
-            HoverHelp::tooltip(replace.reason().unwrap_or_else(|| replace::menu_help(row))),
+            replace.reason().map_or_else(
+                || crate::session_list::stop::cleanup_help(replace::menu_help(row)),
+                HoverHelp::tooltip,
+            ),
             Role::Button,
         )
         .help_below()

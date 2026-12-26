@@ -283,7 +283,10 @@ fn hover_help(
             format!("Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})")
         }
     };
-    HoverHelp::tooltip(words)
+    match action {
+        Action::Stop | Action::Replace | Action::Delete => stop::cleanup_help(words),
+        Action::Clone | Action::Restart => HoverHelp::tooltip(words),
+    }
 }
 
 /// The id of an environment session's own control, Suspend or Resume, immediately left of Stop ([`environment_button`]).
@@ -1089,16 +1092,16 @@ fn action_button(
         (Some(blocker), _, _) if blocker != Blocker::RestartUnavailable => {
             HoverHelp::tooltip(blocker.reason())
         }
-        (_, SessionAction::StopAndSuspend, Some(environment)) => HoverHelp::tooltip(
+        (_, SessionAction::StopAndSuspend, Some(environment)) => stop::cleanup_help(
             environment
                 .ui
                 .stop_and_suspend_help(environment::stop_target(row)),
         ),
         (_, SessionAction::Stop, Some(environment)) => {
-            HoverHelp::tooltip(environment.ui.stop_help())
+            stop::cleanup_help(environment.ui.stop_help())
         }
         // An environment Delete always asks. Its help names the lane the question will offer.
-        (_, SessionAction::Delete, Some(environment)) => HoverHelp::tooltip(format!(
+        (_, SessionAction::Delete, Some(environment)) => stop::cleanup_help(format!(
             "{}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})",
             environment.delete_help
         )),
@@ -1565,6 +1568,9 @@ impl Render for CaretMenu {
                     restart::with_job_warning(
                         HostSentence::new(format!("{item_id}-help")).text(words.clone()),
                     )
+                }
+                Line::App(words) if !unavailable && matches!(split, Split::Replace) => {
+                    stop::cleanup_help(words.clone())
                 }
                 Line::App(words) => HoverHelp::tooltip(words.clone()),
                 Line::Sentence(sentence) => restart_help(

@@ -224,11 +224,14 @@ enforced_by: review
 ### R-A4QZ1: Leftover background jobs
 
 This is the exception to R-MSEN9: when the main program has exited, consent for Stop, Delete or Replace also covers
-those jobs, though the prompt (or the skipped prompt) showed only an ended program. The operation reaps the ones it can
-identify within the containment limits of the process-cleanup part.
+those jobs, even if no question was asked. The help for these controls says that they can stop background jobs even
+after the agent or shell exits. Farhelm does not track such jobs or ask an extra question about them. The operation
+reaps the ones it can identify within the containment limits of the process-cleanup part.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
-test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_restart_reaps_a_daemon_left_by_a_self_exited_agent, review
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_restart_reaps_a_daemon_left_by_a_self_exited_agent,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_ended_sessions_delete_warns_about_background_jobs_before_the_click,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program, review
 
 ### R-2SRFP: What has to be current
 

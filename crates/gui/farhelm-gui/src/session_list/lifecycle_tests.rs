@@ -161,7 +161,7 @@ fn cancel_help(cx: &mut VisualTestContext) -> Option<String> {
 /// or an agent the command line restarted (R-9BG71). Specified: a running row and an ended row without
 /// tabs stop on the click, asking nothing; a running row with one tab asks "Stop the agent and close 1 terminal tab?"
 /// with its title quoted, focus on Confirm and Cancel's help "Cancel: keep the agent and terminal tabs running" (the
-/// old row's); an ended row with two tabs asks "Close 2 terminal tabs?"; the four Stops carry, in order, no tabs shown
+/// old row's); an ended row with two tabs warns about background jobs; the four Stops carry, in order, no tabs shown
 /// and a live agent, no tabs and an ended agent, tabs and a live agent, and tabs and an ended agent.
 #[gpui::test]
 fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppContext) {
@@ -207,7 +207,7 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "Close 2 terminal tabs?")
+            .any(|text| text == "Close 2 terminal tabs? This can also stop background jobs.")
     );
     test_support::click(cx, "prompt-confirm");
 
@@ -386,7 +386,7 @@ fn with_confirmations_skipped_replace_still_asks_about_open_tabs(cx: &mut TestAp
         assert!(
             texts(cx).iter().any(|text| text
                 == "2 terminal tabs are still open — replacing closes them and anything running inside. Replacing \
-                    discards the conversation; a fresh session with the same settings takes its place:"),
+                    discards the conversation and can stop background jobs; a fresh session with the same settings takes its place:"),
             "{from}: the question names the tabs"
         );
         test_support::click(cx, "prompt-cancel");
@@ -2238,7 +2238,7 @@ fn guard_now(cx: &mut VisualTestContext, key: &str) -> Option<DeleteGuard> {
 /// lost the precondition, and its new agent was killed after a question that said nothing was running.
 ///
 /// Specified, on an ended a without tabs beside a running b (b open for a Replace from a's row, a open for one from the
-/// header): the Replace question says nothing is alive; the helm refuses the confirmed Replace for YOLO and the YOLO
+/// header): the Replace question warns only about leftover jobs and conversation loss; the helm refuses the confirmed Replace for YOLO and the YOLO
 /// question is drawn. The helm then lists a running with a tab, so its row now gives no guard. The question stays
 /// open. `consent` (the permanent answer once its host write succeeds) sends one Replace of a with `confirm_yolo` and
 /// `only_if_nothing_alive` set; the helm's refusal saying both sessions still exist shows as "Replace: …" where the
@@ -2249,7 +2249,7 @@ pub(crate) fn nothing_alive_guard_survives(
     from: ReplaceFrom,
     consent: Consent,
 ) {
-    const NOTHING_ALIVE: &str = "Replacing discards the conversation; a fresh session with the same settings takes its \
+    const NOTHING_ALIVE: &str = "Replacing discards the conversation and can stop background jobs; a fresh session with the same settings takes its \
          place:";
     // The first session of the snapshot is the open one, and the refusal shows on the line of where it was asked.
     let (rows, order, open, line) = match from {
@@ -2280,7 +2280,7 @@ pub(crate) fn nothing_alive_guard_survives(
     }
     assert!(
         texts(cx).iter().any(|text| text == NOTHING_ALIVE),
-        "the premise: the question says nothing is alive"
+        "the premise: the question warns about background jobs without claiming any are still running"
     );
     test_support::click(cx, "prompt-confirm");
     let sent = pending(&mut fake);

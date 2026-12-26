@@ -1887,7 +1887,12 @@ fn the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending(cx: &mut T
     creates_answering(&mut main.helm, main.cx, &json!([]));
     assert_eq!(
         hover(main.cx, "session-card-replace-with").as_deref(),
-        Some("Replace with: edit the settings, then swap this session for a new one"),
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Edit the settings, then swap this session for a new one"
+            )
+            .as_str()
+        ),
         "the premise: Replace with is ready"
     );
 

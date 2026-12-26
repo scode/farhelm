@@ -145,10 +145,6 @@ consequences.
   remove the files that the user attached to the session. Neither question says so, and for a managed checkout the
   Delete question adds "no files are deleted".
 
-- [`ended-session-delete-kills-background-jobs.md`](ended-session-delete-kills-background-jobs.md) — An agent can leave
-  a server or long job running when it exits. The session then shows only as exited, and deleting or stopping it kills
-  that job at once, without a question or any sign that the job exists.
-
 - [`template-undo-offer-out-of-view.md`](template-undo-offer-out-of-view.md) — With about seven or more templates, or in
   a small window, the ten-second Undo after Delete is drawn out of sight; closing the dialog or deleting another
   template also ends it early, and the template is then gone for good.
@@ -2772,8 +2768,8 @@ consequences.
   window and try again". The app has no reload; pressing Stop again is what works.
 
 - [`ended-session-delete-asks-delete-anyway.md`](ended-session-delete-asks-delete-anyway.md) — The question for deleting
-  a session whose agent has ended reads only "Delete anyway:" and the title. It does not say that the session can no
-  longer be restarted, or what happens to the user's files.
+  a session whose agent has ended warns about background jobs, but does not say that the session can no longer be
+  restarted, or what happens to the user's files.
 
 - [`unanswered-environment-delete-offers-no-step.md`](unanswered-environment-delete-offers-no-step.md) — If a sandbox's
   connection drops during a Delete and the user has clicked elsewhere, or used the marked bar, the session says "Farhelm

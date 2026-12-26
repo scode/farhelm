@@ -246,8 +246,8 @@ linux/ended-download-notices--dark.png 308b650d1a3c489144c36aea8acb28df00721281
 linux/ended-download-notices--light.png cf8e28be54e07d28d97f7839462e121bc9772753
 linux/environment-delete-confirmation--dark.png 6e89de6eb2c064179b8f3dfeb9819a8f5f2a23fc
 linux/environment-delete-confirmation--light.png 4b1064ee2ee9fb4850cd2fdb2434009db8fbf121
-linux/environment-tab-only-stop-confirmation--dark.png 189348f386dd1f64ca2a901d9e43509af5766351
-linux/environment-tab-only-stop-confirmation--light.png ef87e7fd3c803d3bcac63d90aa230ac24cf6aced
+linux/environment-tab-only-stop-confirmation--dark.png 3fe10009deabe23a1a66866480e7c01b9176ab82
+linux/environment-tab-only-stop-confirmation--light.png fe7d8b1a1b431cfb2dcc826c04e400528da0732d
 linux/feedback-dialog--dark.png 5b0204273459fde3a2f711250990a9bc7248de5e
 linux/feedback-dialog--light.png e256f292fa0c73e03b4c8e2c35ae5dbdf5656424
 linux/feedback-dialog-reuse--dark.png a079878f0d872ab80f084369ca39f4968e7b056e
@@ -728,8 +728,8 @@ linux/stop-while-launching-confirmation--dark.png 40015dd4d5863d96486fd3abca4ce1
 linux/stop-while-launching-confirmation--light.png c69ad2a15ca5895df3b8210bd7b667133e2cd65d
 linux/switch--dark.png 7b2651bfe584447fd4daea73e59508a1dac0cd54
 linux/switch--light.png c9201c7be7cddf684884b2764fa0365e33df51d5
-linux/tab-only-stop-confirmation--dark.png cb542129e5181851d22c3c0076d7f9ada4c1c551
-linux/tab-only-stop-confirmation--light.png e2db64f28886fe4998f4a33935e3a1fc2b3fe793
+linux/tab-only-stop-confirmation--dark.png 32c7739a6e31f98d5f87ebfe07d27e22b1d337de
+linux/tab-only-stop-confirmation--light.png 76c666aeffe118e1634470cfa5304434036d5029
 linux/tab-strip--dark.png 96bdfde8dfff295c92ec1f824c750bcaf058a13c
 linux/tab-strip--light.png 9f909e41b6604fa2551fdad6a8c3d28da18d6b38
 linux/template-custom-yolo-refusal--dark.png 19c818cc7f44988136ef71ee25b09a1abac5dca9
