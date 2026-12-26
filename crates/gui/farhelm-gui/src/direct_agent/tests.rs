@@ -1141,7 +1141,11 @@ fn a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one(cx: &mut TestA
         [false, false],
         "the premise: both are guessed bound for the agent"
     );
-    h.fake().output(turn_one_done());
+    h.fake().output(DirectAgentOutput::TurnFinished {
+        turn: 1,
+        stop_reason: StopReason::Superseded,
+        finished_at_ms: None,
+    });
     h.send_ours(user_prompt("first"));
     assert_eq!(h.in_flight(), ["second"]);
     h.fake().output(DirectAgentOutput::TurnStarted {
@@ -1150,8 +1154,8 @@ fn a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one(cx: &mut TestA
     });
     h.fake().output(DirectAgentOutput::TurnFinished {
         turn: 2,
-        stop_reason: StopReason::EndTurn,
-        finished_at_ms: Some(1),
+        stop_reason: StopReason::Superseded,
+        finished_at_ms: None,
     });
     h.send_ours(user_prompt("second"));
     assert!(h.in_flight().is_empty());

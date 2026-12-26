@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-F20D9) An overtaken turn (`superseded`) draws no completion row, and its work group keeps its counts
+  with no time and no `N unfinished`. The 2026-12-24 decision that `Turn complete` goes once a prompt follows still
+  holds, and so does its effect on the count of new lines (R-Q76YA). From plan `chat-malformed-requests-and-transcript`.
 - 2026-12-26 (R-K1HWE): the form and permission bar share a presentation guard so the time they accept an answer and the
   time they look ready can't drift apart. A cover before presentation also cancels the tab reveal.
 - 2026-12-11 (R-Q76YA): sending `/clear` sets following, as sending a prompt does, so the cleared conversation opens at

@@ -3272,14 +3272,14 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
 /// would wait forever. The agent takes a prompt during a turn instead, so
 /// the driver sends it at once (`CONTRACT.md`, R-S4ME6), and the stream
 /// must still read as one turn after another: the old turn ends as
-/// finished in the same step the new one starts, with no idle moment for
+/// superseded in the same step the new one starts, with no idle moment for
 /// a viewer to sound a turn-finished cue on, and the commands keep
 /// running.
 ///
 /// Specified: the opened session's meta says the agent takes prompts
 /// mid-turn. A prompt during turn 1 goes to the agent at once; that one
-/// step produces exactly `TurnFinished` for turn 1 (`EndTurn`, at the
-/// step's time), the new `UserPrompt`, and `TurnStarted` for turn 2, and
+/// step produces exactly `TurnFinished` for turn 1 (`Superseded`, without
+/// a finish time), the new `UserPrompt`, and `TurnStarted` for turn 2, and
 /// no `ToolCallFinished` for the running tool call. The agent's late
 /// answer to turn 1 changes nothing; the tool call finishes later under
 /// turn 2 with its own outcome, and turn 2's answer ends turn 2.
@@ -3308,8 +3308,8 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
         [
             DirectAgentOutput::TurnFinished {
                 turn: 1,
-                stop_reason: StopReason::EndTurn,
-                finished_at_ms: Some(sent_at),
+                stop_reason: StopReason::Superseded,
+                finished_at_ms: None,
             },
             DirectAgentOutput::UserPrompt {
                 text: "now check it".to_string(),
@@ -3350,6 +3350,24 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
         agent.events.last(),
         Some(&DirectAgentOutput::TurnFinished {
             turn: 2,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: Some(agent.now),
+        })
+    );
+}
+
+/// Only the supervisor knows when a prompt overtook an open turn. The same word in an agent's reply
+/// takes the usual unknown-reason fallback and still dates the end of the turn.
+#[test]
+fn an_agent_cannot_report_supersession() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("one")).expect("one");
+    agent.answer("session/prompt", json!({ "stopReason": "superseded" }));
+    assert_eq!(
+        agent.events.last(),
+        Some(&DirectAgentOutput::TurnFinished {
+            turn: 1,
             stop_reason: StopReason::EndTurn,
             finished_at_ms: Some(agent.now),
         })
@@ -4364,8 +4382,8 @@ fn prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent() {
     assert!(agent.driver.queued_prompts().is_empty());
     assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
         turn: 1,
-        stop_reason: StopReason::EndTurn,
-        finished_at_ms: Some(agent.now),
+        stop_reason: StopReason::Superseded,
+        finished_at_ms: None,
     }));
 
     let second = agent.expect_request("session/prompt");
@@ -4393,7 +4411,7 @@ fn prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent() {
 ///
 /// Specified: a prompt held behind a pending permission request goes as
 /// soon as a gap withdraws the request, ending the uncertain turn as
-/// finished; a further prompt during that new turn goes at once too.
+/// superseded. A further prompt during that new turn goes at once too.
 #[test]
 fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
     let mut agent = Agent::new(plan());
@@ -4408,7 +4426,7 @@ fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
         event,
         DirectAgentOutput::TurnFinished {
             turn: 1,
-            stop_reason: StopReason::EndTurn,
+            stop_reason: StopReason::Superseded,
             finished_at_ms: None,
         }
     )));

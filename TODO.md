@@ -397,19 +397,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
   `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
-- **Cancel chat permission requests with blank choice labels or missing, empty, or duplicate answer IDs.** Cancel any
-  permission request in the chat interface whose answer choices include a missing, empty, or whitespace-only label, or a
-  missing, empty, or duplicate agent answer identifier, explaining why. Apply the same check when restoring saved
-  permission requests after an update (cancelling the unusable request while leaving the rest of the conversation open).
-  From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
-
-- **Recognize damaged chat permission and form requests even when their ID follows the body.** Recognize damaged
-  permission requests and form questions by their request type even when their identifying number appears after the
-  damaged body, giving them the uncapped unreadable-message warning and letting one press of **Interrupt** end the
-  affected turn in Farhelm without waiting for the agent, while leaving ordinary damaged updates unchanged. Consider
-  also treating trailing non-whitespace bytes after a complete ordinary update on the same line as a damaged message.
-  From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
-
 - **Refuse chat Restart or Restart with… when the agent returns an explicit unreadable conversation ID.** Keep allowing
   an agent to omit its conversation identifier on resume/load (assuming it stayed on the requested conversation), but
   refuse the start when the agent returns an explicit non-text value instead of quietly treating it as omitted. From
@@ -459,20 +446,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     approval prompts separate and complete. From plan `direct-transcript-reads-right`.
 
   Plan: `plans/queue/chat-shortened-file-edits.md`.
-
-- **Recognize tilde code fences (`~~~`) in chat replies.** Render and copy code blocks fenced with three or more tildes
-  verbatim like backtick fences, requiring the matching fence character (and at least as many characters) to close and
-  keeping the single-line rule so a line like `~~~cargo test~~~` stays visible as literal text
-  (`review_feedback_queue/one-line-code-fence-hides-reply-text.md`). Do not add 4-space indented code blocks or run a
-  wider Markdown audit. From plan `direct-transcript-reads-right`. Plan:
-  `plans/queue/chat-malformed-requests-and-transcript.md`.
-
-- **Report overtaken turns truthfully in the chat view instead of showing `Worked for ...`.** Have the supervisor
-  preserve and report when a newer prompt overtook an open turn instead of emitting a normal finish. An overtaken turn
-  keeps a neutral work summary (such as `3 reads · 1 command`) with no `Worked for ...` completion time, keeps tools
-  still running from that earlier turn shown as active rather than labeled `unfinished`, and updates those tool rows in
-  place as results arrive, including across reconnects. From plan `direct-transcript-reads-right`. Plan:
-  `plans/queue/chat-malformed-requests-and-transcript.md`.
 
 - **Keep keyboard focus across waiting approval cards and add a global shortcut to reach them.** When working on an
   approval card from the keyboard and it closes while another waiting request opens in its place, keep keyboard focus on

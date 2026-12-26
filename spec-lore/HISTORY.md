@@ -9,6 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-7SXR6, R-P2FZ3, R-3WY57) The maintainer authorized this change when planning
+  `chat-malformed-requests-and-transcript` for the TODO "Report overtaken turns truthfully in the chat view". Farhelm
+  reports the turn a newer prompt overtook as overtaken. Its work keeps plain counts and no completion time, and tools
+  still running from it stay active. This supersedes "as finished" in the wording approved on 2026-12-10 and the part of
+  the 2026-12-24 decision on `Turn complete` that left the stream unchanged. The row still goes whenever a prompt comes
+  right after the turn, which also keeps conversations saved before this change from showing it falsely.
+
 - 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
   the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm

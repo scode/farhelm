@@ -727,8 +727,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
   waiting, ended, backpressured, or unreadable (detail).
-- R-S4ME6: To mid-turn-capable agents, a prompt during a turn ends the open turn in the same step and starts the new one
-  (carrying over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
+- R-S4ME6: To mid-turn-capable agents, a prompt during a turn ends the open turn as superseded (with no
+  `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
+  permission request or a form is pending or after a cancel (detail).
 - R-ACCKR: Prompts the agent cannot take yet wait in one first-in, first-out queue in the runtime (up to 16 prompts and
   128 KiB, refusing past either). Each keeps one ID across queue updates, release and adoption. Every change reaches
   live viewers as one whole-queue update. Record every open prompt and the 64 most recently accepted settled ones by
@@ -2199,11 +2200,11 @@ Whether an agent takes a prompt while a turn is open is its protocol adapter's a
 and advertised in the session's metadata, where a conversation clear (R-BWGME) keeps it; the runtime reads its own
 decision back from there, so a session restored from a checkpoint written before the flag existed keeps queueing until
 its next start or Restart. Such a prompt is checkpointed before it is sent, like any other (R-650Q4). The open turn ends
-as finished (`end_turn`) in the step that sends the prompt, right before the prompt's `UserPrompt` and its turn's
-`TurnStarted`, so the session goes from Running to Running with no Idle between (R-N0Z5E) and sounds no turn-finished
-cue. The open turn's running tool calls are not reported cancelled: the agent keeps the commands it left running, and
-their end arrives under the new turn. The agent's later answer to the ended turn's prompt can show that it read a prompt
-(R-ACCKR). It never ends the new turn.
+as superseded (`superseded`, with no `finished_at_ms`) in the step that sends the prompt, right before the prompt's
+`UserPrompt` and its turn's `TurnStarted`, so the session goes from Running to Running with no Idle between (R-N0Z5E)
+and sounds no turn-finished cue. The open turn's running tool calls are not reported cancelled: the agent keeps the
+commands it left running, and their end arrives under the new turn. The agent's later answer to the ended turn's prompt
+can show that it read a prompt (R-ACCKR). It never ends the new turn.
 
 Delivery of held prompts below excludes any taken back by a viewer (R-HCKBW). Nothing goes mid-turn while a permission
 request or a form (R-FW5K0) is pending, since the user answers it first and nobody has checked what an agent does with a
@@ -2211,7 +2212,7 @@ prompt during one, and since ending the turn would withdraw the form unanswered;
 asked of the user is pending (answered, taken back by the agent, cancelled by a stop (R-HCKBW), or withdrawn by an
 output gap or the turn's end). Once the session is ready, a request the agent makes with no turn open holds prompts the
 same way until it is answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Nothing goes after a cancel was sent on the
-turn either: the turn must end as cancelled when the agent says so, not as finished under a newer prompt; held prompts
+turn either: the turn must end as cancelled when the agent says so, not as superseded under a newer prompt; held prompts
 go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is what a cancel already
 does to one, and either way its late answer can count only as evidence of a read (R-ACCKR). Prompts that arrive while
 the session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready. A
@@ -2227,6 +2228,7 @@ still queued (R-HCKBW). The runtime never reorders or takes back a prompt alread
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_cannot_report_supersession,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waits_for_a_permission_request_made_between_turns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::prompts_wait_behind_a_form_and_follow_its_answer,
