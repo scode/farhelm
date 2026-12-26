@@ -349,6 +349,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing. That `/clear` discards at once and without a confirmation (2026-12-11) stays. Source: triage outcome
   `trailing-enter-clear-acts-on-unseen-reconnect.md` ("Ignore stray input everywhere"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-QHC43, R-ATSYP): the maintainer decided that Farhelm's `/clear` starts a new conversation or does
+  nothing, and says what is in the way. It never discards a waiting message. Escape is the way to stop first. This
+  replaces the choice of 2026-12-11 that `/clear` discards waiting prompts without confirmation, even if the new
+  conversation is refused or fails, the sentence approved word for word on 2026-12-13 that it discards on the host
+  alone, and what the entry above kept of them. The refusal until the conversation has been on screen stays, and so does
+  the queue's place on the host. The reason of 2026-12-11, that a prompt for the old conversation could go to the new
+  one without its context, is met by refusing while one waits. Source: `efforts/direct-agent-slash-and-clear.md`, plan
+  `stop-first-then-clear`.
 - 2026-12-24 (R-ZSN74, R-AGMPB, R-CGF1W, R-HE8FA): the maintainer decided that deleting a sandbox keeps a snapshot that
   a recipe uses as its base. The rules used to take every snapshot of the sandbox, and the recipe then failed at its
   next rebuild. The accepted price is that the kept snapshot still costs money. The questions state the exception

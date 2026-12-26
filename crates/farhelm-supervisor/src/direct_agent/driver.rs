@@ -126,9 +126,9 @@ pub(crate) enum OutboundKind {
     PermissionAnswer,
     /// The user's cancel of a turn.
     Cancel,
-    /// The mid-run `session/new` requested by `/clear`. Discarding prompts
-    /// alone sends no message (R-BWGME). Unlike [`OutboundKind::Protocol`],
-    /// it is the user's request and its loss calls for a warning (R-650Q4).
+    /// The mid-run `session/new` requested by `/clear` (R-BWGME). Unlike
+    /// [`OutboundKind::Protocol`], it is the user's request and its loss
+    /// calls for a warning (R-650Q4).
     /// Written from checkpoint format 2 on.
     NewConversation,
     /// A step setting up the fresh conversation a clear opened (Guarded's
@@ -207,19 +207,17 @@ pub(crate) struct Effects {
     /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
     /// new conversation. A refused opening keeps the old transcript.
     pub(crate) fresh_transcript: bool,
-    /// The step took prompts out of the queue at the user's request: a
-    /// `/clear` discarded them (R-BWGME) or a viewer took one back
-    /// (R-HCKBW). The step's queue update says so live, but the removal
+    /// The step took a prompt out of the queue at the user's request: a
+    /// viewer took it back (R-HCKBW). The step's queue update says so live, but the removal
     /// sends the agent nothing and can be lost before the host accepts a
     /// checkpoint holding it, in which case a core rebuilt from the stored
-    /// checkpoint still holds the prompts and may send them (R-650Q4). So
+    /// checkpoint still holds the prompt and may send it (R-650Q4). So
     /// the runtime shows viewers nothing of this step or any later one
     /// until a checkpoint holding it is accepted, and warns if the core is
     /// replaced first. Prompts dropped because the run cannot send them are
     /// not this: nothing the user asked for is undone if that is lost.
-    /// Both kinds reach viewers the same way, as the step's live queue
-    /// update on their existing attachment (`CONTRACT.md`, R-ZE9PQ), so the
-    /// runtime need not know which it was.
+    /// It reaches viewers as the step's live queue update on their existing
+    /// attachment (`CONTRACT.md`, R-ZE9PQ).
     pub(crate) queue_removed: bool,
     /// The agent broke the protocol so that nothing more can safely be said
     /// to it, and why, for the run's error. The runtime treats its output
@@ -339,8 +337,7 @@ pub(crate) enum DriverPhase {
     /// conversation the user asked for mid-run (`/clear`) is being opened
     /// and set up: the session stays Idle through it (no Running flicker,
     /// no checkout-preparation notices, never an early end), though the
-    /// driver holds prompts until the new conversation is ready unless a
-    /// later `/clear` discards them.
+    /// driver holds prompts until the new conversation is ready.
     Ready,
     /// The run failed to start, for good: the handshake or the session could
     /// not be opened, a named start or a Restart could not continue its
@@ -439,9 +436,8 @@ pub(crate) trait DirectAgentDriver: Send {
     );
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
-    /// nothing sent or discarded. A `/clear` that only discards queued
-    /// prompts succeeds so the runtime applies and checkpoints the change.
-    /// A fresh conversation opens and sets up from the same launch `plan`.
+    /// nothing sent or changed. A fresh conversation (`/clear`) opens and
+    /// sets up from the same launch `plan`.
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -549,8 +545,7 @@ pub(crate) trait DirectAgentDriver: Send {
     ///
     /// A prompt joins on a viewer's or another agent's send, and leaves on
     /// delivery (`UserPrompt` and `TurnStarted`), on a failure that
-    /// prevents delivery, when `/clear` discards it or when a viewer takes
-    /// it back. Every one of those changes emits a `QueueUpdated` holding
+    /// prevents delivery, or when a viewer takes it back. Every one of those changes emits a `QueueUpdated` holding
     /// this whole list, in the same step. A re-adoption compares this list
     /// with the restored driver's, by text and attachments alone (a
     /// restored driver gives its prompts fresh ids), to warn about queued

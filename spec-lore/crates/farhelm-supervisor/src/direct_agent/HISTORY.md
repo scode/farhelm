@@ -602,3 +602,10 @@ cited rule; nothing here is a current rule.
 - 2026-12-24 (R-ZE9PQ): the host shows what it waits for between turns, because a stop has to name it and the app could
   not see it. A stop that meant "whatever is in the way" was rejected: it would also refuse a permission request that
   arrived a moment ago. Source: plan `stop-first-then-clear`.
+- 2026-12-24 (R-BWGME, R-650Q4, R-D4659, R-S4ME6, R-PS4ZX, R-ZE9PQ, R-ACCKR, R-05KGH, R-4TAK1): a conversation clear no
+  longer discards queued prompts. It is refused while anything runs or waits, which replaces the discard of 2026-12-11
+  (root history, R-QHC43). With no discard there is no count to carry into the new transcript. A retraction is now the
+  only removal that a checkpoint has to hold before viewers see it. Source: `efforts/direct-agent-slash-and-clear.md`,
+  plan `stop-first-then-clear`.
+- 2026-12-24 (R-HCKBW): a refused clear reaches its sender as an event of its own, since the app has emptied the message
+  box by then and has to know that the command should come back. Source: plan `stop-first-then-clear`.

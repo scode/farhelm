@@ -8162,9 +8162,10 @@ fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext)
 
 /// R-A70GF names a send outstanding at a `/clear` as uncertain when the next snapshot shows it neither sent nor held,
 /// and that note is all the user has to decide whether to send it again; a parked surface released once its work
-/// settled would take the note away unread. Specified: with a's agent ready, "first" sent and a `/clear` dispatched
-/// before its echo, a switch to b parks the surface; a's link drops and comes back to the same run with no trace of the
-/// prompt; the surface then holds no submitted work but names the uncertain send, and its stream stays attached.
+/// settled would take the note away unread. Specified: with a's agent ready, "first" sent and stopped and a `/clear`
+/// dispatched before its echo, a switch to b parks the surface; a's link drops and comes back to the same run with no
+/// trace of the prompt; the surface then holds no submitted work but names the uncertain send, and its stream stays
+/// attached.
 #[gpui::test]
 fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppContext) {
     let (mut window, agents) = open_direct(cx, &[]);
@@ -8184,6 +8185,8 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
         ["first"],
         "the premise: on its way"
     );
+    // `/clear` waits for a busy agent to be stopped, and goes past a prompt only after Escape has asked for that.
+    keys(window.cx, "escape");
     window.cx.simulate_input("/clear");
     settle(window.cx);
     keys(window.cx, "enter");

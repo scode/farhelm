@@ -54,7 +54,9 @@
 //! sent with (`DirectAgentOutput::PromptRefused`), so the app can hand back
 //! exactly that prompt. A refused answer to a question is named by the
 //! question and the submission (`DirectAgentOutput::QuestionResponseRefused`),
-//! so the app can unlock exactly the form that sent it. Any other refused
+//! so the app can unlock exactly the form that sent it. A refused `/clear`
+//! has no ID but an event of its own (`DirectAgentOutput::ClearRefused`), so
+//! the app can give the command back. Any other refused
 //! input is a notice of its own kind (`NoticeKind::InputRefused`), so the
 //! app can tell it from the warnings the conversation keeps.
 //!
@@ -73,7 +75,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use farhelm_proto::direct_agent::{
-    DirectAgentError, DirectAgentInput, DirectAgentOutput, NoticeKind,
+    DirectAgentError, DirectAgentInput, DirectAgentOutput, NoticeKind, clear_refused,
 };
 use farhelm_proto::{ControlMsg, DetachCode, Frame};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -113,6 +115,9 @@ enum Refused {
         request_id: String,
         submission_id: String,
     },
+    /// A `/clear`. The kind alone names it: only one can be under way, and
+    /// giving the command back twice harms nothing.
+    Clear,
     /// Any other input. None has a name to give.
     Other,
 }
@@ -136,15 +141,17 @@ impl Refused {
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
-            | DirectAgentInput::NewConversation
             | DirectAgentInput::RetractQueued { .. } => Refused::Other,
+            DirectAgentInput::NewConversation => Refused::Clear,
         }
     }
 }
 
 impl Refusal {
-    /// What the viewer is told: the refused input by its own ID, or a
-    /// notice that some input was refused when it has none.
+    /// What the viewer is told: the refused input by its own ID, a refused
+    /// `/clear` as such, or a notice that some input was refused when it has
+    /// no name. A clear's reason comes in one sentence saying that nothing
+    /// was cleared, whether the driver refused it or it never got that far.
     fn into_output(self) -> DirectAgentOutput {
         let text = self.reason;
         match self.of {
@@ -156,6 +163,9 @@ impl Refusal {
                 request_id,
                 submission_id,
                 text,
+            },
+            Refused::Clear => DirectAgentOutput::ClearRefused {
+                text: clear_refused(&text),
             },
             Refused::Other => DirectAgentOutput::Notice {
                 kind: NoticeKind::InputRefused,
@@ -729,9 +739,11 @@ mod tests {
     /// prompt nobody refused.
     ///
     /// Specified: when the runtime refuses a prompt, its viewer gets one
-    /// `PromptRefused` with that prompt's ID and the reason. When it refuses
-    /// any other input, the viewer gets that reason as an `InputRefused`
-    /// notice, never as a warning, which would read as one the conversation
+    /// `PromptRefused` with that prompt's ID and the reason. A refused
+    /// `/clear` comes back as one `ClearRefused` that says so before the
+    /// reason, or the app would not know to give the command back. When it
+    /// refuses any other input, the viewer gets that reason as an
+    /// `InputRefused` notice, never as a warning, which would read as one the conversation
     /// keeps. Neither ends the attachment.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_prompt_is_named_and_other_refused_input_is_a_notice() {
@@ -761,6 +773,13 @@ mod tests {
                 }]
             );
         }
+        send(&harness, DirectAgentInput::NewConversation);
+        assert_eq!(
+            harness.read_events(1).await,
+            [DirectAgentOutput::ClearRefused {
+                text: format!("The conversation was not cleared: {reason}"),
+            }]
+        );
         send(
             &harness,
             DirectAgentInput::Stop {
@@ -781,8 +800,8 @@ mod tests {
     ///
     /// Specified: with an input side made over another core than the
     /// runtime has now, a take-back shows the viewer nothing, a prompt comes
-    /// back refused by its ID, and an Allow and a cancel each come back as an
-    /// input refusal, all naming the reconnect. The attachment stays up. The
+    /// back refused by its ID, a `/clear` as a refused clear, and an Allow and
+    /// a stop each come back as an input refusal, all naming the reconnect. The attachment stays up. The
     /// refusals arriving in that order, with none before the prompt's, is
     /// what shows that the take-back gave none.
     #[tokio::test]
@@ -799,6 +818,7 @@ mod tests {
                 recordings: Vec::new(),
                 prompt_id: "prompt-1".to_string(),
             },
+            DirectAgentInput::NewConversation,
             DirectAgentInput::RespondPermission {
                 request_id: "p0".to_string(),
                 option_id: "o0".to_string(),
@@ -813,11 +833,14 @@ mod tests {
                 .expect("a refusal is not an error of the attachment");
         }
         assert_eq!(
-            harness.read_events(3).await,
+            harness.read_events(4).await,
             [
                 DirectAgentOutput::PromptRefused {
                     prompt_id: "prompt-1".to_string(),
                     text: stale.to_string(),
+                },
+                DirectAgentOutput::ClearRefused {
+                    text: format!("The conversation was not cleared: {stale}"),
                 },
                 refused(stale),
                 refused(stale),

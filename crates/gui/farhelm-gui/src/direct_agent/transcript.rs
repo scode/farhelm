@@ -1147,6 +1147,7 @@ impl Transcript {
             | DirectAgentOutput::PendingChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
             | DirectAgentOutput::PromptRefused { .. }
+            | DirectAgentOutput::ClearRefused { .. }
             | DirectAgentOutput::QuestionResponseRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
@@ -1449,9 +1450,10 @@ impl Transcript {
                     self.refused.clear();
                 }
             }
-            // The user reads why their prompt was refused where the refusal of any other input shows. As an item it is
-            // the same thing: the view settles the prompt it names.
-            DirectAgentOutput::PromptRefused { text, .. } => self.push(Item::Notice {
+            // The user reads why their prompt or `/clear` was refused where the refusal of any other input shows. As an
+            // item it is the same thing: the view settles the prompt it names, and gives the command back.
+            DirectAgentOutput::PromptRefused { text, .. }
+            | DirectAgentOutput::ClearRefused { text } => self.push(Item::Notice {
                 kind: NoticeKind::InputRefused,
                 text,
             }),
@@ -6459,7 +6461,7 @@ mod tests {
     /// Spec: a ready snapshot holding `a` and `b` lists both with their ids; an update adding `c` lists all three; an
     /// update dropping `a` followed by `a`'s `UserPrompt` and `TurnStarted` leaves `b` and `c` with their ids, and `a`
     /// as the last prompt; a `UserPrompt` with `c`'s text leaves `c` held; an update naming `b` as retracted leaves `c`;
-    /// an empty update (a `/clear`'s discard) leaves none; an update adding `d` and then `Exited` leaves none.
+    /// an empty update leaves none; an update adding `d` and then `Exited` leaves none.
     #[test]
     fn held_prompts_follow_the_supervisors_queue_updates() {
         let mut transcript = Transcript::default();

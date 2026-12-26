@@ -36,7 +36,7 @@
 //! one lost to a broken stdin is shown to the user as a notice, and handed
 //! to the driver to settle what waited for its answer (a clear, R-BWGME).
 //! Input changes that never made it into an accepted checkpoint can be
-//! lost, including a discard with no outbound message. Only a live
+//! lost, including a take-back with no outbound message. Only a live
 //! replacement has the old core to warn from
 //! ([`Core::warn_about_lost_input`]).
 //!
@@ -110,11 +110,10 @@
 //!
 //! ## Publishing a removal from the queue (R-650Q4)
 //!
-//! A `/clear` that discards waiting prompts, and a viewer taking one back
-//! (`DirectAgentInput::RetractQueued`), remove prompts from the queue and
-//! send the agent nothing. A core rebuilt from a checkpoint taken before
-//! the removal still holds those prompts and will send them in turn. So a
-//! removal is held back the same way a cleared conversation is: the step
+//! A viewer taking a prompt back (`DirectAgentInput::RetractQueued`)
+//! removes it from the queue and sends the agent nothing. A core rebuilt
+//! from a checkpoint taken before the removal still holds that prompt and
+//! will send it in turn. So a removal is held back the same way a cleared conversation is: the step
 //! asks for a checkpoint at once, and its events, and every later step's,
 //! reach no viewer until the host accepts one holding it
 //! (`Core::queue_change_unsaved`); a new attach is refused meanwhile, since
@@ -636,8 +635,7 @@ pub(crate) struct Core {
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
     /// The next flush should checkpoint at once, even when the input
-    /// changed only the queue (adding a prompt, discarding or retracting
-    /// one).
+    /// changed only the queue (adding a prompt or retracting one).
     urgent: bool,
     /// The transcript was replaced since viewers last caught up, which no
     /// live event can take back, so they need a new snapshot
@@ -650,7 +648,7 @@ pub(crate) struct Core {
     /// no position in the host's input stream.
     next_input_seq: u64,
     /// Sequence of the latest removal from the queue at the user's request
-    /// (a `/clear`'s discard or a retraction, `Effects::queue_removed`)
+    /// (a retraction, `Effects::queue_removed`)
     /// that no checkpoint the host accepted holds yet. Its checkpoint
     /// covers all earlier ones too. Until then nothing reaches viewers and
     /// an attach is refused (module docs, "Publishing a removal from the
@@ -661,7 +659,7 @@ pub(crate) struct Core {
     /// The recovery warnings this core was given when it replaced a live
     /// one ([`Self::warn_about_lost_input`], R-650Q4): each lost message,
     /// each queued prompt the stored checkpoint missed, and the risk that a
-    /// discarded or retracted prompt is sent after all. They went into the transcript
+    /// retracted prompt is sent after all. They went into the transcript
     /// the checkpoint restored, so if an opening inherited on adoption then
     /// replaces that transcript (its answer replayed from the journal, or
     /// still to come), each is issued again in the new one, or no viewer
@@ -1662,7 +1660,7 @@ impl Core {
     // ---- Input -------------------------------------------------------------
 
     /// What a viewer (or a prompt delivered for another agent) asks of the
-    /// agent. An `Err` is a refusal with nothing sent or discarded.
+    /// agent. An `Err` is a refusal with nothing sent or changed.
     ///
     /// A retraction is taken whatever else holds input back: it sends the
     /// agent nothing, so it cannot grow the write-ahead record that
@@ -1779,7 +1777,8 @@ impl Core {
 
     /// Warn from the live core we replaced (R-650Q4). Even if the host
     /// stored the checkpoint, its reply may have been lost. In particular
-    /// a retry of `/clear` could discard prompts sent since the first try.
+    /// a lost `/clear` may have run, and another would leave the
+    /// conversation it opened.
     ///
     /// Each warning is a separate notice, one per lost message or prompt,
     /// and each is kept for [`Self::repeat_recovery_warnings`]: an inherited
@@ -1796,7 +1795,7 @@ impl Core {
         let mut warnings = Vec::new();
         for kind in old.unrecorded_user_messages() {
             let advice = if kind == OutboundKind::NewConversation {
-                "Check the conversation and queue before using /clear again."
+                "Check the conversation before using /clear again."
             } else {
                 "Send it again if the agent did not act on it."
             };
@@ -1812,15 +1811,13 @@ impl Core {
                     .to_string(),
             );
         }
-        // An older checkpoint can put a discarded or retracted prompt back
-        // in the queue. Viewers were never shown the removal (it waited for
-        // a checkpoint), but the user asked for it, and the prompt may now
-        // be sent: the user needs this warning even if replay immediately
-        // sends the prompt into a fresh conversation.
+        // An older checkpoint can put a retracted prompt back in the queue. Viewers were never shown the removal (it
+        // waited for a checkpoint), but the user asked for it, and the prompt may now be sent: the user needs this
+        // warning even if replay immediately sends the prompt into a fresh conversation.
         if old.unsaved_queue_change.is_some() {
             warnings.push(
-                "The connection to the agent's host was lost. Prompts discarded by /clear or \
-                 taken back from the queue may still be sent. Check the current queue."
+                "The connection to the agent's host was lost. Prompts taken back from the queue \
+                 may still be sent. Check the current queue."
                     .to_string(),
             );
         }
@@ -1832,7 +1829,7 @@ impl Core {
 
     /// The host accepted the checkpoint taken at [`Self::input_mark`].
     /// Input can arrive while it is being encoded or sent, so neither an
-    /// intent nor a discard at or after `mark` is covered.
+    /// intent nor a retraction at or after `mark` is covered.
     pub(crate) fn recorded_through(&mut self, mark: u64) {
         for intent in &mut self.intents {
             if intent.seq < mark {
@@ -2074,8 +2071,7 @@ impl Core {
         }
         for message in outbound {
             // Only one opening can be in flight (R-BWGME). Issuing
-            // our own means any inherited one is over. A discard alone
-            // doesn't tell us that.
+            // our own means any inherited one is over.
             if message.kind == OutboundKind::NewConversation {
                 self.repeat_recovery_warnings.clear();
             }
@@ -3647,8 +3643,8 @@ impl DirectAgentHandle {
     /// receiver closes on re-adoption,
     /// transcript replacement, a host found unusable for good or gone, or
     /// runtime closure; reattach for the current transcript and queue. A
-    /// change to the queue, a `/clear`'s discard included, arrives on it as
-    /// a live queue update instead (R-ZE9PQ).
+    /// change to the queue arrives on it as a live queue update instead
+    /// (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<
@@ -4043,9 +4039,8 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
 ///
 /// A `session/load` replay starting or failing and a fresh conversation
 /// replace the transcript, which no live event can do (R-6A50T), so they
-/// end the old receivers and each viewer attaches again. A `/clear`'s
-/// discard and a retraction do not: their live queue update carries the
-/// change (R-ZE9PQ). Taking the snapshot under this same lock keeps a new
+/// end the old receivers and each viewer attaches again. A retraction does
+/// not: its live queue update carries the change (R-ZE9PQ). Taking the snapshot under this same lock keeps a new
 /// viewer from subscribing to the channel that served the old state
 /// (R-05KGH).
 ///
@@ -5111,7 +5106,7 @@ fn apply_event(
 }
 
 /// Checkpoint when new messages were given positions or the user changed
-/// state, including a discard alone (R-QNCX4). Then send the next message
+/// state, including a retraction alone (R-QNCX4). Then send the next message
 /// if the connection may send one (one `Input` unacknowledged at a time,
 /// R-2EFTN's recipe, which `hosts::agent_client` documents).
 /// The checkpoint's acceptance is awaited

@@ -156,36 +156,36 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 
 Beyond R-PXT0D (input is never resent): a prompt is sent once, stamped for the attachment that was live, and shows as
 `sending…` until the supervisor answers: its `UserPrompt` (it went to the agent) or a live queue update listing it (the
-supervisor holds it, and it shows as queued until a later update leaves it out: it went to the agent, a clear discarded
-it (R-BWGME), or it was taken back), or a refusal naming it (it was not taken). Several prompts can be on their way at
-once, and none holds up another. When the attachment ends first, a prompt's fate is unknown, and only the next
-attachment's snapshot can settle it: it was delivered if the snapshot's transcript has a prompt with its ID, held if the
-snapshot's queue does; the rest are unsent, and the surface puts the oldest of them back in an empty editor (no text,
-attachment chips, upload or history walk under way: chips alone are a draft it never overwrites) with its attachment
-chips, each under the name it showed when sent, its recordings (R-Q6JN1) and a note, or otherwise names it in the note,
-and keeps the others in the prompt history with a count in the note, so the user decides whether to send each again. A
-prompt that had files but no text has nothing for the history to recall (R-F8PMQ): a note still names or counts it and
-its files, but never says that it is in the history or that Up recalls it. The prompt history keeps text alone, so the
-note says how many attached files did not come back, except that a note quoting a prompt leaves that out on a closed
-surface, which takes no files (R-1S9PD). A note that quotes a prompt and counts others gives the count first, since the
-note is cut to two lines and a long prompt would hide it. In a narrow pane the words before the quote can then push the
-quote out of view, leaving it to the note's accessible name. On a closed surface no note offers Up or re-attaching. A
-retraction the reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes
-back to the editor (its chips named after their host files, since the host's queue doesn't carry the names the app
-showed) only when the snapshot shows the whole transcript of this conversation with no prompt of its ID there or in the
-queue. A prompt shown in either needs nothing. Any other is named, or, when the run is closed, named as dropped. A
-`/clear` from another viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent
-before it, so such a retraction then comes back into the editor under the unconfirmed note though it went: an accepted
-gap. A prompt still on its way when the supervisor echoes or queues a later one sent on the same attachment was refused,
-since the supervisor handles one attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`,
-R-HCKBW): it is handed back the same way, with a note saying the host did not take it. This covers a refusal dropped
-past the backlog. A later prompt's refusal says nothing about an earlier one, which may have run, since a refusal can
-overtake that prompt's answer (R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note,
-which accounts for each that is not back in the editor, except when their own run closes, where the note speaks only for
-the prompts lost with it (below). A later refusal and the recovery note remain independently readable beside the editor
-even with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been
-discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and
-leave the draft alone.
+supervisor holds it, and it shows as queued until a later update leaves it out: it went to the agent, or it was taken
+back), or a refusal naming it (it was not taken). Several prompts can be on their way at once, and none holds up
+another. When the attachment ends first, a prompt's fate is unknown, and only the next attachment's snapshot can settle
+it: it was delivered if the snapshot's transcript has a prompt with its ID, held if the snapshot's queue does; the rest
+are unsent, and the surface puts the oldest of them back in an empty editor (no text, attachment chips, upload or
+history walk under way: chips alone are a draft it never overwrites) with its attachment chips, each under the name it
+showed when sent, its recordings (R-Q6JN1) and a note, or otherwise names it in the note, and keeps the others in the
+prompt history with a count in the note, so the user decides whether to send each again. A prompt that had files but no
+text has nothing for the history to recall (R-F8PMQ): a note still names or counts it and its files, but never says that
+it is in the history or that Up recalls it. The prompt history keeps text alone, so the note says how many attached
+files did not come back, except that a note quoting a prompt leaves that out on a closed surface, which takes no files
+(R-1S9PD). A note that quotes a prompt and counts others gives the count first, since the note is cut to two lines and a
+long prompt would hide it. In a narrow pane the words before the quote can then push the quote out of view, leaving it
+to the note's accessible name. On a closed surface no note offers Up or re-attaching. A retraction the reattach cut off
+is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor (its chips named
+after their host files, since the host's queue doesn't carry the names the app showed) only when the snapshot shows the
+whole transcript of this conversation with no prompt of its ID there or in the queue. A prompt shown in either needs
+nothing. Any other is named, or, when the run is closed, named as dropped. A `/clear` from another viewer during the
+reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a retraction then comes
+back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on its way when the
+supervisor echoes or queues a later one sent on the same attachment was refused, since the supervisor handles one
+attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the
+same way, with a note saying the host did not take it. This covers a refusal dropped past the backlog. A later prompt's
+refusal says nothing about an earlier one, which may have run, since a refusal can overtake that prompt's answer
+(R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note, which accounts for each that is
+not back in the editor, except when their own run closes, where the note speaks only for the prompts lost with it
+(below). A later refusal and the recovery note remain independently readable beside the editor even with the transcript
+scrolled away. After a dispatched `/clear` the transcript has been replaced, so a snapshot without a send that was still
+outstanding then doesn't show that it never went. When neither sent nor held in the snapshot, name it in the uncertainty
+note even for an empty editor and leave the draft alone.
 
 Accepted gap: a prompt saved without an ID can't be looked up, so its cut-off take-back is always named, or named as
 dropped on a closed run, even if the queue still lists it.
@@ -436,14 +436,14 @@ Farhelm inserts a voice preamble as literal prompt text (R-27FD6). Its unchanged
 a put-back prompt. Automatic submission bypasses the command menu entirely, even for `/clear`.
 
 While a form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and says to
-answer the question first. Farhelm's own commands still run. Over a form that opened by itself, Enter in the empty
-editor does nothing until the guard is over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands,
-or only moves into a form that has none, since nothing on that screen shows what Enter would agree to. In the form it
-goes to the next step, or submits where the screen has a Submit. Shift+Enter breaks a line in a text field without a
-format. The fallback hint promises a send and a cancelled turn, so it is left out for as long as a form waits, unless
-the slash-command menu is drawn.
+answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the host,
+which refuses them. Over a form that opened by itself, Enter in the empty editor does nothing until the guard is over
+(R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form that has none,
+since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or submits where the
+screen has a Submit. Shift+Enter breaks a line in a text field without a format. The fallback hint promises a send and a
+cancelled turn, so it is left out for as long as a form waits, unless the slash-command menu is drawn.
 
-enforced_by: test:tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
+enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:tests/questions.rs::the_key_hint_goes_while_a_form_waits,
 test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
@@ -604,9 +604,9 @@ scrollable details first so ordinary lists of answers still fit when they wrap. 
 they scroll separately (R-7Q1B1).
 
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
-prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is discarded or taken back,
-and one on its way shows `sending…` until its echo, the queue update that lists it, its refusal, or a new snapshot
-settles it (R-A70GF); the prompt strip counts the queued ones.
+prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
+its way shows `sending…` until its echo, the queue update that lists it, its refusal, or a new snapshot settles it
+(R-A70GF); the prompt strip counts the queued ones.
 
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch
@@ -837,7 +837,7 @@ test:transcript.rs::a_new_runs_answer_never_names_an_earlier_runs_request_under_
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
 test:transcript.rs::a_multi_line_title_heads_its_drawer_and_leads_its_body,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
-test:tests.rs::clear_leaves_the_count_to_the_host,
+test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued,
 test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,

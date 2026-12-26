@@ -35,16 +35,16 @@
 //!
 //! ## What a command does
 //!
-//! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` discards waiting prompts and asks
-//! the supervisor for a new conversation (R-QHC43). `/model` and `/effort` either fill the editor so the menu drills
-//! down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt. With the menu
-//! closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other `/something`
-//! (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An advertised command
-//! named as a built-in is therefore reachable only through the menu, where it is a row of its own after the built-ins:
-//! a click or Enter on its row, or Tab on it, whose completion Enter then sends as the agent's prompt even once the
-//! menu has closed ([`Completed`]). A prompt that went out and comes back (a history walk, a prompt put back after a
-//! reattach) is no typed text either: until its leading name is edited, Enter sends it as a prompt again, even when it
-//! reads as a built-in ([`put_back`]).
+//! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` asks the supervisor for a new
+//! conversation, or is refused while anything runs or waits (R-QHC43). `/model` and `/effort` either fill the editor so
+//! the menu drills down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt.
+//! With the menu closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other
+//! `/something` (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An
+//! advertised command named as a built-in is therefore reachable only through the menu, where it is a row of its own
+//! after the built-ins: a click or Enter on its row, or Tab on it, whose completion Enter then sends as the agent's
+//! prompt even once the menu has closed ([`Completed`]). A prompt that went out and comes back (a history walk, a
+//! prompt put back after a reattach) is no typed text either: until its leading name is edited, Enter sends it as a
+//! prompt again, even when it reads as a built-in ([`put_back`]).
 //!
 //! ## Whose command a row is
 //!
@@ -234,10 +234,10 @@ impl Builtin {
         }
     }
 
-    /// The menu cuts long rows at the edge. Keep the loss of queued prompts first so it survives that cut.
+    /// What the menu says the command does.
     fn description(self) -> &'static str {
         match self {
-            Builtin::Clear => "Discard queued prompts and start a new conversation if idle",
+            Builtin::Clear => "Start a new conversation",
             Builtin::Model => "Choose the agent's model",
             Builtin::Effort => "Choose the agent's reasoning effort",
         }
@@ -608,7 +608,7 @@ fn child_indexes(entries: &[Entry]) -> Vec<usize> {
 /// What running a row or an Enter on typed text asks the view to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Run {
-    /// Discard waiting prompts even if the agent cannot start a fresh conversation (R-QHC43).
+    /// Start a new conversation, or refuse and change nothing (R-QHC43).
     NewConversation,
     /// Put this text in the editor and leave it there: a value command without its value, whose choices the menu then
     /// lists.
@@ -803,8 +803,8 @@ pub(crate) enum Sent<'a> {
 /// or still queued) back in the editor (a history walk, a prompt put back after a reattach), with the record that keeps
 /// it a prompt: until its leading name is edited, Enter sends it to the agent again, never as one of Farhelm's own
 /// commands (R-P8XKC, R-51AQN). Without the record an agent's own `/clear`, sent as a prompt and then recalled or put
-/// back after a lost connection, would read as typed text, and Enter would run Farhelm's `/clear` and discard the
-/// queued prompts where the user meant to send it again. The record is `None` only for a prompt that does not start
+/// back after a lost connection, would read as typed text, and Enter would run Farhelm's `/clear` and leave the
+/// conversation where the user meant to send it again. The record is `None` only for a prompt that does not start
 /// with `/` and a name, which Enter reads as a prompt anyway.
 ///
 /// ## Where the name ends
@@ -1046,7 +1046,7 @@ pub(crate) fn put_back_draft(text: &str) -> (String, Option<Completed>) {
 /// closed (R-51AQN). Most agent commands close the menu as they complete, since the space after the name makes the
 /// draft no menu query, and that drops the highlighted row. Without this record Enter would read the draft as typed,
 /// and the agent's choice of name decides what that means: an advertised `clear ` (spaces are legal in a name)
-/// completes to `/clear  `, which trimming reads as Farhelm's `/clear`, discarding queued prompts where the user picked
+/// completes to `/clear  `, which trimming reads as Farhelm's `/clear`, leaving the conversation where the user picked
 /// a prompt for the agent.
 ///
 /// The leading name of a prompt that went out and that the view puts back in the editor (a history walk, a prompt put
@@ -1706,7 +1706,7 @@ impl Slash {
     /// The menu grows up from the editor, so a shorter list drawn that way can put Farhelm's `/clear` where the screen
     /// still shows an agent's command. A press therefore also needs the rows to have stood where they stand now ever
     /// since the frame on screen ([`Slash::drawn_rows_shown`]). A reconnect's transcript can be drawn early the same way
-    /// with every row left in place, and `/clear` would then discard the prompts of a conversation still to be shown, so
+    /// with every row left in place, and `/clear` would then leave a conversation still to be shown, so
     /// `conversation_shown` has to hold too. The menu's own shown frame can't tell that: the menu is also drawn, and
     /// shown, under the reconnect card, whose scrim hides the conversation. Without either, the press records nothing
     /// (R-51AQN).

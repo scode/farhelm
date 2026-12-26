@@ -1103,7 +1103,10 @@ fn opening_work_stops_following_until_the_user_goes_to_the_newest_rows(cx: &mut 
         ("End", |h| keys(h.cx, "shift-tab shift-tab end")),
         ("the pill", |h| click(h.cx, NEW_LINES_ID)),
         ("a prompt", |h| h.submit("next")),
-        ("/clear", |h| h.submit("/clear")),
+        ("/clear", |h| {
+            h.send(turn_one_done());
+            h.submit("/clear");
+        }),
         ("a scroll", |h| h.wheel(-100_000.)),
     ];
     for (name, act) in acts {
@@ -1124,7 +1127,14 @@ fn opening_work_stops_following_until_the_user_goes_to_the_newest_rows(cx: &mut 
         h.send(three_line_notice());
         assert!(h.at_bottom(), "{name} follows again");
         assert_eq!(h.pill(), None, "{name}");
-        assert!(h.work_row(RETRY).1, "{name} leaves the work open");
+        // The heading reads differently once the turn is over, which it has to be for `/clear`.
+        let open: Vec<_> = h
+            .rows()
+            .iter()
+            .filter(|row| matches!(row.text, RowText::Work(_)))
+            .map(|row| row.drawer.as_ref().unwrap().open)
+            .collect();
+        assert_eq!(open, [true], "{name} leaves the work open");
         app.quit();
     }
 }

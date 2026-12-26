@@ -88,10 +88,11 @@
 //! delivered if the rebuilt transcript has a prompt with its ID, held if the snapshot's queue does, and otherwise of
 //! unknown fate. The oldest of those goes back into an empty editor, its chips included under the names they showed,
 //! and the rest go to the prompt history with a count in the note, and the user decides. A send outstanding at `/clear`
-//! is an exception. The supervisor could have discarded it. Name it as uncertain even when the editor is empty
-//! (R-A70GF). A retraction whose answer the reattach cut off is settled more strictly, since its prompt may have gone
-//! to the agent since: it goes back to the editor only when the whole transcript is shown and neither it nor the queue
-//! has the prompt's ID, and is named otherwise, as is any prompt without an ID ([`DirectAgentView::settle_stale`]).
+//! is an exception. The clear replaces the transcript, so a missing prompt may still have gone. Name it as uncertain
+//! even when the editor is empty (R-A70GF). A retraction whose answer the reattach cut off is settled more strictly,
+//! since its prompt may have gone to the agent since: it goes back to the editor only when the whole transcript is
+//! shown and neither it nor the queue has the prompt's ID, and is named otherwise, as is any prompt without an ID
+//! ([`DirectAgentView::settle_stale`]).
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
@@ -111,8 +112,9 @@
 //! count of others handed back with it stays unless a warning names a prompt dropped because its run closed
 //! ([`put_back_gone`], R-A70GF). The count leaves out the Up hint while closed. Other notes keep their own lifetimes.
 //!
-//! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
-//! list with a live update; the view discards nothing and counts nothing of its own.
+//! Farhelm's `/clear` starts a new conversation or does nothing (R-QHC43). The view refuses it, keeping the draft, for
+//! whatever it can see in the way ([`DirectAgentView::clear_obstacle`]). The supervisor refuses it for whatever changed
+//! meanwhile, and the command then comes back ([`DirectAgentView::clear_back`]).
 //!
 //! Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach it, so the
 //! prompts in flight are dropped, and so is one waiting to go back in the editor. A note names the first of them and
@@ -459,10 +461,11 @@ use farhelm_input_mapping::Platform;
 use farhelm_proto::FailedRun;
 use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
-    ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
-    DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
-    NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
-    PermissionRequest, PromptRecording, StopTarget, diff_common_lines, queued_prompt_bytes,
+    ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
+    DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
+    DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingChange, PendingKind, PermissionOption,
+    PermissionOptionKind, PermissionRequest, PromptRecording, StopTarget, clear_refused,
+    diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -1330,7 +1333,7 @@ impl ViewRefusal {
 /// Whether reading the draft as `typed` would stand in for `picked`, a menu row (by [`slash::row_id`]) the user picked
 /// that Enter cannot run: one the menu no longer draws, the agent withdrew, or a close lost. That is the case for the
 /// agent's `/clear` (the draft could be a fragment such as `/cl`, sent with its chips as a prompt) and, while the draft
-/// reads as Farhelm's `/clear`, for any row but Farhelm's own `/clear`, which would discard the queue in place of
+/// reads as Farhelm's `/clear`, for any row but Farhelm's own `/clear`, which would leave the conversation in place of
 /// another pick (R-51AQN). `submit` refuses then, with [`PICK_GONE_TEXT`].
 fn draft_stands_in_for(picked: &SharedString, typed: &Run) -> bool {
     let clear = slash::Builtin::Clear;
@@ -1521,8 +1524,8 @@ struct InFlight {
     names: Vec<HostText>,
     /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
     stale: bool,
-    /// A dispatched clear could have discarded this send at the supervisor. The next send, even of the same text,
-    /// has no such history.
+    /// A `/clear` went out after this send, so a transcript without it doesn't show that it never went
+    /// ([`DirectAgentView::settle_cut_off`]). The next send, even of the same text, has no such history.
     before_clear: bool,
     /// The view's guess, when it sent the prompt, that the supervisor would queue it rather than send it to the agent
     /// at once ([`DirectAgentView::takes_prompt_now`]). Only a stop (one bound for the agent is a turn about to start,
@@ -2385,9 +2388,9 @@ pub struct DirectAgentView {
     /// shown-frame callback checks before it sets [`Self::shown_connection`] ([`Self::note_conversation`]).
     drawn_connection: Option<u64>,
     /// The last [`Self::connection`] whose conversation has been on screen uncovered, 0 before the first. Farhelm's
-    /// `/clear` runs only while this is the current one, since it discards the conversation and the prompts waiting in
-    /// it (R-51AQN). A click on any row of the slash menu waits for it too ([`Self::conversation_shown`]). Nothing resets
-    /// it. The count only goes up, so an older one never matches again.
+    /// `/clear` runs only while this is the current one, since it leaves that conversation for good (R-51AQN). A click
+    /// on any row of the slash menu waits for it too ([`Self::conversation_shown`]). Nothing resets it. The count only
+    /// goes up, so an older one never matches again.
     shown_connection: u64,
     /// The number the ask bar's next drawing gets ([`RenderedAsk::drawing`]).
     next_ask_drawing: u64,
@@ -2434,8 +2437,12 @@ pub struct DirectAgentView {
     restore: Option<Restore>,
     /// The prompt warning stays visible even when an attachment is refused (R-1S9PD).
     unsent: Option<Unsent>,
-    /// A locally refused clear must leave an existing upload warning visible.
-    clear_refusal: Option<&'static str>,
+    /// Why the view refused a `/clear`, or a pick the menu no longer shows ([`PICK_GONE_TEXT`]). A line of its own,
+    /// because a refused command must leave an existing upload warning visible.
+    clear_refusal: Option<SharedString>,
+    /// The supervisor refused a `/clear`, which had emptied the editor as it went out. The next draw of the editor
+    /// gives the command back ([`Self::put_clear_back`]).
+    clear_back: bool,
     /// A send missing on reattach after a clear. Keep it beside the editor, clear of the upload strip.
     uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
@@ -2644,6 +2651,7 @@ impl DirectAgentView {
             restore: None,
             unsent: None,
             clear_refusal: None,
+            clear_back: false,
             uncertain_before_clear: None,
             cache: None,
             geometry: Geometry::default(),
@@ -3440,6 +3448,7 @@ impl DirectAgentView {
                 submission_id,
                 text,
             } => self.question_refused(request_id, submission_id, text, cx),
+            DirectAgentOutput::ClearRefused { .. } => self.clear_back = true,
             // After a gap in the agent's output the line claims only what new evidence shows (R-F20D9). A prompt
             // already echoed is not in `in_flight`, and nothing comes between its echo and its turn (R-6A50T), so
             // `turn_pending` stays. No other notice is about a prompt.
@@ -3509,12 +3518,13 @@ impl DirectAgentView {
             if self.refusal == Some(ViewRefusal::Static(NOT_READY_TEXT)) {
                 self.refusal = None;
             }
-            if self.clear_refusal == Some(NOT_READY_TEXT) {
+            if self.clear_refusal.as_deref() == Some(NOT_READY_TEXT) {
                 self.clear_refusal = None;
             }
         }
-        // With the agent gone there is no editor to try again in, as [`NOT_SHOWN_TEXT`] suggests.
-        if self.closed().is_some() && self.clear_refusal == Some(NOT_SHOWN_TEXT) {
+        // Whatever kept `/clear` from running went with the agent, and so did the editor to follow the line's advice in
+        // and to dismiss it with.
+        if self.closed().is_some() {
             self.clear_refusal = None;
         }
         // Settings arrive by a snapshot or a live update, both of which come through here.
@@ -3668,8 +3678,8 @@ impl DirectAgentView {
     /// - A prompt of ours the list now has is held.
     /// - Our retraction is confirmed when the update names its queue id as `retracted`, and its prompt goes back to the
     ///   editor. Another viewer's retraction of the same prompt confirms it too, as the update cannot say who asked,
-    ///   so both editors get it back. An update that drops the id without naming it (it went to the agent, a `/clear`
-    ///   discarded it, the run dropped it) ends the wait with nothing restored.
+    ///   so both editors get it back. An update that drops the id without naming it (it went to the agent, the run
+    ///   dropped it) ends the wait with nothing restored.
     fn queue_updated(&mut self, retracted: Option<u64>) {
         let held = self.transcript.held();
         let listed: Vec<String> = held
@@ -3727,10 +3737,10 @@ impl DirectAgentView {
         waiting.more.join(restore.more);
     }
 
-    /// Only the new attachment's snapshot can settle prompts cut off by reattachment, and a retraction whose answer
-    /// it cut off (R-A70GF). A prompt it shows delivered or held needs no recovery. A missing one could have been
-    /// discarded by a subsequent clear, in which case even an empty editor must stay empty. Otherwise the oldest goes
-    /// back to the editor and the rest to the prompt history, unless the run closed, in which case
+    /// Only the new attachment's snapshot can settle prompts cut off by reattachment, and a retraction whose answer it
+    /// cut off (R-A70GF). A prompt it shows delivered or held needs no recovery. A missing one could have gone to the
+    /// agent before a clear replaced the transcript, and then even an empty editor must stay empty. Otherwise the
+    /// oldest goes back to the editor and the rest to the prompt history, unless the run closed, in which case
     /// [`DirectAgentView::drop_unsendable`] accounts for them.
     ///
     /// A retraction is settled conservatively, since its prompt was already the supervisor's to send. Still held, it
@@ -3836,8 +3846,9 @@ impl DirectAgentView {
     /// inviting the user to send it again without saying a different run would take it. One cut off before a dispatched
     /// `/clear` keeps its own uncertain note instead ([`DirectAgentView::settle_stale`]). A retraction still waiting
     /// named a prompt by the old run's id and goes too: what that run held, the supervisor names in the new run's
-    /// transcript. Runs before `settle_stale`, which then finds nothing of the old run to settle but what the snapshot
-    /// accounts for.
+    /// transcript. A refused `/clear` was about the old run's conversation: the new one doesn't get the command, and what
+    /// the refusal said to do about it ("use Restart") is over. Runs before `settle_stale`, which then finds nothing
+    /// of the old run to settle but what the snapshot accounts for.
     fn bind_run(&mut self) {
         let Some(run) = self.attached_run.take() else {
             return;
@@ -3850,6 +3861,8 @@ impl DirectAgentView {
             return;
         }
         self.retracting = None;
+        self.clear_back = false;
+        self.clear_refusal = None;
         // The prompt the note names, with why it came back and whether it was waiting to be put back.
         let mut named = None;
         let mut more = More::default();
@@ -3912,6 +3925,7 @@ impl DirectAgentView {
             return;
         }
         self.retracting = None;
+        self.clear_back = false;
         // A prompt waiting to be put back (the next draw does that) is the oldest of them: the agent closing before
         // that draw leaves no editor to put it in.
         let restore = self
@@ -3963,7 +3977,7 @@ impl DirectAgentView {
         if self.refusal == Some(ViewRefusal::Static(NOT_CONNECTED_TEXT)) {
             self.refusal = None;
         }
-        if self.clear_refusal == Some(NOT_CONNECTED_TEXT) {
+        if self.clear_refusal.as_deref() == Some(NOT_CONNECTED_TEXT) {
             self.clear_refusal = None;
         }
         if self.faults > 0 {
@@ -5799,7 +5813,7 @@ impl DirectAgentView {
     /// that follows says its own.
     fn choose_clicked_row(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         let row = slash::row_id(entry);
-        if self.clear_refusal == Some(PICK_GONE_TEXT) {
+        if self.clear_refusal.as_deref() == Some(PICK_GONE_TEXT) {
             self.clear_refusal = None;
         }
         if self
@@ -5828,19 +5842,19 @@ impl DirectAgentView {
     }
 
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
-    /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready; a running
-    /// turn still permits the supervisor's discard, even though the conversation stays open (R-BWGME). It is never
-    /// queued as a prompt is. One that ran clears the draft but keeps the attachment chips, which belong to the next
-    /// prompt; one refused keeps the draft and says why.
+    /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready, and a
+    /// `/clear` only while nothing is in its way ([`Self::clear_obstacle`]). It is never queued as a prompt is. One
+    /// that ran clears the draft but keeps the attachment chips, which belong to the next prompt; one refused keeps the
+    /// draft and says why.
     ///
     /// A `/model` or `/effort` the agent's advertised settings refuse is refused for that reason only once the agent is
     /// ready and its run open: a starting agent may not have advertised its settings yet, so it gets the not-ready note
     /// a `/clear` gets, and the same draft can run once the agent is ready.
     ///
-    /// Farhelm's `/clear` also waits until the user has seen the conversation it would discard
+    /// Farhelm's `/clear` also waits until the user has seen the conversation it would leave
     /// ([`Self::shown_connection`], R-51AQN). The check is here because every way to run `/clear` ends here: Enter on the
-    /// menu's row, a click on it, and the command typed in full with the menu closed. `/model` and `/effort` discard
-    /// nothing, so they have no such check.
+    /// menu's row, a click on it, and the command typed in full with the menu closed. `/model` and `/effort` leave
+    /// the conversation open, so they have no such check.
     fn run_slash(
         &mut self,
         run: Run,
@@ -5879,7 +5893,7 @@ impl DirectAgentView {
         let clear = input == Some(DirectAgentInput::NewConversation);
         let refuse = |view: &mut Self, reason: &'static str, cx: &mut Context<Self>| {
             if clear {
-                view.clear_refusal = Some(reason);
+                view.clear_refusal = Some(reason.into());
             } else {
                 view.refusal = Some(ViewRefusal::Static(reason));
             }
@@ -5902,14 +5916,18 @@ impl DirectAgentView {
         if clear && !self.conversation_shown() {
             return refuse(self, NOT_SHOWN_TEXT, cx);
         }
+        if clear && let Some(obstacle) = self.clear_obstacle() {
+            self.clear_refusal = Some(clear_refused(obstacle.reason()).into());
+            cx.notify();
+            return;
+        }
         // A refusal on a ready, open agent was said above.
         let Some(input) = input else {
             return;
         };
         if clear {
-            // The supervisor discards what it holds and reports the one count (R-QHC43); nothing waits here to
-            // discard. A prompt still on its way may land on either side of that discard, which only the supervisor
-            // knows, so one a reattach then cannot account for is named as uncertain (R-A70GF).
+            // A prompt that Escape stopped can still read as on its way (`clear_obstacle`). The clear replaces the
+            // transcript, so one a reattach then cannot account for is named as uncertain (R-A70GF).
             for in_flight in &mut self.in_flight {
                 in_flight.before_clear = true;
             }
@@ -5941,6 +5959,69 @@ impl DirectAgentView {
         );
         self.follow_slash(false, window, cx);
         cx.notify();
+    }
+
+    /// What this view can see in the way of a `/clear`, in the supervisor's order and words, so that the user never has
+    /// to tell which of the two refused (R-QHC43). It spares the user the moment without their draft. The supervisor
+    /// stays the authority for whatever changed on the way.
+    ///
+    /// A prompt of ours on its way counts as work until Escape has asked to stop it. After that only the supervisor
+    /// knows: its answer can have been lost (R-1RGP7), and a prompt nothing settles would block every `/clear` for
+    /// good.
+    fn clear_obstacle(&self) -> Option<ClearObstacle> {
+        let waiting = !self.transcript.held().is_empty();
+        let change = self.unanswered.as_ref().map(|asked| asked.change.kind);
+        if let Some(PendingKind::Clear { can_give_up }) = change {
+            return Some(if can_give_up {
+                ClearObstacle::Clearing
+            } else {
+                ClearObstacle::SettingUp {
+                    restart: self.exit == Exit::Restart,
+                    waiting,
+                }
+            });
+        }
+        let sending = self
+            .sending_newest()
+            .is_some_and(|ours| !self.asked_to_stop(ours));
+        if self.transcript.ask().is_some() {
+            Some(ClearObstacle::Permission)
+        } else if self.question_waits() {
+            Some(ClearObstacle::Question)
+        } else if self.transcript.turn().is_some()
+            || self.turn_pending.is_some()
+            || self.transcript.settling_startup_prompt()
+            || sending
+        {
+            Some(ClearObstacle::Working)
+        } else if change.is_some() {
+            Some(ClearObstacle::Setting)
+        } else {
+            waiting.then_some(ClearObstacle::Working)
+        }
+    }
+
+    /// Give a refused `/clear` back: into the editor if it holds no text, or else to the prompt history, where Up finds
+    /// it as a command the user typed.
+    ///
+    /// Unlike [`Self::put_back`] it may land beside chips, since `/clear` never takes them (R-QHC43). It gets no record
+    /// of a name Farhelm wrote ([`slash::Completed`]), which would make Enter send it to the agent as a prompt.
+    fn put_clear_back(
+        &mut self,
+        state: &TextInputState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = format!("/{}", slash::Builtin::Clear.name());
+        if self.history.is_some() || !state.text(cx).is_empty() {
+            self.cleared.push(Kept::Draft(command, None));
+            return;
+        }
+        // The chips stay, and with them which of them are recordings.
+        forget_instructions(&mut self.recordings);
+        self.slash.completed = None;
+        state.set_text(command, window, cx);
+        self.keep_current_ranges(cx);
     }
 
     /// Hand `restore` back to the editor (see "Prompts and the queue" in the module docs): a prompt the supervisor
@@ -6008,7 +6089,7 @@ impl DirectAgentView {
     /// drawn after it and shown can count as showing that row back ([`Self::refused_pick_unshown`],
     /// [`slash::Slash::in_view`]).
     fn refuse_pick_gone(&mut self) {
-        self.clear_refusal = Some(PICK_GONE_TEXT);
+        self.clear_refusal = Some(PICK_GONE_TEXT.into());
         self.slash.note_refusal();
     }
 
@@ -6070,7 +6151,7 @@ impl DirectAgentView {
     /// both keys, since Tab followed by Enter inside one frame otherwise sends the completed command around Enter's
     /// check.
     fn refused_pick_unshown(&self, draft: &str, selected: bool) -> bool {
-        self.clear_refusal == Some(PICK_GONE_TEXT)
+        self.clear_refusal.as_deref() == Some(PICK_GONE_TEXT)
             && selected
             && self
                 .slash
@@ -9747,6 +9828,9 @@ impl DirectAgentView {
         if let Some(restore) = self.restore.take() {
             self.put_back(restore, &state, window, cx);
         }
+        if std::mem::take(&mut self.clear_back) {
+            self.put_clear_back(&state, window, cx);
+        }
         let composer = self.composer.as_ref()?;
         // Under a form that opened by itself the editor takes no room but goes on taking what is typed, so that a
         // prompt begun as the form came up loses nothing (`question_dock`).
@@ -10035,8 +10119,8 @@ impl DirectAgentView {
 
     /// A reattach can replace every transcript row. Keep the clear's refusal and uncertain send beside the editor,
     /// below the upload strip, each with its own accessible name. The prompt can be arbitrarily long, so cut its
-    /// preview at the edge (R-67S0N). The discard's count is the supervisor's notice, in the
-    /// transcript (R-QHC43), which the upload strip never covers.
+    /// preview at the edge (R-67S0N). The supervisor's own refusal of a clear is a row of the transcript instead, like
+    /// its refusal of any input.
     fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
         let line = || {
             div()
@@ -10051,6 +10135,7 @@ impl DirectAgentView {
         };
         [
             self.clear_refusal
+                .clone()
                 .map(|reason| line().child(HostSentence::new(CLEAR_REFUSAL_ID).text(reason))),
             self.uncertain_before_clear
                 .clone()
@@ -11019,7 +11104,7 @@ impl Render for DirectAgentView {
         // drawn after the refusal, and shown, drew it so (the menu asks for the draw that sees this once it admits that
         // frame, [`slash::SlashMenu::recorder`]). The marker lives only beside its note: whatever else replaced or
         // cleared the note (a command run, an edit, an arrow) takes it too.
-        if self.clear_refusal == Some(PICK_GONE_TEXT) {
+        if self.clear_refusal.as_deref() == Some(PICK_GONE_TEXT) {
             let shown_open = self.slash_shown_open(window, cx);
             let live_default = shown_open
                 .as_ref()
@@ -11155,7 +11240,7 @@ impl Render for DirectAgentView {
         };
         // The upload strip is a row of its own between the transcript and the prompt area, never an overlay on the
         // transcript as it is on a terminal: there it would cover the newest rows, which scrolling never uncovers, and
-        // the last can be the supervisor's count of what a `/clear` discarded (R-QHC43). It takes room only while it
+        // the last can be why the supervisor refused a prompt or a `/clear` (R-QHC43). It takes room only while it
         // shows, and never more than its slot in the editor's budgets (`STRIP_ROOM`); a reader following the newest
         // rows keeps them in view as it comes and goes (R-Q76YA). Past its slot it scrolls, so it is a scroll stop
         // (R-7Q1B1), drawn after the transcript's and before the prompt area's; an inert surface draws no stop
@@ -11324,7 +11409,7 @@ mod history_exit_tests {
     }
 
     /// A recalled /clear and a typed /clear look alike. Losing the record can turn a prompt
-    /// into a command that discards the host's queue.
+    /// into a command that leaves the conversation.
     fn walk() -> Browse {
         let (draft, completed) =
             slash::put_back("/clear", slash::Sent::Command("clear"), &Default::default());

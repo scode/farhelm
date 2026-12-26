@@ -310,6 +310,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   viewer cannot read the new event's. A stop without a target is refused rather than taken for whatever turn is open,
   since that is the mistake the maintainer decided to end
   (`spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md`, R-HCKBW). Source: plan `stop-first-then-clear`.
+- 2026-12-24 (R-119V8, R-MG4R6, R-6A50T, R-1RGP7, R-BHMV9): Protocol 119 adds the live-only event `clear_refused`, which
+  an older viewer cannot read. `new_conversation` keeps its shape and no longer discards held prompts, as it had since
+  protocol 100. Source: plan `stop-first-then-clear`.
 
 retired: R-8R7K7
 

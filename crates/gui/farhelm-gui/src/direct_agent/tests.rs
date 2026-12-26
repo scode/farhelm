@@ -24,11 +24,11 @@ use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{SavedDownload, TransferError, UploadSource};
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
-    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
-    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
-    PlanStatus, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolKind,
-    ToolLocation, ToolOutcome,
+    ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo,
+    NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
+    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, RESTART_SEPARATOR, SessionMeta,
+    StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, clear_refused,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -1946,7 +1946,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
 }
 
 /// Why: a prompt that went out as the agent's own `/clear` must come back as that prompt: Enter on the text alone
-/// would run Farhelm's `/clear` and discard everything waiting (R-51AQN, R-P8XKC). A name with a hidden character must
+/// would run Farhelm's `/clear` and leave the conversation (R-51AQN, R-P8XKC). A name with a hidden character must
 /// come back in its escaped spelling and still go out raw (R-67S0N, R-TVR0D).
 ///
 /// Spec: with the agent's `clear` and `evil<U+202E>cmd` advertised, the host holding `/clear` during a turn, Escape
@@ -4306,9 +4306,9 @@ fn clear_retires_the_note_that_a_prompt_is_back_in_the_editor(cx: &mut TestAppCo
 /// can each be the only trace of their prompt, and neither prompt is in the editor, so emptying the editor or clearing
 /// the conversation says nothing about it. Retiring the put-back note on those actions must leave both alone.
 ///
-/// Spec: `same` is sent, `/clear` dispatched and `check` sent, then `draft` typed; a reattach to a snapshot holding
-/// none of them names `same` as uncertain and `check` beside the draft. Ctrl+C, then `/clear` and Enter, empty the
-/// editor and leave both notes as they were. Losing the agent session then leaves both in place too.
+/// Spec: `same` is sent and stopped, `/clear` dispatched and `check` sent, then `draft` typed; a reattach to a snapshot
+/// holding none of them names `same` as uncertain and `check` beside the draft. Ctrl+C, then `/clear` and Enter, empty
+/// the editor and leave both notes as they were. Losing the agent session then leaves both in place too.
 #[gpui::test]
 fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut TestAppContext) {
     use super::view::UNSENT_NAMED_TEXT;
@@ -4317,12 +4317,13 @@ fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut T
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.stop_newest();
     h.submit("/clear");
     h.submit("check");
     assert_eq!(
         h.sent(),
         [
-            send_prompt("same"),
             (DirectAgentInput::NewConversation, true),
             send_prompt("check")
         ]
@@ -9813,9 +9814,9 @@ fn a_walk_from_an_empty_editor_adds_no_blank_entry(cx: &mut TestAppContext) {
 
 /// Why: a draft the walk set aside can hold an agent command Tab completed, whose text alone reads as Farhelm's own
 /// `/clear`. Kept in the history, it has to keep its record too, or recalling it later would start a new conversation
-/// and discard what the host holds where the user picked the agent's command (R-51AQN, R-QHC43).
+/// where the user picked the agent's command (R-51AQN, R-QHC43).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` completed by Tab, Escape closes the
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab, Escape closes the
 /// menu; Up shows `keep` and Enter sends it again with the chip. Up twice then shows `/clear`, and Enter sends it to
 /// the agent as a prompt, starting no new conversation.
 #[gpui::test]
@@ -9854,7 +9855,7 @@ fn a_set_aside_completed_agent_command_keeps_its_record_in_the_history(cx: &mut 
 /// history must not make it anything else: recalled, it still starts a new conversation (R-51AQN, R-P8XKC).
 ///
 /// Spec: with an idle agent advertising its settings and `first` in the transcript, `/clear` typed and its menu closed
-/// with Escape, Up shows `first` and Enter sends it. Once the host echoes it, Up shows `/clear`, and Enter starts a new
+/// with Escape, Up shows `first` and Enter sends it. Once its turn is over, Up shows `/clear`, and Enter starts a new
 /// conversation.
 #[gpui::test]
 fn a_set_aside_typed_clear_still_runs_farhelms_clear(cx: &mut TestAppContext) {
@@ -9876,6 +9877,8 @@ fn a_set_aside_typed_clear_still_runs_farhelms_clear(cx: &mut TestAppContext) {
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("first")]);
     h.send_ours(user_prompt("first"));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -9890,9 +9893,9 @@ fn a_set_aside_typed_clear_still_runs_farhelms_clear(cx: &mut TestAppContext) {
 /// its record alone. A set-aside draft keeps no lost pick, so once it is recalled from the history its typed `/clear`
 /// is Farhelm's again rather than a refusal or the agent's command (R-F8PMQ, R-51AQN).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/clear`, the link is lost and regained, losing the pick. Up shows `keep` and Enter sends it again with the chip.
-/// Up twice shows `/clear` with no lost pick over it, and Enter starts a new conversation.
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/clear`, the link is lost and regained, losing the pick. Up shows `keep` and Enter sends it again with the chip,
+/// and Escape stops it. Up twice shows `/clear` with no lost pick over it, and Enter starts a new conversation.
 #[gpui::test]
 fn a_set_aside_draft_keeps_no_lost_pick_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -9911,6 +9914,7 @@ fn a_set_aside_draft_keeps_no_lost_pick_in_the_history(cx: &mut TestAppContext) 
     );
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt_with("keep", &["/srv/keep"])]);
+    h.stop_newest();
     keys(h.cx, "up up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -11481,6 +11485,7 @@ fn a_clear_during_a_voice_upload_leaves_the_prompt_in_the_draft(cx: &mut TestApp
             h.sent(),
             [recorded_prompt("Listen", "/srv/one.wav", Some(0..6))]
         );
+        h.stop_newest();
     }
 
     let upload = h.voice_upload("Listen");
@@ -19301,7 +19306,7 @@ fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
     assert_eq!(
         h.menu_rows(),
         [
-            "/clear — Discard queued prompts and start a new conversation if idle",
+            "/clear — Start a new conversation",
             "/model — Choose the agent's model",
             "/effort — Choose the agent's reasoning effort",
             "/compact — Summarize the conversation",
@@ -19382,7 +19387,7 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
 
 /// Why: the slash menu is a field-driven list, not a dropdown, so a pointer resting over it only shades rows for
 /// clicking and never moves the highlight Enter runs (R-9GM3R, R-51AQN). Were hover to move it, a pointer left over
-/// Farhelm's `/clear` would turn an Enter meant for the row the arrows picked into a discard of the waiting prompts.
+/// Farhelm's `/clear` would turn an Enter meant for the row the arrows picked into a new conversation.
 ///
 /// Spec: `/` highlights `/clear` and Down highlights `/model`. With the pointer then moved onto the `/clear` row (and
 /// no button held), `/model` stays highlighted, and Enter fills the editor with `/model ` and sends nothing.
@@ -19412,7 +19417,7 @@ fn pointer_hover_never_moves_the_slash_menus_highlight(cx: &mut TestAppContext) 
         h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
             .map(|shown| shown.text.to_string())
             .as_deref(),
-        Some("Discard queued prompts and start a new conversation if idle"),
+        Some("Start a new conversation"),
         "the premise: the pointer hovers the `/clear` row"
     );
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
@@ -19707,8 +19712,7 @@ fn a_restored_draft_and_a_history_walk_do_not_open_the_menu(cx: &mut TestAppCont
     assert!(!h.menu_open(), "the history entry opened no menu");
 }
 
-/// A clear discards the attachments on queued prompts. The chips still in the editor belong to the next prompt
-/// (R-QHC43).
+/// A clear takes nothing from the editor but the command itself. The chips there belong to the next prompt (R-QHC43).
 ///
 /// Spec: with a chip attached, `/clear` and Enter send exactly `NewConversation`, empty the editor, keep the chip and
 /// close the menu.
@@ -19726,119 +19730,262 @@ fn clear_asks_for_a_new_conversation_and_keeps_the_attachments(cx: &mut TestAppC
     assert!(!h.menu_open());
 }
 
-/// The supervisor's discard notice for `prompts` waiting prompts carrying `attachments` attachment references, as it
-/// words it (`DiscardCounts::notice` in the supervisor).
-fn discard_notice(prompts: usize, attachments: usize) -> DirectAgentOutput {
-    let prompt = if prompts == 1 { "prompt" } else { "prompts" };
-    let attachment = if attachments == 1 {
-        "attachment"
-    } else {
-        "attachments"
+/// Why: R-QHC43. `/clear` used to throw away the waiting prompts. Now it refuses while anything is in its way, and the
+/// user has to be told what that is and what to do about it, with the command still there to run again. The host words
+/// its own refusals the same way.
+///
+/// Spec: for each thing that can stand in the way, `/clear` and Enter send nothing. The draft and its chip stay, what
+/// waits still waits, and the note beside the editor gives the reason. The next edit retires it.
+#[gpui::test]
+fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+    let changing = |kind: PendingKind, snapshot: DirectAgentOutput| {
+        let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+            unreachable!("only snapshots are passed");
+        };
+        snapshot.pending = Some(PendingChange { id: 5, kind });
+        DirectAgentOutput::Snapshot(snapshot)
     };
-    DirectAgentOutput::Notice {
-        kind: NoticeKind::Warning,
-        text: format!("Discarded {prompts} waiting {prompt} ({attachments} {attachment})."),
+    let setting_up = PendingKind::Clear { can_give_up: false };
+    let asking = |turn| snapshot(Vec::new(), turn, vec![three_way_ask("r1", None)]);
+    let ends = |restart, waiting| ClearObstacle::SettingUp { restart, waiting };
+    let cases = [
+        ("a turn", working(), ClearObstacle::Working),
+        (
+            "a held prompt",
+            holding(working(), &["held"]),
+            ClearObstacle::Working,
+        ),
+        (
+            "one held alone",
+            holding(idle(), &["held"]),
+            ClearObstacle::Working,
+        ),
+        ("a request", asking(turn_one()), ClearObstacle::Permission),
+        ("one with no turn", asking(None), ClearObstacle::Permission),
+        (
+            "a setting",
+            changing(PendingKind::Settings, idle()),
+            ClearObstacle::Setting,
+        ),
+        (
+            "a clear",
+            changing(PendingKind::Clear { can_give_up: true }, idle()),
+            ClearObstacle::Clearing,
+        ),
+        (
+            "a Guarded clear",
+            changing(setting_up, idle()),
+            ends(true, false),
+        ),
+        (
+            "one with a held prompt",
+            changing(setting_up, holding(idle(), &["held"])),
+            ends(true, true),
+        ),
+        (
+            "one with no Restart",
+            changing(setting_up, idle()),
+            ends(false, false),
+        ),
+        (
+            "one with neither",
+            changing(setting_up, holding(idle(), &["held"])),
+            ends(false, true),
+        ),
+    ];
+    for (case, snapshot, obstacle) in cases {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot);
+        if matches!(obstacle, ClearObstacle::SettingUp { restart: false, .. }) {
+            h.offer_restart("no_resume_command");
+        }
+        // Choosing the session would go to a request's answers.
+        let editor = node_bounds(&test_support::frame(h.cx), COMPOSER_ID).center();
+        h.cx.simulate_click(editor, Modifiers::none());
+        settle(h.cx);
+        h.attach_file(real_file(), "/srv/keep");
+        let held = h.held();
+        h.type_in("/clear");
+        assert!(h.editor_focused(), "{case}");
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "{case}");
+        assert_eq!(h.draft_text(), "/clear", "{case}");
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"], "{case}");
+        assert_eq!(h.held(), held, "{case}");
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID),
+            Some(clear_refused(obstacle.reason())),
+            "{case}"
+        );
+        keys(h.cx, "backspace");
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "{case}");
+        app.quit();
     }
 }
 
-/// Why: R-QHC43: `/clear` discards the waiting prompts on the host alone, which reports one count once the discard is
-/// saved. The app used to drain a queue of its own too and report a second count, and the two could disagree; it must
-/// now discard nothing itself and say nothing of its own, and a discarded prompt must not come back by Up or go out
-/// with the next prompt's files.
+/// Why: R-QHC43, R-1RGP7. The host's refusal of a prompt can be lost, and the prompt then reads as on its way until the
+/// next reattach. If the app went by that alone, `/clear` would be refused for a prompt no key can settle.
 ///
-/// Spec: during a turn, `same` (with a chip) and `second` go out and the host lists both. `/clear` picked from the menu
-/// sends exactly `NewConversation` and leaves the host's list as it was, with no count drawn. The host's empty queue
-/// update and its one notice show the notice once and nothing held; the turn's end sends nothing; Up brings back
-/// nothing; and `same` typed again goes with only the chip still in the editor.
+/// Spec: right after `mine` goes to an idle agent, `/clear` is refused as busy. Escape asks to stop `mine`, and with
+/// nothing heard of it `/clear` goes out.
 #[gpui::test]
-fn clear_leaves_the_count_to_the_host(cx: &mut TestAppContext) {
+fn a_clear_steps_over_a_prompt_already_asked_to_stop(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    assert!(h.editor_focused());
-    h.attach_file(real_file(), "/srv/old");
-    h.submit("same");
-    h.submit("second");
-    h.attach_file(real_file(), "/srv/new");
-    assert_eq!(
-        h.sent(),
-        [
-            (
-                DirectAgentInput::SendPrompt {
-                    text: "same".into(),
-                    attachments: vec!["/srv/old".into()],
-                    recordings: Vec::new(),
-                    prompt_id: SENT_ID.to_owned(),
-                },
-                true
-            ),
-            send_prompt("second")
-        ]
-    );
-    let mut listed = queue(&["same", "second"], 1);
-    listed[0].attachments = vec!["/srv/old".into()];
-    h.send_ours(DirectAgentOutput::QueueUpdated {
-        prompts: listed,
-        retracted: None,
-    });
-    assert_eq!(
-        h.held(),
-        ["same", "second"],
-        "the premise: the host holds both"
-    );
-    assert!(h.in_flight().is_empty());
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/new"]);
-    h.type_in("/cl");
-    assert_eq!(h.menu_rows().len(), 1);
-    h.click_row("direct-agent-slash-clear");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
-    assert_eq!(h.held(), ["same", "second"], "only the host discards");
-    let notice = "Discarded 2 waiting prompts (1 attachment).";
-    let drawn = |h: &mut Harness<'_>| {
-        let (texts, labels) = h.painted();
-        texts
-            .iter()
-            .chain(&labels)
-            .filter(|text| text.contains("Discarded"))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    assert!(drawn(&mut h).is_empty(), "the app reports no count itself");
-    h.fake().output(queue_updated(&[], 1));
-    h.send(discard_notice(2, 1));
-    assert!(h.held().is_empty());
-    let shown = drawn(&mut h);
-    assert!(
-        !shown.is_empty() && shown.iter().all(|text| text.contains(notice)),
-        "only the host's count is drawn: {shown:?}"
-    );
-    assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
-    h.send(turn_one_done());
+    h.submit("mine");
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+    h.submit("/clear");
     assert!(h.sent().is_empty());
-    assert!(h.editor_focused());
-    keys(h.cx, "up");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    h.submit("same");
     assert_eq!(
-        h.sent(),
-        [(
-            DirectAgentInput::SendPrompt {
-                text: "same".into(),
-                attachments: vec!["/srv/new".into()],
-                recordings: Vec::new(),
-                prompt_id: SENT_ID.to_owned(),
-            },
-            true
-        )]
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        Some(clear_refused(ClearObstacle::Working.reason()))
     );
+    keys(h.cx, "ctrl-c");
+    h.stop_newest();
+    assert_eq!(h.in_flight(), ["mine"], "the premise: nothing heard of it");
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
-/// Why: a prompt still on its way when `/clear` goes may land on either side of the host's discard (R-A70GF). A
+/// Why: R-QHC43. Something can get in the way while `/clear` is on its way, and the host then refuses it after the app
+/// has emptied the editor. The user should be able to run it again without typing it, and never lose what they typed
+/// since.
+///
+/// Spec: `/clear` goes out with a chip in the editor, and the host refuses it. The reason shows in the transcript, and
+/// `/clear` is back in the empty editor beside the chip, with no menu. Enter runs it again. Refused once more with
+/// `next` typed, it leaves `next` alone and Up brings `/clear`, which Enter runs as Farhelm's. If the agent exits right
+/// after the refusal, or another run takes over before the editor is drawn again, the new run's editor stays empty: the
+/// command was about the old conversation.
+#[gpui::test]
+fn a_clear_the_host_refuses_comes_back(cx: &mut TestAppContext) {
+    let refused = || DirectAgentOutput::ClearRefused {
+        text: clear_refused(ClearObstacle::Working.reason()),
+    };
+    let clears = [(DirectAgentInput::NewConversation, true)];
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/keep");
+    h.submit("/clear");
+    assert_eq!(h.sent(), clears);
+    assert_eq!(h.draft_text(), "", "the premise: the editor was emptied");
+    h.send(refused());
+    assert_eq!(h.draft_text(), "/clear");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(!h.menu_open());
+    assert!(h.painted().1.iter().any(|label| {
+        label.contains("not cleared: the agent is still working. Press Escape until it stops")
+    }));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), clears);
+
+    h.type_in("next");
+    h.send(refused());
+    assert_eq!(h.draft_text(), "next");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "/clear");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), clears);
+
+    h.fake().output(refused());
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    let restarted = |h: &mut Harness, run| {
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(of_run(run, snapshot(Vec::new(), None, Vec::new())));
+    };
+    restarted(&mut h, FailedRun::Id([8; 16]));
+    assert!(h.has_element(COMPOSER_ID), "the premise: an editor");
+    assert_eq!(h.draft_text(), "", "after an exit");
+
+    let view = h.view.clone();
+    let inert = |h: &mut Harness, inert| {
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(inert, cx)));
+        settle(h.cx);
+    };
+    inert(&mut h, true);
+    h.send(refused());
+    restarted(&mut h, FailedRun::Id([9; 16]));
+    inert(&mut h, false);
+    assert!(h.has_element(COMPOSER_ID), "the premise: an editor");
+    assert_eq!(h.draft_text(), "", "after a Restart nothing said");
+}
+
+/// Why: R-QHC43, R-MQKCY. `/clear` leaves the chips, so one the host refuses must not turn a voice recording into a
+/// plain attachment, which the transcript would then show as a file instead of a voice prompt.
+///
+/// Spec: with a recording's chip in the editor the user replaces its text with `/clear`, which the host refuses. The
+/// next prompt, `go`, still sends the chip as a recording, none of whose instruction is in the text.
+#[gpui::test]
+fn a_refused_clear_leaves_the_recording_beside_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("a");
+    h.voice_upload("Read").answer(Ok("/srv/a.wav".into()));
+    h.present();
+    test_support::select_all_text(h.cx);
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.send(DirectAgentOutput::ClearRefused {
+        text: clear_refused(ClearObstacle::Working.reason()),
+    });
+    assert_eq!(h.draft_text(), "/clear", "the premise");
+    test_support::select_all_text(h.cx);
+    h.submit("go");
+    assert_eq!(h.sent(), [recorded_prompt("go", "/srv/a.wav", None)]);
+}
+
+/// Why: R-QHC43. The line that refuses `/clear` says what to press, which is only true of the agent it was said about.
+/// Beside an agent that has ended it can't be dismissed either, since the editor is gone. After "use Restart" and a
+/// Restart it would ask for a second one.
+///
+/// Spec: `/clear` is refused during a turn. The line goes when the agent exits. In another view it goes when a reattach
+/// shows another run, and `/clear` stays typed.
+#[gpui::test]
+fn a_clears_refusal_goes_with_the_agent_or_the_run_it_was_about(cx: &mut TestAppContext) {
+    let refused = |h: &mut Harness| {
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.submit("/clear");
+        assert!(h.has_element(CLEAR_REFUSAL_ID), "the premise: refused");
+    };
+    {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        refused(&mut h);
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "the agent exited");
+        app.quit();
+    }
+    let mut h = harness(cx);
+    refused(&mut h);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "another run");
+    assert_eq!(h.draft_text(), "/clear");
+}
+
+/// Why: a prompt still on its way when `/clear` goes may still have reached the host (R-A70GF). A
 /// reconnect that finds it held settles it: it is the host's, shown as queued, and naming it uncertain or putting it
 /// back in the editor would invite sending it twice.
 ///
-/// Spec: with `same` sent while idle and `/clear` dispatched, a reattach whose snapshot holds `same` leaves nothing on
-/// its way, no uncertain note, an empty editor and `same  queued` drawn, and sends nothing.
+/// Spec: with `same` sent while idle and stopped, and `/clear` dispatched, a reattach whose snapshot holds `same`
+/// leaves nothing on its way, no uncertain note, an empty editor and `same  queued` drawn, and sends nothing.
 #[gpui::test]
 fn a_send_before_clear_that_a_reconnect_finds_held_is_settled(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -19846,14 +19993,10 @@ fn a_send_before_clear_that_a_reconnect_finds_held_is_settled(cx: &mut TestAppCo
     h.choose();
     assert!(h.editor_focused());
     h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.stop_newest();
     h.submit("/clear");
-    assert_eq!(
-        h.sent(),
-        [
-            send_prompt("same"),
-            (DirectAgentInput::NewConversation, true)
-        ]
-    );
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach_ours(holding(snapshot(Vec::new(), None, Vec::new()), &["same"]));
@@ -19875,6 +20018,7 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert!(h.editor_focused());
     h.submit("same");
     assert_eq!(h.sent(), [send_prompt("same")]);
+    h.stop_newest();
     h.submit("/clear");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
@@ -19919,6 +20063,7 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.stop_newest();
     h.submit("/clear");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
@@ -19947,6 +20092,7 @@ fn an_uncertain_send_starting_with_a_blank_line_is_named_by_its_words(cx: &mut T
     keys(h.cx, "shift-enter");
     h.submit("deploy it");
     assert_eq!(h.sent(), [send_prompt("\ndeploy it")]);
+    h.stop_newest();
     h.submit("/clear");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
@@ -19975,14 +20121,10 @@ fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppCon
     h.choose();
     assert!(h.editor_focused(), "the premise: the editor has focus");
     h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.stop_newest();
     h.submit("/clear");
-    assert_eq!(
-        h.sent(),
-        [
-            send_prompt("same"),
-            (DirectAgentInput::NewConversation, true)
-        ]
-    );
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(advertising(
@@ -20026,7 +20168,7 @@ impl Harness<'_> {
     }
 }
 
-/// A local refusal discards nothing (R-QHC43). The draft and chips survive startup, and the refusal must be readable
+/// A refusal changes nothing (R-QHC43). The draft and chips survive startup, and the refusal must be readable
 /// alongside an existing upload failure. Ready retires the refusal and sends nothing on its own.
 #[gpui::test]
 fn a_refused_clear_keeps_the_draft_and_the_upload_warning(cx: &mut TestAppContext) {
@@ -20253,6 +20395,7 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd")]);
         h.submit("second");
         assert_eq!(h.sent(), [send_prompt("second")]);
+        h.stop_newest();
         h.attach_file(real_file(), "/srv/keep");
         h.fail_upload();
         assert!(h.editor_focused());
@@ -20316,38 +20459,31 @@ fn node_bounds(nodes: &[gpui::DriverNode], id: &str) -> gpui::Bounds<gpui::Pixel
         .bounds
 }
 
-/// The supervisor's notice of what a `/clear` discarded, with the reason the conversation stayed open (R-QHC43). It
-/// arrives as the newest transcript row when the clear could not start a fresh conversation, so nothing replaces the
-/// transcript under it.
-const HOST_DISCARD: &str = concat!(
-    "Discarded 2 waiting prompts (3 attachments). ",
-    "The conversation stays open because the agent is working on a turn. Try /clear again after it ends."
-);
-
-/// Why: a `/clear` that cannot start a fresh conversation leaves a long transcript in place, with the supervisor's
-/// count of the prompts and attachments it discarded as the newest row (R-QHC43). The upload strip used to be drawn
+/// Why: a `/clear` that the host refuses leaves a long transcript in place, with the reason as the newest row
+/// (R-QHC43). The upload strip used to be drawn
 /// over the bottom right of the transcript, and a failure stays there until the next admitted offer, so it covered
-/// that count; scrolling up only moves the bottom row further down, so nothing uncovered it (R-0GZCQ, R-EDBS2).
+/// that reason; scrolling up only moves the bottom row further down, so nothing uncovered it (R-0GZCQ, R-EDBS2).
 ///
-/// Spec: following a long transcript whose last row is the host's discard warning, a failed upload's strip leaves
-/// every painted line of that warning wholly inside the transcript's visible area and clear of the strip, and the
-/// reader still follows the bottom. Real text, since where the warning wraps decides what the strip could cover.
+/// Spec: following a long transcript whose last row is the host's refusal of a `/clear`, a failed upload's strip leaves
+/// every painted line of that refusal wholly inside the transcript's visible area and clear of the strip, and the
+/// reader still follows the bottom. Real text, since where the refusal wraps decides what the strip could cover.
 #[test]
-fn a_host_discard_count_at_the_bottom_stays_clear_of_an_upload_failure() {
+fn a_refusal_at_the_bottom_stays_clear_of_an_upload_failure() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
-        h.attach(snapshot(
-            vec![
-                long_reply(100),
-                DirectAgentOutput::Notice {
-                    kind: NoticeKind::Warning,
-                    text: HOST_DISCARD.into(),
-                },
-            ],
-            turn_one(),
-            Vec::new(),
-        ));
+        h.attach(snapshot(vec![long_reply(100)], turn_one(), Vec::new()));
         h.choose();
+        // The longest reason there is.
+        let refusal = clear_refused(
+            ClearObstacle::SettingUp {
+                restart: false,
+                waiting: true,
+            }
+            .reason(),
+        );
+        h.send(DirectAgentOutput::ClearRefused {
+            text: refusal.clone(),
+        });
         let (offset, max) = h.scroll();
         assert!(
             max > px(0.) && offset == -max,
@@ -20368,11 +20504,11 @@ fn a_host_discard_count_at_the_bottom_stays_clear_of_an_upload_failure() {
         let warning = nodes
             .iter()
             .flat_map(|node| &node.texts)
-            .find(|text| text.text.contains("Discarded"))
+            .find(|text| text.text.contains("not cleared"))
             .expect("the premise: the warning is painted");
         assert_eq!(
             warning.text.trim().trim_matches(['\u{2066}', '\u{2069}']),
-            HOST_DISCARD,
+            refusal,
             "the premise: the warning is painted whole"
         );
         let line_height = h.read(|view, cx| {
@@ -22282,10 +22418,10 @@ fn an_empty_paste_over_a_walked_entry_keeps_the_walk(cx: &mut TestAppContext) {
 /// Why: the paste check ends the record of a name Farhelm wrote when the pasted text spells it, which matters only
 /// where the escaping changed the name. A code review found that for the agent's plain `clear` it ended the user's
 /// pick too: an argument naming `clear` pasted after it and deleted again left `/clear` with no record, and Enter ran
-/// Farhelm's own `/clear`, discarding the queued prompt (R-P8XKC, R-51AQN).
+/// Farhelm's own `/clear` (R-P8XKC, R-51AQN).
 ///
 /// Spec: with `keep` sent and a chip attached, the agent's `clear` completed by Tab, a space, `clear` pasted after it,
-/// the pasted word and the space deleted again, then Escape and Enter send the agent's `/clear` and discard nothing.
+/// the pasted word and the space deleted again, then Escape and Enter send the agent's `/clear`.
 #[test]
 fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -22323,12 +22459,10 @@ fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
 
 /// Why: a Paste that finds nothing on the clipboard is no edit. A spec review found that over the agent's plain
 /// `clear ` it ended the user's pick although it inserted nothing (when the editor judged a paste it could not read by
-/// where it landed alone), so Enter read `/clear  ` as Farhelm's own `/clear` and discarded the queued prompt
-/// (R-P8XKC).
+/// where it landed alone), so Enter read `/clear  ` as Farhelm's own `/clear` (R-P8XKC).
 ///
 /// Spec: with `keep` sent and a chip attached, the agent's `clear ` completed by Tab to `/clear  `, select all and a
-/// Paste with nothing on the clipboard leave the draft as it was, and Enter sends the agent's prompt `/clear ` and
-/// discards nothing.
+/// Paste with nothing on the clipboard leave the draft as it was, and Enter sends the agent's prompt `/clear `.
 #[gpui::test]
 fn an_empty_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23642,13 +23776,13 @@ const CLEAR_EMOJI_SHOWN: &str = "/clear \u{1f469}<U+200D>\u{1f4bb}";
 
 /// Why: old history with something hidden after its first word is recorded over the whole stretch a name could fill,
 /// the user's arguments included, so that nothing hidden sits unseen. The whole-stack spec review found that deleting
-/// such an argument ended that record, and Enter then read the draft as typed and ran Farhelm's `/clear`, discarding
-/// the queued prompt, where the first-word reading this replaced had kept it a prompt (R-P8XKC, R-51AQN).
+/// such an argument ended that record, and Enter then read the draft as typed and ran Farhelm's `/clear`, where
+/// the first-word reading this replaced had kept it a prompt (R-P8XKC, R-51AQN).
 ///
 /// Spec: with the agent's `clear` advertised, `/clear` 👩 U+200D 💻 in the snapshot's transcript (no record of it in
 /// this UI session), a turn running and `keep` sent, Up twice shows `/clear 👩<U+200D>💻`. End and Backspace over the
 /// escaped emoji and the space leave `/clear`, and the menu that edit opens highlights the agent's `clear`, not
-/// Farhelm's. Enter sends `/clear` as a prompt: nothing discarded.
+/// Farhelm's. Enter sends `/clear` as a prompt.
 #[gpui::test]
 fn a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23823,11 +23957,11 @@ fn an_unplaced_stretch_falls_back_to_its_first_word_as_shown() {
 }
 
 /// Why: an agent can advertise its own `clear`, and the prompt it ran comes back through the history as the plain text
-/// `/clear`. A trailing review found that Enter then read it as typed and ran Farhelm's `/clear`, discarding the prompt
-/// queued behind a running turn, where the user meant to send the agent's prompt again (R-P8XKC, R-51AQN).
+/// `/clear`. A trailing review found that Enter then read it as typed and ran Farhelm's `/clear`, where the user meant
+/// to send the agent's prompt again (R-P8XKC, R-51AQN).
 ///
 /// Spec: with the agent's `clear` advertised, `/clear` in the transcript, a turn running and `keep` sent, Up twice
-/// shows `/clear` with the menu closed, and Enter sends it as a prompt: nothing discarded.
+/// shows `/clear` with the menu closed, and Enter sends it as a prompt.
 #[gpui::test]
 fn a_recalled_agent_clear_stays_a_prompt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23908,7 +24042,7 @@ fn a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear(cx: &mut TestApp
 
 /// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, is put back in the editor
 /// for the user to send again (R-A70GF). For the agent's own `clear` that text is `/clear`, and a trailing review found
-/// that Enter ran Farhelm's `/clear` on it, discarding the prompts the host held behind it (R-P8XKC, R-51AQN).
+/// that Enter ran Farhelm's `/clear` on it (R-P8XKC, R-51AQN).
 ///
 /// Spec: with the agent's `clear` advertised and the agent idle, `/cl`, Down and Enter send the agent's `/clear` as a
 /// prompt and `keep` goes out after it; the link drops and the reattach's snapshot, with a turn running, holds neither.
@@ -24142,11 +24276,11 @@ fn a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt() {
 
 /// Why: a recalled prompt stays a prompt until it is edited, and moving the menu's highlight is no edit. A spec review
 /// found that an arrow away from the prompt's own row and back ended its record, so Escape and Enter then ran
-/// Farhelm's `/clear` on the recalled agent `/clear` and discarded the queued prompt (R-P8XKC, R-51AQN).
+/// Farhelm's `/clear` on the recalled agent `/clear` (R-P8XKC, R-51AQN).
 ///
 /// Spec: with the agent's `clear` advertised, `/clear` in the transcript, a turn running and `keep` sent, Up twice,
 /// End, a space and Backspace reopen the menu over `/clear` with the agent's row highlighted; Down, Up, Escape and
-/// Enter send `/clear` as a prompt: nothing discarded.
+/// Enter send `/clear` as a prompt.
 #[gpui::test]
 fn the_arrows_never_end_a_recalled_prompt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24385,6 +24519,7 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
     assert!(agents_clear(h.highlighted()), "on the agent's row");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("/clear")]);
+    h.stop_newest();
     h.type_in("/clear");
     assert_eq!(
         h.highlighted(),
@@ -24406,10 +24541,10 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
 
 /// Why: an agent may advertise a command whose name ends in a space, and a review found that its `clear ` completed by
 /// Tab became Farhelm's `/clear` on Enter. The completion `/clear  ` closes the menu, which dropped the pick, and Enter's
-/// reading of the typed draft trims the spaces, so a pick the menu offered as a prompt for the agent discarded the
-/// queued prompts instead (R-51AQN, R-P8XKC, R-QHC43). Tab then Enter must do what a click on the row does.
+/// reading of the typed draft trims the spaces, so a pick the menu offered as a prompt for the agent started a
+/// new conversation instead (R-51AQN, R-P8XKC, R-QHC43). Tab then Enter must do what a click on the row does.
 ///
-/// Spec: with the agent advertising `clear ` and a turn running with `keep` sent, a click on the agent's `clear ` row
+/// Spec: with the agent advertising `clear ` and `keep` sent and stopped, a click on the agent's `clear ` row
 /// sends the prompt `/clear `. Down and Tab on the same row leave `/clear  ` in the editor with the menu closed, and
 /// Enter sends the same prompt; so does Enter after a space typed after the completion, and after a history walk away
 /// from the completed draft and back. None of them runs Farhelm's `/clear`. Once the name itself is edited (two
@@ -24420,13 +24555,9 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
     let mut h = harness(cx);
     let mut meta = settings();
     meta.commands.push(command("clear ", None));
-    h.attach(advertising(
-        snapshot(Vec::new(), turn_one(), Vec::new()),
-        meta,
-    ));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
     h.choose();
-    h.submit("keep");
-    assert_eq!(h.sent(), [send_prompt("keep")]);
+    h.send_keep_and_stop_it();
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
     use super::slash::Entry;
     let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear ");
@@ -24491,6 +24622,7 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
     }
 
     // Editing the name ends the completion for good: the same text typed back is the user's own.
+    h.stop_newest();
     h.type_in("/cl");
     keys(h.cx, "down tab backspace backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
@@ -24941,65 +25073,42 @@ fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppCont
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
-/// A screen reader has the whole label. Check what someone looking at the fixed-width menu actually sees
-/// with the bundled font. Any cut must fall after the warning about lost work (R-569FE), and the origin pill that
-/// shares the row with the words must not push the warning out (R-QHC43).
-#[test]
-fn the_clear_menu_warns_about_discard_before_the_cut() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.attach(snapshot(Vec::new(), None, Vec::new()));
-        h.choose();
-        assert!(h.editor_focused());
-        h.type_in("/clear");
-        let full = "/clear — Discard queued prompts and start a new conversation if idle";
-        assert_eq!(h.menu_rows(), [full]);
-        let nodes = test_support::frame(h.cx);
-        let id = "direct-agent-slash-clear";
-        let pill = super::slash::origin_pill_id(id);
-        let pill_lines = crate::session_list::tests::texts_within(&nodes, &pill);
-        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
-            .into_iter()
-            .filter(|line| !pill_lines.iter().any(|pill| pill.text == line.text))
-            .collect();
-        let [line] = words.as_slice() else {
-            panic!("expected one line of words for /clear, got {words:?}");
-        };
-        let row = test_support::bounds(h.cx, id);
-        assert!(
-            line.text.starts_with("/clear — Discard queued prompts"),
-            "{line:?}"
-        );
-        assert!(line.text == full || line.text.ends_with('…'), "{line:?}");
-        assert!(
-            line.bounds.left() >= row.left()
-                && line.bounds.right() <= row.right()
-                && line.visible_bounds.size.width + px(0.5) >= line.bounds.size.width,
-            "{line:?} in {row:?}"
-        );
-    });
-}
-
 // ---- Whose command a row is ---------------------------------------------------------------------------------------
 
 /// Farhelm's own `/clear` description, which an agent may advertise word for word on a command of the same name.
-const CLEAR_DESCRIPTION: &str = "Discard queued prompts and start a new conversation if idle";
+const CLEAR_DESCRIPTION: &str = "Start a new conversation";
+
+impl Harness<'_> {
+    /// Escape stops the prompt just sent, as a user has to before `/clear`: the app lets `/clear` go past a prompt on
+    /// its way only then (`clear_obstacle` in the view). The host's answer stays out, so the prompt still reads as on
+    /// its way.
+    #[track_caller]
+    fn stop_newest(&mut self) {
+        keys(self.cx, "escape");
+        assert_eq!(self.sent(), [stop_prompt(SENT_ID, None)]);
+    }
+
+    /// `keep` goes to an idle agent and is stopped again. With a turn running or `keep` not stopped, the app would
+    /// refuse `/clear`, and a test that no `/clear` ran by mistake could pass with the mistake in it.
+    #[track_caller]
+    fn send_keep_and_stop_it(&mut self) {
+        self.submit("keep");
+        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.stop_newest();
+    }
+}
 
 impl Harness<'_> {
     /// The agent advertising its own `clear` with Farhelm's `/clear` description word for word, listed first among its
-    /// commands, with a turn running and `keep` sent: a spoof whose words match the built-in's exactly, and an Enter
-    /// on the built-in by mistake discards `keep`.
+    /// commands, with `keep` sent and stopped: a spoof whose words match the built-in's exactly, and an Enter on the
+    /// built-in by mistake starts a new conversation.
     fn spoofed_clear_advertised(&mut self) {
         let mut meta = settings();
         meta.commands
             .insert(0, command("clear", Some(CLEAR_DESCRIPTION)));
-        self.attach(advertising(
-            snapshot(Vec::new(), turn_one(), Vec::new()),
-            meta,
-        ));
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
     }
 
@@ -25026,7 +25135,7 @@ impl Harness<'_> {
 
 /// Why: the triage of `trailing-clear-identical-agent-row`. An agent can advertise `/clear` with Farhelm's own
 /// description, and the two rows then said exactly the same thing to the eye and to a screen reader, though one
-/// discards the queued prompts and the other sends a prompt with the editor's files. The maintainer decided that every
+/// starts a new conversation and the other sends a prompt with the editor's files. The maintainer decided that every
 /// command row shows its origin visibly and in its accessible name, under quiet section headers (R-QHC43, R-51AQN,
 /// R-569FE).
 ///
@@ -25350,8 +25459,7 @@ fn every_command_row_is_named_with_its_origin(cx: &mut TestAppContext) {
     assert_eq!(
         h.menu_labels(),
         [
-            "Farhelm command: /clear — Discard queued prompts and start a new conversation if idle"
-                .to_owned(),
+            "Farhelm command: /clear — Start a new conversation".to_owned(),
             "Farhelm command: /model — Choose the agent's model".to_owned(),
             "Farhelm command: /effort — Choose the agent's reasoning effort".to_owned(),
             format!("{agent} command: /compact — Summarize the conversation"),
@@ -25418,18 +25526,14 @@ fn the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted(cx: &mut T
 
 impl Harness<'_> {
     /// Filter to Farhelm's `/clear` and one agent command, then pick the latter without completing it.
-    /// Falling back to the draft could discard the queued prompt or send the chip with part of a command.
+    /// Falling back to the draft could start a new conversation or send the chip with part of a command.
     fn pick_agent_command(&mut self, command_name: &str, draft: &str) {
         let mut meta = settings();
         meta.commands.push(command(command_name, None));
-        self.attach(advertising(
-            snapshot(Vec::new(), turn_one(), Vec::new()),
-            meta,
-        ));
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
         assert!(self.editor_focused());
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
         self.attach_file(real_file(), "/srv/keep");
         assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
@@ -25587,8 +25691,8 @@ fn the_menu_announces_that_nothing_matches_when_the_agent_withdraws_the_last_row
 /// Why: the triage of `trailing-slash-stale-withdrawal`. After Enter refused a withdrawn agent `/clear` pick, a click
 /// on a row the agent then refused (`/model` with no models offered) left the highlight on the withdrawn row and the
 /// "Choose again" note up with nothing able to retire it, though the user had just chosen. The fix must not fall back
-/// to no highlight either: on a bare `/` the default highlight is Farhelm's `/clear`, and the next Enter would run it,
-/// discarding the queued prompts and starting a new conversation (R-51AQN).
+/// to no highlight either: on a bare `/` the default highlight is Farhelm's `/clear`, and the next Enter would run it
+/// and start a new conversation (R-51AQN).
 ///
 /// Spec: with an agent that advertises `clear` and no model setting, `/` with the agent's `clear` picked by arrow and
 /// then withdrawn makes Enter refuse with the withdrawn-pick note. A click on `/model` is then refused for the missing
@@ -25836,8 +25940,8 @@ fn a_withdrawn_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) 
 }
 
 /// Why: an agent command Tab completed is the user's pick even once the menu has closed over it, so the agent
-/// withdrawing it must not let Enter read the draft as typed, where `/clear  ` would be Farhelm's `/clear` and discard
-/// the queue (R-51AQN's exception for withdrawn picks).
+/// withdrawing it must not let Enter read the draft as typed, where `/clear  ` would be Farhelm's `/clear`
+/// (R-51AQN's exception for withdrawn picks).
 ///
 /// Spec: with `keep` sent, a chip attached and the agent's `clear ` completed by Tab (the menu closed) with one more
 /// space typed after it, the agent withdrawing `clear ` leaves two Enters sending nothing and saying the command is no
@@ -25884,20 +25988,16 @@ fn a_withdrawn_completed_agent_command_never_falls_back_to_clear(cx: &mut TestAp
 }
 
 impl Harness<'_> {
-    /// A running turn with `keep` sent, a chip attached and the menu over `/cl` listing Farhelm's `/clear` and the
+    /// `keep` sent and stopped, a chip attached and the menu over `/cl` listing Farhelm's `/clear` and the
     /// agent's `clean` and `cleanup`, with Down on `clean` and a frame showing those three rows on screen: the start of
     /// the tests of a row withdrawn between what the user saw and their next arrow.
     fn clean_picked_over_three_shown_rows(&mut self) {
         let mut meta = settings();
         meta.commands.push(command("clean", None));
         meta.commands.push(command("cleanup", None));
-        self.attach(advertising(
-            snapshot(Vec::new(), turn_one(), Vec::new()),
-            meta,
-        ));
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         self.attach_file(real_file(), "/srv/keep");
         self.type_in("/cl");
         assert_eq!(self.menu_rows().len(), 3, "the premise: three rows drawn");
@@ -25950,7 +26050,7 @@ impl Harness<'_> {
 }
 
 /// Why: the trailing review's report. The agent withdrawing the row below the highlight just before Down made Down step
-/// over the shortened list and wrap onto Farhelm's `/clear`, which Enter then ran, discarding queued prompts, though the
+/// over the shortened list and wrap onto Farhelm's `/clear`, which Enter then ran, though the
 /// user never saw `/clear` highlighted there. The arrows move over the rows the user was shown, and Enter refuses the
 /// pick when the row they aimed at has gone (R-51AQN), rather than sending the typed filter in its place.
 ///
@@ -26548,7 +26648,7 @@ fn escape_ends_the_refusal_of_an_unseen_withdrawn_pick(cx: &mut TestAppContext) 
 ///
 /// Spec: after that refusal, the agent advertises `cleanup` again and a frame shows it highlighted, which retires the
 /// refusal; the agent then withdraws it again, and an Enter that beats the next shown frame reads the draft, as for any
-/// highlighted row withdrawn later: `/cl` sent as a prompt, no new conversation, no discard.
+/// highlighted row withdrawn later: `/cl` sent as a prompt, no new conversation.
 #[gpui::test]
 fn a_stepped_onto_row_shown_again_is_an_ordinary_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -26890,23 +26990,19 @@ fn clear_row() -> SharedString {
 }
 
 impl Harness<'_> {
-    /// Thirty agent commands advertised mid-turn with `keep` sent, and `/` typed, so the menu lists Farhelm's built-ins
+    /// Thirty agent commands advertised, `keep` sent and stopped, and `/` typed, so the menu lists Farhelm's built-ins
     /// and then `cmd00` to `cmd29`, more than its height holds, with the default highlight on Farhelm's `/clear` at the
-    /// top; the frame showing that has gone up. Enter on that default discards `keep`, which is what makes running it
-    /// unseen costly.
+    /// top; the frame showing that has gone up. Enter on that default starts a new conversation, which is what makes
+    /// running it unseen costly.
     fn thirty_commands_listed(&mut self) {
         let mut meta = settings();
         for index in 0..30 {
             meta.commands.push(command(&format!("cmd{index:02}"), None));
         }
         let listed = super::slash::Builtin::ALL.len() + meta.commands.len();
-        self.attach(advertising(
-            snapshot(Vec::new(), turn_one(), Vec::new()),
-            meta,
-        ));
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         self.type_in("/");
         assert_eq!(
             self.menu_rows().len(),
@@ -27009,8 +27105,8 @@ fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
 }
 
 /// Why: the triage of `trailing-slash-scrolled-clear`. The wheel scrolls the menu without moving its highlight, so
-/// after a scroll the default can be a row the user no longer sees, and Enter on Farhelm's `/clear` then discards the
-/// queue for a choice the screen does not show. Enter runs the default only while its row is wholly in view, and
+/// after a scroll the default can be a row the user no longer sees, and Enter on Farhelm's `/clear` then starts a new
+/// conversation for a choice the screen does not show. Enter runs the default only while its row is wholly in view, and
 /// brings it back into view instead (R-51AQN, R-G9KB0).
 ///
 /// Spec: with thirty agent commands listed under `/` and the default on Farhelm's `/clear`, a wheel turn scrolls the
@@ -27062,8 +27158,8 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
 
 /// Why: the triage of `trailing-tab-completes-unseen-moved-slash-default`. Tab completed a default the wheel had
 /// scrolled off screen. For Farhelm's `/clear` that put `/clear` in the editor, a draft no frame had shown yet, so an
-/// Enter in the same frame passed the check on what is in view and discarded the queue for a row the user could not see
-/// (R-51AQN, R-G9KB0).
+/// Enter in the same frame passed the check on what is in view and started a new conversation for a row the user could
+/// not see (R-51AQN, R-G9KB0).
 ///
 /// Spec: with thirty agent commands listed under `/` and a frame up that shows `/clear`, the default, scrolled out of
 /// view, a Tab scrolls `/clear` back into view and completes nothing: the draft stays `/`, no note shows and the editor
@@ -27983,14 +28079,13 @@ impl Harness<'_> {
             .center()
     }
 
-    /// `keep` sent mid-turn and `draft words` in the editor, then replaced whole by a typed `/`, which opens the menu
-    /// with Farhelm's `/clear` on top; returns where that row is in the frame shown. The `/` replacing a selection is
-    /// one edit Undo takes back, restoring `draft words`.
+    /// `keep` sent and stopped, and `draft words` in the editor, then replaced whole by a typed `/`, which opens the
+    /// menu with Farhelm's `/clear` on top; returns where that row is in the frame shown. The `/` replacing a selection
+    /// is one edit Undo takes back, restoring `draft words`.
     fn slash_over_draft_words(&mut self) -> gpui::Point<gpui::Pixels> {
-        self.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        self.attach(snapshot(Vec::new(), None, Vec::new()));
         self.choose();
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         self.type_in("draft words");
         test_support::select_all_text(self.cx);
         self.type_in("/");
@@ -28045,8 +28140,8 @@ impl Harness<'_> {
 
 /// Why: the triage of `trailing-slash-release-undo`. GPUI hands a release to the listeners of the frame last drawn, so
 /// a press on a menu row, Undo restoring the draft the `/` replaced, and a release before the next frame ran the row of
-/// a menu Undo had left: `/clear` then discarded the queue and cleared the draft Undo had just brought back. A click runs
-/// only while the menu it was pressed in is open over the same draft (R-51AQN).
+/// a menu Undo had left: `/clear` then left the conversation and cleared the draft Undo had just brought back. A click
+/// runs only while the menu it was pressed in is open over the same draft (R-51AQN).
 ///
 /// Spec: with `keep` sent and `draft words` replaced by `/`, a press on Farhelm's `/clear` row, then an Undo and a
 /// release on the same spot with no frame drawn between them, send nothing: no new conversation, `keep` still on its
@@ -28370,16 +28465,30 @@ impl Harness<'_> {
         self.cx.simulate_click(at, Modifiers::none());
         settle(self.cx);
         assert!(self.sent().is_empty(), "no new conversation");
+        assert!(
+            !self.has_element(CLEAR_REFUSAL_ID),
+            "nor one the app refused because the agent is busy"
+        );
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
         assert!(self.menu_open(), "the refused click leaves the menu open");
     }
 
-    /// A click at `at` asks for a new conversation.
+    /// A click at `at` runs `/clear`: it asks for a new conversation, or, in the tests that need a busy agent, says why
+    /// there can't be one.
     #[track_caller]
     fn assert_clear_runs(&mut self, at: gpui::Point<gpui::Pixels>) {
         self.cx.simulate_click(at, Modifiers::none());
         settle(self.cx);
-        assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
+        let busy = self.read(|view, _| {
+            view.transcript().turn().is_some() || view.transcript().ask().is_some()
+        });
+        if busy {
+            assert!(self.sent().is_empty());
+            let refusal = test_support::label(self.cx, CLEAR_REFUSAL_ID).expect("the click ran");
+            assert!(refusal.starts_with(&clear_refused("")), "{refusal}");
+        } else {
+            assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
+        }
     }
 
     /// Show the menu where it is now and leave it there for [`ASK_GUARD`], after which a click on it counts again
@@ -28407,7 +28516,7 @@ impl Harness<'_> {
 /// Why: the triage of `trailing-slash-menu-click-on-unshown-frame`. The menu grows up from the editor, so the agent
 /// withdrawing commands moves Farhelm's `/clear` down to where one of them was. GPUI draws that shorter menu to
 /// dispatch a key, before it is on screen, and hands the pointer to it, so a click aimed at the agent's command still
-/// on screen ran `/clear` and discarded the queue. A click acts only on rows the screen shows there (R-51AQN, R-TS3VJ).
+/// on screen ran `/clear`. A click acts only on rows the screen shows there (R-51AQN, R-TS3VJ).
 ///
 /// Spec: with `keep` sent and `/cl` showing `/clear`, `clean` and `cleanup`, the agent withdraws both of its commands
 /// and the shorter menu is drawn, not shown, with `/clear` where `cleanup` was. A click there sends nothing and keeps
@@ -28450,8 +28559,8 @@ fn a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing() {
 /// scroll unchanged, and `/clear` can come to stand where the screen still shows the transcript (R-51AQN, R-TS3VJ).
 ///
 /// Spec: with `/` typed and the menu shown, a permission request raises the menu in a frame drawn, not shown. A click
-/// where that frame has `/clear` sends nothing, and still nothing in the 400 ms after the frame is shown. Then it asks
-/// for a new conversation.
+/// where that frame has `/clear` sends nothing, and still nothing in the 400 ms after the frame is shown. Then it runs,
+/// and says that the request has to be answered first.
 #[gpui::test]
 fn a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28470,7 +28579,7 @@ fn a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
 
 /// Why: the code review of the compact prompt. The activity line above the draft goes when a turn ends, which lets an
 /// open menu down by about a row. A user about to click `/model` then had `/clear` under the pointer, on screen and
-/// ready to run, and lost every queued prompt to it. A turn ends at any moment, so this has to be safe, not just rare
+/// ready to run, and lost the conversation to it. A turn ends at any moment, so this has to be safe, not just rare
 /// (R-51AQN).
 ///
 /// Spec: with `/` typed and the menu shown, a turn that ends lets the menu down, and one that starts raises it. After
@@ -28536,8 +28645,8 @@ fn a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing(cx: &mut 
 /// R-TS3VJ).
 ///
 /// Spec: with `/` typed and the menu shown, the pane shrinks until the menu is hidden, and that frame is shown. The
-/// pane grows back and the menu is drawn where it was, not shown. A click on its `/clear` sends nothing, and once the
-/// menu is shown again asks for a new conversation.
+/// pane grows back and the menu is drawn where it was, not shown. A click on its `/clear` does nothing. Once the menu is
+/// shown again, the same click runs `/clear`, which says that the agent is working.
 #[test]
 fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -28567,13 +28676,13 @@ fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
 
 /// Why: the triage of `trailing-slash-click-reconnect-guard-unpresented`. GPUI draws a changed window to dispatch a key,
 /// before that frame is on screen, and hands the pointer to it. A key landing just after a reconnect therefore put the
-/// menu over the new transcript with every row where it was, and a click on `/clear` then discarded the reconnected
-/// session's queued prompts while the screen still showed the old transcript (R-51AQN, R-TS3VJ, R-G9KB0).
+/// menu over the new transcript with every row where it was, and a click on `/clear` then cleared the reconnected
+/// session's conversation while the screen still showed the old transcript (R-51AQN, R-TS3VJ, R-G9KB0).
 ///
 /// Spec: attached with a turn running, so that the activity line above the draft is there before and after, with `/`
 /// typed and the menu shown, the link drops and a new attachment goes live, drawn for a key but not shown, with the
 /// menu's rows unmoved. A click on `/clear` sends nothing and keeps the draft and the menu. Once that frame is shown,
-/// the same click asks for a new conversation.
+/// the same click runs `/clear`, which says that the agent is working.
 #[gpui::test]
 fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28604,15 +28713,16 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
     h.assert_clear_waits_to_be_shown(at, "/");
 }
 
-/// Why: after a reconnect the conversation is often drawn first under the reconnect card, whose scrim hides it, with the
-/// menu in the same frame. That frame used to count as the user having seen the conversation, so a click begun just as
-/// the card went away discarded prompts nobody had seen (R-51AQN). The press is what has to wait. One accepted here
-/// would clear on a release that comes after the conversation is up, though the user pressed before seeing it.
+/// Why: after a reconnect the conversation is often drawn first under the reconnect card, whose scrim hides it, with
+/// the menu in the same frame. That frame used to count as the user having seen the conversation, so a click begun just
+/// as the card went away cleared a conversation nobody had seen (R-51AQN). The press is what has to wait. One accepted
+/// here would clear on a release that comes after the conversation is up, though the user pressed before seeing it.
 ///
-/// Spec: with `/` typed and the menu shown, the link drops, and a new attachment's snapshot is shown under the reconnect
-/// card for longer than [`ASK_GUARD`]. The catch-up ends without moving the menu, and before another frame is shown the
-/// user presses on `/clear`. That press is not recorded, so releasing it once the uncovered conversation is shown sends
-/// nothing and keeps the draft and the menu. A click begun after that asks for a new conversation.
+/// Spec: with `/` typed and the menu shown, the link drops, and a new attachment's snapshot is shown under the
+/// reconnect card for longer than [`ASK_GUARD`]. The catch-up ends without moving the menu, and before another frame is
+/// shown the user presses on `/clear`. That press is not recorded, so releasing it once the uncovered conversation is
+/// shown sends nothing and keeps the draft and the menu. A click begun after that runs `/clear`, which says that the
+/// agent is working.
 #[gpui::test]
 fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28650,6 +28760,7 @@ fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext
     h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     assert!(h.sent().is_empty(), "no new conversation");
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "nor a refused one");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
     assert!(h.menu_open(), "the menu stays open");
     h.assert_clear_runs(at);
@@ -28748,7 +28859,7 @@ impl Harness<'_> {
 
 /// Why: the keyboard twin of [`a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing`]. A click was refused there,
 /// but Enter was judged by the menu's rows alone, which a reconnect leaves in place, and a typed `/clear` by nothing at
-/// all, so Enter cleared the reconnected conversation and discarded prompts that nobody had seen (R-51AQN, R-G9KB0).
+/// all, so Enter cleared a reconnected conversation that nobody had seen (R-51AQN, R-G9KB0).
 ///
 /// Spec: for each way to have `/clear` ready, the link drops and a new attachment goes live, drawn but not shown. Enter
 /// sends nothing, keeps the draft and the chip, and leaves a note. Once that frame is shown, Enter asks for a new
@@ -28758,13 +28869,13 @@ fn enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut Tes
     for ready in ReadyClear::ALL {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
-        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
-        h.ready_clear(ready, working());
+        let idle = || snapshot(Vec::new(), None, Vec::new());
+        h.ready_clear(ready, idle());
         h.fake().drop_proven_link();
         test_support::show_next_frame(h.cx);
         let before = h.read(|view, _| view.connection());
         h.fake().attach();
-        h.fake().output(working());
+        h.fake().output(idle());
         h.fake().replay_complete();
         settle(h.cx);
         assert!(
@@ -28813,13 +28924,13 @@ fn enter_on_clear_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContex
     for ready in ReadyClear::ALL {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
-        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
-        h.ready_clear(ready, working());
+        let idle = || snapshot(Vec::new(), None, Vec::new());
+        h.ready_clear(ready, idle());
         let before = h.read(|view, _| view.connection());
         h.fake().drop_proven_link();
         settle(h.cx);
         h.fake().attach();
-        h.fake().output(working());
+        h.fake().output(idle());
         h.present();
         assert!(
             h.read(|view, _| view.reconnecting() && view.connection() != before),
@@ -28847,12 +28958,12 @@ fn a_frame_covered_before_it_went_up_does_not_let_clear_run(cx: &mut TestAppCont
     for veil in [true, false] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
-        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
-        h.ready_clear(ready, working());
+        let idle = || snapshot(Vec::new(), None, Vec::new());
+        h.ready_clear(ready, idle());
         h.fake().drop_proven_link();
         test_support::show_next_frame(h.cx);
         h.fake().attach();
-        h.fake().output(working());
+        h.fake().output(idle());
         h.fake().replay_complete();
         settle(h.cx);
         assert!(h.read(|view, _| view.is_live()), "the premise: drawn live");
@@ -29015,7 +29126,7 @@ impl Harness<'_> {
 }
 
 /// Why: the triage of `trailing-slash-menu-release-after-tab-inert-park`. The menu outlives the surface's leaving by a
-/// frame, so a press held across a tab-switch chord still ran its row on release: `/clear` discarded a conversation the
+/// frame, so a press held across a tab-switch chord still ran its row on release: `/clear` left a conversation the
 /// user had left, and `/model` changed its draft. An inert surface runs no row by itself, but one live again before the
 /// next frame did (R-51AQN, R-CZFGC, R-WHJ9X).
 ///
@@ -29084,13 +29195,12 @@ fn a_press_held_as_the_surface_goes_away_runs_nothing(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
-    /// `keep` sent mid-turn and `/cl` typed, with the frame listing Farhelm's `/clear` shown, then a press on that row;
-    /// returns where it was pressed.
+    /// `keep` sent and stopped, and `/cl` typed, with the frame listing Farhelm's `/clear` shown, then a press on that
+    /// row; returns where it was pressed.
     fn press_clear_under_cl(&mut self) -> gpui::Point<gpui::Pixels> {
-        self.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        self.attach(snapshot(Vec::new(), None, Vec::new()));
         self.choose();
-        self.submit("keep");
-        assert_eq!(self.sent(), [send_prompt("keep")]);
+        self.send_keep_and_stop_it();
         self.type_in("/cl");
         test_support::show_next_frame(self.cx);
         let at = self.row_center("direct-agent-slash-clear");
@@ -29337,12 +29447,12 @@ impl Harness<'_> {
     }
 }
 
-/// Why: a review found that losing and regaining the host turned the user's pick into a discard. The menu closes with
-/// the editor when the surface goes inert, and that close was recorded as the user's dismissal, after which Enter read
-/// `/clear` as Farhelm's `/clear` and discarded the queue, although the user had picked the agent's `/clear` (R-51AQN:
-/// automatic closure is no dismissal by the user).
+/// Why: a review found that losing and regaining the host turned the user's pick into a new conversation. The menu
+/// closes with the editor when the surface goes inert, and that close was recorded as the user's dismissal, after which
+/// Enter read `/clear` as Farhelm's `/clear`, although the user had picked the agent's `/clear` (R-51AQN: automatic
+/// closure is no dismissal by the user).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
 /// `/clear`, the view going inert and live again leaves the menu closed; two Enters then send nothing, keep the draft
 /// and chip and say the command is no longer shown. An edit is the fresh choice: after Backspace and `r` the menu is
 /// open again on its default row, Farhelm's `/clear`, and Enter runs it, asking for a new conversation.
@@ -29372,7 +29482,7 @@ fn a_pick_lost_with_the_link_never_falls_back_to_clear(cx: &mut TestAppContext) 
 /// Why: Down alone can pick the agent's `/clear` while the draft still says `/cl`; a pick lost with the link must not
 /// send that fragment and its chip as a prompt either (R-51AQN).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
 /// `/cl`, the view going inert and live again leaves two Enters sending nothing, keeping the draft and chip and saying
 /// the command is no longer shown.
 #[gpui::test]
@@ -29388,7 +29498,7 @@ fn a_fragment_over_a_pick_lost_with_the_link_is_never_sent(cx: &mut TestAppConte
 /// pick (the completed command itself) does not turn that into a refusal either, since Enter then runs exactly what the
 /// user picked (R-51AQN, R-P8XKC).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` completed by Tab over `/cl` (the
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab over `/cl` (the
 /// menu still open on it), the view going inert and live again leaves the menu closed, and Enter sends the agent's
 /// prompt `/clear` with the chip, runs no new conversation and shows no refusal.
 #[gpui::test]
@@ -29421,7 +29531,7 @@ fn a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent(cx: &mut T
 /// that took every close for a lost pick (refusing where the user dismissed the menu on purpose) fails: Escape stays a
 /// dismissal, after which Enter reads the draft (R-51AQN).
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
 /// `/clear`, Escape closes the menu, and Enter then runs Farhelm's `/clear`: a new conversation, no refusal.
 #[gpui::test]
 fn escape_over_a_pick_is_still_a_dismissal(cx: &mut TestAppContext) {
@@ -29680,7 +29790,7 @@ fn a_press_that_switches_away_keeps_the_menus_pick(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
-    /// A host-held prompt gives Up something to recall and Farhelm's `/clear` something to discard.
+    /// A host-held prompt gives Up something to recall.
     /// An in-flight send would keep the old view alive and defeat the remount test.
     fn attach_with_queued_prompt_and_clear(&mut self) {
         let mut meta = settings();
@@ -29756,7 +29866,7 @@ impl Harness<'_> {
     }
 }
 
-/// Losing the arrow pick would let Farhelm's `/clear` discard a held prompt.
+/// Losing the arrow pick would let Enter run Farhelm's `/clear`.
 ///
 /// Once the agent's highlighted `/clear` is hidden for lack of room, Up and Down must bring
 /// the pick back with the draft. Enter asks for a fresh choice and leaves the queue intact.
@@ -29771,7 +29881,7 @@ fn hidden_clear_history_returns_to_the_draft() {
 }
 
 /// Removing a chip while browsing saves the displaced draft again. Losing the hidden agent
-/// pick in that save would let Enter discard a held prompt after switching sessions.
+/// pick in that save would let Enter run Farhelm's `/clear` after switching sessions.
 ///
 /// The new view must restore `/clear` with the remaining chip and refuse to run either command.
 #[test]
@@ -29879,7 +29989,7 @@ fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut T
 /// must retire that refusal without an edit, since Enter then sends exactly the completed command (R-51AQN). The
 /// refusal's retirement and Enter share one conflict test, and a gate review found they had disagreed.
 ///
-/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` completed by Tab and lost with the
+/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab and lost with the
 /// link, the agent withdrawing `clear` makes Enter send nothing and say the command is no longer shown; advertised
 /// again, the refusal goes, and Enter sends `/clear` as a prompt.
 #[gpui::test]

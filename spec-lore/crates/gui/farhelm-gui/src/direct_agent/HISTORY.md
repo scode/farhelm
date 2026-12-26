@@ -713,5 +713,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   shows a stop from the press on, not from an answer, since a stop the agent never reads gets no answer. The new lines
   are announced, unlike the rest of the line, because they answer a press and name a way out that nothing else on screen
   does. Source: `efforts/direct-agent-slash-and-clear.md`, plan `stop-first-then-clear`.
+- 2026-12-24 (R-51AQN, R-P8XKC, R-A70GF, R-F20D9): the app refuses `/clear` itself for whatever it can see in the way,
+  in the host's words, so that the draft stays and the user never has to tell which of the two refused. A message that
+  Escape already asked to stop doesn't count, because the refusal of a message can be lost (R-1RGP7), and only a
+  reconnect would then let `/clear` through. Source: `efforts/direct-agent-slash-and-clear.md`, plan
+  `stop-first-then-clear`.
 
 retired: R-89Q4W

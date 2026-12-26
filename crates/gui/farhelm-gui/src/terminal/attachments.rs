@@ -422,10 +422,10 @@ enum Place {
     /// its owner's layout budgets for it.
     ///
     /// The overlay's reason does not hold there: no program reads a transcript's size, and an overlay covers its bottom
-    /// rows, the newest ones, where the supervisor's count of what a `/clear` discarded can be the last row (R-QHC43).
-    /// Scrolling never uncovers a bottom row, so the strip takes room instead. As with the permission details below it,
-    /// a press on it takes focus from the editor ([`focus::OnPress::Focus`]), so a click there leaves the keys with the
-    /// strip until the user goes back.
+    /// rows, the newest ones, where the supervisor's reason for refusing a prompt or a `/clear` can be the last row
+    /// (R-QHC43). Scrolling never uncovers a bottom row, so the strip takes room instead. As with the permission
+    /// details below it, a press on it takes focus from the editor ([`focus::OnPress::Focus`]), so a click there leaves
+    /// the keys with the strip until the user goes back.
     Row { max_height: Pixels },
 }
 
