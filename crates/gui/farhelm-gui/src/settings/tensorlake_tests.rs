@@ -362,7 +362,9 @@ fn a_key_changed_in_the_other_form_retires_a_tests_result(cx: &mut TestAppContex
     }
 }
 
-/// The two key fields write one account. A close Save cannot choose between different replacement drafts.
+/// The two key fields write one account. A close Save cannot choose between different replacement drafts, and says so
+/// on Credentials. Emptying one of the fields settles it, so the message goes: left there, it would describe two keys
+/// the user no longer has.
 #[gpui::test]
 fn closing_with_two_different_key_drafts_never_chooses_one(cx: &mut TestAppContext) {
     assert_closing_with_two_different_key_drafts(cx, false);
@@ -429,6 +431,14 @@ fn assert_closing_with_two_different_key_drafts(cx: &mut TestAppContext, saving_
             .iter()
             .all(|request| request.method == Method::Get)
     );
+    fill(cx, "tensorlake-key", "");
+    assert_eq!(typed_in_credentials(cx), "");
+    assert_eq!(
+        typed_here(cx),
+        "fictional-first-key",
+        "the other key is still typed"
+    );
+    assert!(!painted(cx).contains("You entered two different Tensorlake keys."));
 }
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------

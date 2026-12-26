@@ -78496,3 +78496,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `sutorrvymuqr`, bookmark
   `plan/settings-pages-keep-edits/06-key-outcome`,
   [#6548](https://github.com/scode/farhelm/pull/6548/changes).
+
+## key-conflict-message-outlives-conflict.md
+
+- Outcome: `fix code`
+- Assessment: You typed different new Tensorlake keys on two Settings pages, and closing Settings asks you to pick one.
+  If you do so by emptying or correcting one of the fields, the red message stays although nothing conflicts any more.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings.rs draws the message whenever
+  key_conflict is set (Credentials section, about 1985). editing.rs clears it only in discard_page, at the start of a
+  save loop, and settings.rs on an import. Editing either field does not. keys_disagree (editing.rs, about 987) can
+  answer the question at any time. Refinement: a Save, or a Discard on any page, does clear it. Not verified: The form's
+  own Clear was not read. Bucket: `other`. 'other' is right: misleading text; no key is chosen for the user.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Draw the message only while the two typed keys still differ, and extend the existing close test.
+  About 15 lines, tests included.
+- Execution: Fixed as decided. Change `osxwnnvmqztp`, bookmark
+  `plan/settings-pages-keep-edits/07-key-conflict`,
+  [#6549](https://github.com/scode/farhelm/pull/6549/changes).

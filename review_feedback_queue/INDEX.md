@@ -1956,10 +1956,6 @@ consequences.
   (`settings/containers.rs:265`) accepts an answer from before a successful Delete, so the deleted container can come
   back in the list until the next read.
 
-- [`key-conflict-message-outlives-conflict.md`](key-conflict-message-outlives-conflict.md) — The "two different
-  Tensorlake keys" message (`settings.rs:1971`) is drawn from a flag that editing or clearing a key field doesn't reset,
-  so it stays after the conflict is resolved.
-
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600
   lines (`R-W4PPP`, `R-A06TZ`, `R-KNSJK`).
