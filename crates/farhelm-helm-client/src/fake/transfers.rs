@@ -19,8 +19,8 @@ use farhelm_proto::gui_api::config_bundle::{ConfigBundleInspection, ConfigImport
 use tokio::sync::mpsc;
 
 use crate::transfers::{
-    FileStat, Reply, Request, SavedDownload, TransferError, Transfers, UploadSource,
-    request_channel,
+    DownloadProgressSender, FileStat, Reply, Request, SavedDownload, TransferError, Transfers,
+    UploadSource, request_channel,
 };
 
 /// The test's side of the GUI's transfers.
@@ -40,6 +40,7 @@ pub enum FakeTransfer {
         session: String,
         path: String,
         open: bool,
+        progress: DownloadProgressSender,
         answer: FakeAnswer<SavedDownload>,
     },
     /// A read of a file's contents into memory ([`Transfers::download_bytes`]). The fake enforces no cap: the test
@@ -124,11 +125,13 @@ impl FakeTransfers {
                     session,
                     path,
                     open,
+                    progress,
                     reply,
                 } => FakeTransfer::Download {
                     session,
                     path,
                     open,
+                    progress,
                     answer: FakeAnswer(reply),
                 },
                 Request::DownloadBytes {
@@ -200,7 +203,7 @@ mod tests {
     fn the_fake_records_each_transfer_and_holds_its_answer_until_the_test_gives_it() {
         let (mut fake, transfers) = FakeTransfers::new();
         let mut stat = transfers.stat("s1", "notes/a.md");
-        let mut download = transfers.download("s1", "/tmp/b.pdf", true);
+        let (mut download, updates) = transfers.download("s1", "/tmp/b.pdf", true);
         let mut contents = transfers.download_bytes("s1", "notes/c.txt", 10);
         let mut upload = transfers.upload("s2", PathBuf::from("/local/shot.png"), "shot.png");
         let pasted = transfers.upload_bytes("s2", vec![1, 2, 3], "pasted-1.png");
@@ -220,6 +223,7 @@ mod tests {
         let Some(FakeTransfer::Download {
             path,
             open,
+            progress,
             answer: download_answer,
             ..
         }) = taken.next()
@@ -227,6 +231,12 @@ mod tests {
             panic!("the download came second");
         };
         assert_eq!((path.as_str(), open), ("/tmp/b.pdf", true));
+        progress.update(1, Some(2));
+        progress.update(2, Some(2));
+        assert_eq!(updates.latest().received, 2);
+        assert!(!updates.latest().publishing);
+        progress.publishing();
+        assert!(updates.latest().publishing);
         let Some(FakeTransfer::DownloadBytes {
             session,
             path,
@@ -311,7 +321,7 @@ mod tests {
         assert_eq!(lost.upload_outcome(), UploadOutcome::Unknown);
 
         // A dropped answer reads as a lost connection, never as a hang.
-        let pending = transfers.download("s1", "c.txt", false);
+        let (pending, _) = transfers.download("s1", "c.txt", false);
         drop(fake.take());
         assert!(matches!(
             pending.now_or_never(),
