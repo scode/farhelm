@@ -86,3 +86,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`delete-trash-and-bell-notices`](reports/delete-trash-and-bell-notices.report.md) landed 2026-12-26 in #6816, #6820, #6825, #6834, #6837, #6843: Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [`chat-restart-and-helper-cleanup`](reports/chat-restart-and-helper-cleanup.report.md) landed 2026-12-26 in #6830, #6836, #6838, #6849: Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps.
 - [`active-downloads-list`](reports/active-downloads-list.report.md) landed 2026-12-26 in #6842, #6853, #6864: Compact active-downloads list with progress, Cancel, and unseen finished results.
+- [`background-file-uploads`](reports/background-file-uploads.report.md) landed 2026-12-26 in #6875: Let ordinary file uploads finish across session switches.
