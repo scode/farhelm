@@ -1048,9 +1048,10 @@ pub(super) fn notice_banner(_: &SceneState, _: &mut Window, _: &mut App) -> AnyE
         .w_full()
         .flex()
         .flex_col()
-        .child(crate::main_view::banner(Notice::ConnectionLost))
-        .child(crate::main_view::banner(Notice::TransferDropped(
-            DroppedTransfer::ImportCovered,
+        .child(crate::main_view::banner((1, Notice::ConnectionLost)))
+        .child(crate::main_view::banner((
+            2,
+            Notice::TransferDropped(DroppedTransfer::ImportCovered),
         )))
         .into_any_element()
 }
@@ -1064,9 +1065,10 @@ pub(super) fn upgrade_highlights_opt_out_notice(
 ) -> AnyElement {
     div()
         .w_full()
-        .child(crate::main_view::banner(
+        .child(crate::main_view::banner((
+            1,
             Notice::UpgradeHighlightsOptOutFailed,
-        ))
+        )))
         .into_any_element()
 }
 
@@ -1077,24 +1079,22 @@ pub(super) fn interrupted_upload_notices(
     _: &mut Window,
     _: &mut App,
 ) -> AnyElement {
-    let notice = |sent, title: &str, names: &[&str]| {
+    let notice = |sequence, sent, title: &str, names: &[&str]| {
         let files = names
             .iter()
             .map(|name| HostText::from_host(*name))
             .collect();
-        crate::main_view::banner(Notice::InterruptedUpload(Rc::new(InterruptedUploads::new(
-            Some(HostText::from_host(title)),
-            files,
-            sent,
-        ))))
+        let upload = InterruptedUploads::new(Some(HostText::from_host(title)), files, sent);
+        crate::main_view::banner((sequence, Notice::InterruptedUpload(Rc::new(upload))))
     };
     div()
         .w_full()
         .flex()
         .flex_col()
-        .child(notice(true, "", &["pasted-1.png"]))
-        .child(notice(true, "", &["pasted-1.png"]))
+        .child(notice(1, true, "", &["pasted-1.png"]))
+        .child(notice(2, true, "", &["pasted-1.png"]))
         .child(notice(
+            3,
             false,
             "Review the release",
             &[
@@ -1116,8 +1116,10 @@ pub(super) fn kept_recording_notices(_: &SceneState, _: &mut Window, _: &mut App
         .flex()
         .flex_col()
         .children(
-            KeptRecording::samples()
-                .map(|kept| crate::main_view::banner(Notice::KeptRecording(Rc::new(kept)))),
+            (1..)
+                .zip(KeptRecording::samples())
+                .map(|(sequence, kept)| (sequence, Notice::KeptRecording(Rc::new(kept))))
+                .map(crate::main_view::banner),
         )
         .into_any_element()
 }
@@ -1126,18 +1128,16 @@ pub(super) fn kept_recording_notices(_: &SceneState, _: &mut Window, _: &mut App
 /// without a title, and one that failed. They pin how a file name, a title, a path and a reason read in one sentence.
 pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
     let host = |text: &str| HostText::from_host(text);
-    let notice = |file: &str, title: &str, end| {
-        crate::main_view::banner(Notice::DownloadEnded(Rc::new(EndedDownload::new(
-            host(file),
-            Some(host(title)),
-            end,
-        ))))
+    let notice = |sequence, file: &str, title: &str, end| {
+        let download = EndedDownload::new(host(file), Some(host(title)), end);
+        crate::main_view::banner((sequence, Notice::DownloadEnded(Rc::new(download))))
     };
     div()
         .w_full()
         .flex()
         .flex_col()
         .child(notice(
+            1,
             "metrics.csv",
             "Review the release",
             DownloadEnd::Saved {
@@ -1146,6 +1146,7 @@ pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App
             },
         ))
         .child(notice(
+            2,
             "overview.png",
             "",
             DownloadEnd::Saved {
@@ -1154,6 +1155,7 @@ pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App
             },
         ))
         .child(notice(
+            3,
             "trace.json",
             "Review the release",
             DownloadEnd::Failed(host("The host disconnected before the whole file arrived.")),
@@ -1175,8 +1177,8 @@ pub(super) fn restored_notice_stack(
                 true,
             )))
         })
-        .chain([Notice::ConnectionLost])
-        .collect();
+        .chain([Notice::ConnectionLost]);
+    let posted = (1..).zip(posted).collect();
     div()
         .w(px(680.))
         .h(px(400.))

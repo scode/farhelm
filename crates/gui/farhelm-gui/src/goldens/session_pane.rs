@@ -644,8 +644,9 @@ fn session_recovery_cards(
             .w(px(500.))
             .flex()
             .flex_col()
-            .child(crate::main_view::banner(Notice::InterruptedUpload(
-                std::rc::Rc::new(upload),
+            .child(crate::main_view::banner((
+                1,
+                Notice::InterruptedUpload(std::rc::Rc::new(upload)),
             )))
             .child(card)
     });

@@ -811,6 +811,13 @@ pub(crate) fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
         .and_then(|node| spoken(&node).map(str::to_owned))
 }
 
+/// What a screen reader gets for the newest window notice's words, or `None` when no notice is posted or its banner
+/// isn't drawn. The words' element id is the post's own number (`main_view::banner`), which a test can't know.
+pub(crate) fn notice_words(cx: &mut VisualTestContext) -> Option<String> {
+    let (sequence, _) = cx.update(|_, cx| crate::notices::posted_with_sequence(cx).pop())?;
+    label(cx, &format!("notice-words-{sequence}"))
+}
+
 /// The one command the fake helm received since its commands were last taken, which must be `method` on `path`: its
 /// envelope id, to reply to, and its body (`null` when it had none). Panics when anything else, or more or less than one
 /// command, was sent, so a test that expects one request also proves nothing else went out.
@@ -950,6 +957,73 @@ pub(crate) fn click_before_redraw(position: Point<Pixels>, window: &mut Window, 
     for event in click_at(position) {
         window.dispatch_event(event, cx);
     }
+}
+
+/// What a screen reader has to read in the frame drawn last, node by node, and at last which node has focus. Each is as
+/// GPUI's own dump gives it (`Window::debug_a11y_tree_json`), with the node's place in the dump as its `id`, and an
+/// `element_id` spelled as [`frame`] spells it (the dump has the id's `Debug` form). Only a plain or a numbered name is
+/// spelled that way, and not one with a character that `Debug` escapes, such as a quote.
+///
+/// Unlike [`frame`], this is what the platform is handed, so it also holds what an element writes only there, such as
+/// its live setting. GPUI builds it only once a screen reader connects (`simulate_accessibility_activation`), and this
+/// panics without one.
+pub(crate) fn accessibility_tree(cx: &mut VisualTestContext) -> Vec<serde_json::Value> {
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let mut tree: serde_json::Value =
+        serde_json::from_str(&tree.expect("the premise: a screen reader")).unwrap();
+    let nodes = tree["nodes"].as_object_mut().unwrap();
+    let mut nodes: Vec<_> = std::mem::take(nodes)
+        .into_iter()
+        .map(|(id, mut node)| {
+            node["id"] = id.into();
+            if let Some(spelled) = node["element_id"].as_str().and_then(spelled_id) {
+                node["element_id"] = spelled.into();
+            }
+            node
+        })
+        .collect();
+    nodes.push(tree["gpui_focus"].take());
+    nodes
+}
+
+/// An element id as `Display` spells it, from its `Debug` form: a name, or a name with a number. `None` for any other
+/// kind, which no test looks up.
+fn spelled_id(debug: &str) -> Option<String> {
+    if let Some(name) = debug.strip_prefix("Name(\"") {
+        return name.strip_suffix("\")").map(str::to_owned);
+    }
+    let numbered = debug.strip_prefix("NamedInteger(\"")?.strip_suffix(')')?;
+    let (name, number) = numbered.rsplit_once("\", ")?;
+    Some(format!("{name}-{number}"))
+}
+
+/// The words a screen reader is told when the element `id` appears, and whether politely or by interrupting, from a
+/// fresh frame. A screen reader is connected first if none is.
+///
+/// `None` when nothing is announced: no element with that id, no live setting of its own, or words that one of the
+/// platforms cannot get at. macOS announces an element's value. Linux announces its name, which for a plain label is
+/// its value too. A role alone never announces, so a test that looks at the role proves nothing.
+pub(crate) fn announced(
+    cx: &mut VisualTestContext,
+    id: &str,
+) -> Option<(String, gpui::accesskit::Live)> {
+    use gpui::accesskit::Live;
+
+    if !cx.update(|window, _| window.is_a11y_active()) {
+        cx.simulate_accessibility_activation();
+    }
+    redraw(cx);
+    let tree = accessibility_tree(cx);
+    let aria = &tree.iter().find(|node| node["element_id"] == id)?["aria"];
+    let words = aria["value"].as_str()?;
+    let named = aria["role"] == "Label" || aria["label"] == words;
+    let live = match aria["live"].as_str()? {
+        "Polite" => Live::Polite,
+        "Assertive" => Live::Assertive,
+        "Off" => return None,
+        other => panic!("{id} has an unknown live setting: {other}"),
+    };
+    named.then(|| (words.to_owned(), live))
 }
 
 /// Withdraw an entry after the frame that offered it. Dispatching in the same update lets the old row's handler
@@ -1093,6 +1167,50 @@ mod shared_helper_tests {
     use gpui::{InteractiveElement as _, Styled as _};
     use std::cell::Cell;
     use std::rc::Rc;
+
+    /// Why this matters: tests of what is announced rest on [`super::announced`] telling a live label from one that is
+    /// only readable, and from words that one platform would leave out.
+    ///
+    /// Specified: a live label, one with a numbered id included, and a live status whose value is its name are
+    /// announced, each with its own setting. A label without a live setting, a live status without a value, one named
+    /// otherwise than its value, and an id that is not drawn are not.
+    #[gpui::test]
+    fn announced_needs_a_live_setting_and_words_on_both_platforms(cx: &mut TestAppContext) {
+        use crate::host_text::announced;
+        use gpui::{Role, StatefulInteractiveElement as _, accesskit::Live};
+
+        let cx = open(cx, |_, _| {
+            let status = |id| div().id(id).role(Role::Status).aria_label("Ready");
+            let label = |id| div().id(id).role(Role::Label).aria_label("Ready");
+            div()
+                .child(announced(label("label"), Live::Polite))
+                .child(announced(
+                    status("status").aria_value("Ready"),
+                    Live::Assertive,
+                ))
+                .child(announced(
+                    div()
+                        .id(("numbered", 7usize))
+                        .role(Role::Label)
+                        .aria_label("Ready"),
+                    Live::Polite,
+                ))
+                .child(label("readable"))
+                .child(announced(status("no-value"), Live::Polite))
+                .child(announced(
+                    status("other-value").aria_value("1"),
+                    Live::Polite,
+                ))
+                .into_any_element()
+        });
+        let ready = |live| Some(("Ready".to_owned(), live));
+        assert_eq!(super::announced(cx, "label"), ready(Live::Polite));
+        assert_eq!(super::announced(cx, "numbered-7"), ready(Live::Polite));
+        assert_eq!(super::announced(cx, "status"), ready(Live::Assertive));
+        for id in ["readable", "no-value", "other-value", "not-drawn"] {
+            assert_eq!(super::announced(cx, id), None, "{id}");
+        }
+    }
 
     /// Absence checks rely on the last presented frame. A predicate that redraws could settle the state being tested.
     /// Specified: removing a recorded element from the fixture leaves it drawn until the next frame records its absence.

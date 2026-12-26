@@ -27,7 +27,7 @@ use crate::hosts::{
 use crate::notices::{HostCommand, Notice};
 use crate::operations::{OpKey, Work};
 use crate::session_list::environment_tests::{idle, listing};
-use crate::test_support::{any_open, click, focused_id, keys, label, settle};
+use crate::test_support::{any_open, click, focused_id, keys, label, notice_words, settle};
 
 /// The helm's words of a refusal in these tests.
 const REFUSED: &str = "the host is busy with another request";
@@ -202,11 +202,10 @@ fn a_late_result_posts_a_notice_that_opens_the_hosts_row(cx: &mut TestAppContext
             }
         }
         settle(cx);
-        let (host, name, notice, open, row, toggle) = if case.starts_with('S') {
+        let (host, name, open, row, toggle) = if case.starts_with('S') {
             (
                 4,
                 "gpubox",
-                "notice-host-command-4",
                 "notice-open-host-4",
                 "host-error-4",
                 "host-menu-toggle-4",
@@ -215,14 +214,13 @@ fn a_late_result_posts_a_notice_that_opens_the_hosts_row(cx: &mut TestAppContext
             (
                 2,
                 "build-box",
-                "notice-host-command-2",
                 "notice-open-host-2",
                 "host-error-2",
                 "host-menu-toggle-2",
             )
         };
         assert_eq!(posted(cx), [about(host)], "{case}");
-        assert_eq!(label(cx, notice), words(name), "{case}");
+        assert_eq!(notice_words(cx), words(name), "{case}");
         assert!(!any_open(cx), "{case}: a dialog opened");
         assert!(!hosts_panel_shown(cx), "{case}: Hosts opened by itself");
 
@@ -320,7 +318,7 @@ fn a_command_held_back_by_a_launch_posts_a_notice(cx: &mut TestAppContext) {
         if action == "Update all" {
             assert_eq!(posted(cx), [Notice::UpdateAllNotStarted]);
             assert_eq!(
-                label(cx, "notice-words-UpdateAllNotStarted").as_deref(),
+                notice_words(cx).as_deref(),
                 Some("Update all didn't start. Open Hosts to see why.")
             );
             click(cx, "notice-open-hosts-UpdateAllNotStarted");

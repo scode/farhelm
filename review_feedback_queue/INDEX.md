@@ -350,11 +350,6 @@ consequences.
   does not announce when the microphone is ready (`R-EF4P7`; borderline `high`/`other`, elevated from the reviewer's
   `other`).
 
-- [`trailing-voice-notice-banner-static-label.md`](trailing-voice-notice-banner-static-label.md) —
-  `Notice::VoiceInputFailed` (`main_view.rs:598`) renders via `gpui::Text::new` (`Role::Label`, static text) inside
-  `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
-  unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
   reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts
   (`direct_agent/runtime.rs:4110`), so a prompt the host had not saved vanishes without the warning `R-650Q4` requires.

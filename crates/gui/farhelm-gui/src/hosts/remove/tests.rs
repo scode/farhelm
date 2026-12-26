@@ -25,7 +25,7 @@ use crate::hosts::tests::{details_switch, hosts, open_panel_in_column, reference
 use crate::operations::{Command, NotStarted, OpKey, Work};
 use crate::session;
 use crate::settings::Refused;
-use crate::test_support::{any_open, click, focused_id, frame, keys, meta, settle};
+use crate::test_support::{any_open, click, focused_id, frame, keys, meta, notice_words, settle};
 
 /// The helm's refusal of a host whose setup, update or uninstall, or an earlier removal, is running, in its own words.
 const BUSY: &str = "host 2 is busy with another operation, such as a setup, update or uninstall, or an earlier removal \
@@ -1059,7 +1059,7 @@ fn an_unsaved_dont_ask_again_for_removal_posts_a_notice(cx: &mut TestAppContext)
     assert!(!any_open(cx), "premise: the question closed");
 
     assert_eq!(
-        label(cx, "notice-words-HostQuestionStays(Remove)").as_deref(),
+        notice_words(cx).as_deref(),
         Some("Couldn't turn on \"Remove hosts without asking\". Try again under Settings → Hosts.")
     );
     click(cx, OPEN_SETTINGS);

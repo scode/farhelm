@@ -167,12 +167,12 @@ reason = "when an uploaded path is shown and not typed, in the summary wording t
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"
 kind = "size"
-reason = "the focus rulebook is 54 rules, one per reviewable promise; 34.9 KB, over the 25 KB part budget"
+reason = "the focus rulebook is 56 rules, one per reviewable promise; about 51 KB, over the 25 KB part budget"
 
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"
 kind = "summary"
-reason = "54 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "56 rule summaries come to about 11 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/notifications-alerts.md"

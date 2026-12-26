@@ -156,13 +156,15 @@ fn status_words(cx: &mut VisualTestContext, key: &str) -> Vec<String> {
 /// What each window notice about skipped sessions says, oldest first. Read from the drawn banner, whose words must be a
 /// node of their own for a screen reader to find them (R-R6TZG), so a notice posted but not drawn fails here.
 pub(super) fn skip_notices(cx: &mut VisualTestContext) -> Vec<String> {
-    skipped_keys(cx)
+    cx.update(|_, cx| notices::posted_with_sequence(cx))
         .into_iter()
-        .map(|key| label_of(cx, &format!("skipped-sessions-{key}")).expect("the banner is drawn"))
+        .filter(|(_, notice)| matches!(notice, Notice::SessionsSkipped(_)))
+        .map(|(sequence, _)| format!("notice-words-{sequence}"))
+        .map(|words| label_of(cx, &words).expect("the banner is drawn"))
         .collect()
 }
 
-/// The identity of each posted notice about skipped sessions, oldest first: what its banner's ids end with.
+/// The identity of each posted notice about skipped sessions, oldest first: what its Dismiss button's id ends with.
 fn skipped_keys(cx: &mut VisualTestContext) -> Vec<u64> {
     cx.update(|_, cx| notices::posted(cx))
         .iter()

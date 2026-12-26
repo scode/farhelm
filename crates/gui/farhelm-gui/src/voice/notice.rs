@@ -163,7 +163,7 @@ fn send_to(sentence: HostSentence, title: &HostText) -> HostSentence {
 
 /// Draw the notice. It has its own buttons and decides for itself whether it can be dismissed: once the session is
 /// gone nothing else shows the recording, so the only ways out are to send it or to discard it.
-pub(crate) fn banner(kept: &KeptRecording) -> Banner {
+pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
     let id = kept.id;
     let button = |action: &str, label: &'static str, help: &'static str| {
         Button::new(
@@ -178,7 +178,7 @@ pub(crate) fn banner(kept: &KeptRecording) -> Banner {
             recordings::discard(id, cx);
         },
     );
-    let banner = Banner::new(kept.sentence()).flush_wrapped_actions();
+    let banner = Banner::new(words).flush_wrapped_actions();
     match &kept.place {
         Place::Session { key, opens, .. } => {
             let banner = if *opens {

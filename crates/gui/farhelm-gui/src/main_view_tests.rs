@@ -1,15 +1,22 @@
 //! Tests of the main window as a whole that no one view's tests can make: here, that a window left alone sends the helm
-//! nothing.
+//! nothing, and that a screen reader is told of the notices across its top.
 //!
 //! The windows are the real main view over the helm client's fake ([`test_support::open_main`]), whose command log
 //! records every command the window sends on the UI channel.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_proto::ui_channel::{CollectionState, HostStateView};
-use gpui::TestAppContext;
+use gpui::accesskit::Live;
+use gpui::{TestAppContext, VisualTestContext};
 
+use crate::host_text::{HostSentence, HostText};
+use crate::hosts::HostQuestion;
 use crate::hosts::tests::{connected, host, hosts};
+use crate::notices::InterruptedUploads;
+use crate::notices::{self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand};
+use crate::notices::{KeptRecording, Notice, RefusedTabClose, SkippedSessions, SkippedWhy};
 use crate::session_list::menu_tests::snapshot;
 use crate::session_list::tests::{Fixture, session};
 use crate::session_pane::unavailable;
@@ -85,4 +92,184 @@ fn an_idle_window_sends_the_helm_nothing(
         "the premise: the unavailable card shows"
     );
     stays_idle(&mut main, "an unreachable session open");
+}
+
+/// The accessibility nodes of the notices' words that are announced, by element id, each with the id it has in the tree
+/// the platform gets. That id is what tells a screen reader a new element from the one it already read out.
+fn announced_words(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    test_support::redraw(cx);
+    test_support::accessibility_tree(cx)
+        .iter()
+        .filter(|node| !node["aria"]["live"].is_null())
+        .filter_map(|node| Some((node["element_id"].as_str()?, node["accesskit_id"].as_str()?)))
+        .filter(|(element, _)| element.starts_with("notice-words-"))
+        .map(|(element, node)| (element.to_owned(), node.to_owned()))
+        .collect()
+}
+
+/// Why this matters: a notice says that something went wrong while the user was somewhere else, so with a screen reader
+/// it is lost unless it is read out by itself (R-AMCX3). What is read out must be only the words: a live setting
+/// reaches everything inside its element, so on the banner or the whole notice area it would read out the buttons too.
+///
+/// Specified: with one notice of every kind that shows as a banner, each one's whole words are announced politely, and
+/// they have nothing inside them. Outside them, nothing in the notice area is live, neither the area nor a button.
+#[gpui::test]
+fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
+    let main = test_support::open_main(cx, fleet(&[], connected()));
+    let host = |text: &str| HostText::from_host(text);
+    let [kept, ..] = KeptRecording::samples();
+    let failed = DownloadEnd::Failed(host("The host went away."));
+    let posts = [
+        Notice::ConnectionLost,
+        Notice::LaunchNotStarted,
+        Notice::LaunchMayStillStart,
+        Notice::ReplacementStarted,
+        Notice::EnvironmentLaunchUnknown,
+        Notice::UpgradeHighlightsOptOutFailed,
+        Notice::VoiceInputFailed("Recording stopped.".into()),
+        Notice::MicrophoneNotChanged(
+            "Couldn’t change the microphone.",
+            host("Studio\u{202e} Mic is gone."),
+        ),
+        Notice::KeptRecording(Rc::new(kept)),
+        Notice::TransferDropped(DroppedTransfer::ImportCovered),
+        Notice::SessionsSkipped(Rc::new(SkippedSessions::new(
+            "Archive",
+            2,
+            SkippedWhy::NoLongerShown,
+        ))),
+        Notice::InterruptedUpload(Rc::new(InterruptedUploads::new(
+            Some(host("Fix login")),
+            vec![host("notes\u{202e}.md")],
+            true,
+        ))),
+        Notice::DownloadEnded(Rc::new(EndedDownload::new(
+            host("trace.json"),
+            None,
+            failed,
+        ))),
+        Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(None, host("Still running.")))),
+        Notice::HostSetupNotStarted,
+        Notice::HostCommand(Rc::new(HostCommand::new(
+            7,
+            HostSentence::new("name").host(&host("build\u{202e}box")),
+        ))),
+        Notice::UpdateAllNotStarted,
+        Notice::HostQuestionStays(HostQuestion::Setup),
+        Notice::HostQuestionStays(HostQuestion::Remove),
+    ];
+    let count = posts.len();
+    main.cx.update(|_, cx| {
+        for notice in posts {
+            notices::post(notice, cx);
+        }
+    });
+    let posted = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
+    assert_eq!(posted.len(), count, "the premise: they all show");
+    for (sequence, notice) in posted {
+        assert_eq!(
+            test_support::announced(main.cx, &format!("notice-words-{sequence}")),
+            Some((notice.text().to_string(), Live::Polite)),
+            "{notice:?}"
+        );
+    }
+
+    let tree = test_support::accessibility_tree(main.cx);
+    let area = tree
+        .iter()
+        .find(|node| node["element_id"] == "window-notice-banners")
+        .expect("the premise: the notice area is exposed");
+    let mut left = vec![area];
+    let (mut live, mut buttons) = (0, 0);
+    while let Some(node) = left.pop() {
+        let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+        if node["aria"]["live"].is_null() {
+            buttons += usize::from(node["aria"]["role"] == "Button");
+            let child = |id| tree.iter().find(|node| &node["id"] == id);
+            left.extend(children.iter().filter_map(child));
+        } else {
+            live += 1;
+            assert!(children.is_empty(), "only words are live: {node}");
+        }
+    }
+    assert_eq!(live, count, "the words and nothing else");
+    assert!(
+        buttons > count,
+        "a Dismiss each, and what some of them offer"
+    );
+}
+
+/// Why this matters: a screen reader reads out an element that is new to it. If a redraw or another notice made the
+/// words a new element, every notice would be read out again and again. If a second report of the same failure did not,
+/// nothing would say that it failed again (R-AMCX3).
+///
+/// Specified: a redraw and a second notice leave the first one's element as it is. Reporting the first notice again
+/// keeps one banner for it, whose words are a new element, and leaves the other's alone. Focus stays on the Dismiss
+/// that had it, though its banner moved.
+#[gpui::test]
+fn a_notice_reported_again_is_announced_again_and_nothing_else_is(cx: &mut TestAppContext) {
+    let main = test_support::open_main(cx, fleet(&[], connected()));
+    let cx = main.cx;
+    let post = |notice: Notice, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| notices::post(notice, cx));
+        test_support::settle(cx);
+    };
+    cx.simulate_accessibility_activation();
+    post(Notice::LaunchNotStarted, cx);
+    let first = announced_words(cx);
+    assert_eq!(first.len(), 1, "the premise: one notice");
+    assert_eq!(announced_words(cx), first, "a redraw");
+
+    post(Notice::ConnectionLost, cx);
+    let both = announced_words(cx);
+    assert_eq!(both.len(), 2, "the premise: two notices");
+    assert!(both.contains(&first[0]), "another notice: {both:?}");
+
+    let dismiss = "notice-dismiss-LaunchNotStarted";
+    for _ in 0..20 {
+        if test_support::focused_id(cx).as_deref() == Some(dismiss) {
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(dismiss));
+    post(Notice::LaunchNotStarted, cx);
+    let again = announced_words(cx);
+    assert_eq!(again.len(), 2, "still one banner each");
+    assert!(!again.contains(&first[0]), "the same notice: {again:?}");
+    let other = both.iter().find(|words| **words != first[0]).unwrap();
+    assert!(again.contains(other), "the other notice: {again:?}");
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(dismiss));
+}
+
+/// Why this matters: the notices are taken off screen while the window has no connection, and one of them may be what
+/// tells the user that a launch failed.
+///
+/// Specified: a notice posted before the connection breaks is gone while it is broken. Once the window has reconnected
+/// it is drawn and announced, beside the notice about the break itself.
+#[gpui::test]
+fn a_notice_still_posted_after_a_reconnection_is_announced(cx: &mut TestAppContext) {
+    let snapshot = fleet(&[], connected());
+    let mut main = test_support::open_main(cx, snapshot.clone());
+    main.cx
+        .update(|_, cx| notices::post(Notice::LaunchNotStarted, cx));
+    let before = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
+    let words = format!("notice-words-{}", before[0].0);
+    let said = Some((Notice::LaunchNotStarted.text().to_string(), Live::Polite));
+    assert_eq!(test_support::announced(main.cx, &words), said);
+
+    main.helm.break_channel();
+    test_support::settle(main.cx);
+    assert_eq!(test_support::announced(main.cx, &words), None);
+
+    main.helm.connect(snapshot);
+    test_support::settle(main.cx);
+    assert_eq!(test_support::announced(main.cx, &words), said);
+    let posted = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
+    assert_eq!(posted.len(), 2, "the premise: the break has its own notice");
+    let lost = format!("notice-words-{}", posted[1].0);
+    assert_eq!(
+        test_support::announced(main.cx, &lost),
+        Some((Notice::ConnectionLost.text().to_string(), Live::Polite))
+    );
 }

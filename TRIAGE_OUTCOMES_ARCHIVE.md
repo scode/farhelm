@@ -81940,3 +81940,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. The finding's later notes, about the card's heading, were fixed by
   [#6600](https://github.com/scode/farhelm/pull/6600/changes). Change `kmxumrnploqt`, bookmark `plan/recipes-and-containers-settings/08-compact-delete-failed`,
   [#6690](https://github.com/scode/farhelm/pull/6690/changes).
+
+## trailing-voice-notice-banner-static-label.md
+
+- Outcome: `fix code`
+- Assessment: You dictate to an agent on a Mac using a screen reader. If the recording times out, is thrown away because
+  its host disconnected, or Farhelm cannot confirm that the microphone stopped, a red notice appears but is not read
+  out. You only find it if you go to the notices yourself. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. The notice is drawn as plain text with a value (main_view.rs:628-631), whose role is Label
+  (vendor/gpui/src/elements/text.rs:182-192), inside a region with no live setting (main_view.rs:548-563). The Mac
+  accessibility layer announces a node only when it has a value and a live setting on itself or a parent
+  (accesskit_macos-0.26.3/src/event.rs:228-240, 293-303; accesskit_consumer-0.38.0/src/node.rs:889-893). The text is
+  readable once reached. The other window notices have the same gap, so the finding applies to the whole notice area,
+  not only voice. Not verified: Not tried with VoiceOver. Bucket: `high`. `other` fits better: the text is there to be
+  read, and it affects screen-reader users after a failed recording.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Make the notice area announce new notices politely, which covers every window notice at once. Or
+  do it for the voice notice only. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `tolnpquktwos`, bookmark `plan/screen-readers-hear-changes/01-announce-notices`,
+  [#6660](https://github.com/scode/farhelm/pull/6660/changes).
