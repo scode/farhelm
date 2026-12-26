@@ -532,13 +532,15 @@ review
 Title matches come before matches only in host name or directory. Within each of those groups, sessions where the typed
 text appears unbroken at a word start come first, then those where it appears unbroken anywhere, then those where its
 characters are scattered. A word start is the start of the value, or right after a character that is not a letter or
-digit; camelCase does not start a word. In the second group the better of host name and directory counts. Most recent
-activity comes first among equally good matches. With nothing typed, sessions appear in most-recent-activity order.
+digit; camelCase does not start a word. In the second group the best of host name, full directory and directory as
+shown, with the home folder as `~` (R-KBCWJ), counts. Most recent activity comes first among equally good matches. With
+nothing typed, sessions appear in most-recent-activity order.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::tiers_split_word_starts_from_substrings_from_scattered_matches,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::title_matches_come_first_and_each_group_ranks_by_tier,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::ties_keep_activity_order_and_the_second_group_takes_the_better_value
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::ties_keep_activity_order_and_the_second_group_takes_the_better_value,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown
 
 ### R-SXMET: No hidden truncation
 
@@ -560,7 +562,8 @@ Characters are marked in each matching value.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_show_the_occurrence_that_earned_the_tier,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_are_found_on_the_shown_spelling_of_a_matched_value
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_are_found_on_the_shown_spelling_of_a_matched_value,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown
 
 ### R-4F4BY: Choosing and opening
 

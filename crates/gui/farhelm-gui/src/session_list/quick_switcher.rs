@@ -18,19 +18,21 @@
 //!   "Loading sessions…" and Enter picks nothing; a refusal says "Couldn't load sessions:" and the helm's words.
 //! - **Matching.** Which sessions match is the old matcher's rule ([`matching_positions`]): the trimmed query as a
 //!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the row's `host_name` or
-//!   its raw working directory. The order ([`ranked`]) puts title matches first, then matches only in the host or the
-//!   directory, and within each group ranks a row by how well it matched ([`Tier`]): the query at a word start, then
-//!   the query as an unbroken substring, then scattered. In the second group the better of the host and the directory
-//!   counts. The helm's activity order breaks ties. The tiers exist because activity order alone lists a scattered
-//!   title match from a recently active session above a title holding exactly what the user typed, which is usually
-//!   the one they are looking for. Matching reads the raw values, so how a value is escaped on screen never changes
-//!   which sessions match or how they rank.
+//!   its working directory, in full or as the row shows it, with the home folder as `~`. The order ([`ranked`]) puts
+//!   title matches first, then matches only in the host or the directory, and within each group ranks a row by how
+//!   well it matched ([`Tier`]): the query at a word start, then the query as an unbroken substring, then scattered.
+//!   In the second group the best of the host and the directory's two spellings counts. The helm's activity order
+//!   breaks ties. The tiers exist because activity order alone lists a scattered title match from a recently active
+//!   session above a title holding exactly what the user typed, which is usually the one they are looking for.
+//!   Matching reads the values before display escaping, so how a value is escaped on screen never changes which
+//!   sessions match or how they rank.
 //! - **Marks.** A value whose raw form matched has its matched characters drawn in the accent at weight 600 (the old
 //!   `mark`; the fill's ink on the selected row): the occurrence that earned the value its tier, found again on the
 //!   escaped spelling the user sees ([`mark_positions`], [`host_text::marked`]). Each drawn value (title, host,
-//!   directory) is marked at its own best occurrence, not only the value that decided the row's place. A value that
-//!   did not match is never marked; one that matched only through a character shown as an escape marks less or
-//!   nothing, since no escape is drawn partly marked.
+//!   directory) is marked at its own best occurrence, not only the value that decided the row's place. A directory
+//!   shown with its home as `~` is marked in whichever of its two spellings matched better, the full path on a tie
+//!   ([`abbreviated_path_marks`]). A value that did not match is never marked; one that matched only through a
+//!   character shown as an escape marks less or nothing, since no escape is drawn partly marked.
 //! - **Session rows.** The harness mark leads two lines, the title and the mono `host:path`. The right-hand slots hold
 //!   the host mark, status and age, keeping long paths away from the marks. The host mark comes from the registry as
 //!   drawn because the session read carries only the host's id and name. An unplaced host keeps its name and leaves the
@@ -95,8 +97,9 @@
 //!   (case-sensitively) is selected over an earlier match until the arrows choose another row, so typing a whole name
 //!   and pressing Enter starts that template even when another name contains it. The selection is kept as a template's
 //!   name, not a row's place, because the rows follow the templates the helm pushes while the list is open and a pick
-//!   launches unseen. What is drawn selected is latched on every frame, so a push that adds or removes a row never
-//!   moves the choice to another template, and a chosen template that goes stays chosen, drawn on no row
+//!   launches unseen. What is drawn selected is latched on every frame that lists templates, so a push that adds or
+//!   removes a row never moves the choice to another template, a chosen template that goes stays chosen, drawn on no
+//!   row, and the choice outlives a moment in which the templates cannot be read
 //!   ([`QuickSwitcher::chosen`]). A pick closes the list, then quick launches the chosen name through
 //!   [`template_rows::launch_from_list`]: it starts unseen, or opens New with the template applied when it needs more
 //!   choices, or with a refusal when no template has that name any more (R-CD1K3: "a name gone from the catalog shows a
@@ -303,14 +306,26 @@ pub(crate) fn mark_positions(raw: &str, shown: &str, query: &str) -> Vec<usize> 
     find(shown, query, tier).unwrap_or_default()
 }
 
-/// Keep the chosen match in the full path. The abbreviated home has no characters of its own to highlight, but the
-/// characters in the retained suffix still explain the match, including when a scattered match began inside the home.
+/// The characters to mark in `shown`, the escaped spelling of the folder `raw` with its home abbreviated. The spelling
+/// that earned the folder its place in [`ranked`] is the one marked, the full path when both did equally well.
+///
+/// A match in the full path keeps the occurrence chosen there. The part of the path that `~` stands for has no
+/// characters of its own to mark, but the characters in the retained suffix still explain the match, including when a
+/// scattered match began inside the home. Searching `shown` for it instead could mark a later occurrence that had
+/// nothing to do with the match.
 fn abbreviated_path_marks(raw: &str, shown: &str, query: &str) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
     }
     if !shown.starts_with('~') || raw.starts_with('~') {
         return mark_positions(raw, shown, query);
+    }
+    let short = super::abbreviate_home(raw);
+    let tier = |text: &str| best_match(text, query).map(|(tier, _)| tier);
+    if let Some(earned) = tier(&short)
+        && tier(raw).is_none_or(|full| earned < full)
+    {
+        return mark_positions(&short, shown, query);
     }
     let full = farhelm_proto::text::escaped(raw);
     let removed = full.chars().count() - (shown.chars().count() - 1);
@@ -323,9 +338,13 @@ fn abbreviated_path_marks(raw: &str, shown: &str, query: &str) -> Vec<usize> {
 /// The sessions of `sessions` (the helm's activity order) that `query` finds, as indices into it, in the order the
 /// switcher lists them. Every title match comes first, then every session that matches only in its host's name or its
 /// working directory. Within each group rows are ordered by [`Tier`], the title's tier in the first group and the
-/// better of the host's and the directory's in the second, and rows of the same tier keep the helm's order, so among
+/// best of the host's and the directory's in the second, and rows of the same tier keep the helm's order, so among
 /// equally good matches the most recently active comes first. A scattered title match still comes before an exact
 /// match in a folder: the group outranks the tier.
+///
+/// The directory is matched in both spellings the user may know it by: the full path, and the one the row shows, with
+/// the home folder as `~` ([`super::abbreviate_home`]). Matching only the full path would leave `~/src` finding
+/// nothing beside rows that all read `~/src/…`.
 ///
 /// The query is trimmed first. Matching reads the listing's title, `host_name` and `cwd` before display escaping,
 /// so a hidden character in a title is found by typing it, and typing its escaped spelling (`<U+200B>`) finds nothing
@@ -346,11 +365,15 @@ pub(crate) fn ranked(sessions: &[SessionRow], query: &str) -> Vec<usize> {
         .enumerate()
         .filter_map(|(index, row)| match tier(&row.info.title) {
             Some(title) => Some((Group::Title, title, index)),
-            None => [tier(&row.host_name), tier(&row.info.cwd)]
-                .into_iter()
-                .flatten()
-                .min()
-                .map(|elsewhere| (Group::Elsewhere, elsewhere, index)),
+            None => [
+                tier(&row.host_name),
+                tier(&row.info.cwd),
+                tier(&super::abbreviate_home(&row.info.cwd)),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|elsewhere| (Group::Elsewhere, elsewhere, index)),
         })
         .collect();
     // Stable, so the helm's activity order survives within each (group, tier).
@@ -530,8 +553,8 @@ pub(crate) struct QuickSwitcher {
     /// alone: the template list keeps a name instead ([`QuickSwitcher::chosen`]).
     selected: usize,
     /// The template list's choice, by name: the template an edit left selected (the one named exactly the query, or
-    /// else the first listed), the one the arrows moved to, or the one last drawn selected (latched on each frame).
-    /// `None` while nothing has been listed since the last edit.
+    /// else the first listed), the one the arrows moved to, or the one last drawn selected (latched on each frame that
+    /// lists templates). `None` while nothing has been listed since the last edit.
     choice: Option<String>,
     /// Whether the arrows have moved the template list's choice since the last edit, which ends its preference for an
     /// exact name.
@@ -562,7 +585,7 @@ impl QuickSwitcher {
     ) -> Self {
         let input = TextInputState::new(window, cx);
         let placeholder = match mode {
-            Mode::Sessions => "Jump to a session, or type a name to start one…",
+            Mode::Sessions => "Jump to a session, or type a name for a new one…",
             Mode::Templates => "Start a template…",
         };
         input.set_placeholder(placeholder, window, cx);
@@ -890,10 +913,13 @@ impl Render for QuickSwitcher {
         let listed = self.rows(cx);
         // The template list latches what it is about to draw selected, so a choice worked out this frame (an exact name
         // a push brought, or the first row after an edit that listed nothing) stays chosen when a later push takes it
-        // away or puts a row ahead of it, rather than passing to whatever is then exact or first.
+        // away or puts a row ahead of it, rather than passing to whatever is then exact or first. While the templates
+        // cannot be listed nothing is chosen, and storing that would hand Enter to the first template once they return.
         match self.mode {
-            Mode::Templates => self.choice = self.chosen(&listed),
-            Mode::Sessions => {}
+            Mode::Templates if matches!(listed.templates, Some(Ok(_))) => {
+                self.choice = self.chosen(&listed);
+            }
+            Mode::Templates | Mode::Sessions => {}
         }
         let selected = self.selection(&listed);
         let matches = &listed.matches;
@@ -1335,7 +1361,7 @@ fn header_hints(mode: Mode, palette: &Palette) -> AnyElement {
             chips_and_words([
                 example("fix login bug"),
                 chip("⏎"),
-                words("on no match starts a session with that name"),
+                words("if nothing matches, opens the session launcher with that name"),
             ]),
         ],
         Mode::Templates => [

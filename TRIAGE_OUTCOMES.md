@@ -3521,23 +3521,6 @@
   and extend the existing Escape test with a held repeat. About 25 lines, tests included.
 - Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
-## switcher-search-misses-home-abbreviation.md
-
-- Outcome: `fix code`
-- Assessment: The quick switcher shows a session's folder as ~~/src/app. If you type exactly that, it says nothing
-  matches and offers to create a new session with that name. Typing it without the ~ works. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. quick_switcher.rs `ranked` (335-363) matches the raw folder path
-  only, while `result_row` draws `abbreviate_home(cwd)`. A raw /home/user/src/app contains no '~~', so any query with
-  one fails. `abbreviated_path_marks` already maps between the two spellings, but only to highlight. The function's docs
-  explain matching before escaping, not this case. R-KBCWJ says the row shows 'home abbreviated'; R-Z5PDW does not say
-  which spelling is searched. Bucket: `other`. `other` is right: a missed search.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Match the abbreviated folder as well as the raw one and take the better result; adjust the
-  highlighting for a match in the abbreviated form. About 40 lines, tests included.
-- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
-
 ## switcher-launch-rows-silent-while-launcher-busy.md
 
 - Outcome: `fix spec+code`
@@ -3561,24 +3544,6 @@
 - Completion criteria: Draw those rows as unavailable with the reason other New buttons already show ('Wait for the
   pending launch to finish'), and leave the switcher open with the typed name on Enter. Do it after the queued plan that
   changes the same conditions. About 100 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
-
-## switcher-hint-says-enter-starts-session.md
-
-- Outcome: `fix code`
-- Assessment: The empty quick switcher says that typing a new name and pressing Enter 'starts a session with that name'.
-  It doesn't: the New session form opens with the name filled in, and you still have to press Launch. Confirmed. Checked
-  on main (`230cbcdb1`) by reading the code, not reproduced. quick_switcher.rs `header_hints` draws 'fix login bug ⏎ on
-  no match starts a session with that name', while the same strip's screen-reader sentence says 'press Enter on a new
-  name to open the session launcher' and the New row's help says '(won't start yet)'. `pick_new` only opens the form.
-  R-C13SA: 'Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
-  action.'. Bucket: `other`. `other` is right: wrong wording, quickly noticed.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Change the visible words to match the screen-reader sentence, for example 'on no match opens New
-  with that name'. About 6 lines, tests included.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## local-host-named-two-ways.md
@@ -3641,25 +3606,6 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Remember the chosen template by name in tl: mode too, reusing what Cmd+J does. About 50 lines,
   tests included.
-- Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
-
-## cmd-j-choice-lost-after-failed-template-read.md
-
-- Outcome: `fix code`
-- Assessment: You open the template list, move to a template, and at that moment Farhelm briefly fails to load
-  templates. When the list comes back, the first template is highlighted instead of yours, and Enter starts a session
-  from that one. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. quick_switcher.rs:
-  `chosen` returns None while the templates cannot be listed, and render stores that unconditionally
-  (`Mode::Templates => self.choice = self.chosen(&listed)`), so one failed frame erases the choice and recovery falls
-  back to the first row. R-WN9TW: 'The Cmd+J list keeps its choice as a template name, so a pushed change never hands
-  Enter to another template.'. Not verified: How often a template read fails in practice; the known causes are a
-  database error or a stored template this version cannot read, and the second does not pass by itself in seconds.
-  Bucket: `other`. `other` is right: an unwanted session, with the changed highlight on screen.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Keep the remembered choice while the templates cannot be listed; add a test that turns the list
-  unavailable and back. About 25 lines, tests included.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
 ## switcher-pick-of-gone-session-is-silent.md
