@@ -62,7 +62,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [in-flight 2b5637] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
 - [complete] `mac-moved-app-and-retry-schedule.md` — Warn when a moved Mac app cannot update and keep retrying busy installs every minute through clock changes.
-- [in-flight 3bf7b3] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
+- [complete] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
 - [in-flight 75a528] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [in-flight 40cf2e] `slow-host-remove-and-forget.md` — Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
 - [in-flight 04ae93] `chat-restart-missing-folder-test.md` — Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
