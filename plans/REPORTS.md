@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`link-preview-refusal-advice`](reports/link-preview-refusal-advice.report.md) landed 2026-12-24 in #6071: Tell the user to enlarge the window after a refused link click only when the link's preview doesn't fit.
 - [`guarded-clear-any-loss`](reports/guarded-clear-any-loss.report.md) landed 2026-12-24 in #6072: Fail a guarded `/clear` on agent output lost after its new conversation opened, even before the model or effort request was sent.
 - [`returned-prompt-count-first`](reports/returned-prompt-count-first.report.md) landed 2026-12-24 in #6074: Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
 - [`localhost-tunnel-cap`](reports/localhost-tunnel-cap.report.md) landed 2026-12-24 in #6076, #6077, #6078, #6079: Carry up to 256 tunnel connections at once per host, and give the Mac app's localhost tunnels that limit too.
