@@ -1923,10 +1923,6 @@ consequences.
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.
 
-- [`settings-footer-claims-switches-save.md`](settings-footer-claims-switches-save.md) — `FOOTER_NOTE`
-  (`settings.rs:220`) says "Switches save right away" on the Notifications page, where the ntfy, Blocked agents and
-  Quiet hours switches wait for Save (`R-2743Q`).
-
 - [`discard-keeps-failed-save-error.md`](discard-keeps-failed-save-error.md) — Discard on the file types list
   (`settings/file_types.rs:206`) and the voice preamble (`voice.rs:407`) restores the text but leaves the refused save's
   red error under it.
@@ -1939,19 +1935,12 @@ consequences.
   (`settings/editing.rs:932`) shows the failed page after a refused footer Save even when the user has moved to another
   page and is typing, moving focus and clearing search (`R-V4P1S`).
 
-- [`checkouts-page-claims-live-updates.md`](checkouts-page-claims-live-updates.md) — `Section::has_live_choices`
-  (`settings/frame.rs:156`) makes the Checkouts heading promise live command line changes, but its folder, command and
-  spare switch are read once per opening.
-
 - [`discard-not-withdrawn-from-close-save.md`](discard-not-withdrawn-from-close-save.md) — A page discarded while queued
   in a closing Save (`settings/editing.rs:707`) is still sent: the save loop stops with no error, or the default file
   types are stored as an explicit choice.
 
 - [`discard-revives-saved-line.md`](discard-revives-saved-line.md) — Discard on the ntfy form (`settings/ntfy.rs:867`),
   file types and both checkout fields brings back the earlier "… saved" line, as if the discarded change had been saved.
-
-- [`credential-delete-says-saving.md`](credential-delete-says-saving.md) — The credential editor's footer
-  (`settings/credentials/editor.rs:411`) says "Saving…" while a Delete is running.
 
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't

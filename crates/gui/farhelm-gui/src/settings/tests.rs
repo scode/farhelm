@@ -3756,6 +3756,42 @@ fn the_agent_builds_start_hook_wins_over_the_stored_appearance(cx: &mut TestAppC
     assert!(dark(cx));
 }
 
+/// Notifications' sound switches save at once, but the ones of Blocked agents and ntfy alerts look the same and wait
+/// for Save, so the shared "Switches save right away" was untrue on that page. Specified: Sessions shows the shared note;
+/// Notifications shows its own, naming the cards on each side, and not the shared one; search results over
+/// Notifications show the shared one.
+#[gpui::test]
+fn the_notifications_footer_says_which_cards_wait_for_save(cx: &mut TestAppContext) {
+    let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    assert!(painted(cx).contains(super::FOOTER_NOTE));
+    click(cx, section_button(Section::Notifications));
+    let shown = painted(cx);
+    assert!(shown.contains(super::NOTIFICATIONS_NOTE), "{shown}");
+    assert!(!shown.contains(super::FOOTER_NOTE), "{shown}");
+    click(cx, "settings-search-field");
+    cx.simulate_input("terminal frames");
+    test_support::check(cx);
+    let shown = painted(cx);
+    assert!(shown.contains(super::FOOTER_NOTE), "{shown}");
+    assert!(!shown.contains(super::NOTIFICATIONS_NOTE), "{shown}");
+}
+
+/// The helm does not push the checkout values, so Checkouts shows them as it last read them, and help saying that a
+/// change from the command line shows there right away would send someone looking for it. Specified: resting the pointer
+/// on the scope label of Sessions, whose choices are pushed, shows that help; on Checkouts' it shows none.
+#[gpui::test]
+fn checkouts_does_not_promise_live_changes(cx: &mut TestAppContext) {
+    let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    assert_eq!(
+        scope_help(cx).as_deref(),
+        Some("Changes from the command line or an agent show here right away.")
+    );
+    click(cx, section_button(Section::Checkouts));
+    assert_eq!(scope_help(cx), None);
+}
+
 // ---- Agent trust ---------------------------------------------------------------------------------------------------
 
 /// The reads the window sent since the last call, as (id, path), all GETs.
@@ -4507,6 +4543,19 @@ pub(super) fn finish_a_closing_checkout_save(
         [Field::PostClone.path()],
         "the premise: the Save was done, and only its read-back followed"
     );
+}
+
+/// The hover help of the shown page's scope label, once the pointer has rested on it for the hover delay; `None` when
+/// the label has none.
+fn scope_help(cx: &mut VisualTestContext) -> Option<String> {
+    let scope = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("settings-page-scope"))
+        .expect("every page draws its scope label");
+    cx.simulate_mouse_move(scope.bounds.center(), None, gpui::Modifiers::none());
+    test_support::advance(cx, layers::HOVER_DELAY);
+    cx.update(|window, cx| layers::shown_tooltip(window, cx))
+        .map(|shown| shown.text.to_string())
 }
 
 /// What a screen reader gets for what is drawn under `id` ([`crate::test_support::spoken`]), if anything.

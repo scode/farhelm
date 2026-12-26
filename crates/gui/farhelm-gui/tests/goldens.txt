@@ -638,8 +638,8 @@ linux/settings-import-question--dark.png 45e54b0bbcafb6cf367301ec7c5c74c2fa6adfb
 linux/settings-import-question--light.png a19e971a1adf1ad934df27cb1f249bed1ce95ba4
 linux/settings-muse--dark.png 1255b1a2c7657e94be04e2f003a75575a8bc62b1
 linux/settings-muse--light.png 0bf9d0944b1c6b28d1e0ed3e95a80166bacf9b7c
-linux/settings-notifications--dark.png 40c67c3030874b0a8a1ee874d75ae4a7646517fe
-linux/settings-notifications--light.png 9d58f63f258b8d9b300eeef7cc67b1222407c277
+linux/settings-notifications--dark.png 9c480843efad128d2e6e3a5f6d5ba1ce462274f7
+linux/settings-notifications--light.png 8dd700fd5dfd3cb8372b15dc0cfb158e169525ba
 linux/settings-notifications-close-refused--dark.png b345fb989ff637810ffddee40c94c23038c627a8
 linux/settings-notifications-close-refused--light.png 182a78bf26441fd4aaa428971ec6a04ddce5231d
 linux/settings-notifications-edited--dark.png 6b9dd6c27da6477b950739c2fe7e9f8d799cebd9

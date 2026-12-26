@@ -152,7 +152,9 @@ impl Section {
         description.into()
     }
 
-    /// Pages with shared choices explain live updates once in the scope label's hover help.
+    /// Pages with shared choices explain live updates once in the scope label's hover help. Checkouts is not
+    /// one of them: the helm does not push its values, so a change made from the command line does not show there until
+    /// the page reads them again.
     fn has_live_choices(&self, cx: &gpui::App) -> bool {
         match self {
             Self::App => crate::desktop::updates::upgrade_notes(cx).is_some(),
@@ -168,9 +170,9 @@ impl Section {
             | Self::Voice
             | Self::Notifications
             | Self::Hosts
-            | Self::Checkouts
             | Self::Tensorlake => true,
-            Self::Containers
+            Self::Checkouts
+            | Self::Containers
             | Self::Recipes
             | Self::Credentials
             | Self::Transfer
