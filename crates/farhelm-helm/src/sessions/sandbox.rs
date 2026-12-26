@@ -336,6 +336,7 @@ pub(super) async fn delete_environment_session(
             Ok(farhelm_proto::SessionDeleteOutcome {
                 notice,
                 archived: false,
+                notice_id: None,
                 environment_remaining: Some(remaining),
             })
         }
@@ -374,10 +375,7 @@ fn observe_expired_delete(
         };
         forget_deleted_session(&state, &claim, &key.session_id).await;
         if let Some(detail) = notice {
-            let events = Arc::clone(state.manager.events());
-            if let Err(error) = state.store.record_late_delete(key, detail, events).await {
-                warn!(%error, "could not record the late Delete notice");
-            }
+            crate::notices::persist_cleanup_notice(&state, key, detail).await;
         }
     });
 }

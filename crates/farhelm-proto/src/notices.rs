@@ -61,11 +61,10 @@ pub enum NoticeContent {
     DesktopLoginPathUnavailable,
     /// A signed feed added announcements that are waiting to be shown.
     NewAnnouncement,
-    /// A Delete reported cleanup details the user must see: one that finished after
-    /// the reply deadline, or any Delete an agent asked for. Or a user's Delete or
-    /// Replace ended after that deadline without succeeding, or a user's plain Stop
-    /// ended after it and could not close every tab. The name is from before the
-    /// other two, and saved rows hold it.
+    /// A Delete (including a Replace's source removal) reported cleanup details,
+    /// even if the reply was timely. Also used for a late Delete or Replace that
+    /// didn't succeed, or a late plain Stop that couldn't close every tab.
+    /// The historical name is part of the stored format.
     LateDelete {
         /// The supervisor names any checkout left behind and explains other cleanup outcomes.
         /// With a `problem`, why the operation failed or could not be confirmed instead,

@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::delete;
 use super::delete_notice::{BAND_ID, KEPT_ID, Shown};
-use super::delete_notice_tests::band_notices;
+use super::delete_notice_tests::{band_notices, dismiss_saved_notice};
 use super::environment_delete::{Lane, command, lane};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, open, push_host, registry, suspended_at,
@@ -325,6 +325,7 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
 /// (it names no snapshots, which only a sandbox has) and the next line names the container; a success with a count of 1
 /// and a notice shows "The container stays: 1 other session is in it" and, apart from it, the notice; a failed hosts
 /// read leaves both; the container pushed as being deleted takes the count away and leaves the notice.
+/// Dismiss must still acknowledge the saved notice once the count is gone.
 #[gpui::test]
 fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
@@ -338,7 +339,7 @@ fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut T
     fake.reply(
         id,
         200,
-        Some(json!({"environment_remaining": 1, "notice": notice})),
+        Some(json!({"environment_remaining": 1, "notice": notice, "notice_id": 89})),
     );
     test_support::settle(cx);
     let counted = Some("The container stays: 1 other session is in it");
@@ -359,6 +360,7 @@ fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut T
     );
     assert_eq!(label_of(cx, KEPT_ID), None, "the count retired");
     assert_eq!(band_notices(cx), [notice]);
+    dismiss_saved_notice(&mut fake, cx, 89);
 }
 
 /// The old e2e "owned suspended sessions keep Hosts visibility and mandatory whole-sandbox Delete", its Delete part: a
@@ -997,20 +999,20 @@ fn the_band_keeps_a_count_until_its_environment_moves_on() {
         )
     };
     let mut band = Shown::default();
-    band.notice(Some("first".into()));
-    band.environment_delete(2, Some("two stay".into()), None);
+    band.notice(Some("first".into()), None);
+    band.environment_delete(2, Some("two stay".into()), None, None);
     assert_eq!(shows(&band), showing(Some("two stay"), &["first"]));
-    band.environment_delete(2, Some("one stays".into()), Some("second".into()));
+    band.environment_delete(2, Some("one stays".into()), Some("second".into()), None);
     let newer = showing(Some("one stays"), &["first", "second"]);
     assert_eq!(shows(&band), newer);
-    band.environment_delete(3, None, None);
+    band.environment_delete(3, None, None, None);
     assert_eq!(shows(&band), newer, "another host");
-    band.environment_delete(3, None, Some("third".into()));
-    band.notice(Some("fourth".into()));
+    band.environment_delete(3, None, Some("third".into()), None);
+    band.notice(Some("fourth".into()), None);
     let all = ["first", "second", "third", "fourth"];
     assert_eq!(shows(&band), showing(Some("one stays"), &all));
-    band.environment_delete(2, None, None);
+    band.environment_delete(2, None, None, None);
     assert_eq!(shows(&band), showing(None, &all));
-    band.environment_delete(2, None, None);
+    band.environment_delete(2, None, None, None);
     assert_eq!(shows(&band), showing(None, &all), "no count left to retire");
 }

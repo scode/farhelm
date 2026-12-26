@@ -490,6 +490,7 @@ async fn agent_delete_relay_preserves_consent_and_refuses_self() {
         outcome: farhelm_proto::SessionDeleteOutcome {
             notice: Some("checkout preserved".into()),
             archived: false,
+            notice_id: None,
             environment_remaining: None,
         },
     };

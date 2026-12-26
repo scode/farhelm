@@ -575,13 +575,14 @@ pub(crate) fn settle(source: &str, settled: &Settled, cx: &mut App) {
     let Some(Ok(SessionReplaceReply {
         session: replacement,
         delete_notice,
+        delete_notice_id,
     })) = reply
     else {
         tracing::warn!("a Replace succeeded with a reply that does not read as its replacement");
         return;
     };
     let replacement = replacement.id.as_str();
-    super::delete_notice::publish(delete_notice, cx);
+    super::delete_notice::publish(delete_notice, delete_notice_id, cx);
     if local_state::selected(cx).as_deref() != Some(source) {
         return;
     }

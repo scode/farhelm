@@ -161,7 +161,7 @@ fn left_at(number: usize) -> String {
 fn fill(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         for number in 1..=FULL {
-            delete_notice::publish(Some(left_at(number)), cx);
+            delete_notice::publish(Some(left_at(number)), None, cx);
         }
     });
     test_support::settle(cx);
@@ -238,8 +238,81 @@ fn a_delete_with_nothing_to_report_shows_no_band(cx: &mut TestAppContext) {
     assert!(!drawn(cx, BAND_ID), "a Delete that archived its checkout");
 }
 
-/// R-74JV4: the band is the only place that names the folder a Delete left behind, so a later Delete must never take
-/// away a notice the user has not read, whether it brings one of its own or nothing to report. Specified: b's Delete
+/// Two saved notices can have the same text, and an unsaved one has no ID.
+/// Dismiss sends one read mark for just the saved copies. A refused mark must
+/// neither undo the dismissal nor turn the successful Deletes into failures.
+#[gpui::test]
+fn dismiss_marks_only_the_bands_saved_notices_read(cx: &mut TestAppContext) {
+    let (mut fake, cx) = window(cx);
+    for (button, reply) in [
+        (
+            "session-menu-b",
+            json!({"notice": NOT_ARCHIVED, "notice_id": 41}),
+        ),
+        ("session-menu-c", json!({"notice": ALSO_NOT_ARCHIVED})),
+        (
+            "session-menu-d",
+            json!({"notice": NOT_ARCHIVED, "notice_id": 63}),
+        ),
+    ] {
+        delete_answered(&mut fake, cx, button, Some(reply));
+    }
+    assert_eq!(
+        band_notices(cx),
+        [NOT_ARCHIVED, ALSO_NOT_ARCHIVED, NOT_ARCHIVED]
+    );
+    test_support::click(cx, DISMISS_ID);
+    test_support::settle(cx);
+    let mark = read_mark(&mut fake, &[41, 63]);
+    fake.reply(mark, 500, None);
+    test_support::settle(cx);
+    assert!(!drawn(cx, BAND_ID));
+    assert!(cx.update(|_, cx| delete::deleted_here("d", cx)));
+}
+
+/// A reply can arrive while the old Dismiss is still on screen. That click must
+/// neither remove the unseen notice nor silence its bell entry (R-G9KB0).
+#[gpui::test]
+fn dismiss_leaves_a_notice_that_arrived_after_the_frame_unread(cx: &mut TestAppContext) {
+    let (mut fake, cx) = window(cx);
+    cx.update(|_, cx| delete_notice::publish(Some(left_at(1)), Some(41), cx));
+    test_support::settle(cx);
+    assert_eq!(band_notices(cx), [left_at(1)]);
+    let at = test_support::center(cx, DISMISS_ID);
+    cx.update(|window, cx| {
+        delete_notice::publish(Some(left_at(2)), Some(63), cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(band_notices(cx), [left_at(2)]);
+    read_mark(&mut fake, &[41]);
+}
+
+/// Each route has its own reply decoder. Check the IDs that actually reach
+/// the helm so a dropped ID cannot pass just because the band disappeared.
+pub(super) fn dismiss_saved_notice(fake: &mut FakeHelm, cx: &mut VisualTestContext, id: i64) {
+    test_support::click(cx, DISMISS_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, BAND_ID));
+    read_mark(fake, &[id]);
+}
+
+/// Expect exactly one notice command, a read for just these IDs. Return its
+/// request ID so the refusal test can exercise the reply as well.
+fn read_mark(fake: &mut FakeHelm, ids: &[i64]) -> u64 {
+    let marks: Vec<_> = fake
+        .commands()
+        .into_iter()
+        .filter(|command| command.path == "/api/notices/marks")
+        .collect();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].method, Method::Post);
+    assert_eq!(marks[0].body, Some(json!({"action": "read", "ids": ids})));
+    marks[0].id
+}
+
+/// R-74JV4: a later Delete must never take away a notice the user has not read,
+/// whether it brings one of its own or nothing to report. Specified: b's Delete
 /// with a not-archived notice shows it; c's with no notice leaves it shown; d's with another notice shows both, b's
 /// first. One Dismiss then takes the band away, and a notice after that shows alone.
 #[gpui::test]
@@ -267,7 +340,7 @@ fn a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it(cx: &mu
     test_support::click(cx, DISMISS_ID);
     test_support::settle(cx);
     assert!(!drawn(cx, BAND_ID), "one Dismiss clears every notice");
-    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), cx));
+    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), None, cx));
     test_support::settle(cx);
     assert_eq!(
         band_notices(cx),
@@ -319,7 +392,7 @@ fn a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays(cx: &mut Test
         "the premise: the user is reading the oldest notices: {shown:?}"
     );
 
-    cx.update(|_, cx| delete_notice::publish(Some(left_at(FULL + 1)), cx));
+    cx.update(|_, cx| delete_notice::publish(Some(left_at(FULL + 1)), None, cx));
     test_support::settle(cx);
     let shown = notices_in_view(cx);
     assert!(
@@ -336,7 +409,7 @@ fn a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays(cx: &mut Test
 #[gpui::test]
 fn a_full_band_shows_that_there_are_more_notices(cx: &mut TestAppContext) {
     let (_fake, cx) = window(cx);
-    cx.update(|_, cx| delete_notice::publish(Some(left_at(0)), cx));
+    cx.update(|_, cx| delete_notice::publish(Some(left_at(0)), None, cx));
     test_support::settle(cx);
     assert_eq!(thumb(cx), None, "one short notice is all there is");
     test_support::click(cx, DISMISS_ID);
@@ -513,7 +586,7 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     let item = test_support::bounds(cx, "session-menu-rename").top();
     let bottom = test_support::bounds(cx, "session-menu").bottom();
 
-    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), cx));
+    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), None, cx));
     test_support::settle(cx);
     assert!(drawn(cx, BAND_ID), "the premise: the band shows");
     let moved = test_support::bounds(cx, "session-menu-a").top() - button;
