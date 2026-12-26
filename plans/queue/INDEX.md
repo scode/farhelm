@@ -19,3 +19,62 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [in-flight 6ece96] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
+- [pending] `recipe-reconnect.md` — Correct the advice after editing a recipe.
+- [pending] `close-chat-speech.md` — Close the screen reader announcement report.
+- [pending] `close-dialog-scroll.md` — Close the dialog scrolling report.
+- [pending] `close-request-length.md` — Close the long permission request report.
+- [pending] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
+- [pending] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
+- [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
+- [pending] `edit-hidden-command.md` — Keep templates with hidden commands intact.
+- [pending] `mac-uninstall-list.md` — Explain which processes block uninstall.
+- [pending] `fresh-template-base.md` — Start direct template launches from built-in defaults.
+- [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
+- [pending] `grant-reach.md` — Explain where Always allow applies.
+- [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
+- [pending] `settings-consent.md` — Keep explanations separate from consent.
+- [pending] `interrupt-jobs.md` — Explain which commands Stop can end.
+- [pending] `suspend-limits.md` — Explain what survives a host reboot.
+- [pending] `restart-jobs.md` — Explain which jobs Restart can end.
+- [pending] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
+- [pending] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
+- [pending] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
+- [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
+- [pending] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
+- [pending] `replace-history.md` — Explain conversation loss in Replace with.
+- [pending] `ended-drafts.md` — Keep drafts accessible after an agent exits. (after `confirm-batch-replace.md`, `replace-history.md`)
+- [pending] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
+- [pending] `tab-to-answer.md` — Use Tab to move from chat to answers. (after `recover-waiting.md`)
+- [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
+- [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
+- [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
+- [pending] `confirm-trash-row.md` — Confirm permanent deletion from Trash.
+- [pending] `confirm-old-template.md` — Confirm irreversible template deletion.
+- [pending] `confirm-tensorlake-key.md` — Confirm clearing a saved Tensorlake key.
+- [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
+- [pending] `import-losses.md` — Explain what importing settings replaces.
+- [pending] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
+- [pending] `confirm-takeover.md` — Explain credential removal before Take over.
+- [pending] `forget-host.md` — Explain what removing a host forgets.
+- [pending] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
+- [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
+- [pending] `voice-send.md` — Wait for Send when recording times out.
+- [pending] `claude-endpoint.md` — Use the Claude Code connection you chose.
+- [pending] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
+- [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
+- [pending] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
+- [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
+- [pending] `expired-signin.md` — Keep password typing away from the terminal.
+- [pending] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
+- [pending] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
+- [pending] `new-tab-focus.md` — Direct typing to the new terminal tab immediately.
+- [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
+- [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
+- [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
+- [pending] `sandbox-origin.md` — Show where a sandbox came from before deletion.
+- [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
+- [pending] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
+- [pending] `checkout-lifetime.md` — Specify how long managed resources last.
+- [pending] `close-restart-screen.md` — Close only the restart screen report.
+- [pending] `resize-history.md` — Keep terminal history when resizing.
+- [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
