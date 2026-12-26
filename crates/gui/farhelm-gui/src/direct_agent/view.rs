@@ -1450,9 +1450,8 @@ fn row_id(component: &'static str, row: &Row) -> SharedString {
 /// over (R-N40W8), so a longer guard would also make every new request look slow to become ready.
 pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
 
-/// Why a permission request takes no answer while an agent approval card waits (R-N40W8, R-WSGMQ). The one copy of the
-/// words for the bar's line of keys, the answer buttons' hover help and the end of their accessible names. The
-/// maintainer chose them.
+/// The permission bar and form use the same words in the key hint, hover help and spoken names when an approval
+/// card holds back an answer (R-N40W8, R-WSGMQ).
 pub(crate) const ASK_BLOCKED_TEXT: &str = "Answer the approval above first";
 
 /// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
@@ -1983,15 +1982,75 @@ struct Chip {
 }
 
 /// The guard's start, together with the wake-up for its end. They share a cell so that every guard has a wake-up, and
-/// one that is cut short takes its own with it: a guard left without one would leave the bar dimmed until something else
+/// one that is cut short takes its own with it. A guard left without one would leave actions dimmed until something else
 /// redrew it (R-K1HWE).
 struct AskShown {
     /// When the frame was shown, on the executor's clock, which the tests advance.
     at: Instant,
-    /// Asks for a draw once [`ASK_GUARD`] has passed, since nothing else changes then and the bar would stay dimmed
-    /// (R-2HHWP). It decides nothing: [`DirectAgentView::ask_ready`] compares the clock itself, so a late wake-up only
-    /// leaves the dimmed look up a little longer.
+    /// Asks for a draw once [`ASK_GUARD`] has passed (R-2HHWP). Both the bar and the form check the clock at input,
+    /// so a late wake-up only leaves the dimmed look up a little longer.
     _redraw: ticker::Deadline,
+}
+
+/// A permission or form must have been on screen long enough to answer (R-K1HWE).
+/// The cell exists from draw until disarm, but only presentation fills it. A cover can arrive between the two.
+#[derive(Default)]
+struct AnswerGuard {
+    cell: Option<Rc<OnceCell<AskShown>>>,
+}
+
+impl AnswerGuard {
+    /// An unchanged draw keeps the original presentation and deadline.
+    fn arm(&mut self, window: &Window, cx: &Context<DirectAgentView>) {
+        self.arm_with(window, cx, |_, _| {});
+    }
+
+    /// Run the form's tab reveal only if this presentation still counts. The callback holds a weak reference so
+    /// disarming before presentation cancels both the reveal and the pending start of the guard.
+    fn arm_with(
+        &mut self,
+        window: &Window,
+        cx: &Context<DirectAgentView>,
+        on_shown: impl FnOnce(&DirectAgentView, &mut Window) + 'static,
+    ) {
+        if self.cell.is_some() {
+            return;
+        }
+        let pending = Rc::downgrade(self.cell.insert(Rc::default()));
+        let view = cx.weak_entity();
+        crate::prompt::when_shown(window, move |window, cx| {
+            let (Some(cell), Some(current)) = (pending.upgrade(), view.upgrade()) else {
+                return;
+            };
+            // Read the clock first. Otherwise the deadline could redraw just before the guard expires and leave
+            // the buttons dimmed until the next input.
+            cell.get_or_init(|| AskShown {
+                at: cx.background_executor().now(),
+                _redraw: ticker::after(ASK_GUARD, cx, move |cx| {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                }),
+            });
+            on_shown(current.read(cx), window);
+        });
+    }
+
+    /// Return whether a pending presentation or a running guard belonged to the old drawing.
+    fn disarm(&mut self) -> bool {
+        self.cell.take().is_some()
+    }
+
+    /// Input checks the clock itself even if the redraw hasn't run yet.
+    fn elapsed(&self, cx: &App) -> bool {
+        self.cell
+            .as_ref()
+            .and_then(|cell| cell.get())
+            .is_some_and(|shown| {
+                cx.background_executor()
+                    .now()
+                    .saturating_duration_since(shown.at)
+                    >= ASK_GUARD
+            })
+    }
 }
 
 /// The action and ordered choices a key or click would answer. The guard starts over when these, the request ID or
@@ -2018,12 +2077,8 @@ struct RenderedAsk {
     /// The primary press that began on a fully shown, eligible button of this drawing. GPUI can
     /// retain its pending click while scrolling, including from a partly clipped button.
     pressed: Option<(usize, Point<Pixels>)>,
-    /// When this drawing's current guard started: its first uncovered presentation, or the one after the guard was
-    /// started again. Empty until a frame that drew it uncovered has been shown (`prompt::when_shown`), since a drawn
-    /// frame alone does not mean the user saw it (R-TS3VJ), and again after [`Self::disarm`] or once the draft goes
-    /// ([`Self::drafted`]). The pending callback holds the cell it is to fill, so replacing the cell cancels it, and
-    /// drops the deadline a filled cell holds.
-    shown: Rc<OnceCell<AskShown>>,
+    /// Emptying the draft restarts this pause without forgetting which options were in view.
+    guard: AnswerGuard,
     /// Whether the editor held a draft ([`DirectAgentView::has_draft`]) when the bar was last drawn. A draw that finds
     /// the draft gone starts the guard again (R-N40W8). [`DirectAgentView::ask_ready`] also asks for it: a key-down draws
     /// a changed window before anything handles it, but a click does not, and one landing in between must wait as well.
@@ -2034,14 +2089,14 @@ struct RenderedAsk {
 
 impl RenderedAsk {
     /// The user can no longer see the bar or act on it, or is only now getting it back. Forget everything that says
-    /// they have seen it: the guard's start, each option's presentation and a press under way. A callback still waiting
-    /// for an earlier frame keeps the old cells, so it can't arm the bar later. The next uncovered draw starts over
+    /// they have seen it: the guard's start, each option's presentation and a press under way. Dropping the guard cell
+    /// cancels any pending callback for that drawing. The next uncovered draw starts over
     /// ([`DirectAgentView::ask_bar`]).
     ///
     /// The pick and the scroll positions stay. It is the same question, and moving a highlighted Reject back to the
     /// Allow listed first would be worse than any guard (R-N40W8, R-K1HWE).
     fn disarm(&mut self) {
-        self.shown = Rc::default();
+        self.guard.disarm();
         for frame in self.visible.borrow_mut().iter_mut() {
             frame.clear();
         }
@@ -5042,9 +5097,6 @@ impl DirectAgentView {
         let Some(ask) = &self.rendered_ask else {
             return false;
         };
-        let Some(shown) = ask.shown.get() else {
-            return false;
-        };
         ask.connection == self.connection
             && self
                 .transcript
@@ -5054,11 +5106,7 @@ impl DirectAgentView {
             && self.ask_uncovered(window, cx)
             && self.answering.is_none()
             && (!ask.drafted || self.has_draft(cx))
-            && cx
-                .background_executor()
-                .now()
-                .saturating_duration_since(shown.at)
-                >= ASK_GUARD
+            && ask.guard.elapsed(cx)
     }
 
     /// Whether the user can see the ask bar and act on it now: the surface is live (so no reconnect card is over it)
@@ -7136,7 +7184,7 @@ impl DirectAgentView {
 
     /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the agent
     /// the slash-command menu names, the text size, and the tunnel reads that are due (as the terminal's
-    /// `follow_store`). It also disarms the ask bar when the first approval card arrives or the last one goes.
+    /// `follow_store`). Disarm the bar and any open form when the first approval card arrives or the last one goes.
     fn follow_store(&mut self, cx: &mut Context<Self>) {
         let remote = tunnels::session_is_remote(&self.target.session, cx);
         if self.tunnels.read(cx).stale(remote, cx) {
@@ -7168,7 +7216,7 @@ impl DirectAgentView {
         let approvals_open = approval_card_open(cx);
         if approvals_open != self.approvals_open {
             self.approvals_open = approvals_open;
-            // Don't leave this to the next draw. A card can come and go before one, and that draw would find the bar
+            // Don't leave this to the next draw. A card can come and go before one, and that draw would find the bar or form
             // uncovered with its old guard spent. A press begun before the card must not answer after it either.
             self.disarm_guards();
             // Only a draw starts the guard again (R-K1HWE). GPUI redraws a window whose last frame read the store, as
@@ -9485,7 +9533,7 @@ impl DirectAgentView {
                 visible: Rc::new(RefCell::new(
                     ask.options.iter().map(|_| ActionFrame::default()).collect(),
                 )),
-                shown: Rc::default(),
+                guard: AnswerGuard::default(),
                 drafted: false,
                 pick,
             });
@@ -9498,7 +9546,7 @@ impl DirectAgentView {
             && std::mem::replace(&mut rendered.drafted, draft)
             && !draft
         {
-            rendered.shown = Rc::default();
+            rendered.guard.disarm();
             // A click held through the whole pause began before the message went, so it was never aimed at what follows.
             rendered.pressed = None;
         }
@@ -9506,23 +9554,10 @@ impl DirectAgentView {
         if !uncovered {
             self.disarm_ask();
         }
-        let rendered = self.rendered_ask.as_ref()?;
-        // A redraw before the first frame is shown asks again for that same frame. The cell is already full by then,
-        // so the second callback changes nothing.
-        if uncovered && rendered.shown.get().is_none() {
-            let shown = rendered.shown.clone();
-            let view = cx.weak_entity();
-            crate::prompt::when_shown(window, move |_, cx| {
-                shown.get_or_init(|| AskShown {
-                    // Read the clock before starting the deadline, or the draw it asks for could come just too early
-                    // for `ask_ready` and leave the bar dimmed with nothing left to redraw it.
-                    at: cx.background_executor().now(),
-                    _redraw: ticker::after(ASK_GUARD, cx, move |cx| {
-                        let _ = view.update(cx, |_, cx| cx.notify());
-                    }),
-                });
-            });
+        if uncovered {
+            self.rendered_ask.as_mut()?.guard.arm(window, cx);
         }
+        let rendered = self.rendered_ask.as_ref()?;
         let (pick, drawing) = (rendered.pick, rendered.drawing);
         let card_waits = approval_card_open(cx);
         let busy = !self.ask_ready(window, cx);
@@ -10576,7 +10611,7 @@ impl Render for DirectAgentView {
         }
         if self.activation.is_none() {
             // Going inactive must disarm the ask bar at once rather than at the next draw. A window behind others may
-            // draw nothing until it is back, and that draw would find the bar uncovered and its old guard spent.
+            // draw nothing until it is back, and that draw would find the bar or form uncovered and its old guard spent.
             self.activation = Some(cx.observe_window_activation(window, |view, window, cx| {
                 if !ticker::is_active(window, cx) {
                     view.disarm_guards();

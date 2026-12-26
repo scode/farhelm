@@ -92,7 +92,9 @@ links are found and followed.
   (with `click_count <= 1` in their capture press checks) while form navigation stays fast. A key scrolls to a hidden
   answer without taking it. Draw the buttons busy and hide the line of keys while `ask_ready` refuses; an approval card
   puts its reason there (detail). What sends or refuses a form (R-YC4WY) keeps the same guard, and before the user takes
-  the form up, everything that could be typing goes to the editor (detail).
+  the form up, everything that could be typing goes to the editor (detail). While `dock_ready` refuses, draw those
+  actions busy and hide the key hint. On a live form that isn't sending, explain a waiting approval card there, in hover
+  help and in spoken names. Both guards redraw at expiry and a cover cancels even a pending presentation.
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
@@ -1079,21 +1081,21 @@ standalone `Notice::LateAnswer` does not count) and the window is active. Rebuil
 ms guard on any change to them. Losing any of those conditions, or hiding the surface (`tab_hidden`, parking included),
 disarms the guard, each option's presentation and a click begun before it, and keeps the highlighted answer. The next
 uncovered frame shown in an active window starts the guard over and presents each option again. Approval cards reach the
-view through the store, so `follow_store` disarms the bar when the first card arrives and when the last one clears, even
-with no draw in between, and asks for a redraw when a request is waiting. The answer buttons are drawn busy and the line
-of keys is hidden, its room kept, whenever `ask_ready` refuses. What refuses only one option or one key changes neither:
-a clipped option, an option ID that another option shares, a composing input method. The look follows at the next draw,
-so every handler still checks for itself. A card can wait for long with the bar in plain sight and the editor focused,
-so meanwhile the line says why, as do the buttons' help and names. The keys then go to the editor. A ticker deadline
-(R-2HHWP) that starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing
-about an answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last
-one: that restarts it and drops a click begun before it, but keeps what the user has already seen of the options.
-Comparing draws sees every way the editor empties, because GPUI draws a changed window before it handles the next key. A
-click doesn't draw first, so the check every answer passes also refuses while the draft is gone but no draw has seen it.
-Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but keeps the
-highlighted answer. A change to the request puts the highlight back on its first answer. The time the supervisor
-observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor
-the options and must never move the highlight from Reject to Allow.
+view through the store, so `follow_store` disarms the bar and any open form when the first card arrives and when the
+last one clears, even with no draw in between, and asks for a redraw when a request or form waits. The bar's answer
+buttons are drawn busy and the line of keys is hidden, its room kept, whenever `ask_ready` refuses. What refuses only
+one option or one key changes neither: a clipped option, an option ID that another option shares, a composing input
+method. The look follows at the next draw, so every handler still checks for itself. A card can wait for long with the
+bar in plain sight and the editor focused, so meanwhile the line says why, as do the buttons' help and names. The keys
+then go to the editor. A ticker deadline (R-2HHWP) that starts with the guard and is cancelled with it asks for the draw
+that ends the pause; it decides nothing about an answer. Identical uncovered redraws in an active window keep the guard,
+unless the draft is gone since the last one: that restarts it and drops a click begun before it, but keeps what the user
+has already seen of the options. Comparing draws sees every way the editor empties, because GPUI draws a changed window
+before it handles the next key. A click doesn't draw first, so the check every answer passes also refuses while the
+draft is gone but no draw has seen it. Refuse ambiguous or stale answers. A new connection that shows the identical
+request restarts the guard but keeps the highlighted answer. A change to the request puts the highlight back on its
+first answer. The time the supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot
+changes neither the answer target nor the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
@@ -1142,6 +1144,14 @@ form Submit, Decline and Cancel buttons (`act_button_with`) also set `Button::fi
 a double-click neither answer nor move focus on Linux. Arrows, options, steps, Minimize and Stop turn wait for nothing
 and keep accepting rapid clicks: none of them answers.
 
+The bar and form share `AnswerGuard`. Measure from presentation before setting the `ticker::after` redraw deadline, or
+the redraw can come too early. On cover, `follow_dock` disarms even a frame waiting for presentation so it can't start
+the guard or scroll to a stale tab. While `dock_ready` refuses, `act_button_with` draws the actions busy (R-7Q1B1) and
+the hidden key hint still sizes `DOCK_KEYS_ID`. Only while an approval card waits on a live form that isn't sending,
+overlay `DOCK_BLOCKED_ID` there as status text and give the same reason in the buttons' tooltips and after each label in
+`Button::accessible_name`. Leave the slot blank for every other refusal, including sending or disconnect with an
+approval card waiting.
+
 A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
 method keeps its target. It is taken up by an arrow, Tab, a click in it, or focus arriving in it, and by Enter, Space or
 a digit only after the guard. Judge that at the key, not at the last frame, since a second letter can come before the
@@ -1149,6 +1159,11 @@ frame that shows the first. A held key, a digit without a native key identity an
 up in the editor puts the form away at the next frame, so nothing typed is ever out of sight.
 
 enforced_by: test:tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
+test:tests/questions.rs::form_actions_brighten_without_input,
+test:tests/questions.rs::a_cover_cancels_a_form_still_waiting_for_presentation,
+test:tests/questions.rs::a_waiting_approval_explains_blocked_form_actions,
+test:tests/questions.rs::an_approval_does_not_mask_sending_or_disconnect,
+test:tests/questions.rs::a_live_form_can_change_steps_and_type_under_an_approval,
 test:tests/questions.rs::a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast,
 test:tests.rs::a_double_click_never_answers_a_permission_request,
 test:tests/questions.rs::a_cover_restarts_the_forms_guard,

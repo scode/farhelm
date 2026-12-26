@@ -145,12 +145,12 @@ impl Frame {
         Some((trace(now - at), at))
     }
 
-    /// Whether a permission request waits in this scene, so that it has to be presented first ([`present_request`]).
+    /// Both kinds of answer have to be presented before the pause starts ([`present_request`]).
     fn asks(self) -> bool {
         matches!(
             self,
             Self::Approval | Self::VoiceApproval | Self::VoiceQueued
-        )
+        ) || self.form().is_some()
     }
 
     /// The draft of a `Prompt` scene. `None` for every scene whose editor isn't focused.
@@ -182,7 +182,7 @@ struct Fixture {
     opened: Opened,
     view: Rc<RefCell<Option<Entity<DirectAgentView>>>>,
     staged: Cell<bool>,
-    /// Whether a waiting permission request has been shown and its guard waited out ([`present_request`]).
+    /// Whether the request or form has been shown and its guard waited out ([`present_request`]).
     presented: Cell<bool>,
 }
 
@@ -260,7 +260,7 @@ pub(super) fn staging_status(state: &SceneState, cx: &App) -> Option<String> {
 }
 
 /// Show the waiting request to the user and wait out its guard, so that the scene has the answerable look (R-N40W8).
-/// Until then the bar is dimmed, and headless draws alone would leave it so: they never deliver the next-frame callback
+/// Until then the bar or form is dimmed, and headless draws alone would leave it so: they never deliver the next-frame callback
 /// that starts the guard. The window must already have been drawn active, or there is no such callback yet.
 fn present_request(state: &SceneState, window: &mut Window, cx: &mut App) {
     window.simulate_next_frame(cx);
@@ -277,8 +277,13 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     let Some(view) = fixture.view.borrow().clone() else {
         return true;
     };
-    // Once the user is in a form there is no editor to wait for.
-    if fixture.staged.get() && fixture.frame.form().is_some() {
+    // Once the user is in a form there is no editor to wait for. Present the staged frame before looking for it.
+    let frame = fixture.frame;
+    if fixture.staged.get() && frame.asks() && !fixture.presented.replace(true) {
+        present_request(state, window, cx);
+        return true;
+    }
+    if fixture.staged.get() && frame.form().is_some() {
         return false;
     }
     let Some(editor) = view
@@ -288,12 +293,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     else {
         return true;
     };
-    let frame = fixture.frame;
     if fixture.staged.replace(true) {
-        if frame.asks() && !fixture.presented.replace(true) {
-            present_request(state, window, cx);
-            return true;
-        }
         if frame == Frame::Upload {
             // The bar under the transcript says it, not the strip.
             assert!(view.read(cx).attachment_lines(cx).is_empty());

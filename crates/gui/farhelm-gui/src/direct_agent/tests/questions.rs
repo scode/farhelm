@@ -16,8 +16,9 @@ use super::super::question::tests::{
 };
 use super::super::transcript::Transcript;
 use super::super::view::question_dock::{
-    DOCK_ACT_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_GO_ID, DOCK_ID, DOCK_INPUT_ID, DOCK_PROBLEM_ID,
-    DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER, QUESTION_FIRST_TEXT, STOP_TURN_ID,
+    DOCK_ACT_ID, DOCK_BLOCKED_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_GO_ID, DOCK_ID, DOCK_INPUT_ID,
+    DOCK_KEYS_ID, DOCK_PROBLEM_ID, DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER, QUESTION_FIRST_TEXT,
+    STOP_TURN_ID,
 };
 use super::work::drawn;
 use super::*;
@@ -116,10 +117,6 @@ pub(crate) fn stage_form(
             cx,
         );
     });
-    // Pictures are drawn without ever being shown, so nothing that waits for a shown frame happens in them. The steps
-    // scroll to the current one then, once they have been drawn.
-    window.draw(cx).clear(cx);
-    view.update(cx, |view, _| view.reveal_staged_step());
 }
 
 /// The approved small form with the words of the reference's single question, so the two can be held side by side.
@@ -1118,6 +1115,13 @@ fn a_cover_restarts_the_forms_guard(cx: &mut TestAppContext) {
         keyboard(&mut h, "down", false);
         keyboard(&mut h, "space", false);
         let uncover = h.cover(cover);
+        if matches!(
+            cover,
+            Cover::Inactive | Cover::PinnedInactive | Cover::Dialog
+        ) {
+            test_support::frame(h.cx);
+            h.check_actions(AskLook::Dimmed, "Submit");
+        }
         advance(h.cx, ASK_GUARD * 2);
         uncover(&mut h);
         assert!(h.dock_drawn(), "{name}: the premise: the form is back");
@@ -2489,4 +2493,245 @@ fn history_never_brings_a_form_back() {
         .map(|head| head.open)
         .collect();
     assert_eq!(open, [true, false]);
+}
+
+// ---- The guard as drawn --------------------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Check the last frame without asking for a new one. Forcing a draw here would hide a missing wake-up.
+    /// Return the positions so the caller can check that a change of hint didn't move any controls.
+    fn check_actions(&mut self, look: AskLook, submit: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+        let nodes = self.cx.update(|window, _| window.driver_nodes().to_vec());
+        let named = |id: &str| {
+            nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+        };
+        let mut bounds = vec![named(DOCK_KEYS_ID).unwrap().bounds];
+        let words = crate::session_list::tests::texts_within(&nodes, DOCK_KEYS_ID)
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect::<Vec<_>>();
+        match look {
+            AskLook::Ready => assert!(
+                !words.is_empty() && !words.iter().any(|s| s == ASK_BLOCKED_TEXT),
+                "{words:?}"
+            ),
+            AskLook::Dimmed => assert!(words.is_empty(), "{words:?}"),
+            AskLook::Blocked => {
+                assert_eq!(words, [ASK_BLOCKED_TEXT]);
+                let reason = named(DOCK_BLOCKED_ID).unwrap();
+                assert_eq!(reason.role, Some(Role::Status));
+                assert_eq!(reason.label.as_deref(), Some(ASK_BLOCKED_TEXT));
+                assert_eq!(reason.bounds, bounds[0]);
+            }
+        }
+        assert!(named(MINIMIZE_ID).unwrap().flags.click);
+        for (action, label) in [
+            ("submit", submit),
+            ("decline", "Decline"),
+            ("cancel", "Cancel question"),
+        ] {
+            let id = Harness::act(action);
+            let button = nodes
+                .iter()
+                .find(|node| {
+                    node.role == Some(Role::Button)
+                        && node
+                            .element_id
+                            .as_deref()
+                            .is_some_and(|name| name.starts_with(&id))
+                })
+                .unwrap();
+            assert_eq!(
+                button.flags.click,
+                look == AskLook::Ready,
+                "{action} {look:?}"
+            );
+            let name = if look == AskLook::Blocked {
+                format!("{label}: {ASK_BLOCKED_TEXT}")
+            } else {
+                label.to_owned()
+            };
+            assert_eq!(button.label.as_deref(), Some(name.as_str()));
+            bounds.push(button.bounds);
+        }
+        bounds
+    }
+}
+
+/// A new form and the review each need their own redraw when the pause expires. The clock alone must restore the
+/// keys and all three actions. Until then the user can already pick, type and go to the next step.
+#[gpui::test]
+fn form_actions_brighten_without_input(cx: &mut TestAppContext) {
+    for review in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask(if review { batch("q1") } else { coffee("q1") });
+        h.click_control(&format!("{DOCK_ROW_ID}-0-0"));
+        let label = if review {
+            h.click_control(&format!("{DOCK_GO_ID}-next"));
+            h.click_control(&format!("{DOCK_GO_ID}-next"));
+            keyboard(&mut h, "1", false);
+            h.click_control(&format!("{DOCK_GO_ID}-review"));
+            "Submit answers"
+        } else {
+            assert_eq!(h.chosen(), ["Espresso"]);
+            h.tab_to_text_box();
+            h.type_in("decaf");
+            assert!(h.has_element(DOCK_BOTH_ID));
+            "Submit"
+        };
+        h.present();
+        let bounds = h.check_actions(AskLook::Dimmed, label);
+        advance(h.cx, ASK_GUARD - Duration::from_millis(1));
+        assert_eq!(h.check_actions(AskLook::Dimmed, label), bounds);
+        advance(h.cx, Duration::from_millis(1));
+        assert_eq!(h.check_actions(AskLook::Ready, label), bounds);
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// A cover can arrive after layout but before the frame reaches the screen. With the third tab offscreen, even a
+/// stale tab reveal would be visible. The old callback must lose its guard before it can schedule the deadline.
+#[gpui::test]
+fn a_cover_cancels_a_form_still_waiting_for_presentation(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.size_pane(320., 560.);
+    h.ask_open(export_batch("q1"));
+    for key in ["1", "enter", "enter"] {
+        keyboard(&mut h, key, false);
+    }
+    let third = format!("{DOCK_TABS_ID}-2");
+    assert!(h.whole(&third));
+    h.remount();
+    h.fake().attach();
+    h.fake().output(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![export_batch("q1")],
+    ));
+    h.fake().replay_complete();
+    h.choose();
+    assert!(!h.whole(&third));
+    let cancelled = h.read(|view, _| view.pending_form_cancelled()).unwrap();
+    assert!(!cancelled());
+    h.cx.update(|_, cx| crate::ticker::set_active_override(Some(false), cx));
+    test_support::redraw(h.cx);
+    assert!(cancelled());
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    assert!(!h.whole(&third));
+    h.cx.update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+    h.present();
+    assert!(h.whole(&third));
+}
+
+/// A dialog leaves the buttons in sight. Their names, help and the hint must agree on what to do next, while a
+/// validation error stays visible and no button moves under the pointer.
+#[gpui::test]
+fn a_waiting_approval_explains_blocked_form_actions(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    h.ask_open(request(
+        "q1",
+        vec![choice("drink", "Which?", &["Tea", "Coffee"])],
+    ));
+    h.click_control(&Harness::act("submit"));
+    let problem = format!("{DOCK_PROBLEM_ID}-0");
+    assert!(h.whole(&problem));
+    let before = h.check_actions(AskLook::Ready, "Submit");
+    let uncover = h.cover(Cover::ApprovalCard);
+    assert_eq!(h.check_actions(AskLook::Blocked, "Submit"), before);
+    assert!(h.whole(&problem));
+    for button in &before[1..] {
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        advance(h.cx, Duration::from_secs(1));
+        assert!(!h.tooltip_shown());
+        h.rest_on(button.center());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let help =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(help.text.as_ref(), ASK_BLOCKED_TEXT);
+    }
+    h.click_control(&format!("{DOCK_ROW_ID}-0-0"));
+    assert_eq!(h.chosen(), ["Tea"]);
+    uncover(&mut h);
+    h.present();
+    assert_eq!(h.check_actions(AskLook::Dimmed, "Submit"), before);
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.check_actions(AskLook::Ready, "Submit"), before);
+}
+
+/// Answering an approval cannot unlock a disconnected form or recall an answer in flight. Keep the real status,
+/// suppress the advice and leave Minimize usable while the options are locked.
+#[gpui::test]
+fn an_approval_does_not_mask_sending_or_disconnect(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    for sending in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        advance(h.cx, IDLE_AFTER);
+        h.ask_open(coffee("q1"));
+        h.click_control(&format!("{DOCK_ROW_ID}-0-0"));
+        if sending {
+            keyboard(&mut h, "enter", false);
+            assert_eq!(h.responses().0.len(), 1);
+        } else {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+        }
+        let note = h.note();
+        h.approvals(&["card"], &[]);
+        h.present();
+        h.check_actions(AskLook::Dimmed, "Submit");
+        assert_eq!(h.note(), note);
+        assert!(h.control(&format!("{DOCK_ROW_ID}-0-1")).unwrap().disabled);
+        h.tab_to_text_box();
+        h.type_in("too late");
+        assert!(h.read(|view, cx| view.question_input_state().unwrap().text(cx).is_empty()));
+        h.click_control(MINIMIZE_ID);
+        assert!(!h.dock_drawn());
+        app.quit();
+    }
+}
+
+/// An approval blocks sending but leaves a live form editable. Losing the connection with the same approval up
+/// locks both the text box and the two ways of changing steps.
+#[gpui::test]
+fn a_live_form_can_change_steps_and_type_under_an_approval(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    h.ask(batch("q1"));
+    h.approvals(&["card"], &[]);
+    h.present();
+    assert!(h.has_element(DOCK_BLOCKED_ID));
+    h.click_control(&format!("{DOCK_TABS_ID}-3"));
+    h.tab_to_text_box();
+    h.type_in("keep");
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    assert_eq!(h.read(|_, cx| input.text(cx)), "keep");
+    let controls = [format!("{DOCK_TABS_ID}-0"), format!("{DOCK_GO_ID}-next")];
+    for id in &controls {
+        assert!(h.control(id).unwrap().flags.click, "{id}");
+    }
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.present();
+    assert!(!h.has_element(DOCK_BLOCKED_ID));
+    for id in &controls {
+        assert!(!h.control(id).unwrap().flags.click, "{id}");
+    }
+    h.tab_to_text_box();
+    h.type_in(" out");
+    assert_eq!(h.read(|_, cx| input.text(cx)), "keep");
 }

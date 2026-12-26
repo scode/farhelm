@@ -76,7 +76,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while
   an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
   option. A permission request comes before any form that waits, and submitting, declining or cancelling a form waits
-  for the same guard and ignores later clicks of a double-click (R-YC4WY).
+  for the same guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot run, their buttons
+  dim and the footer key hint goes blank without moving the buttons. On a live form with no answer on its way, a waiting
+  approval card is explained there, in hover help and in spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -482,9 +484,25 @@ whole click after it, and ignores the second and later clicks of a double-click 
 Back and Skip fast). For a form the guard also starts again when its review comes up. An app clock's tick leaves both
 alone.
 
+While those actions cannot run (during the 400 ms guard, in an inactive or covered window, while an approval card waits,
+while sending or while disconnected), Submit or Submit answers, Decline and Cancel question are dimmed. They brighten
+automatically when the guard ends and nothing else holds them back. Minimize stays available throughout. On a live form
+that isn't sending, the guard, inactivity and covers (including a waiting approval card) leave picking options, changing
+steps and typing available (R-YC4WY).
+
+The footer keeps the key hint's room while the actions are dimmed. On a live form that isn't sending, a waiting approval
+card puts “Answer the approval above first” there without moving the buttons or displacing validation errors. Each
+button says the same in its hover help and after its label in its spoken name. Otherwise the slot stays blank until the
+actions are available again.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_that_was_not_on_screen_yet,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_behind_an_approval_card,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_actions_brighten_without_input,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_cancels_a_form_still_waiting_for_presentation,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_waiting_approval_explains_blocked_form_actions,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_approval_does_not_mask_sending_or_disconnect,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_live_form_can_change_steps_and_type_under_an_approval,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,

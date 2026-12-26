@@ -49,15 +49,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Dim blocked Antigravity question-form action buttons and explain open approval dialogs.** Open question forms
-  (`crates/gui/farhelm-gui/src/direct_agent/view/question_dock.rs`) should dim `Submit`, `Decline`, and
-  `Cancel question` whenever they cannot act (during the 0.4-second safety pause, when the window is inactive or
-  covered, or while an approval dialog is open), brighten them automatically once the 0.4-second pause ends, and show
-  "Answer the approval above first" in the footer, hover help, and spoken names while an approval dialog holds them back
-  (without displacing validation errors or shifting layout), while keeping option picking, step navigation, typing, and
-  Minimize responsive. Share the 0.4-second timing and redraw guard with permission requests so the two copies stop
-  drifting apart. From plan `permission-request-blocked-reason`. Plan: `plans/queue/dim-blocked-question-actions.md`.
-
 - **Give file-path click refusals accurate hover-again advice and keep repeat clicks from clearing the explanation
   silently.** Cover download, open, and copy in terminals and conversations: when no preview was open (`Hidden::Absent`
   in `terminal/disclosure.rs`), advise moving the pointer away and hovering again instead of enlarging the window

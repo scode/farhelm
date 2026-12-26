@@ -57,6 +57,7 @@ pub(crate) const DOCK_NOTE_ID: &str = "direct-agent-question-note";
 pub(crate) const DOCK_PROBLEM_ID: &str = "direct-agent-question-problem";
 pub(crate) const DOCK_BOTH_ID: &str = "direct-agent-question-both";
 pub(crate) const DOCK_KEYS_ID: &str = "direct-agent-question-keys";
+pub(crate) const DOCK_BLOCKED_ID: &str = "direct-agent-question-blocked";
 pub(crate) const STOP_TURN_ID: &str = "direct-agent-stop-turn";
 
 /// How long the editor has to have been left alone before a form may open in its place. Someone between two words is
@@ -157,8 +158,8 @@ pub(super) struct Dock {
     decided: bool,
     /// Changes whenever a press begun on one of the buttons may no longer count. It is part of their ids.
     drawing: u64,
-    /// When the form came into view, uncovered, as [`RenderedAsk::shown`].
-    shown_at: Rc<Cell<Option<Instant>>>,
+    /// Only actions that end the wait need this pause. Editing and navigation stay available.
+    guard: AnswerGuard,
     /// The press under way on an [`Act`]'s button, which began while that button could be used.
     pressed: Option<(Act, Point<Pixels>)>,
     /// The text box on screen and the field it is for.
@@ -221,7 +222,7 @@ impl Dock {
             engaged: open,
             form: kept.map_or_else(|| Form::new(request), |kept| kept.form),
             drawing: 0,
-            shown_at: Rc::default(),
+            guard: AnswerGuard::default(),
             pressed: None,
             input: None,
             input_unseen: false,
@@ -244,10 +245,10 @@ impl Dock {
 
     /// The form went out of view or its buttons changed meaning: what the user saw of it before no longer counts.
     fn disarm(&mut self) {
-        // A callback for an earlier frame still holds the old cell, so it can't start the new guard.
-        self.shown_at = Rc::default();
-        self.pressed = None;
-        self.drawing += 1;
+        let armed = self.guard.disarm();
+        if self.pressed.take().is_some() || armed {
+            self.drawing += 1;
+        }
     }
 
     /// An answer that was on its way isn't any more, and the form can be answered again.
@@ -333,14 +334,6 @@ impl DirectAgentView {
         self.answer_changed(cx);
         self.sync_field(window, cx);
         self.focus_dock(window, cx);
-    }
-
-    /// Bring the staged step's tab into view, which a frame that is never shown doesn't do by itself.
-    #[cfg(test)]
-    pub(in crate::direct_agent) fn reveal_staged_step(&self) {
-        if let Some(dock) = &self.dock {
-            dock.tabs.scroll_to_item(dock.form.step());
-        }
     }
 
     // ---- What the rest of the view asks ----------------------------------------------------------------------------
@@ -535,17 +528,16 @@ impl DirectAgentView {
             }
         }
         if !uncovered || asked {
-            if dock.shown_at.get().is_some() || dock.pressed.is_some() {
-                dock.disarm();
-            }
-        } else if dock.open && dock.shown_at.get().is_none() {
-            let shown = dock.shown_at.clone();
-            // A form can come back on a later step, and its tab may be out of view.
-            let tab = (dock.form.step() > 0).then(|| (dock.tabs.clone(), dock.form.step()));
-            crate::prompt::when_shown(window, move |window, cx| {
-                shown.set(Some(cx.background_executor().now()));
-                if let Some((tabs, step)) = tab {
-                    tabs.scroll_to_item(step);
+            // Even a frame still waiting for presentation must lose its callback on cover.
+            dock.disarm();
+        } else if dock.open {
+            // A form can come back on a later step. Navigation works even before presentation, so reveal the
+            // current tab then. Capturing the step here could undo a scroll to the user's next choice.
+            dock.guard.arm_with(window, cx, |view, window| {
+                if let Some(dock) = &view.dock
+                    && dock.form.step() > 0
+                {
+                    dock.tabs.scroll_to_item(dock.form.step());
                     window.refresh();
                 }
             });
@@ -954,6 +946,16 @@ impl DirectAgentView {
 
     // ---- Acting on it ----------------------------------------------------------------------------------------------
 
+    /// Observe cancellation without keeping the callback alive. Once the cell is gone the old frame can neither
+    /// reveal its tab nor schedule a redraw, even if another drawing has since armed a guard.
+    #[cfg(test)]
+    pub(crate) fn pending_form_cancelled(&self) -> Option<impl Fn() -> bool + use<>> {
+        let cell = self.dock.as_ref()?.guard.cell.as_ref()?;
+        assert!(cell.get().is_none(), "the form has already been presented");
+        let pending = Rc::downgrade(cell);
+        Some(move || pending.upgrade().is_none())
+    }
+
     /// Whether an answer may go out now: the form on screen is the one that waits, uncovered for as long as the guard
     /// asks (R-K1HWE), with nothing ahead of it and none already on its way. A new connection starts the guard over
     /// ([`Self::follow_questions`]).
@@ -961,13 +963,7 @@ impl DirectAgentView {
         let Some(dock) = &self.dock else {
             return false;
         };
-        let guarded = dock.shown_at.get().is_some_and(|shown_at| {
-            cx.background_executor()
-                .now()
-                .saturating_duration_since(shown_at)
-                >= ASK_GUARD
-        });
-        guarded
+        dock.guard.elapsed(cx)
             && dock.open
             && !dock.sending
             && self
@@ -1719,6 +1715,8 @@ impl DirectAgentView {
         let live = self.is_live();
         let busy = dock.sending || !live;
         let review = dock.form.stage() == Stage::Review;
+        let ready = self.dock_ready(window, cx);
+        let card_waits = !busy && approval_card_open(cx);
         let batch = !dock.form.single_screen();
         let note = dock.note(live).map(|note| {
             let (sentence, tone) = match note {
@@ -1787,20 +1785,8 @@ impl DirectAgentView {
             })
         };
         let mut buttons: Vec<AnyElement> = Vec::new();
-        buttons.push(self.act_button(
-            Act::Cancel,
-            "Cancel question",
-            "Dismiss this question without an answer",
-            Tier::Neutral,
-            cx,
-        ));
-        buttons.push(self.act_button(
-            Act::Decline,
-            "Decline",
-            "Tell the agent you won't answer",
-            Tier::Neutral,
-            cx,
-        ));
+        buttons.push(self.act_button_with(Act::Cancel, ready, card_waits, cx));
+        buttons.push(self.act_button_with(Act::Decline, ready, card_waits, cx));
         if batch && (review || dock.form.step() > 0) {
             buttons.push(
                 go(Go::Back, "back", "Back", "Go to the previous question").into_any_element(),
@@ -1838,23 +1824,7 @@ impl DirectAgentView {
                     .into_any_element(),
             );
         } else {
-            let (label, content, help) = if review {
-                (
-                    "Submit answers",
-                    "Submit answers ↵",
-                    "Send your answers to the agent",
-                )
-            } else {
-                ("Submit", "Submit ↵", "Send your answer to the agent")
-            };
-            buttons.push(self.act_button_with(
-                Act::Submit,
-                label,
-                Some(content),
-                help,
-                Tier::Primary,
-                cx,
-            ));
+            buttons.push(self.act_button_with(Act::Submit, ready, card_waits, cx));
         }
         Some(
             div()
@@ -1892,8 +1862,28 @@ impl DirectAgentView {
                                 .flex_1()
                                 .flex_basis(px(KEYS_WIDTH))
                                 .min_w_0()
-                                .truncate()
-                                .child(keys),
+                                .relative()
+                                // Only the hint contributes to layout. Even a long explanation must leave the
+                                // buttons under the pointer and the validation message above them.
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .when(!ready, |hint| hint.invisible())
+                                        .child(keys),
+                                )
+                                .when(card_waits, |slot| {
+                                    slot.child(
+                                        div()
+                                            .id(DOCK_BLOCKED_ID)
+                                            .debug_selector(|| DOCK_BLOCKED_ID.into())
+                                            .absolute()
+                                            .inset_0()
+                                            .truncate()
+                                            .role(Role::Status)
+                                            .aria_label(ASK_BLOCKED_TEXT)
+                                            .child(ASK_BLOCKED_TEXT),
+                                    )
+                                }),
                         )
                         .children(buttons),
                 )
@@ -1915,43 +1905,52 @@ impl DirectAgentView {
         }
     }
 
-    fn act_button(
-        &self,
-        act: Act,
-        label: &'static str,
-        help: &'static str,
-        tier: Tier,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.act_button_with(act, label, None, help, tier, cx)
-    }
-
     /// A button for what can't be taken back. Its id holds the drawing it belongs to, so a click can't pair a press on
     /// one meaning of the button with a release on another.
     fn act_button_with(
         &self,
         act: Act,
-        label: &'static str,
-        content: Option<&'static str>,
-        help: &'static str,
-        tier: Tier,
+        ready: bool,
+        card_waits: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(dock) = &self.dock else {
             return div().into_any_element();
+        };
+        let (label, content, help) = match act {
+            Act::Cancel => (
+                "Cancel question",
+                None,
+                "Dismiss this question without an answer",
+            ),
+            Act::Decline => ("Decline", None, "Tell the agent you won't answer"),
+            Act::Submit if dock.form.stage() == Stage::Review => (
+                "Submit answers",
+                Some("Submit answers ↵"),
+                "Send your answers to the agent",
+            ),
+            Act::Submit => ("Submit", Some("Submit ↵"), "Send your answer to the agent"),
         };
         let drawing = dock.drawing;
         let view = cx.weak_entity();
         let button = Button::new(
             format!("{DOCK_ACT_ID}-{}-{drawing}", act.id()),
             label,
-            HoverHelp::tooltip(help),
+            HoverHelp::tooltip(if card_waits { ASK_BLOCKED_TEXT } else { help }),
             Role::Button,
         )
         .on_dark(true)
         .compact()
-        .tier(tier)
-        .busy(dock.sending || !self.is_live())
+        .tier(if act == Act::Submit {
+            Tier::Primary
+        } else {
+            Tier::Neutral
+        })
+        .busy(!ready)
+        .when_some(
+            card_waits.then(|| format!("{label}: {ASK_BLOCKED_TEXT}")),
+            Button::accessible_name,
+        )
         // Only Submit, Decline, and Cancel go through here; form navigation (`Go`) stays fast.
         .first_click_only(true)
         .on_click(move |event, window, cx| {
