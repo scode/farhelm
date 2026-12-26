@@ -43,18 +43,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Give the returned-prompt missing-file reminder its own row above the editor.** Whenever returned Antigravity prompts
-  lost attachments, show the missing-file re-attach reminder on its own dedicated unclamped row above the editor
-  (removing the file hint from the two-line main note) so it is never cut off on narrow panes, keeping the editor and
-  permission controls reachable in short windows and accessible to screen readers. From plan
-  `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
-
-- **Fix two returned-prompt note-lifetime quirks in the Antigravity prompt view.** Hide the "Up recalls …" hint while an
-  open question form replaces the editor (restoring it when the editor returns), and phrase the failed/lost-session
-  lost-prompt note in the past tense (such as "The agent couldn't take prompts…") while keeping it visible until the
-  next send so it does not contradict a ready editor after Restart. Leave the rare multi-viewer retraction quirk alone.
-  From plan `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
-
 - Keep the five most recently visited Farhelm interface conversations attached, including the open one, so switching
   back to a connected conversation skips transcript replay. Preserve pending work and leave terminal sessions alone.
   Skip benchmarks. Plan: `plans/queue/recent-agent-views.md`.

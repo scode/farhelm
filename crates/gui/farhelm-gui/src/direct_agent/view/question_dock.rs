@@ -63,9 +63,8 @@ pub(crate) const STOP_TURN_ID: &str = "direct-agent-stop-turn";
 /// still typing.
 pub(crate) const IDLE_AFTER: Duration = Duration::from_millis(400);
 
-/// The share an open form may take of what the prompt strip below it leaves of the pane. The rest keeps the newest of
-/// the transcript in view, which is often what the question is about. The strip is counted apart because it can have
-/// one line or two, and the transcript is not where the second should come from.
+/// The share an open form may take after allowing for the prompt strip. In short panes
+/// the transcript's own minimum also applies, even with warnings below the form.
 const DOCK_SHARE: f32 = 0.84;
 
 /// The room the footer keeps for its key hint, in pixels: enough for the longest. The hint changes when the text box
@@ -87,7 +86,7 @@ fn aside(id: impl Into<ElementId>, words: &'static str) -> gpui::Stateful<gpui::
 pub(crate) const QUESTION_FIRST_TEXT: &str =
     "Answer the agent's question first. Your draft is kept here.";
 const BOTH_TEXT: &str = "Both answers will be sent";
-const SECRET_TEXT: &str = "Don't enter passwords or other secrets.";
+const SECRET_TEXT: &str = "Don't enter passwords or secrets.";
 /// Said above the buttons while an answer is spelled out above its text box, which can't show all of it. The footer never
 /// scrolls, so the words are in view wherever the box and the copy are.
 const HIDDEN_TEXT: &str = "This answer has hidden characters, spelled out above.";
@@ -1212,7 +1211,8 @@ impl DirectAgentView {
             .debug_selector(|| DOCK_BODY_ID.into())
             .flex()
             .flex_col()
-            .min_h(line * 2.)
+            // Leave one line to scroll when the buttons wrap beside a kept recording.
+            .min_h(line)
             .child(focus::scroll_region(scroller, &dock.scroll));
         let region = scroll_stop_on(
             region,
@@ -1228,7 +1228,7 @@ impl DirectAgentView {
             window,
             cx,
         );
-        let height = self.pane_height - self.strip_fit.height(self.use_padding());
+        let height = self.pane_height - self.strip_fit.height(self.pad_strip());
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())
@@ -1340,7 +1340,7 @@ impl DirectAgentView {
                 .items_center()
                 .gap(px(8.))
                 .px(px(PANE_PADDING))
-                .pt(px(6.))
+                .when(self.use_padding(), |steps| steps.pt(px(6.)))
                 .child(focus::scroll_region(list, &dock.tabs))
                 .child(
                     div()
@@ -1808,10 +1808,14 @@ impl DirectAgentView {
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                // A text step can wrap the buttons beneath both a validation error
+                // and the reminder about secrets. In a short pane give the space
+                // between them to the last row of buttons.
+                .gap(px(1.))
                 .px(px(PANE_PADDING))
-                .pb(px(6.))
-                .pt(px(4.))
+                .when(self.use_padding(), |footer| {
+                    footer.gap(px(4.)).pb(px(6.)).pt(px(4.))
+                })
                 // The controls' own type, as under a permission request, so a large terminal font leaves the room to
                 // the question.
                 .text_size(theme::metrics::TEXT_MD)
@@ -1831,6 +1835,7 @@ impl DirectAgentView {
                         .flex_wrap()
                         .items_center()
                         .gap(px(6.))
+                        .when(!self.use_padding(), |row| row.gap(px(2.)))
                         .child(
                             div()
                                 .id(DOCK_KEYS_ID)
