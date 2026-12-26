@@ -99,3 +99,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`confirm-takeover`](reports/confirm-takeover.report.md) landed 2026-12-26 in #6902: Explain credential removal before Take over.
 - [`forget-host`](reports/forget-host.report.md) landed 2026-12-26 in #6903: Explain what removing a host forgets.
 - [`uninstall-local-loss`](reports/uninstall-local-loss.report.md) landed 2026-12-26 in #6904: Explain which sessions disappear on uninstall.
+- [`voice-send`](reports/voice-send.report.md) landed 2026-12-26 in #6905: Wait for Send when recording times out.
