@@ -1315,10 +1315,6 @@ consequences.
   `crates/farhelm-proto/src/launch` dependency, and `SHARED/running-sessions.md` omits the module as participant (and
   `service/core/CONTRACT.md` keeps a stale summary and `INTERNALS.md` allowance count).
 
-- [`trailing-r-yrx91-dropped-github-token-4096-bound.md`](trailing-r-yrx91-dropped-github-token-4096-bound.md) — Spec
-  text: tightening `R-YRX91` (`crates/farhelm-proto/CONTRACT.md:205`) in `#5463` dropped the 4096-byte `github_token`
-  wire-content bound without moving it to `## Rules`.
-
 - [`trailing-service-core-vendor-internals-unrouted-for-core-rs.md`](trailing-service-core-vendor-internals-unrouted-for-core-rs.md)
   — Spec manifests: moving shared/parent-implemented report-admission rules into `service/core/vendor/INTERNALS.md`
   (`#5461`) made them unrouted when editing `service/core.rs`.
