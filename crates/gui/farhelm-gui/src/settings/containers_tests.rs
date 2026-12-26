@@ -1476,13 +1476,205 @@ fn a_lingering_button_that_moved_under_the_pointer_waits_for_presentation(cx: &m
     assert_eq!(pressed[0].body, Some(json!({"target": "second-account"})));
 }
 
+/// The next Enter must refresh, even with another host's setting and a leftover's Delete nearby.
+/// A check refusal replaces every row without a push. Both ways a button goes away must also work
+/// under a dialog or an inline question that would give it focus back (R-DNXMR).
+#[gpui::test]
+fn a_lingering_button_that_goes_returns_focus_to_refresh(cx: &mut TestAppContext) {
+    const ENABLE: &str = "containers-lingering-7-enable";
+    const OTHER: &str = "containers-lingering-8-enable";
+    for in_front in [InFront::Nothing, InFront::Dialog, InFront::AnothersQuestion] {
+        for refused in [false, true] {
+            let mut app = cx.new_app();
+            let other = warning_host(8, "gpu-1");
+            let (mut helm, cx, _gear) =
+                open_rail_with_hosts(&mut app, &[warning_host(7, "build-box"), other.clone()]);
+            let first = show_containers(&mut helm, cx, &[7, 8]);
+            helm.reply(
+                first.leftovers,
+                200,
+                Some(listed(json!([leftover("Interrupted", None)]), &[])),
+            );
+            helm.reply(first.checks[0].id, 202, None);
+            settle(cx);
+            assert!(drawn(cx, LEFTOVER_DELETE) && drawn(cx, OTHER));
+            reach(cx, ENABLE);
+            in_front.open(cx, LEFTOVER_DELETE);
+            if refused {
+                helm.reply(
+                    first.checks[1].id,
+                    503,
+                    Some(json!("fixture check refusal")),
+                );
+                settle(cx);
+                assert!(drawn(cx, "containers-hosts-error"));
+            } else {
+                answer_checks(&mut helm, &first.checks[1..], cx);
+                push_hosts(
+                    &mut helm,
+                    &[
+                        container_host(7, "build-box", false, Some((200, None))),
+                        other,
+                    ],
+                    cx,
+                );
+                assert!(drawn(cx, OTHER));
+            }
+            assert!(!drawn(cx, ENABLE));
+            in_front.close(cx);
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("containers-refresh"),
+                "{in_front:?}, refused={refused}"
+            );
+            assert_eq!(sent(&mut helm), []);
+            keys(cx, "enter");
+            round(&mut helm, &[7, 8]);
+        }
+    }
+}
+
+/// Leave the warning on Containers and the sandbox read outstanding on Tensorlake, so either
+/// page can receive an answer while hidden. Both share the Settings dialog's return preference.
+fn show_both_lists(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    show_containers_with(
+        helm,
+        cx,
+        &[7],
+        listed(json!([leftover("Interrupted", None)]), &[]),
+    );
+    assert!(drawn(cx, "containers-lingering-7-enable"));
+    super::tests::click_section(cx, Section::Tensorlake);
+    let reads = sent(helm);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].path, "/api/tensorlake");
+    helm.reply(
+        reads[0].id,
+        200,
+        Some(super::tensorlake_tests::account(true, false)),
+    );
+    settle(cx);
+    assert_eq!(pressable(cx, "tensorlake-sandboxes-refresh"), Some(false));
+    sandbox_read(helm)
+}
+
+/// Hold the one read that can change which sandbox has a Delete.
+fn sandbox_read(helm: &mut FakeHelm) -> u64 {
+    let reads = sent(helm);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].path, "/api/tensorlake/orphans");
+    reads[0].id
+}
+
+/// A hidden Tensorlake page can still finish a read. Its Refresh mustn't displace the one
+/// Containers named when the focused warning went away, leaving a nearby Delete to take Enter.
+#[gpui::test]
+fn a_hidden_sandbox_read_cannot_replace_containers_refresh(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box")]);
+    let read = show_both_lists(&mut helm, cx);
+    super::tests::click_section(cx, Section::Containers);
+    assert!(!drawn(cx, "tensorlake-sandboxes-refresh"));
+    assert!(drawn(cx, LEFTOVER_DELETE));
+    let enable = "containers-lingering-7-enable";
+    reach(cx, enable);
+    InFront::Dialog.open(cx, LEFTOVER_DELETE);
+    push_hosts(
+        &mut helm,
+        &[container_host(7, "build-box", false, Some((200, None)))],
+        cx,
+    );
+    assert!(!drawn(cx, enable));
+    assert!(drawn(cx, "containers-refresh"));
+    helm.reply(
+        read,
+        200,
+        Some(super::tensorlake_sandbox_tests::leftover_list(&[], &[])),
+    );
+    settle(cx);
+    InFront::Dialog.close(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
+    // The hidden page did finish the read. Dropping the reply would mask the conflict.
+    super::tests::click_section(cx, Section::Tensorlake);
+    assert_eq!(pressable(cx, "tensorlake-sandboxes-refresh"), Some(true));
+}
+
+/// Once Tensorlake names Refresh for a lost Delete, a host push that clears a hidden Containers
+/// warning must leave that preference alone. Another sandbox's Delete is still in reach.
+#[gpui::test]
+fn a_hidden_warning_cannot_replace_another_pages_refresh(cx: &mut TestAppContext) {
+    use super::tensorlake_sandbox_tests::leftover_list;
+    let warning = warning_host(7, "build-box");
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&warning));
+    let read = show_both_lists(&mut helm, cx);
+    assert!(!drawn(cx, "containers-refresh"));
+    let sandbox = |id: &str| {
+        json!({
+            "id": id, "name": id, "created_at": null, "state": "running", "from_another_helm": false
+        })
+    };
+    helm.reply(
+        read,
+        200,
+        Some(leftover_list(&[sandbox("sb-1"), sandbox("sb-2")], &[])),
+    );
+    settle(cx);
+    reach(cx, "tensorlake-sandbox-sb-1-delete");
+    InFront::Dialog.open(cx, "tensorlake-sandbox-sb-2-delete");
+
+    // Adding a sandbox host prompts a fresh read without a click that would move focus.
+    let added = host(20, "tensorlake", connected());
+    push_hosts(&mut helm, &[warning, added.clone()], cx);
+    let read = sandbox_read(&mut helm);
+    helm.reply(read, 200, Some(leftover_list(&[sandbox("sb-2")], &[])));
+    settle(cx);
+    assert!(!drawn(cx, "tensorlake-sandbox-sb-1-delete"));
+    assert!(drawn(cx, "tensorlake-sandbox-sb-2-delete"));
+    push_hosts(
+        &mut helm,
+        &[
+            container_host(7, "build-box", false, Some((200, None))),
+            added,
+        ],
+        cx,
+    );
+    InFront::Dialog.close(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("tensorlake-sandboxes-refresh")
+    );
+}
+
+/// The two settings are independent. Updating a different row must leave the focused button alone,
+/// both when its warning stays and when the person has tabbed away from a warning that goes.
+#[gpui::test]
+fn lingering_updates_leave_a_surviving_button_focused(cx: &mut TestAppContext) {
+    let mut rows = [warning_host(7, "build-box"), warning_host(8, "gpu-1")];
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &rows);
+    show_containers_with(&mut helm, cx, &[7, 8], listed(json!([]), &[]));
+    reach(cx, "containers-lingering-7-enable");
+    rows[1] = warning_host(8, "renamed");
+    push_hosts(&mut helm, &rows, cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("containers-lingering-7-enable")
+    );
+    reach(cx, "containers-lingering-8-enable");
+    rows[0] = container_host(7, "build-box", false, Some((200, None)));
+    push_hosts(&mut helm, &rows, cx);
+    assert!(!drawn(cx, "containers-lingering-7-enable"));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("containers-lingering-8-enable")
+    );
+}
+
 /// The button's whole life from the keyboard. A disabled button would drop focus while it works, a second press must
 /// not send a second request, and a refusal by loginctl explains a warning that is still there. A host that warns
 /// again later, perhaps at another address, has not refused anything. Specified: Space on the button sends
 /// the request and leaves it focused, taking no press, while Space again sends nothing; a refusal shows its reason
 /// under the warning and the button takes presses again; the next press takes the reason away; answered 204, the
-/// warning stays until the push without the command takes it, its button and its command away, with focus on another
-/// control of the dialog (R-KR9GC); refused once more and then pushed without the command and with it again, the
+/// warning stays until the push without the command takes it, its button and its command away, with focus on
+/// Refresh (R-DNXMR). Refused once more and then pushed without the command and with it again, the
 /// warning is back without the reason.
 #[gpui::test]
 fn the_lingering_button_is_busy_then_shows_a_refusal_or_goes(cx: &mut TestAppContext) {
@@ -1528,8 +1720,7 @@ fn the_lingering_button_is_busy_then_shows_a_refusal_or_goes(cx: &mut TestAppCon
             "{part}"
         );
     }
-    let focused = focused_id(cx).expect("focus stays in the dialog");
-    assert_ne!(focused, ENABLE);
+    assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
 
     push_hosts(&mut helm, &[warning_host(7, "build-box")], cx);
     click(cx, ENABLE);

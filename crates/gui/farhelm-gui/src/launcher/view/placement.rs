@@ -47,7 +47,7 @@ use crate::hosts::identity::display_name;
 use crate::launcher::destination_rows::{
     PlacementControls, PlacementEdit, PlacementMode, build_placement_controls, environment_choices,
 };
-use crate::launcher::draft::RunsOn;
+use crate::launcher::draft::{RunsOn, Tab};
 use crate::launcher::request::{Account, Recipes, container_reason, is_container_host};
 use crate::session;
 use crate::settings::{self, RecipePlaces};
@@ -371,12 +371,64 @@ impl Launcher {
 
     /// The chosen host's logout warning or the answer to a press that found
     /// another account there (R-8A4M7). It is apart from [`Self::place_note`], which is about the
-    /// recipe, and it never keeps Launch from being pressed.
-    pub(super) fn lingering_warning(&self, target: &LaunchTarget, cx: &App) -> Option<AnyElement> {
+    /// recipe, and it never keeps Launch from being pressed. Record the host only here, where we know
+    /// the form drew its button (R-0ECGQ).
+    pub(super) fn lingering_warning(
+        &mut self,
+        target: &LaunchTarget,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let chosen = target.place().container_host()?;
-        let hosts = self.hosts(cx);
-        let host = hosts.iter().find(|host| host.id == chosen)?;
+        let host = self
+            .store
+            .read(cx)
+            .collections()
+            .get::<HostView>(&HostView::key(chosen))?;
+        if host
+            .container_check
+            .as_ref()
+            .and_then(settings::lingering::button)
+            .is_some()
+        {
+            self.lingering_drawn = Some(chosen);
+        }
         settings::lingering::warning(host, settings::lingering::Surface::Launcher, cx)
+    }
+
+    /// A push can take Keep sessions running away while the user still has a finger on Enter.
+    /// Most nearby controls launch, and even Cancel would lose the draft (R-8A4M7).
+    pub(super) fn check_lingering_button(
+        &mut self,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.lingering_drawn else {
+            return;
+        };
+        if self
+            .store
+            .read(cx)
+            .collections()
+            .get::<HostView>(&HostView::key(host))
+            .and_then(|host| host.container_check.as_ref())
+            .and_then(settings::lingering::button)
+            .is_some()
+        {
+            return;
+        }
+        // Only a draw can arm this again. An unrelated push mustn't overwrite a later focus choice.
+        self.lingering_drawn = None;
+        self.lingering_gone = true;
+        self.recover_disappeared_control(self.lingering_fallback(), window, cx);
+    }
+
+    /// New and Clone always offer Save as template for a new container. Enter opens its panel or,
+    /// while it is busy, does nothing. Neither case loses the draft.
+    pub(super) fn lingering_fallback(&self) -> &gpui::FocusHandle {
+        match self.draft.tab {
+            Tab::Agent => &self.more_options_focus,
+            Tab::Command => &self.save_template_focus,
+        }
     }
 
     /// The extra wait and cost this launch may have before its environment is created

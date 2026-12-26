@@ -197,6 +197,7 @@ impl Launcher {
                 HoverHelp::tooltip("Save these settings as a reusable template"),
                 Role::Button,
             )
+            .focus(&self.save_template_focus)
             .busy(holding || self.save_panel.is_some())
             .on_click(on_launcher(cx.weak_entity(), Launcher::open_save_panel)),
         )

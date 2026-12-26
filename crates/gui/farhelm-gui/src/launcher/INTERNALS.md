@@ -91,6 +91,8 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 - R-FSGZE: On a push, Settings close or subsequent account read, check the setup and refusal buttons last drawn, even if
   temporarily hidden under Settings. Name a safe fallback (R-9BKQW, R-RW94D) unless a template removed the control
   (R-ESBSE).
+- R-0ECGQ: When a push takes away **Keep sessions running**, the launcher uses the same focus recovery as build rows
+  (R-RW94D), naming **More options** on Agent or **Save as template** on Command (R-8A4M7).
 - R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
   declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
   (R-XR5J9).
@@ -327,6 +329,20 @@ test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::the_setup_button
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::turning_resumption_back_on_from_the_refusal_readies_restart_with,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restoring_a_commands_agent_under_settings_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_push_does_not_replace_a_templates_focus_choice
+
+### R-0ECGQ: Losing Keep sessions running
+
+Only rendering records the host whose button was drawn. The first update that removes the button names the fallback,
+even if a refusal stays on screen. An unrelated push before the next frame must leave any newer focus choice alone. If a
+template applies in the same frame and keeps the container host, it can't have removed the warning. The safe control on
+the resulting tab takes precedence over the search field (R-ESBSE). The same holds if the push already removed the
+button before the template changed hosts. A template waiting for the catalog can also switch tabs while a dialog covers
+the launcher. Update the return preference then too, since the old tab's control may no longer be drawn.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_lingering_button_leaves_focus_in_the_launcher_when_it_goes,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_lingering_button_on_command_returns_to_save_as_template,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_template_keeping_the_lingering_host_keeps_enter_off_search
 
 ### R-NTGC2: The declared agent type offers only declarable types
 

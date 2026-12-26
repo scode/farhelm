@@ -55,7 +55,7 @@
 //!   closest control, which can be another container's Delete ([`choices::RefreshFocus`]).
 //! - **A host that may end sessions at logout says so on its row**, with a button that prevents it ([`lingering`],
 //!   R-8A4M7). The launcher shows the same warning and shares the button's state, so that one request goes through the
-//!   operation store.
+//!   operation store. When the button goes, Refresh is the safe place for focus as it is for a vanished Delete.
 //! - **Plain commands otherwise.** Nothing else here saves a choice the dialog shows or is offered elsewhere, so it
 //!   skips the operation store: the checks go out with [`crate::operations::send`], and the listings and Deletes, which
 //!   wait on a host, with its unordered variants, their answers handled here. Every name, reason and refusal is the
@@ -181,7 +181,9 @@ pub(super) struct Containers {
     /// Why the last Delete did not finish, until a later listing settles it ([`Failure::settled_by`]) or the next
     /// Delete is asked.
     failure: Option<Failure>,
-    /// Refresh, where focus goes when a read or a done Delete drops the row whose Delete held it.
+    /// Hosts whose Keep sessions running button this page last drew and no update has taken away since.
+    lingering_drawn: HashSet<i64>,
+    /// Refresh, where focus goes when a Delete or Keep sessions running button that held it disappears.
     refresh_focus: choices::RefreshFocus,
     /// Follows the store, to check the hosts that need it and end a superseded refusal ([`Containers::follow`]).
     _following: ObservingCurrent,
@@ -221,6 +223,7 @@ impl Containers {
             question: None,
             deleting: false,
             failure: None,
+            lingering_drawn: HashSet::new(),
             refresh_focus: choices::RefreshFocus::new(surface, cx),
             _following: session::observe_current(cx, |section: &mut Self, cx| section.follow(cx)),
         };
@@ -260,9 +263,28 @@ impl Containers {
     }
 
     /// A push can retire a refusal, including a lingering mismatch that
-    /// outlasted its warning, or bring a host that needs its first check.
+    /// outlasted its warning, or bring a host that needs its first check. Losing a warning's button
+    /// must also keep the next Enter from reaching another host or a leftover's Delete (R-DNXMR).
     fn follow(&mut self, cx: &mut Context<Self>) {
         lingering::settle_refusals(cx);
+        // A second push before the redraw must leave any newer focus preference alone (R-RW94D).
+        let before = self.lingering_drawn.len();
+        if before != 0 {
+            match container_hosts(cx) {
+                Hosts::Listed(listed) => {
+                    let still_drawn: HashSet<_> = listed
+                        .into_iter()
+                        .filter(|(_, check)| lingering::button(check).is_some())
+                        .map(|(host, _)| host.id)
+                        .collect();
+                    self.lingering_drawn.retain(|id| still_drawn.contains(id));
+                }
+                Hosts::Reading | Hosts::Unreadable(_) => self.lingering_drawn.clear(),
+            }
+            if self.lingering_drawn.len() < before {
+                self.refresh_focus.take_over(cx);
+            }
+        }
         if self
             .refused
             .as_ref()
@@ -316,6 +338,11 @@ impl Containers {
                 if section.round == round && section.refused.is_none() && !superseded(&refused, cx)
                 {
                     section.refused = Some(refused);
+                    // A refusal replaces every host row without a store push.
+                    if !section.lingering_drawn.is_empty() {
+                        section.lingering_drawn.clear();
+                        section.refresh_focus.take_over(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -634,6 +661,7 @@ impl Render for Containers {
             let _ = weak.update(cx, |section, cx| section.refresh(cx));
         });
 
+        self.lingering_drawn.clear();
         let hosts: Vec<_> = match (&self.refused, container_hosts(cx)) {
             (Some(refused), _) => vec![
                 Self::failure_line("containers-hosts-error", &refused.reason, cx)
@@ -650,6 +678,9 @@ impl Render for Containers {
                 .iter()
                 .enumerate()
                 .map(|(index, (host, check))| {
+                    if lingering::button(check).is_some() {
+                        self.lingering_drawn.insert(host.id);
+                    }
                     Self::host_row(host, check, index, cx).into_any_element()
                 })
                 .collect(),

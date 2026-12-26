@@ -58,8 +58,8 @@ pub(super) const FIELD_HEIGHT: f32 = 36.;
 /// outcome lines and notes ([`outcome_line`]).
 pub(super) const OUTCOME_LINE_HEIGHT: f32 = 18.;
 
-/// The Refresh button of a list whose rows each have a Delete, as the place keyboard focus goes when an answer from the
-/// helm takes a row or its Delete away. The two leftover lists use it (Tensorlake's sandboxes and Containers).
+/// The Refresh button that takes focus when a leftover's Delete or a container host's Keep sessions
+/// running disappears. The two leftover lists use it (Tensorlake's sandboxes and Containers).
 ///
 /// Without a named place focus goes to the closest control (R-KR9GC), which can be another item's Delete.
 pub(super) struct RefreshFocus {
@@ -87,6 +87,14 @@ impl RefreshFocus {
         };
         let now = Mark::take(cx);
         let _ = window.update(cx, |_, window, cx| {
+            // Both pages keep receiving answers, but Settings has just one recovery preference.
+            // A hidden page must leave it alone. A page under another dialog still draws Refresh
+            // inside the window root, so it can name the control for the return.
+            if !focus::root_handle(window, cx)
+                .is_some_and(|root| root.contains(&self.refresh, window))
+            {
+                return;
+            }
             if layers::top_layer(window, cx) == Some(settings) {
                 focus::recover_in_layer_to(&self.refresh, &now, window, cx);
             } else {
