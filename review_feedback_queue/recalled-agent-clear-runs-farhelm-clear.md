@@ -5,13 +5,17 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 ## TLDR
 
 In a session whose agent offers its own clear command, you type /clear and move the highlight from Farhelm's clear to
-the agent's. You press Ctrl+C, which empties the line, Up to bring it back, then Enter. Farhelm's clear runs: all
-prompts waiting at the host are thrown away and, if the agent is idle, a new conversation starts.
+the agent's. You press Ctrl+C, which empties the line, Up to bring it back, then Enter. Farhelm's clear runs: if the
+agent is idle, a new conversation starts.
 
 ## Details
 
-Bucket: `highest`. Waiting prompts are destroyed by a command other than the one the user picked. High or other is
-defensible: the editor reads /clear and the user presses Enter on it.
+The finding also said that waiting prompts are deleted. That part is fixed: `/clear` now refuses while the agent is busy
+or prompts wait, and changes nothing then (`R-BWGME`). Where the text below speaks of discarded prompts, it describes
+the reviewed commit.
+
+Bucket: `other`, as triage judged it. It was `highest` for the waiting prompts. The editor reads /clear, and the user
+presses Enter on it.
 
 From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
 `f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under

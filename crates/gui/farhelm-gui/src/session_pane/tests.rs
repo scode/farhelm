@@ -3965,6 +3965,8 @@ mod voice {
             settle(cx);
             assert_eq!(dictated_prompts(&mut agent), ["/srv/voice.wav"]);
             assert!(test_support::label(cx, "voice-kept-status").is_none());
+            // `/clear` goes past a prompt on its way only once Escape has asked to stop it.
+            keys(cx, "escape");
         }
     }
 

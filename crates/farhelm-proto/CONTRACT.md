@@ -507,7 +507,8 @@ that cannot keep up is detached instead, as one paused past the stall timeout is
 a fresh snapshot. The supervisor's refusals of a viewer's own input are not the agent's events: an attachment holds a
 few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their reason;
 the viewer already has refusals waiting. A dropped refusal of a prompt is settled later (R-A70GF). A dropped
-question-response refusal settles when the question resolves or the viewer reconnects.
+question-response refusal settles when the question resolves or the viewer reconnects. A refused clear is named to its
+sender too. If that refusal is dropped, the conversation stays as it is and the command is not given back.
 
 enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
 

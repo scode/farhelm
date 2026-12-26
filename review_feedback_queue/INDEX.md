@@ -38,17 +38,9 @@ consequences.
   (`direct_agent/view.rs:1955`) keeps a set-aside draft only in the view's `cleared`, and `parks_on_switch` (`:2555`)
   ignores that, so opening another session and coming back loses it.
 
-- [`recalled-agent-clear-runs-farhelm-clear.md`](recalled-agent-clear-runs-farhelm-clear.md) — `HistoryExit::apply`
-  (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
-  Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.
-
-- [`slash-menu-silent-to-screen-readers.md`](slash-menu-silent-to-screen-readers.md) — A screen reader user who types /
-  in an agent's prompt is not told that a menu opened or which command is highlighted, though Enter runs that command,
-  by default /clear.
 
 - [`agent-waiting-on-you-not-announced.md`](agent-waiting-on-you-not-announced.md) — When the agent in the open session
   asks a question or for permission, a screen reader user hears nothing. The agent waits, and the next key they press in
@@ -85,14 +77,6 @@ consequences.
 - [`reboot-drops-queued-prompts-silently.md`](reboot-drops-queued-prompts-silently.md) — When a host reboots while
   prompts wait for a directly integrated agent, they are gone, and neither the recovery card nor the restarted
   conversation says that there were any.
-
-- [`bare-slash-enter-runs-clear.md`](bare-slash-enter-runs-clear.md) — In a directly integrated agent's prompt, typing
-  `/` or `/c` and pressing Enter runs `/clear`: the conversation is replaced or queued prompts are deleted, with no
-  question and no way back on screen.
-
-- [`blocked-clear-still-deletes-prompts.md`](blocked-clear-still-deletes-prompts.md) — Running `/clear` while an
-  Antigravity (Farhelm) agent waits for an approval or answer deletes every queued prompt for good but keeps the
-  conversation, and only a count of the prompts is shown.
 
 - [`unsent-draft-vanishes-when-agent-ends.md`](unsent-draft-vanishes-when-agent-ends.md) — When an Antigravity (Farhelm)
   agent exits or fails while you are typing, your text vanishes from the screen, nothing says it is kept for a Restart,
@@ -531,6 +515,14 @@ consequences.
   agent works there is no button to stop the turn and normally no hint that Escape does it, and the only visible Stop
   ends the whole session.
 
+- [`bare-slash-enter-runs-clear.md`](bare-slash-enter-runs-clear.md) — In a directly integrated agent's prompt, typing
+  `/` or `/c` and pressing Enter runs `/clear` on an idle agent: the conversation is replaced, with no question and no
+  way back on screen.
+
+- [`slash-menu-silent-to-screen-readers.md`](slash-menu-silent-to-screen-readers.md) — A screen reader user who types /
+  in an agent's prompt is not told that a menu opened or which command is highlighted, though Enter runs that command,
+  by default /clear.
+
 - [`clear-leaves-no-way-back.md`](clear-leaves-no-way-back.md) — /clear replaces a chat with an empty pane, without
   saying that a new conversation began or giving the old one's ID, which Restart with… would need to reopen it, so a
   slip or a change of mind looks like lost work.
@@ -562,10 +554,6 @@ consequences.
 - [`restart-other-conversation-keeps-old-transcript.md`](restart-other-conversation-keeps-old-transcript.md) — Restart
   with another conversation's ID keeps the old conversation on screen and adds 'Restarted: the conversation continues
   below', though the agent is now in the other one, which is not shown.
-
-- [`clear-row-hides-new-conversation.md`](clear-row-hides-new-conversation.md) — The slash menu cuts `/clear`'s
-  description after its first words, so with nothing queued it reads as a harmless discard of queued prompts and hides
-  that the conversation is replaced.
 
 - [`restored-prompt-caret-at-start.md`](restored-prompt-caret-at-start.md) — After a switch back to a half-written
   prompt, an Up recall or a take-back, the caret sits before the first letter, so what you type next lands in front of
@@ -5407,3 +5395,7 @@ consequences.
 - [`closed-output-crashes-listings-and-desktop-licenses.md`](closed-output-crashes-listings-and-desktop-licenses.md) — A
   long agent listing (`farhelm/src/main.rs:3007`, `:3010`) or `farhelm-desktop --licenses`
   (`farhelm-desktop/src/main.rs:19`) piped into `head` ends with a Rust crash message; nothing is lost.
+
+- [`recalled-agent-clear-runs-farhelm-clear.md`](recalled-agent-clear-runs-farhelm-clear.md) — `HistoryExit::apply`
+  (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
+  Up runs Farhelm's (`R-F8PMQ` may accept it).

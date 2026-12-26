@@ -167,17 +167,17 @@ retracted confirms it, and the next draw puts the prompt's text and attachments 
 prompt (R-51AQN), but only into an empty editor: text, chips or an upload under way (R-1S9PD) started meanwhile are
 never overwritten or joined, so the prompt is then named beside them and its text, if it has any, kept in the prompt
 history, the note saying how many attached files to add again. An update that drops the prompt without naming it (it
-went to the agent, or a clear discarded it) ends the wait with nothing restored, and one naming a prompt this view did
-not ask for restores nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor
-removes it once and names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's
-ids are fresh (R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can
-press again. In the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its
-confirmation lost, or its row is gone: only a snapshot showing the whole transcript of this conversation rules the
-second out, and only then does it come back into the editor. Any other is named, and so is any prompt without an ID,
-even one still held (R-A70GF's accepted gap), and kept in the prompt history, never put back, since Enter could run it
-twice; a closed run names it as dropped. A `/clear` from another viewer during the gap starts a conversation whose
-transcript cannot show a prompt sent before it, so a prompt that went out before that clear reads as never sent and
-comes back into the editor under the unconfirmed note: an accepted gap.
+went to the agent) ends the wait with nothing restored, and one naming a prompt this view did not ask for restores
+nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor removes it once and
+names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's ids are fresh
+(R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can press again. In
+the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its confirmation lost, or
+its row is gone: only a snapshot showing the whole transcript of this conversation rules the second out, and only then
+does it come back into the editor. Any other is named, and so is any prompt without an ID, even one still held
+(R-A70GF's accepted gap), and kept in the prompt history, never put back, since Enter could run it twice; a closed run
+names it as dropped. A `/clear` from another viewer during the gap starts a conversation whose transcript cannot show a
+prompt sent before it, so a prompt that went out before that clear reads as never sent and comes back into the editor
+under the unconfirmed note: an accepted gap.
 
 Escape, Ctrl+C and Stop turn go by the frame on screen (R-TS3VJ), and each stop names what that frame showed, so that
 one that arrives late ends nothing newer (R-HCKBW). What a frame showed counts for its own connection only, since turn
@@ -868,22 +868,27 @@ ended, failed, lost or inert) and the agent is ready, and is never queued as a p
 stays and a note says why. Farhelm's `/clear` also runs, by key or click, only once a frame showing the current
 connection's conversation has been on screen (R-G9KB0, R-TS3VJ), uncovered by the reconnect card or the inert veil.
 Until then the draft and chips stay, and a key press gets a note saying why. R-5NHH8's allowance for early input doesn't
-apply, because `/clear` discards waiting prompts (R-YT23K). Each built-in acts on the agent's protocol session, which a
-starting agent does not have yet, so while it starts the note asks the user to try again once it is ready. A running
-turn does not hold a built-in back; the supervisor refuses to open a new conversation mid-turn but still discards
-prompts it holds (R-BWGME). The menu row names that loss. The host discards its queue and reports the count (R-QHC43);
-the app keeps no count of its own, and its uncertain-send note stays visible across stream refreshes separately from
-upload notices. An agent's own command and any other `/` text are prompts, sent as any prompt is. `/clear` keeps the
-attachment chips for the next prompt and follows the newest rows, so the cleared conversation opens at its bottom; a
-snapshot alone never sets following (R-Q76YA).
+apply, because `/clear` ends the conversation on screen (R-YT23K). Each built-in acts on the agent's protocol session,
+which a starting agent does not have yet, so while it starts the note asks the user to try again once it is ready.
+`/clear` is refused with the draft kept while the app sees a turn, a message on its way, waiting prompts, a permission
+request, a form or a pending change (R-QHC43), and the supervisor refuses what the app cannot see. A message that Escape
+already asked to stop doesn't count: its answer can have been lost (R-A70GF), and nothing would then get past it. The
+note goes with the agent or the run it was about. A `/clear` the host refuses after the editor was emptied goes back
+into the editor as the command it was, also beside attachments, which `/clear` never takes. With text in the editor or a
+history walk under way it goes under Up instead. `/model` and `/effort` are not held back by a running turn. The
+uncertain-send note stays visible across stream refreshes separately from upload notices. An agent's own command and any
+other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
+the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
 
 The menu and an open form (R-YC4WY) are never up together: an open menu counts as the user being busy, so a form
 arriving then waits on the activity line, and a `/` typed under a form that opened by itself puts the form away and
-opens the menu as usual. With a form waiting, `/clear` runs and `/model` and `/effort` list their choices, whose pick
-the host refuses.
+opens the menu as usual. With a form waiting, `/clear` is refused, and `/model` and `/effort` list their choices, whose
+pick the host refuses.
 
-enforced_by: test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
-test:tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
+enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
+test:tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop, test:tests.rs::a_clear_the_host_refuses_comes_back,
+test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
+test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
@@ -896,14 +901,14 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_leaves_the_s
 test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
 test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
-test:tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:tests.rs::a_clear_the_host_refuses_comes_back,
 test:tests.rs::an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin,
 test:tests.rs::a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises,
 test:tests.rs::a_long_description_never_cuts_the_origin_pill, test:tests.rs::every_command_row_is_named_with_its_origin,
 test:tests.rs::the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted,
 test:tests.rs::the_highlight_scrolled_to_under_the_headers_is_the_row_in_view,
 test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
-test:tests.rs::clear_leaves_the_count_to_the_host,
+test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,

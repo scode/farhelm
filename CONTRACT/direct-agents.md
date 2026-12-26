@@ -91,10 +91,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   working at once, in order, ending its open turn there (exception in detail); `Esc` takes back the newest queued prompt
   shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history), and with none,
   or with a newer prompt of the user's own still on its way, stops the agent, whatever the editor holds and also while a
-  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards waiting
-  prompts atomically on the host as described in R-QHC43. These key actions apply only to presses and repeats that
-  dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape
-  puts an open form away before it does anything else, and Ctrl+C doesn't stop the turn.
+  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` never touches
+  waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under
+  R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open form away before it
+  does anything else, and Ctrl+C doesn't stop the turn.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -139,12 +139,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
   truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's
   built-in always lists first and runs on a typed name plus Enter unless an agent command was explicitly picked,
-  completed, or recalled. Farhelm's `/clear` discards all waiting prompts atomically on the host without confirmation,
-  which its menu row warns about, reporting one count of discarded prompts and attachment references once persisted,
-  even if a fresh conversation is refused or fails (and refuses without discarding while starting, disconnected, or
-  until the connected conversation has been on screen). It starts a fresh conversation only when idle and ready (limits
-  and recovery in detail). A strip on the editor's top edge shows the settings the agent reports, as Model, Effort and
-  Permissions, and never what the launch asked for (detail).
+  completed, or recalled. Farhelm's `/clear` starts a fresh conversation only when the agent is ready and idle, no
+  message waits and the connected conversation has been on screen. Otherwise it changes nothing, keeps the draft where
+  the app can tell, and says what is in the way (detail). A strip on the editor's top edge shows the settings the agent
+  reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
 
 **Durability and the transcript**
 
@@ -657,26 +655,27 @@ gives up on a setting change or a `/clear` that the app shows as unanswered. The
 Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press
 of its own, while copying and typing keep their repeats.
 
-The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a prompt already taken for delivery, and
-later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
-reattach, the app names it as uncertain without putting it back in the editor.
+The built-in `/clear` leaves the queue alone (R-QHC43). Later prompts follow whichever conversation it leaves. If a send
+predating the command appears neither sent nor held on reattach, the app names it as uncertain without putting it back
+in the editor.
 
-While a form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first. `/clear`
-still goes out (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away, then takes back what
-is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and otherwise does nothing.
-A permission request that waits alone changes none of this.
+While a form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first. `/clear` is
+refused the same way (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away, then takes back
+what is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and otherwise does
+nothing. A permission request that waits alone changes none of this.
 
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_over_a_typed_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_during_an_upload,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::ctrl_c_stops_only_turns,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
-test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_sends_at_once_while_starting_working_or_waiting_on_a_question,
@@ -702,9 +701,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::files_added_meanwhile_kee
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_refusal_holds_no_stop_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_at_once,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waiting_at_a_refused_clear_still_goes_to_the_agent,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_editor_keys,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
@@ -932,26 +931,15 @@ review
 
 ### R-QHC43: The slash-command menu
 
-While the agent starts, while the app is not connected, and after each connect or reconnect until the conversation has
-been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN), the app refuses Farhelm's
-`/clear` and nothing is discarded; the draft and the host's queue stay as they were. On a ready agent the host discards
-every prompt waiting in its queue at once, saves that, and only then reports one count of the prompts and attachment
-references it discarded. The menu row warns about the discard. The count survives an immediate conversation switch
-within the same run of the supervisor. Uploaded files stay on the host and chips still in the editor stay there. A
-prompt already taken for delivery cannot be recalled. A prompt still on its way from the app when `/clear` is sent may
-reach the host before or after the discard; if a reconnect leaves it unaccounted for, the app names it as uncertain and
-leaves it out of the editor.
-
-A turn, a permission request or a form waiting for the user, an unanswered setting change or a clear already in progress
-prevents starting another conversation. The discard still stands. The command neither cancels work nor answers a
-question. Otherwise it asks the running agent for a fresh conversation. Only once the agent names a valid new
-conversation does Farhelm clear the transcript and update the conversation Restart resumes when the agent supports
-continuing. A failed opening leaves the discard in effect. Later prompts follow the conversation the command leaves,
-subject to the ordinary delivery and failure rules and any later `/clear`.
-
-A disconnect or refusal before the host processes the command leaves its queue in place. Recovery from a checkpoint
-taken before the host saved the discard can bring those prompts back, but no viewer was shown that discard. Farhelm
-never retries the command on a guess.
+While the agent starts, works, waits for an answer or holds messages, while a message is on its way, while a setting
+change is unanswered, while another clear is under way, while the app is not connected, or, after each connect or
+reconnect, until the conversation has been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`,
+R-51AQN), Farhelm's `/clear` is refused. Nothing is lost, and a line says what is in the way. Escape ends a turn, takes
+back a waiting message, refuses a request, puts away a form, and gives up on an unanswered setting change or on a clear
+(except one that is setting up a new Guarded conversation), as long as the agent honors a stop (R-ATSYP). Otherwise the
+running agent is asked for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript
+and update the conversation Restart resumes when the agent supports continuing. Farhelm never retries the command on a
+guess. Uploaded files stay on the host, and chips still in the editor stay there.
 
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
 runs it. Esc closes the menu without clearing the draft or cancelling a turn. During voice dictation, Esc cancels
@@ -985,26 +973,26 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 (with the menu open or closed) runs Farhelm's built-in; explicitly picking, Tab-completing, or recalling the agent's
 command keeps it as an agent prompt.
 
-enforced_by:
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_the_host_refuses_comes_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_long_description_never_cuts_the_origin_pill,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::every_command_row_is_named_with_its_origin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_clear_changes_nothing_and_asks_for_no_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_lost_clear_is_not_offered_for_a_blind_retry,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::model_and_effort_drill_down_in_place_and_set_the_advertised_option,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_value_command_the_agent_does_not_offer_is_refused_with_a_note,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
@@ -1016,7 +1004,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::everything_on_the_s
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::only_a_value_without_room_is_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_stands_alone_where_there_is_no_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_adds_no_tab_stops,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_busy_clear_is_refused_and_keeps_the_waiting_prompt,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_keeps_the_viewers_model_and_effort,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_and_clear_forget_an_unavailable_effort_after_warning_once,

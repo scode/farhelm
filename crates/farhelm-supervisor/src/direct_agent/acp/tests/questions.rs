@@ -1647,8 +1647,8 @@ fn a_held_prompt_waits_for_everything_asked_of_the_user() {
     assert_eq!(waiting(&taken_back), [question(0), question(1)]);
     let why = taken_back
         .input(DirectAgentInput::NewConversation)
-        .expect_err("asked twice over, and nothing left to discard");
-    assert!(why.contains("a permission answer"), "{why}");
+        .expect_err("asked twice over");
+    assert!(why.contains("waiting for permission"), "{why}");
     taken_back.input(allow(&taken_back)).expect("allowed");
     taken_back.input(decline(0)).expect("declined");
     taken_back.input(decline(1)).expect("declined");
@@ -1657,15 +1657,13 @@ fn a_held_prompt_waits_for_everything_asked_of_the_user() {
 
 /// Why: a new conversation or a setting change can make the agent drop the
 /// question it asked, and the user would be left filling in a form nobody
-/// reads (R-BWGME, R-HCKBW). `/clear` still has to do the half it promises
-/// whatever the agent is doing: discard the prompts that wait.
+/// reads (R-BWGME, R-HCKBW).
 ///
-/// Specified: with a form waiting, a model change and a mode change are each
-/// refused with that reason. `/clear` discards the held prompt, reports the
-/// count and says the conversation stays because of the question; another one,
-/// with nothing left to discard, is refused with the same reason. None of
-/// them sends the agent anything or touches the form, which then takes its
-/// answer, and the setting change works again.
+/// Specified: with a form waiting and a prompt held behind it, a model
+/// change, a mode change and `/clear` are each refused with that reason.
+/// None of them sends the agent anything, shows anything, or touches the
+/// held prompt or the form, which then takes its answer, and the setting
+/// change works again.
 #[test]
 fn a_waiting_form_keeps_its_conversation_and_settings() {
     let mut agent = idle(plan());
@@ -1688,33 +1686,16 @@ fn a_waiting_form_keeps_its_conversation_and_settings() {
         );
     }
 
-    let events = agent.events.len();
+    refuses_a_clear(
+        &mut agent,
+        "the agent is waiting for an answer to its question. Answer it or press Escape, then try \
+         again.",
+    );
+    let held = agent.driver.queued_prompts();
+    assert_eq!(held.len(), 1, "the refusal left it");
     agent
-        .input(DirectAgentInput::NewConversation)
-        .expect("discards");
-    let notices: Vec<String> = events_since(&agent, events)
-        .into_iter()
-        .filter_map(|event| match event {
-            DirectAgentOutput::Notice { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect();
-    let [notice] = &notices[..] else {
-        panic!("one notice: {notices:?}")
-    };
-    assert!(
-        notice.contains("1 waiting prompt (0 attachments)"),
-        "{notice}"
-    );
-    assert!(
-        notice.contains("conversation stays open") && notice.contains("its question"),
-        "{notice}"
-    );
-    assert!(agent.driver.queued_prompts().is_empty());
-    let why = agent
-        .input(DirectAgentInput::NewConversation)
-        .expect_err("nothing left to discard");
-    assert!(why.contains("its question"), "{why}");
+        .input(DirectAgentInput::RetractQueued { id: held[0].id })
+        .expect("taken back");
     assert_eq!(agent.sent.len(), sent, "the agent heard none of it");
     assert_eq!(waiting(&agent), [question(0)]);
 

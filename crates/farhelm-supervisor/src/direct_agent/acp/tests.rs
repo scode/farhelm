@@ -5127,41 +5127,45 @@ fn methods_from_new(agent: &Agent, nth: usize) -> Vec<String> {
     methods[at..].to_vec()
 }
 
-/// If neither part of `/clear` can run, the viewer gets an ordinary
-/// refusal (R-HCKBW). A refusal must never silently discard anything,
-/// even if the agent is starting with prompts already waiting.
+/// Why: `/clear` used to throw away every waiting prompt on a busy agent
+/// and leave the conversation open. It starts a new conversation or does
+/// nothing at all (R-BWGME, R-QHC43), and the user has to learn from the
+/// refusal how to get past it.
+///
+/// Specified: a clear is refused while the agent starts, during a turn with
+/// a prompt waiting behind it, while a permission request waits, while a
+/// setting change is unanswered, while a prompt waits on an idle agent (as
+/// after a restore), while another clear waits for its conversation, and
+/// after the run failed. Each refusal names what is in the way and, on a
+/// ready agent, the key that gets past it. Nothing reaches the agent, no
+/// event is shown, and the driver's whole saved state, the queue included,
+/// is what it was. The same with a form is
+/// `questions::a_waiting_form_keeps_its_conversation_and_settings`.
 #[test]
 fn a_clear_is_refused_unless_the_session_is_idle_and_ready() {
-    let refused = |agent: &mut Agent, words: &str| {
-        let sent = agent.sent.len();
-        let before = agent.driver.save();
-        let events = agent.events.len();
-        let error = agent
-            .input(DirectAgentInput::NewConversation)
-            .expect_err("refused");
-        assert!(error.contains(words), "{error}");
-        assert_eq!(agent.sent.len(), sent, "nothing reached the agent");
-        assert_eq!(agent.driver.save(), before);
-        assert_eq!(agent.events.len(), events);
-        assert_eq!(agent.fresh_transcripts, 0);
-    };
-
     let mut starting = Agent::new(plan());
     starting.begin();
     starting
         .input(prompt("waiting"))
         .expect("held during launch");
     assert_eq!(starting.driver.queued_prompts().len(), 1);
-    refused(&mut starting, "not ready");
+    refuses_a_clear(&mut starting, "the agent's session is not ready");
 
-    let mut turn = idle(plan());
+    let working = "the agent is still working. Press Escape until it stops, then try again.";
+    let mut turn = Agent::with_adapter(&BETWEEN_TURNS, plan());
+    turn.open(json!({ "loadSession": true }), json!({}));
     turn.input(prompt("go")).expect("a turn");
-    refused(&mut turn, "working on a turn");
+    turn.input(prompt("next")).expect("queued");
+    assert_eq!(turn.driver.queued_prompts().len(), 1);
+    refuses_a_clear(&mut turn, working);
 
     let mut asking = idle(plan());
     asking.line(permission_request(70));
     assert_eq!(asking.driver.view().pending_permissions.len(), 1);
-    refused(&mut asking, "permission answer");
+    refuses_a_clear(
+        &mut asking,
+        "the agent is waiting for permission. Answer the request or press Escape, then try again.",
+    );
 
     let mut changing = idle(plan());
     changing
@@ -5170,18 +5174,85 @@ fn a_clear_is_refused_unless_the_session_is_idle_and_ready() {
             value: "pro".to_string(),
         })
         .expect("a setting change");
-    refused(&mut changing, "earlier changes");
+    refuses_a_clear(
+        &mut changing,
+        "the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting.",
+    );
+
+    refuses_a_clear(&mut idle_with_queued_prompt(), working);
 
     let mut clearing = idle(plan());
     clearing
         .input(DirectAgentInput::NewConversation)
         .expect("the first clear");
-    refused(&mut clearing, "already being started");
+    clearing.input(prompt("after it")).expect("held");
+    refuses_a_clear(
+        &mut clearing,
+        "a new conversation is already being started. Press Escape to stop waiting.",
+    );
 
     let mut failed = Agent::new(plan());
     failed.begin();
     failed.fail("initialize", "no");
-    refused(&mut failed, "not open");
+    refuses_a_clear(&mut failed, "the agent's session is not open");
+}
+
+/// Check that a `/clear` is refused with exactly `why` and changes nothing:
+/// nothing sent, shown or saved differently.
+fn refuses_a_clear(agent: &mut Agent, why: &str) {
+    let sent = agent.sent.len();
+    let before = agent.driver.save();
+    let events = agent.events.len();
+    let error = agent
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("refused");
+    assert_eq!(error, why);
+    assert_eq!(agent.sent.len(), sent, "nothing reached the agent");
+    assert_eq!(agent.driver.save(), before);
+    assert_eq!(agent.events.len(), events);
+}
+
+/// Why: Escape can't give up on a Guarded clear whose new conversation has
+/// opened (R-BWGME), so the refusal must not send the user to Escape. It
+/// names what does end it: Restart, or Stop where Restart isn't offered
+/// (R-3XDE5). Restart is refused while the clear holds prompts, so with one
+/// waiting the user is told to take it back first.
+///
+/// Specified: with a Guarded clear setting up `s2`, a second clear is
+/// refused with that sentence, without and then with a prompt waiting. An
+/// agent that can continue a conversation gets Restart named, one that
+/// can't gets Stop.
+#[test]
+fn a_clear_over_a_guarded_one_being_set_up_names_the_way_out() {
+    let unfinished = "the agent has not finished setting up the new conversation. ";
+    for (resumes, alone, waiting) in [
+        (
+            true,
+            "If it doesn't finish, use Restart.",
+            "If it doesn't finish, take the queued prompts back with Escape, then use Restart.",
+        ),
+        (
+            false,
+            "If it doesn't finish, use Stop.",
+            "If it doesn't finish, take the queued prompts back with Escape to keep them, then use Stop.",
+        ),
+    ] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        agent.driver.state.continues_none = !resumes;
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
+        );
+        refuses_a_clear(&mut agent, &format!("{unfinished}{alone}"));
+        agent.input(prompt("held")).expect("held");
+        refuses_a_clear(&mut agent, &format!("{unfinished}{waiting}"));
+    }
 }
 
 /// Why: the triage of `trailing-clear-setting-reply-lost`. A `/clear` is
@@ -5215,7 +5286,7 @@ fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
     let refusal = agent
         .input(DirectAgentInput::NewConversation)
         .expect_err("the premise: a clear waits for the changes' answers");
-    assert!(refusal.contains("earlier changes"), "{refusal}");
+    assert!(refusal.contains("not confirmed a setting"), "{refusal}");
     agent.events.clear();
     agent.gap();
     assert_eq!(
@@ -5453,7 +5524,7 @@ fn a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not(
     let refusal = agent
         .input(DirectAgentInput::NewConversation)
         .expect_err("a dropped notification leaves the change waiting");
-    assert!(refusal.contains("earlier changes"), "{refusal}");
+    assert!(refusal.contains("not confirmed a setting"), "{refusal}");
     agent.dropped(br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#);
     assert_eq!(
         warnings(&agent),
@@ -5485,132 +5556,37 @@ fn idle_with_queued_prompt() -> Agent {
     agent
 }
 
-/// A discard takes effect at the input, never again on an answer, gap or
-/// restore (R-BWGME). Distinguish identical prompts by their attachment.
-/// Only the later one reaches whichever conversation survives, and the
-/// launch prompt never runs twice. An immediate switch can hide the first
-/// notice, so the fresh transcript must repeat the discard counts.
+/// Why: a refused `/clear` must cost the user nothing (R-QHC43), so what
+/// waited still goes to the agent, in the conversation it was written for
+/// and once.
+///
+/// Specified: with a turn open and a prompt waiting behind it, a clear is
+/// refused. The turn runs on, and when it ends the prompt goes to the same
+/// conversation. Once that turn is over too, a clear opens a new one.
 #[test]
-fn a_clear_discards_only_prompts_waiting_at_each_request() {
-    for outcome in ["opened", "refused", "gap", "restored"] {
-        let mut agent = idle_with_queued_prompt();
-        agent
-            .input(DirectAgentInput::NewConversation)
-            .expect("clear");
-        assert!(agent.driver.queued_prompts().is_empty());
-        assert_eq!(methods_from_new(&agent, 1), ["session/new"]);
-        let discarded = (
-            NoticeKind::Warning,
-            "Discarded 1 waiting prompt (1 attachment).".to_string(),
-        );
-        assert_eq!(agent.notices().last(), Some(&discarded));
-        agent
-            .input(DirectAgentInput::SendPrompt {
-                text: "same".into(),
-                attachments: vec!["/after".into()],
-                recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
-            })
-            .expect("held until the answer");
-        assert_eq!(agent.driver.queued_prompts().len(), 1);
-        if outcome == "restored" {
-            agent.driver = AcpDriver::restore(
-                &ADAPTER,
-                agent.driver.save(),
-                QueuedPromptIds::starting_at_one(),
-            )
-            .expect("restores");
-        }
-        let target = match outcome {
-            "refused" => {
-                agent.fail("session/new", "no");
-                "s1"
-            }
-            "gap" => {
-                agent.gap();
-                "s1"
-            }
-            _ => {
-                let before = agent.notices().len();
-                assert_eq!(agent.fresh_transcripts, 0);
-                agent.answer(
-                    "session/new",
-                    json!({ "sessionId": "s2", "configOptions": config() }),
-                );
-                if outcome == "opened" {
-                    assert_eq!(agent.fresh_transcripts, 1);
-                    assert_eq!(&agent.notices()[before..], &[discarded]);
-                }
-                "s2"
-            }
-        };
-        assert_eq!(
-            conversation_prompts(&agent),
-            [
-                ("s1".into(), "first".into()),
-                (target.into(), "same".into())
-            ],
-            "{outcome}"
-        );
-        assert_eq!(
-            agent.sent.last().expect("later prompt")["params"]["prompt"],
-            json!([
-                {"type": "text", "text": "same"},
-                {"type": "resource_link", "uri": "file:///after", "name": "after"}
-            ]),
-            "{outcome}"
-        );
-        assert!(agent.driver.queued_prompts().is_empty());
-    }
-}
-
-/// Discarding work must neither cancel a turn nor let a late settings
-/// answer affect a new conversation. Both guards allow the discard alone.
-#[test]
-fn a_busy_clear_discards_without_ending_the_turn() {
+fn a_prompt_waiting_at_a_refused_clear_still_goes_to_the_agent() {
     let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
-    agent.open(json!({"loadSession":true}), json!({}));
+    agent.open(json!({ "loadSession": true }), json!({}));
     agent.input(prompt("busy")).expect("turn");
     let turn = agent.driver.view().turn.expect("active turn");
-    agent.input(prompt("before")).expect("queued");
-    assert_eq!(agent.driver.queued_prompts().len(), 1);
-    let sent = agent.sent.len();
+    agent.input(prompt("waiting")).expect("queued");
     agent
         .input(DirectAgentInput::NewConversation)
-        .expect("discard");
-    assert!(agent.driver.queued_prompts().is_empty());
-    assert_eq!(agent.sent.len(), sent);
+        .expect_err("refused");
     assert_eq!(agent.driver.view().turn, Some(turn));
-    let notices = agent.notices();
-    let (kind, notice) = notices.last().expect("discard notice");
-    assert_eq!(*kind, NoticeKind::Warning);
-    assert!(notice.contains("1 waiting prompt (0 attachments)"));
-    assert!(notice.contains("conversation stays open") && notice.contains("Try /clear again"));
-    agent.input(prompt("after")).expect("queued");
-    agent.answer("session/prompt", json!({"stopReason": "end_turn"}));
+    agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
     assert_eq!(
         conversation_prompts(&agent),
-        [("s1".into(), "busy".into()), ("s1".into(), "after".into())]
+        [
+            ("s1".into(), "busy".into()),
+            ("s1".into(), "waiting".into())
+        ]
     );
-
-    let mut changing = idle_with_queued_prompt();
-    changing
-        .input(DirectAgentInput::SetConfigOption {
-            option_id: "model".into(),
-            value: "pro".into(),
-        })
-        .expect("change requested");
-    changing.expect_request("session/set_config_option");
-    assert_eq!(changing.driver.queued_prompts().len(), 1);
-    let sent = changing.sent.len();
-    changing
+    agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+    agent
         .input(DirectAgentInput::NewConversation)
-        .expect("discard");
-    assert!(changing.driver.queued_prompts().is_empty());
-    assert_eq!(changing.sent.len(), sent);
-    changing.answer("session/set_config_option", json!({}));
-    assert_eq!(changing.driver.view().meta.config_options[0].current, "pro");
-    assert_eq!(changing.driver.view().conversation.as_deref(), Some("s1"));
+        .expect("nothing is in the way");
+    agent.expect_request("session/new");
 }
 
 /// Why: `/clear` must start the agent over on a fresh conversation without
@@ -12712,7 +12688,10 @@ fn an_unreadable_message_leaves_everything_else_alone() {
         let refusal = agent
             .input(DirectAgentInput::NewConversation)
             .expect_err("the change still waits");
-        assert!(refusal.contains("earlier changes"), "{name}: {refusal}");
+        assert!(
+            refusal.contains("not confirmed a setting"),
+            "{name}: {refusal}"
+        );
         agent.line(json!({ "jsonrpc": "2.0", "id": change, "result": {} }));
         agent
             .input(DirectAgentInput::NewConversation)

@@ -170,6 +170,87 @@ macro_rules! bound {
     };
 }
 
+// ---- What keeps a `/clear` from running ----------------------------------------------------------------------------
+
+/// What stands in the way of a `/clear` on a ready agent.
+///
+/// The app refuses the command itself for whatever it can see, and the supervisor refuses it for whatever changed
+/// meanwhile (R-QHC43, R-BWGME). The user can't tell which of the two spoke, so both take their words from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearObstacle {
+    /// A turn runs, or prompts wait for one.
+    Working,
+    /// The agent waits for the user to answer a permission request.
+    Permission,
+    /// The agent waits for the user to answer a form.
+    Question,
+    /// The agent hasn't answered a change of its mode or settings.
+    Setting,
+    /// An earlier `/clear` still waits for its new conversation, and a stop can give up on it.
+    Clearing,
+    /// An earlier `/clear` got as far as setting up a Guarded conversation, which no stop gives up on (R-BWGME).
+    SettingUp {
+        /// Whether Restart is offered. Where it isn't, Stop is the way out (R-3XDE5).
+        restart: bool,
+        /// Whether prompts wait for that conversation. Restart is refused until the user has taken them back.
+        waiting: bool,
+    },
+}
+
+impl ClearObstacle {
+    /// What is in the way and how to get past it, to follow [`clear_refused`]'s opening words.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Working => {
+                "the agent is still working. Press Escape until it stops, then try again."
+            }
+            Self::Permission => {
+                "the agent is waiting for permission. Answer the request or press Escape, then try again."
+            }
+            Self::Question => {
+                "the agent is waiting for an answer to its question. Answer it or press Escape, then try again."
+            }
+            Self::Setting => {
+                "the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting."
+            }
+            Self::Clearing => {
+                "a new conversation is already being started. Press Escape to stop waiting."
+            }
+            Self::SettingUp {
+                restart: true,
+                waiting: false,
+            } => {
+                "the agent has not finished setting up the new conversation. If it doesn't finish, use Restart."
+            }
+            Self::SettingUp {
+                restart: false,
+                waiting: false,
+            } => {
+                "the agent has not finished setting up the new conversation. If it doesn't finish, use Stop."
+            }
+            Self::SettingUp {
+                restart: true,
+                waiting: true,
+            } => {
+                "the agent has not finished setting up the new conversation. If it doesn't finish, take the queued \
+                 prompts back with Escape, then use Restart."
+            }
+            Self::SettingUp {
+                restart: false,
+                waiting: true,
+            } => {
+                "the agent has not finished setting up the new conversation. If it doesn't finish, take the queued \
+                 prompts back with Escape to keep them, then use Stop."
+            }
+        }
+    }
+}
+
+/// The sentence a refused `/clear` shows, whoever refused it: that nothing was cleared, and why.
+pub fn clear_refused(reason: &str) -> String {
+    format!("The conversation was not cleared: {reason}")
+}
+
 // ---- Supervisor to viewer ------------------------------------------------------------------------------------------
 
 /// One supervisor-to-viewer message on a direct-agent stream.
@@ -179,8 +260,8 @@ macro_rules! bound {
 /// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
 /// [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
 /// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
-/// [`DirectAgentOutput::QuestionResponseRefused`] and a notice of the kind [`NoticeKind::InputRefused`] too, which
-/// answer one viewer and are no part of the conversation.
+/// [`DirectAgentOutput::QuestionResponseRefused`], [`DirectAgentOutput::ClearRefused`] and a notice of the kind
+/// [`NoticeKind::InputRefused`] too, which answer one viewer and are no part of the conversation.
 ///
 /// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
 /// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
@@ -217,6 +298,13 @@ pub enum DirectAgentOutput {
     /// a snapshot's transcript. It says nothing about any other prompt, since it can overtake the answers to earlier
     /// ones (R-HCKBW), and one can go missing when a viewer sends faster than its refusals go out (R-1RGP7).
     PromptRefused { prompt_id: String, text: String },
+    /// The [`DirectAgentInput::NewConversation`] this viewer sent did nothing: the conversation and every waiting
+    /// prompt stay as they are. `text` is the whole sentence for the user ([`clear_refused`]).
+    ///
+    /// It is an event of its own because the app emptied its editor when it sent the command, and gives the command
+    /// back on this. Live only and sent only to the viewer that asked, with the limits
+    /// [`DirectAgentOutput::PromptRefused`] describes; when one goes missing the command is not given back (R-1RGP7).
+    ClearRefused { text: String },
     /// More of the agent's visible reply.
     AssistantTextDelta {
         text: String,
@@ -349,8 +437,8 @@ pub enum DirectAgentOutput {
     PhaseChanged { phase: DirectAgentPhase },
     /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
     /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
-    /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::RetractQueued`], is discarded
-    /// by a `/clear` or is dropped because the agent can take no more work. On a dequeue it comes before the prompt's
+    /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::RetractQueued`] or is dropped
+    /// because the agent can take no more work. On a dequeue it comes before the prompt's
     /// [`DirectAgentOutput::UserPrompt`], so that echo and its `TurnStarted` stay adjacent (R-6A50T). Live only, like
     /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
     /// attaches later reads the queue from the snapshot's `queued_prompts`.
@@ -845,6 +933,10 @@ impl DirectAgentOutput {
                         DirectAgentOutput::PromptRefused { .. } => {
                             return Err(bound!("a snapshot's transcript holds a prompt refusal"));
                         }
+                        // The same for a refused `/clear`.
+                        DirectAgentOutput::ClearRefused { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a clear refusal"));
+                        }
                         // The same for an input that had no ID to name.
                         DirectAgentOutput::Notice {
                             kind: NoticeKind::InputRefused,
@@ -880,6 +972,7 @@ impl DirectAgentOutput {
             DirectAgentOutput::AssistantTextDelta { .. }
             | DirectAgentOutput::ThoughtDelta { .. }
             | DirectAgentOutput::Notice { .. }
+            | DirectAgentOutput::ClearRefused { .. }
             | DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnUncertain { .. }
             | DirectAgentOutput::TurnFinished { .. }
@@ -1119,13 +1212,13 @@ pub enum DirectAgentInput {
     SetConfigOption { option_id: String, value: String },
     /// Switch the agent's mode.
     SetMode { mode_id: String },
-    /// A fieldless request to discard held prompts on a ready run and open a fresh conversation if possible (R-119V8).
-    /// A discard alone counts as accepting the input. See R-BWGME for the driver's rules and R-QHC43 for
-    /// the editor's handling of `/clear`.
+    /// A fieldless request to open a fresh conversation (R-119V8). It is refused, changing nothing, while anything runs
+    /// or waits ([`DirectAgentOutput::ClearRefused`]). See R-BWGME for the driver's rules and R-QHC43 for the editor's
+    /// handling of `/clear`.
     NewConversation,
     /// Take back the waiting prompt with this id (a [`QueuedPrompt::id`]) so the user can edit it. The supervisor
     /// answers with a [`DirectAgentOutput::QueueUpdated`] naming it in `retracted`. A prompt that already left the
-    /// queue (sent, discarded or dropped) makes this a silent no-op: it never cancels a turn (R-HCKBW).
+    /// queue (sent or dropped) makes this a silent no-op: it never cancels a turn (R-HCKBW).
     RetractQueued { id: u64 },
     /// Submit, decline or cancel a waiting form, by the IDs it was given ([`QuestionRequest`]).
     ///

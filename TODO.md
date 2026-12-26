@@ -44,12 +44,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   updates between tool calls repeatedly left the bullet and age on an otherwise empty line, with the text two lines
   below. Plan: `plans/queue/direct-agent-reply-spacing.md`.
 
-- **Let Escape always stop a chat-view agent, and make `/clear` refuse instead of discarding.** In the Farhelm
-  interface, `/clear` on a busy agent throws away every waiting message and leaves the old conversation open. Make it
-  refuse and lose nothing, and make Escape reach idle from every state a user can be in: with a draft typed, a form
-  open, a permission request waiting, or a setting change or `/clear` the agent never answered. Say so when the agent
-  does not stop. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/stop-first-then-clear.md`.
-
 - **Rebuild the chat view's slash menu so that a pick stays a pick.** The menu works out what Enter means from the
   draft's text, the agent's current command list and the last few frames, and its rule needs about 3,400 words of
   exceptions. Record what the draft is (typed text, a picked command, or a message sent before) beside its text, keep
@@ -138,10 +132,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   session, the prompts it had not received are lost: those waiting in the host's queue get a warning that quotes only
   their start, and those the app was still sending are at most counted. Have the host keep the full text with the
   session, so that Up brings all of them back after a Restart, also after switching sessions or closing the app. Never
-  resend them on their own, don't bring back prompts that were delivered, taken back or discarded by `/clear`, and say
-  how many files to attach again. Don't keep the text in the chat view instead: the maintainer rejected that on
-  2026-12-23 (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what
-  happens to a prompt that never reached the host because the connection was down. Also queued in
+  resend them on their own, don't bring back prompts that were delivered or taken back, and say how many files to attach
+  again. Don't keep the text in the chat view instead: the maintainer rejected that on 2026-12-23
+  (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what happens to a
+  prompt that never reached the host because the connection was down. Also queued in
   `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
   `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
   `plans/queue/keep-typed-messages.md`.

@@ -26,7 +26,7 @@
 //! - The tests, grouped by what they cover: streaming and prompts, a fresh
 //!   conversation on the running agent (`/clear`), the supervisor's prompt
 //!   queue (across viewers and a supervisor restart, taking a prompt back,
-//!   and `/clear`'s discard), permission
+//!   and `/clear` refused over it), permission
 //!   requests across a viewer and a supervisor going away, the agent's forms
 //!   (each answer, a stopped turn, and the same two departures), the launch
 //!   chain's
@@ -1959,138 +1959,118 @@ async fn a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothi
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
 }
 
-/// Spec (R-BWGME, R-QHC43, R-ZE9PQ): Farhelm's `/clear`
-/// (`NewConversation`) on a ready agent whose turn waits on a question
-/// discards every queued prompt at once. The viewer gets one queue update
-/// emptying the queue and one warning that counts the prompts and
-/// attachment references discarded and says why the conversation stays
-/// open, and it stays attached, since no fresh conversation replaced its
-/// transcript. The discard holds across a later supervisor restart: the
-/// restored queue is empty and the count is in the transcript once. No
-/// discarded prompt ever reaches the agent, the question is still the one
-/// to answer, and no new conversation is opened.
+/// Spec (R-BWGME, R-QHC43, R-HCKBW): Farhelm's `/clear` (`NewConversation`)
+/// on an agent whose turn waits on a question, with a prompt queued behind
+/// it, does nothing. The viewer that sent it gets one `ClearRefused` that says
+/// nothing was cleared, what is in the way and what to do. The queue is not touched, and once the question is answered the
+/// agent gets the queued prompt, in the conversation it was written for.
 ///
-/// Why: `/clear` discards without asking, so the user must be told once,
-/// and only once, what went, and a discard the user was shown must not
-/// come undone: a prompt that came back after a restart would go to the
-/// agent although the user saw it discarded. A viewer is told to attach
-/// again only when its transcript is replaced (R-ZE9PQ,
-/// `a_clear_opens_a_fresh_conversation_on_the_running_agent`); a discard
-/// alone is a queue update like any other.
-///
-/// What this test cannot tell: the supervisor is meant to show the discard
-/// only once the host has accepted a checkpoint holding it (R-650Q4). The
-/// step asks for that checkpoint at once, and here the restart comes after
-/// a full round trip through the agent, so a build that showed the discard
-/// first would almost always pass too. The runtime's tests check that
-/// order (`a_discard_refreshes_the_queue_and_keeps_the_question`).
+/// Why: `/clear` used to discard the queue without asking and leave the
+/// conversation open. A waiting message is often the only copy of its text.
 #[farhelm_testtrace::test]
-async fn a_clear_discards_the_queue_for_good_and_keeps_its_viewer() {
+async fn a_busy_clear_is_refused_and_keeps_the_waiting_prompt() {
     let h = direct_harness().await;
     let fake = FakeAcp::new();
-    let notes = fake.work.path().join("notes.txt");
-    std::fs::write(&notes, b"attached notes").expect("write the attached file");
     let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-the-queue", 2).await;
-    queue(
-        &mut viewer,
-        2,
-        &[
-            ("text discarded-one", &[notes.as_path()]),
-            ("text discarded-two", &[]),
-        ],
-    )
-    .await;
+    let queued = queue(&mut viewer, 2, &[("text kept", &[])]).await;
 
     let before = viewer.on(2).len();
     viewer.input(2, &DirectAgentInput::NewConversation).await;
     viewer
-        .until("the discard", |viewer| {
-            queue_updates(&viewer.on(2)[before..])
-                .iter()
-                .any(|(prompts, _)| prompts.is_empty())
+        .until("the refusal", |viewer| {
+            clears_refused(viewer.on(2)).next().is_some()
         })
         .await;
-    // A later event on the same attachment shows the viewer is still
-    // attached, and comes after every event the clear caused (R-HCKBW).
-    viewer
-        .input(
-            2,
-            &DirectAgentInput::SetConfigOption {
-                option_id: "model".to_string(),
-                value: "pro".to_string(),
-            },
-        )
-        .await;
-    viewer
-        .until("a later event on the same attachment", |viewer| {
-            viewer.on(2)[before..]
-                .iter()
-                .any(|event| model_shown(event) == Some("pro"))
-        })
-        .await;
-    assert!(
-        !viewer.detached.contains_key(&2),
-        "a discard alone detaches no viewer: {:?}",
-        viewer.detached
-    );
-    let live = &viewer.on(2)[before..];
     assert_eq!(
-        queue_updates(live),
-        [(&[][..], None)],
-        "one update empties the queue: {live:?}"
+        clears_refused(viewer.on(2)).collect::<Vec<_>>(),
+        [
+            "The conversation was not cleared: the agent is waiting for permission. Answer \
+             the request or press Escape, then try again."
+        ]
     );
-    let counted: Vec<&str> = warnings(live)
-        .into_iter()
-        .filter(|text| text.contains("Discarded"))
-        .collect();
-    assert!(
-        counted.len() == 1
-            && counted[0].starts_with("Discarded 2 waiting prompts (1 attachment).")
-            && counted[0].contains("The conversation stays open because"),
-        "one count of what was discarded: {counted:?}"
+    assert_eq!(
+        queue_updates(&viewer.on(2)[before..]),
+        [],
+        "the queue is not touched"
     );
-    drop(viewer);
+    assert_eq!(queue_shown(viewer.on(2)), Some(&queued[..]));
 
-    let h = restart(h).await;
-    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
-    let mut restored = DirectViewer::connect(&h.sup).await;
-    restored.attach(&session.id, 3).await;
-    assert_eq!(
-        restored.queue_at_attach(3),
-        Vec::<QueuedPrompt>::new(),
-        "the discarded prompts stay discarded"
-    );
-    assert_eq!(
-        warnings(restored.on(3))
-            .iter()
-            .filter(|text| text.contains("Discarded"))
-            .count(),
-        1,
-        "the count is in the transcript once: {}",
-        restored.text(3)
-    );
-    let asked = restored.pending_at_attach(3);
-    assert_eq!(asked.len(), 1, "the question still waits: {asked:?}");
-
-    answer(&mut restored, 3, &asked[0], "Allow").await;
-    restored
-        .until("the agent's answer to the choice", |viewer| {
-            said(viewer.on(3)).contains("chose allow")
+    let asked = viewer.pending_at_attach(2);
+    answer(&mut viewer, 2, &asked[0], "Allow").await;
+    viewer
+        .until("the queued prompt's answer", |viewer| {
+            said(viewer.on(2)).contains("kept")
         })
         .await;
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
     assert_eq!(
         fake.prompts(),
-        [("ask hold-the-queue".to_string(), vec![])],
-        "no discarded prompt reached the agent: {}",
+        [
+            ("ask hold-the-queue".to_string(), vec![]),
+            ("text kept".to_string(), vec![])
+        ],
+        "{}",
         fake.received()
     );
+    assert_eq!(fake.calls("session/new"), 1, "{}", fake.received());
+}
+
+/// Spec (R-ATSYP, R-QHC43, R-HCKBW): what two presses of Escape send, taking
+/// the waiting prompt back and then stopping the turn, clears the way: the
+/// `/clear` after them opens a new conversation, which detaches the viewer.
+/// The agent never gets the prompt taken back.
+///
+/// Why: `/clear` may only refuse a busy agent because the user can always
+/// stop it first.
+#[farhelm_testtrace::test]
+async fn taking_back_and_stopping_clears_the_way_for_a_clear() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let (session, mut viewer) = session_held_by_a_question(&h, &fake, "stop-me", 2).await;
+    let queued = queue(&mut viewer, 2, &[("text taken-back", &[])]).await;
+
+    viewer
+        .input(2, &DirectAgentInput::RetractQueued { id: queued[0].id })
+        .await;
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
+        )
+        .await;
+    viewer
+        .until("the stopped turn's end", |viewer| {
+            viewer
+                .on(2)
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::TurnFinished { .. }))
+        })
+        .await;
+    viewer.input(2, &DirectAgentInput::NewConversation).await;
+    viewer
+        .until("the viewer to be told to attach again", |viewer| {
+            viewer.detached.contains_key(&2)
+        })
+        .await;
+    assert_eq!(clears_refused(viewer.on(2)).next(), None);
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(fake.calls("session/new"), 2, "{}", fake.received());
     assert_eq!(
-        fake.calls("session/new"),
-        1,
-        "no fresh conversation: {}",
+        fake.prompts(),
+        [("ask stop-me".to_string(), vec![])],
+        "{}",
         fake.received()
     );
+}
+
+/// What each refused `/clear` in `events` told the viewer.
+fn clears_refused(events: &[DirectAgentOutput]) -> impl Iterator<Item = &str> {
+    events.iter().filter_map(|event| match event {
+        DirectAgentOutput::ClearRefused { text } => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 // ---- Permission requests ---------------------------------------------------------

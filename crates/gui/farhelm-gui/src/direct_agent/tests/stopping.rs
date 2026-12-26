@@ -90,7 +90,7 @@ impl Harness<'_> {
     }
 
     /// The helm pushes session `s1` with this restart offer.
-    fn offer_restart(&mut self, offer: &str) {
+    pub(super) fn offer_restart(&mut self, offer: &str) {
         let mut listed = direct_sessions();
         listed.entries[0].value["restart_offer"] = serde_json::json!(offer);
         self.helm.push(CollectionChanges {

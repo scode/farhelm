@@ -488,6 +488,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::PendingChanged { .. }
         | DirectAgentOutput::QuestionRequested(_)
         | DirectAgentOutput::QuestionResponseRefused { .. }
+        | DirectAgentOutput::ClearRefused { .. }
         | DirectAgentOutput::PromptRefused { .. } => false,
     }
 }
@@ -936,9 +937,8 @@ impl Transcript {
     /// carries the current meta and plan beside the transcript, and a viewer
     /// takes those over whatever its replay of the transcript left, so a
     /// kept update only took room: a large one could push out of a
-    /// snapshot the history before it, a conversation clear's discard
-    /// counts and its warning that discarded prompts may still run among
-    /// it (`CONTRACT.md`, R-BWGME, R-650Q4). Viewers get them live
+    /// snapshot the history before it, a conversation clear's warnings
+    /// among it (`CONTRACT.md`, R-BWGME, R-650Q4). Viewers get them live
     /// (`super::runtime`'s `emit`).
     pub(crate) fn push(&mut self, event: DirectAgentOutput) {
         if matches!(
@@ -949,6 +949,7 @@ impl Transcript {
                 | DirectAgentOutput::QueueUpdated { .. }
                 | DirectAgentOutput::PendingChanged { .. }
                 | DirectAgentOutput::PromptRefused { .. }
+                | DirectAgentOutput::ClearRefused { .. }
                 | DirectAgentOutput::Notice {
                     kind: NoticeKind::InputRefused,
                     ..
@@ -1539,7 +1540,7 @@ mod tests {
     /// the transcript, and a viewer takes those over what the transcript
     /// replays, so updates kept in the transcript only took room. Enough of
     /// them pushed what came before out of every snapshot, a conversation
-    /// clear's discard counts and its warnings among it (R-BWGME, R-650Q4).
+    /// clear's warnings among it (R-BWGME, R-650Q4).
     ///
     /// Specified: a transcript given a notice and then many large meta and
     /// plan updates keeps only the notice, and a snapshot of it shows the
@@ -1549,7 +1550,7 @@ mod tests {
         let mut transcript = Transcript::default();
         let notice = DirectAgentOutput::Notice {
             kind: NoticeKind::Warning,
-            text: "Discarded 1 waiting prompt.".to_string(),
+            text: "The host lost one line.".to_string(),
         };
         transcript.push(notice.clone());
         for _ in 0..16 {

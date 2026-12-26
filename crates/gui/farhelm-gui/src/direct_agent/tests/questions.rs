@@ -385,7 +385,7 @@ impl<'a> Harness<'a> {
         test_support::label(self.cx, REFUSAL_ID)
     }
 
-    fn draft_text(&mut self) -> String {
+    pub(super) fn draft_text(&mut self) -> String {
         self.read(|view, cx| view.draft(cx)).unwrap_or_default()
     }
 
@@ -1567,12 +1567,13 @@ fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
     assert_eq!(h.chosen(), Vec::<String>::new());
 }
 
-/// Why: R-QHC43. `/clear` with a turn running has always been possible, and a waiting question is no reason to take it
-/// away. A prompt is different: the agent couldn't read it before the answer.
+/// Why: R-QHC43. The agent can't read a prompt before the answer, and a new conversation would take the question away
+/// unanswered. The reason has to say that a question waits, since its form can be put away.
 ///
-/// Spec: with a form waiting, `/clear` typed in the editor goes out, and an ordinary prompt stays with the reason.
+/// Spec: with a form waiting, neither an ordinary prompt nor `/clear` typed in the editor goes out. Each stays with its
+/// reason, and the form still waits.
 #[gpui::test]
-fn clear_goes_out_past_a_waiting_form_and_a_prompt_does_not(cx: &mut TestAppContext) {
+fn a_waiting_form_holds_back_a_prompt_and_a_clear(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
     h.ask(coffee("q1"));
     h.type_in("hello");
@@ -1581,7 +1582,13 @@ fn clear_goes_out_past_a_waiting_form_and_a_prompt_does_not(cx: &mut TestAppCont
     assert_eq!(h.send_refusal().as_deref(), Some(QUESTION_FIRST_TEXT));
     keys(h.cx, "ctrl-c");
     h.submit("/clear");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "/clear");
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        Some(clear_refused(ClearObstacle::Question.reason()))
+    );
+    assert!(h.control(ANSWER_ID).is_some() || h.dock_drawn());
 }
 
 /// Why: a kept recording can wait for days. If it counted as work in the editor, every question in that session would

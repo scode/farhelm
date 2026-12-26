@@ -370,6 +370,9 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
             submission_id: "submission-1".into(),
             text: "this question was already answered".into(),
         },
+        DirectAgentOutput::ClearRefused {
+            text: clear_refused(ClearObstacle::Working.reason()),
+        },
     ]
 }
 
@@ -486,7 +489,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 24] = [
+const OUTPUT_TAGS: [&str; 25] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -511,6 +514,7 @@ const OUTPUT_TAGS: [&str; 24] = [
     "queue_updated",
     "pending_changed",
     "prompt_refused",
+    "clear_refused",
 ];
 
 /// The fixtures cover exactly the output variants in [`OUTPUT_TAGS`], and each fixture's `t` on the wire is its
@@ -551,6 +555,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::QueueUpdated { .. } => "queue_updated",
             DirectAgentOutput::PendingChanged { .. } => "pending_changed",
             DirectAgentOutput::PromptRefused { .. } => "prompt_refused",
+            DirectAgentOutput::ClearRefused { .. } => "clear_refused",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
         assert_eq!(wire["t"], tag, "{event:?}");
@@ -1145,7 +1150,7 @@ fn snapshot_transcript_refuses_a_phase_change() {
 }
 
 /// Why: a queue update is live-only (R-6A50T). The snapshot's `queued_prompts` is the queue as of the attach; an update
-/// replayed from a transcript would put back prompts that have since been sent, taken back or discarded, and a viewer
+/// replayed from a transcript would put back prompts that have since been sent, taken back or dropped, and a viewer
 /// would show them as still waiting.
 ///
 /// Specified: a snapshot whose transcript holds a queue update is refused by `validate`, by `encode` and by `decode`,
@@ -1245,6 +1250,26 @@ fn snapshot_transcript_refuses_an_input_refusal() {
     };
     assert!(holding(NoticeKind::Warning).encode().is_ok());
     let nested = holding(NoticeKind::InputRefused);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Why: a refused `/clear` answers one viewer. In a transcript it would tell every later viewer that a command they
+/// never gave did nothing (R-6A50T).
+///
+/// Specified: a snapshot whose transcript holds a clear refusal is refused by `validate`, by `encode` and by `decode`,
+/// while the same event outside a snapshot is valid.
+#[test]
+fn snapshot_transcript_refuses_a_clear_refusal() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    let refusal = DirectAgentOutput::ClearRefused { text: "no".into() };
+    assert!(refusal.validate().is_ok());
+    inner.transcript.push(refusal);
+    let nested = DirectAgentOutput::Snapshot(inner);
     assert!(nested.validate().is_err());
     assert!(nested.encode().is_err());
     let bytes = serde_json::to_vec(&nested).unwrap();
