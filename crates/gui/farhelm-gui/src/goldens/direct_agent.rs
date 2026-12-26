@@ -48,7 +48,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 /// A 1020×700 pane plus the harness's 12 px on each side.
 pub(super) const NORMAL: (f32, f32) = (1044., 724.);
-/// Leave the 320×420 the view tests use for a 720×560 window with the sidebar at its widest.
+/// Match the view tests at the main pane’s 320 px minimum width, with 12 px of padding on each side.
 pub(super) const COMPACT: (f32, f32) = (344., 444.);
 
 /// Each frame is a fresh attachment. The comparison across widths and appearances should vary only the layout.

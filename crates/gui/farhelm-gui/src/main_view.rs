@@ -17,9 +17,9 @@
 //!
 //! The live ground is a column: the posted notices' banners across the whole window, then the sidebar and the pane
 //! side by side below them, so a banner pushes both down rather than covering the list's first row. The sidebar
-//! ([`Sidebar`]) draws its own column at the width the user chose, with the divider that changes it, whose grip the row
-//! draws after the pane ([`Sidebar::grip`]). The pane keeps its floor ([`sidebar::MAIN_PANE_MIN_WIDTH`]); in a window
-//! too narrow for both, the row scrolls sideways rather than crushing the pane, as the old `.app-shell` did. Of the
+//! ([`Sidebar`]) narrows temporarily to leave the pane its floor ([`sidebar::MAIN_PANE_MIN_WIDTH`], R-3WZ1J).
+//! The row draws the divider's grip after the pane ([`Sidebar::grip`]). Only a window too narrow for both minimum
+//! widths needs sideways scrolling. Of the
 //! wheel's movements only a sideways one scrolls it, so a wheel over the list or the terminal scrolls only those. A view
 //! in the pane that needs the user to see something there first scrolls it too ([`reveal_main_pane`]).
 //!

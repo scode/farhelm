@@ -589,19 +589,14 @@ fn choosing_and_badges_work_in_the_expanded_rail(cx: &mut TestAppContext) {
 
 // ---- The shown width -----------------------------------------------------------------------------------------------
 
-/// The old script's `shownWidth`, as a pure rule: R-WDYX3, "Expanding the rail adds 164px to the sidebar's shown width
-/// and takes that space from the main pane ... In narrower windows the sidebar grows only as far as the window allows
-/// while leaving the main pane its minimum width", and R-629FX, "The stored resize width and its range keep their
-/// meaning". The two pixels past the pane's 320-pixel floor keep the macOS header from floating because of expansion
-/// alone. Specified: the extra is 164 (220 less 56); collapsed, the stored width whatever the window; expanded in a
-/// roomy window, the stored width plus 164 (396 → 560, 296 → 460, 656 → 820); at exactly the room for that (an
-/// 882-pixel window and 396) still 560, and a pixel narrower 559; at the 720-pixel minimum window, 398 for a stored
-/// 396, and the stored width itself for 656, which already leaves the pane less than its floor; and never less than the
-/// stored width.
+/// Expansion can use spare room even past the maximum preference. Both rail states give up width
+/// before the main pane would overflow, down to the sidebar's floor (R-WDYX3, R-3WZ1J). The two
+/// pixels beyond the pane's floor keep expansion alone from moving the macOS header.
 #[test]
 fn the_shown_width_adds_164_pixels_within_the_main_panes_floor() {
     assert_eq!(EXTRA, 164);
-    for viewport in [500., 720., 1400.] {
+    assert_eq!(shown_width(396, false, px(500.)), 296);
+    for viewport in [720., 1400.] {
         assert_eq!(shown_width(396, false, px(viewport)), 396);
     }
     for (stored, shown) in [(396, 560), (296, 460), (656, 820)] {
@@ -610,13 +605,14 @@ fn the_shown_width_adds_164_pixels_within_the_main_panes_floor() {
     assert_eq!(shown_width(396, true, px(882.)), 560);
     assert_eq!(shown_width(396, true, px(881.)), 559);
     assert_eq!(shown_width(396, true, px(720.)), 398);
-    assert_eq!(shown_width(656, true, px(720.)), 656);
+    assert_eq!(shown_width(656, true, px(720.)), 398);
+    assert_eq!(shown_width(656, false, px(720.)), 398);
     assert_eq!(shown_width(296, true, px(300.)), 296);
 }
 
 /// The 164-pixel rule laid out for real, as the old test measured it: in a roomy window the list beside the rail keeps
 /// its width and the main pane gives up 164 pixels; at the minimum window the sidebar takes only what leaves the pane its
-/// floor, and the session list gives up the rest; the widest stored sidebar keeps its width and the pane its floor. An
+/// floor, and the session list gives up the rest, even with the widest preference. An
 /// expanded name too long for its row is cut short rather than widening the rail. Only real text measures a name, so
 /// this lays the main view out with the bundled fonts in a headless app. Specified, over a helm storing the rail
 /// expanded: in a 1400 by 700 window over the default width, the sidebar is 560 wide, the rail 220, the list's column
@@ -625,14 +621,13 @@ fn the_shown_width_adds_164_pixels_within_the_main_panes_floor() {
 /// wide and the pane 322, and each status segment's words ("All", "Running", "Waiting", "Idle") are painted whole inside
 /// their segment, inside the column (the old expanded rail's segment rules, without which "Running" does not fit a
 /// quarter of the column), and the heading's order title, count, Trash, Templates and New lie inside the column with
-/// no two overlapping (the old heading wrapped its actions below the title there); and over a stored 656 the sidebar
-/// is 656 and the pane 320 from 656.
+/// no two overlapping (the old heading wrapped its actions below the title there).
 #[test]
 fn the_sidebar_widens_by_164_pixels_down_to_the_main_panes_floor() {
     for (window, width, sidebar, list, pane) in [
         (1400., None, 560., 339., 840.),
         (720., None, 398., 177., 322.),
-        (720., Some(656), 656., 435., 320.),
+        (720., Some(656), 398., 177., 322.),
     ] {
         let nodes = laid_out(px(window), fleet(Some(true), width));
         let column = at(&nodes, "sidebar");
@@ -740,6 +735,41 @@ fn laid_out(window: Pixels, snapshot: Vec<CollectionState>) -> Vec<DriverNode> {
 }
 
 // ---- The divider while expanded ------------------------------------------------------------------------------------
+
+/// At 800 pixels only 82 of the extra 164 pixels fit. Saving any of those 82 would change the width on
+/// collapse (R-629FX). The divider reports 396 at the 478-pixel edge. Left saves 386, and a drag starts
+/// from that held preference even though the edge has stayed put.
+#[gpui::test]
+fn a_partly_expanded_rail_keeps_its_extra_width_out_of_steps_and_drags(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, Some(true));
+    cx.simulate_resize(size(px(800.), px(700.)));
+    test_support::settle(cx);
+    assert_eq!(rail_width(cx), px(220.));
+    assert_eq!(at(&frame(cx), "sidebar").size.width, px(478.));
+    assert_eq!(
+        node(&frame(cx), "sidebar-divider").and_then(|divider| divider.value.as_deref()),
+        Some("396")
+    );
+    click(cx, "sidebar-divider");
+    assert_eq!(focused_id(cx).as_deref(), Some("sidebar-divider"));
+    keys(cx, "left");
+    let sent = fake.commands();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, Some(json!({ "sidebar_width": 386 })));
+    assert_eq!(at(&frame(cx), "sidebar").size.width, px(478.));
+
+    let start = at(&frame(cx), "sidebar-divider-grip").center();
+    let to = point(start.x + px(20.), start.y);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    test_support::check(cx);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    test_support::check(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    let sent = fake.commands();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, Some(json!({ "sidebar_width": 406 })));
+}
 
 /// The divider is drawn at the edge the user sees, and it still sets the stored width: R-629FX, "The stored resize
 /// width and its range keep their meaning, independent of rail expansion". A grip left at the stored width would sit

@@ -1,4 +1,4 @@
-//! The sidebar: the app header above the session list, at the width the user chose, with the divider that changes it.
+//! The sidebar draws the app header above the session list, narrowing to fit beside the main pane (R-3WZ1J).
 //!
 //! `CONTRACT/desktop-chrome-and-ui.md` (the resize, R-VJJZA to R-629FX, and the app bar, R-TWR1P and R-N25GD;
 //! `desktop/INTERNALS.md` has the app bar's contents, R-Z7WHP to R-S1EJY). Ported from the old app's
@@ -12,13 +12,13 @@
 //!   kept it per device and nothing carries over), and [`default_width`] while it is unset. The view keeps no copy of
 //!   it beyond the hold below: it reads the store as it draws, so a change the helm pushes moves the sidebar too.
 //! - **A drag follows every move and writes once.** While the primary button is held on the divider, the sidebar takes
-//!   the pointer's width on every move (clamped to [`SIDEBAR_WIDTH_RANGE`]), and the helm hears only the width the drag
-//!   ended at, as the old script persisted "completed gestures, never every pointer sample". A drag that ends without
+//!   the pointer's width within the window and preference limits. The helm hears only the width the drag ended at,
+//!   as the old script persisted "completed gestures, never every pointer sample". A drag that ends without
 //!   its release being seen (the window never got it) ends the same way, at the last width it showed. A press and
 //!   release that moved nothing writes nothing.
 //! - **Double-click and the arrows write at once.** A double-click on the divider resets to the default and writes it;
-//!   Left and Right on the focused divider step by [`STEP`], clamped, and write on every press, as the old handle did.
-//!   Focus stays on the divider.
+//!   Left and Right on the focused divider step by [`STEP`] and keep focus. A step writes even at the preference
+//!   limits, except where it would lose a wider preference at the window's limit (R-HMEQP).
 //! - **What it set, it shows until the helm answers.** A write takes a moment to come back as a pushed preference, and
 //!   in that moment the store still holds the width from before. So the width this window last sent is held and shown
 //!   until the helm replies to it, by which time the store holds it (the helm pushes a command's changes before its
@@ -32,10 +32,9 @@
 //!   ([`SessionList::rail_expanded`]), the sidebar shows its width plus the expanded rail's extra 164 pixels, taken from
 //!   the main pane, so the session list beside the rail keeps its width ([`shown_width`], the old `shownWidth`). In a
 //!   window too narrow for that, the sidebar grows only as far as leaves the pane its floor, and the session list gives
-//!   up the rest; collapsing gives the width back. The width preference, the divider's value, a drag, a step and a
-//!   double-click all keep working on the stored width, whatever the rail does (R-629FX: "The stored resize width and
-//!   its range keep their meaning independent of rail expansion"), so a drag moves the shown edge by as much as the
-//!   pointer moves while there is room.
+//!   up the rest. The divider reports and changes the width that would show with the rail collapsed (R-629FX).
+//!   If even that width has to narrow, the saved width comes back when the window grows. Neither resizing the window
+//!   nor dragging back to the narrowed width replaces it (R-3WZ1J).
 //!
 //! The drag and the hold belong to the UI session ([`PerSession`]): a reset forgets both, and the sidebar draws what
 //! the new snapshot holds.
@@ -90,31 +89,23 @@ pub fn default_width() -> u32 {
 /// How far Left or Right on the focused divider moves the width.
 pub const STEP: u32 = 10;
 
-/// The main pane's floor (`.app-main`'s `min-width`): a window too narrow for the sidebar and this much scrolls
-/// sideways instead of crushing the pane (R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls
-/// horizontally").
+/// The main pane's floor. Only once both panes reach their minimum widths can the row overflow (R-3WZ1J).
 pub const MAIN_PANE_MIN_WIDTH: Pixels = px(320.);
 
 /// How far the divider reaches over the pane beside the sidebar (the old handle's `margin-right: -4px`).
 const DIVIDER_REACH: Pixels = px(4.);
 
-/// The width the sidebar shows for a stored `width`, with the host rail `expanded` or not, in a window whose content is
-/// `viewport` wide (the width of [`linux_title_bar::content_area`]): the old `shownWidth`. Collapsed, the stored
-/// width. Expanded, the stored width plus the expanded rail's extra pixels ([`expansion::EXTRA`]) when the window has room, else as much of them as
-/// leaves the main pane its floor and the sidebar's edge a pixel more, but never less than the stored width: a window
-/// already too narrow for the stored width keeps it and scrolls sideways, as it would collapsed.
+/// Fit the preferred width and any rail expansion in the window's content area (R-3WZ1J). Ask with
+/// `expanded = false` for the divider's value even when expanded, so no part of the expansion gets saved.
 ///
-/// The extra pixel keeps the shown width below the narrow-window cutoff ([`header_floats`]: the pane's floor and the
-/// edge) whenever the stored width alone is below it, so expanding never by itself moves the macOS app header into the
-/// window's top row, which the old script promised too ("Expansion alone must not turn on either narrow-window class").
+/// Leave two pixels beyond the main pane's floor where possible. One would trigger [`header_floats`], so
+/// expanding the rail could move the macOS app header into the window's top row.
 pub(crate) fn shown_width(width: u32, expanded: bool, viewport: Pixels) -> u32 {
-    if !expanded {
-        return width;
-    }
+    let target = width + if expanded { expansion::EXTRA } else { 0 };
     let room = (f32::from(viewport - MAIN_PANE_MIN_WIDTH) - 2.)
         .floor()
         .max(0.) as u32;
-    width.max((width + expansion::EXTRA).min(room))
+    target.min(room).max(*SIDEBAR_WIDTH_RANGE.start())
 }
 
 /// The divider's width: the old handle's 5-pixel strip, one pixel over the sidebar's edge and the rest over the pane.
@@ -150,12 +141,20 @@ struct Current {
     sent: u64,
 }
 
+impl Current {
+    /// What the user would get after widening the window and ending an unchanged drag. A step can
+    /// arrive with the mouse down, when the drag's narrowed width already hides this value.
+    fn preferred(&self, cx: &App) -> u32 {
+        self.held.map_or_else(|| stored(cx), |(_, width)| width)
+    }
+}
+
 /// A drag on the divider: where it started and what it shows now.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     /// The pointer's horizontal position when the button went down.
     start_x: Pixels,
-    /// The width the sidebar had then.
+    /// The divider's value at the press, after narrowing and without the rail's extra pixels.
     start_width: u32,
     /// The width the latest move gave.
     width: u32,
@@ -186,19 +185,15 @@ impl Sidebar {
         }
     }
 
-    /// The width the sidebar is set to now, which the divider reports and a drag or step starts from: the drag's, else
-    /// the width held until the helm answers, else the stored one. The rail's expansion is not in it ([`Self::shown`]).
+    /// A drag takes precedence over an unanswered write and the stored width (R-Z9VG6).
     fn width(&mut self, cx: &App) -> u32 {
         let current = self.current.current(cx);
         current
             .drag
-            .map(|drag| drag.width)
-            .or(current.held.map(|(_, width)| width))
-            .unwrap_or_else(|| stored(cx))
+            .map_or_else(|| current.preferred(cx), |drag| drag.width)
     }
 
-    /// The width the sidebar's column is drawn at now in `window`: [`Self::width`] widened for an expanded rail
-    /// ([`shown_width`]).
+    /// The column's outer edge includes whatever part of the rail expansion fits.
     fn shown(&mut self, window: &Window, cx: &App) -> u32 {
         let expanded = self.session_list.read(cx).rail_expanded(cx);
         shown_width(
@@ -208,11 +203,12 @@ impl Sidebar {
         )
     }
 
-    /// What a drag on the divider did.
-    fn drag(&mut self, event: DividerDrag, cx: &mut Context<Self>) {
+    /// Measure the whole gesture from the narrowed width. Returning there leaves the original preference
+    /// (including any unanswered write) alone, even after showing a narrower width along the way.
+    fn drag(&mut self, event: DividerDrag, viewport: Pixels, cx: &mut Context<Self>) {
         match event {
             DividerDrag::Start(x) => {
-                let width = self.width(cx);
+                let width = shown_width(self.width(cx), false, viewport);
                 self.current.current(cx).drag = Some(Drag {
                     start_x: x,
                     start_width: width,
@@ -225,8 +221,10 @@ impl Sidebar {
                 let Some(drag) = current.drag.as_mut() else {
                     return;
                 };
-                let width =
-                    clamp(f64::from(drag.start_width) + f64::from(f32::from(x - drag.start_x)));
+                let width = clamp(
+                    f64::from(drag.start_width) + f64::from(f32::from(x - drag.start_x)),
+                    viewport,
+                );
                 if width != drag.width {
                     drag.width = width;
                     cx.notify();
@@ -236,22 +234,34 @@ impl Sidebar {
                 let Some(drag) = self.current.current(cx).drag.take() else {
                     return;
                 };
-                if drag.width != drag.start_width {
-                    self.write(drag.width, cx);
+                // The window can shrink between a move and release. A change hidden entirely by that
+                // resize should leave the preference alone, just like dragging back to the limit.
+                let target = shown_width(drag.width, false, viewport);
+                if target != shown_width(drag.start_width, false, viewport) {
+                    self.save_resize(target, viewport, cx);
                 }
                 cx.notify();
             }
         }
     }
 
-    /// Left or Right on the focused divider: one step, clamped, written at once.
-    fn step(&mut self, step: DividerStep, cx: &mut Context<Self>) {
-        let width = self.width(cx);
+    /// Left and Right step from the divider's current value, including earlier unanswered steps.
+    fn step(&mut self, step: DividerStep, viewport: Pixels, cx: &mut Context<Self>) {
+        let width = shown_width(self.width(cx), false, viewport);
         let next = match step {
             DividerStep::Back => width.saturating_sub(STEP),
             DividerStep::Forward => width + STEP,
         };
-        self.write(clamp(f64::from(next)), cx);
+        self.save_resize(clamp(f64::from(next), viewport), viewport, cx);
+    }
+
+    /// A step at either end of the preference range still writes. A step or drag to the window's limit
+    /// must never replace a wider preference (R-3WZ1J). Double-click deliberately bypasses this check.
+    fn save_resize(&mut self, target: u32, viewport: Pixels, cx: &mut Context<Self>) {
+        let preferred = self.current.current(cx).preferred(cx);
+        if preferred <= target || shown_width(preferred, false, viewport) != target {
+            self.write(target, cx);
+        }
     }
 
     /// A double-click on the divider: back to the default, written at once.
@@ -302,9 +312,9 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The divider standing for `width`, wired to this sidebar: drawn as the strip by [`Sidebar::render`] and as the
-    /// grip by [`Sidebar::grip`], each from its own copy built here, so the two cannot be configured apart.
-    fn divider(&self, width: u32, cx: &mut Context<Self>) -> Divider {
+    /// The strip and grip share a divider value that excludes the rail's extra pixels. Take the viewport
+    /// again at each input event, since it can change during a drag.
+    fn divider(&self, width: u32, window: &Window, cx: &mut Context<Self>) -> Divider {
         let (dragged, stepped, reset) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         Divider::new(
             "sidebar-divider",
@@ -312,14 +322,20 @@ impl Sidebar {
             HoverHelp::tooltip(DIVIDER_HELP),
             Role::Splitter,
             &self.divider_focus,
-            width,
+            shown_width(
+                width,
+                false,
+                linux_title_bar::content_area(window).size.width,
+            ),
             SIDEBAR_WIDTH_RANGE,
         )
-        .on_drag(move |event, _, cx| {
-            let _ = dragged.update(cx, |sidebar, cx| sidebar.drag(event, cx));
+        .on_drag(move |event, window, cx| {
+            let viewport = linux_title_bar::content_area(window).size.width;
+            let _ = dragged.update(cx, |sidebar, cx| sidebar.drag(event, viewport, cx));
         })
-        .on_step(move |step, _, cx| {
-            let _ = stepped.update(cx, |sidebar, cx| sidebar.step(step, cx));
+        .on_step(move |step, window, cx| {
+            let viewport = linux_title_bar::content_area(window).size.width;
+            let _ = stepped.update(cx, |sidebar, cx| sidebar.step(step, viewport, cx));
         })
         .on_double_click(move |_, cx| {
             let _ = reset.update(cx, |sidebar, cx| sidebar.reset(cx));
@@ -342,14 +358,14 @@ impl Sidebar {
             .bottom_0()
             .left(px(shown as f32) - px(1.))
             .w(DIVIDER_WIDTH)
-            .child(self.divider(width, cx).grip())
+            .child(self.divider(width, window, cx).grip())
             .into_any_element()
     }
 }
 
 impl Sidebar {
-    /// The app header, for the main view to draw across the window's top above both panes, when the macOS window is too
-    /// narrow for the sidebar and the pane side by side; `None` otherwise, when the sidebar's own column draws it.
+    /// The app header for the main view to draw above both panes at the narrow macOS cutoff. Otherwise
+    /// the sidebar draws it in its own column.
     ///
     /// R-M3ANW: "In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal
     /// scrolling cannot move controls under the native window buttons." The panes
@@ -415,7 +431,7 @@ impl Render for Sidebar {
                     .h_full()
                     .ml(px(-1.))
                     .mr(-DIVIDER_REACH)
-                    .child(self.divider(width, cx)),
+                    .child(self.divider(width, window, cx)),
             )
     }
 }
@@ -435,8 +451,8 @@ fn stored(cx: &App) -> u32 {
         .unwrap_or_else(default_width)
 }
 
-/// `width` in whole pixels, rounded, within [`SIDEBAR_WIDTH_RANGE`].
-fn clamp(width: f64) -> u32 {
-    let (min, max) = (*SIDEBAR_WIDTH_RANGE.start(), *SIDEBAR_WIDTH_RANGE.end());
-    width.round().clamp(f64::from(min), f64::from(max)) as u32
+/// Only a whole-pixel width that fits both the helm's range and this window can be a drag or step target.
+fn clamp(width: f64, viewport: Pixels) -> u32 {
+    let width = (width.round() as u32).min(*SIDEBAR_WIDTH_RANGE.end());
+    shown_width(width, false, viewport)
 }

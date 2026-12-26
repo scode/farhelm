@@ -8449,7 +8449,7 @@ impl Harness<'_> {
         });
     }
 
-    /// Leave room for the session chrome in a minimum window, with the sidebar at its widest.
+    /// Force the pane to its width floor (R-3WZ1J) and leave room for the session chrome.
     fn minimum_pane(&mut self) {
         self.cx.simulate_resize(gpui::size(px(720.), px(560.)));
         self.below_top_row();
@@ -8802,9 +8802,9 @@ fn a_partly_clipped_ask_button_refuses_clicks_and_shortcuts() {
     });
 }
 
-/// The real main window with an Antigravity (Farhelm) session open beside a sidebar 656 pixels wide, the widest one, so
-/// that a small window cuts the session's pane off at its right edge (R-3WZ1J). [`Harness`] draws the view in a pane
-/// that is always inside its window, and has no row to scroll.
+/// The real main window with an Antigravity (Farhelm) session and the widest sidebar preference.
+/// Below the combined pane minima even a narrowed sidebar leaves the pane cut off (R-3WZ1J).
+/// [`Harness`] always fits its pane inside the window and has no row to scroll.
 struct CutOff<'a> {
     cx: &'a mut VisualTestContext,
     agent: Rc<RefCell<Option<FakeDirectAgent>>>,
@@ -8919,12 +8919,12 @@ impl CutOff<'_> {
     }
 }
 
-/// Why: with a wide sidebar in a small window, the session's pane runs past the window's edge, and the answers to a
+/// Why: below the panes' combined minimum, the session's pane runs past the window's edge, and the answers to a
 /// permission request with it. They were wholly inside their own list, which was all that the guard asked, so a key gave
 /// an answer the user couldn't see (R-K1HWE). Refusing it is not enough. The editor's focus doesn't scroll the window
 /// sideways, so without the scroll a keyboard user could never answer.
 ///
-/// Spec: in the smallest window beside the widest sidebar, 64 pixels of the pane are inside the window and no answer is
+/// Spec: in a 360-pixel window beside the narrowed sidebar, 64 pixels of the pane are inside the window and no answer is
 /// whole. Each of `y`, `n`, `2` and Enter answers nothing and scrolls the pane into the window, with every answer whole.
 /// Pressed again before that frame has been shown it still answers nothing, and once more after that it gives its answer.
 #[test]
@@ -8936,11 +8936,11 @@ fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
         ("enter", "o-once"),
     ] {
         crate::launcher::view_tests::with_real_text_system(|cx| {
-            let mut window = CutOff::open(cx, 720.);
+            let mut window = CutOff::open(cx, 360.);
             assert_eq!(
                 window.look(),
                 PaneLook {
-                    left: px(656.),
+                    left: px(296.),
                     whole: vec![false; 3]
                 },
                 "the premise: the window cuts every answer off"
@@ -8950,7 +8950,7 @@ fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
             assert_eq!(
                 window.look(),
                 PaneLook {
-                    left: px(400.),
+                    left: px(40.),
                     whole: vec![true; 3]
                 },
                 "{key} scrolls the pane into the window"
@@ -8973,8 +8973,9 @@ fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
 #[test]
 fn a_click_on_the_visible_strip_of_an_answer_gives_nothing() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut window = CutOff::open(cx, 720.);
+        let mut window = CutOff::open(cx, 360.);
         let before = window.look();
+        assert!(!before.whole[0], "the first answer is clipped");
         let nodes = test_support::frame(window.cx);
         let strip = option_node(&nodes, 0).visible_bounds;
         assert!(!strip.is_empty(), "the premise: a strip of it shows");

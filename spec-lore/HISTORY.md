@@ -2819,6 +2819,9 @@ retired: R-M5WZD
 - 2026-12-24 (R-PQG7D, R-81K6B): the maintainer accepted that a window closed maximized reopens maximized also on a
   display its old frame does not fit, with the safe size behind it. The rule had promised the safe size alone; source:
   triage outcome `unfitting-frame-reopens-maximized.md`, plan `rules-hosts-and-app`.
+- 2026-12-26 (R-3WZ1J, R-CG77E, R-HMEQP): the sidebar narrows temporarily in a window where the saved width would clip
+  the session pane. The saved width returns when there is room. Source was the maintainer's `TODO.md` entry for plan
+  `sidebar-width-drag-and-read-state`.
 - undated (R-KGYTX): a second Linux launch that cannot reach the open app refuses at the app lock "as before": the
   refusal predates the hand-off that brings the open app's window forward; source: P0017.1.
 - undated (R-7WYCK): the hover-text timing rule was written for "the web and desktop clients"; the web client is gone,

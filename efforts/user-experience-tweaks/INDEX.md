@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
-- [Sessions and window controls](#sessions-and-window-controls) (75)
+- [Sessions and window controls](#sessions-and-window-controls) (74)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (16)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
 - [Tunnels](#tunnels) (7)
@@ -1618,10 +1618,6 @@
 - [`rail-notices-lack-date-and-session.md`](rail-notices-lack-date-and-session.md) — Most entries in the rail's
   notifications show no date, and a Delete's cleanup notice names only the host, so after some time away the user cannot
   tell which deleted session it is about.
-
-- [`wide-sidebar-hides-terminal.md`](wide-sidebar-hides-terminal.md) — After the sidebar is widened on a big screen, a
-  half-screen window leaves most of the terminal past its right edge, with no scrollbar or other sign that it can be
-  scrolled sideways.
 
 - [`text-fields-lack-right-click-menu.md`](text-fields-lack-right-click-menu.md) — Right-clicking any text field shows
   no Cut, Copy, Paste or Select All, so a mouse user who wants to paste a token or an address gets no response and may

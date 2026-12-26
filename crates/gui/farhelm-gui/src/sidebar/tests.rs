@@ -369,8 +369,8 @@ fn a_double_click_resets_to_the_default_and_writes_it(cx: &mut TestAppContext) {
     assert_eq!(written(&mut fake), [396]);
 }
 
-/// The arrows are the divider's keyboard path (R-CG77E: "the focused separator steps by 10px with Left and Right").
-/// Each press writes, so a second press before the helm answers must step from what the first one showed, not from the
+/// The arrows are the divider's keyboard path (R-CG77E). In a roomy window each press writes,
+/// so a second press before the helm answers must step from what the first one showed, not from the
 /// store's older width; and the divider keeps focus, or the next press would go elsewhere. Specified: with the divider
 /// focused over a stored 300, Right writes 310 and Right again 320 before any answer, the sidebar showing 320; the
 /// first reply (with the helm's push of 310) leaves 320 shown; Left Left Left from there write 310, 300 and 296
@@ -576,12 +576,127 @@ fn a_press_just_right_of_the_grip_reaches_the_terminal(cx: &mut TestAppContext) 
     assert!(!wrote_width, "the press was the terminal's, not a drag");
 }
 
-/// R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls horizontally." Without the sideways scroll,
-/// the part of the pane past the window's edge, most of the terminal, could never be shown. Specified: in a 720 by 560
-/// window over a stored 656, a vertical wheel over the part of the pane still inside the window moves nothing (only a
-/// sideways wheel scrolls the row, so a wheel over the list or the terminal scrolls only those), and a sideways wheel
-/// of 200 pixels there moves the pane and the divider 200 pixels to the left, the pane keeping its 320. Where the app
-/// header floats above both panes (the macOS window, whose cutoff this window is under), the header stays where it was.
+/// Window size is local. Even shrinking past the point where the panes fit must leave the preference alone.
+/// At 616 pixels the minima fit exactly, at 720 the sidebar has 398 pixels, and with room it gets all 656 back.
+#[gpui::test]
+fn widening_the_window_restores_the_saved_width_without_a_write(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, Some(656));
+    assert_eq!(width(cx), px(656.));
+    for (viewport, sidebar) in [(560., 296.), (616., 296.), (720., 398.), (1200., 656.)] {
+        cx.simulate_resize(size(px(viewport), px(560.)));
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        assert_eq!(node(&nodes, "sidebar").bounds.size.width, px(sidebar));
+        assert_eq!(
+            node(&nodes, "main-pane").bounds.right(),
+            px(viewport.max(616.))
+        );
+        assert!(written(&mut fake).is_empty());
+    }
+}
+
+/// A step at the window limit must not shrink a wider preference. Left moves from the value reported
+/// to assistive technology, and even a partial step back up stops at the last pixel the window can show.
+#[gpui::test]
+fn arrows_start_at_the_narrowed_width_and_preserve_a_wider_preference_at_the_limit(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open(cx, Some(656));
+    cx.simulate_resize(size(px(720.), px(560.)));
+    test_support::settle(cx);
+    assert_eq!(
+        node(&frame(cx), "sidebar-divider").value.as_deref(),
+        Some("398")
+    );
+    let start = on_divider(cx);
+    press(cx, start, 1);
+    release(cx, start);
+    assert!(divider_focused(cx));
+    test_support::keys(cx, "right");
+    assert!(written(&mut fake).is_empty());
+    // Pressing the grip focuses the divider before release. The same key can arrive during the drag.
+    press(cx, start, 1);
+    assert!(divider_focused(cx));
+    test_support::keys(cx, "right");
+    release(cx, start);
+    assert!(written(&mut fake).is_empty());
+    test_support::keys(cx, "left");
+    assert_eq!(width(cx), px(388.));
+    assert_eq!(written(&mut fake), [388]);
+    cx.simulate_resize(size(px(715.), px(560.)));
+    test_support::settle(cx);
+    assert!(divider_focused(cx));
+    test_support::keys(cx, "right");
+    assert_eq!(written(&mut fake), [393]);
+}
+
+/// Saving the narrowed width on release would silently lose the user's wider preference. Neither a drag
+/// past the limit nor one back to it writes. A leftward drag takes effect from the first pixel.
+#[gpui::test]
+fn dragging_from_the_narrowed_width_only_saves_a_visible_change(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, Some(656));
+    cx.simulate_resize(size(px(720.), px(560.)));
+    test_support::settle(cx);
+    assert_eq!(width(cx), px(398.));
+    let start = on_divider(cx);
+    press(cx, start, 1);
+    move_to(cx, shifted(start, 40.), true);
+    release(cx, shifted(start, 40.));
+    assert!(written(&mut fake).is_empty());
+
+    press(cx, start, 1);
+    move_to(cx, shifted(start, -20.), true);
+    assert_eq!(width(cx), px(378.));
+    move_to(cx, start, true);
+    release(cx, start);
+    assert_eq!(width(cx), px(398.));
+    assert!(written(&mut fake).is_empty());
+
+    press(cx, start, 1);
+    move_to(cx, shifted(start, -1.), true);
+    assert_eq!(width(cx), px(397.));
+    release(cx, shifted(start, -1.));
+    assert_eq!(written(&mut fake), [397]);
+}
+
+/// A resize can arrive after the last mouse move. Only the part of the drag still visible at release
+/// counts. A wider preference survives when the resized window would have shown the same width anyway.
+#[gpui::test]
+fn a_drag_ends_at_the_limit_of_the_resized_window(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, Some(656));
+    assert_eq!(width(cx), px(656.));
+    let start = on_divider(cx);
+    let to = shifted(start, -100.);
+    press(cx, start, 1);
+    move_to(cx, to, true);
+    assert_eq!(width(cx), px(556.));
+    cx.simulate_resize(size(px(720.), px(560.)));
+    test_support::settle(cx);
+    assert_eq!(width(cx), px(398.));
+    release(cx, to);
+    assert!(written(&mut fake).is_empty());
+
+    cx.simulate_resize(size(px(1200.), px(560.)));
+    test_support::settle(cx);
+    assert_eq!(width(cx), px(656.));
+    push_width(&mut fake, Some(350));
+    test_support::settle(cx);
+    assert_eq!(width(cx), px(350.));
+    let start = on_divider(cx);
+    let to = shifted(start, 100.);
+    press(cx, start, 1);
+    move_to(cx, to, true);
+    assert_eq!(width(cx), px(450.));
+    cx.simulate_resize(size(px(720.), px(560.)));
+    test_support::settle(cx);
+    assert_eq!(width(cx), px(398.));
+    release(cx, to);
+    assert_eq!(written(&mut fake), [398]);
+}
+
+/// Below the combined minima the row must scroll to reveal the rest of the pane (R-3WZ1J). In a 560-pixel
+/// window a vertical wheel leaves the row alone, and a sideways wheel reaches the remaining 56 pixels,
+/// moving both pane and divider. A floating app header stays fixed.
 ///
 /// The wheel goes over the pane, not over the app header, because the header is part of the scrolling row only where
 /// it does not float. In the narrow macOS window it is drawn above the row, fixed (R-M3ANW:
@@ -592,7 +707,7 @@ fn a_press_just_right_of_the_grip_reaches_the_terminal(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_window_too_narrow_for_both_panes_scrolls_sideways(cx: &mut TestAppContext) {
     let (_fake, cx) = open(cx, Some(656));
-    let viewport = size(px(720.), px(560.));
+    let viewport = size(px(560.), px(560.));
     cx.simulate_resize(viewport);
     test_support::settle(cx);
     let nodes = frame(cx);
@@ -603,10 +718,10 @@ fn a_window_too_narrow_for_both_panes_scrolls_sideways(cx: &mut TestAppContext) 
     );
     assert_eq!(
         (pane.left(), pane.size.width),
-        (px(656.), px(320.)),
-        "premise: the pane is at its floor, beside the sidebar and mostly past the window's edge"
+        (px(296.), px(320.)),
+        "premise: both panes are at their floors"
     );
-    // The middle of the pane's 64 visible pixels, clear of the divider's strip, which ends 4 pixels into the pane.
+    // Center the wheel over the visible part of the pane, clear of the divider.
     let over = point((pane.left() + viewport.width) / 2., pane.center().y);
     assert!(
         over.x > divider.right() && over.x < viewport.width,
@@ -639,8 +754,8 @@ fn a_window_too_narrow_for_both_panes_scrolls_sideways(cx: &mut TestAppContext) 
         node(&nodes, "main-pane").bounds,
         node(&nodes, "sidebar-divider").bounds,
     );
-    assert_eq!(moved.left(), pane.left() - px(200.));
-    assert_eq!(moved_divider.left(), divider.left() - px(200.));
+    assert_eq!(moved.right(), viewport.width);
+    assert_eq!(moved_divider.left(), divider.left() - px(56.));
     assert_eq!(moved.size.width, px(320.));
     if floats {
         assert_eq!(
@@ -727,15 +842,12 @@ fn help_beside_the_sidebar_sits_six_pixels_past_the_columns_outer_edge(cx: &mut 
 
 // ---- The main pane's floor, with the real text system --------------------------------------------------------------
 
-/// R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls horizontally." At the window's 720-pixel
-/// minimum the widest sidebar (656) leaves the pane 64 pixels, so without the floor the terminal would be crushed to a
-/// handful of columns. Only real layout shows it, so this lays the main view out with the bundled fonts in a headless
-/// app. Specified: in a 720 by 560 window over a stored 656, the sidebar is 656 wide and the pane beside it starts at
-/// 656 and is 320 wide, past the window's edge (`a_window_too_narrow_for_both_panes_scrolls_sideways` shows the row
-/// scrolling to it); over nothing stored the pane takes the remaining 324.
+/// The widest preference used to put all but 64 pixels of the pane outside a minimum window.
+/// With the bundled fonts and real layout, both panes must fit (R-3WZ1J). Only the widest of these
+/// two preferences needs narrowing, leaving the default layout alone.
 #[test]
 fn the_main_pane_keeps_its_floor_at_the_minimum_window_with_the_widest_sidebar() {
-    for (stored, sidebar, pane) in [(Some(656), 656., 320.), (None, 396., 324.)] {
+    for (stored, sidebar, pane) in [(Some(656), 398., 322.), (None, 396., 324.)] {
         let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
             assets::UI_FONT,
         ));
