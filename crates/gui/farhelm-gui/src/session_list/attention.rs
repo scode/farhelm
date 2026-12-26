@@ -619,16 +619,18 @@ impl SessionList {
         })
     }
 
-    /// The attention list's drawn layout changed: close the open row menu and the marked menu, which return focus to
-    /// their buttons (or, for a context menu, where focus was before it), as the old list retired the menus whose
-    /// anchors it moved. Reopened, a menu opens where its button
-    /// is drawn now.
+    /// The list moved the controls below it (R-M37S7). Their menus disappear without warning, so guard the
+    /// return to a session just as when a menu's own items move (R-7W585).
     fn attention_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.current.current(cx).rows.borrow().opened_rows();
         for key in keys {
-            self.close_menu(&key, window, cx);
+            if let Some(menu) = self.open_row_menu(&key, window, cx) {
+                layers::close_auto(menu, window, cx);
+            }
         }
-        self.close_marked_menu(window, cx);
+        if let Some(menu) = self.marked_menu_open(window, cx) {
+            layers::close_auto(menu, window, cx);
+        }
     }
 
     /// Open Hosts at the row requested by an attention row, its Details button, the rail's metered-hosts count or the

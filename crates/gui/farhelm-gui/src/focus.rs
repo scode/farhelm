@@ -12,8 +12,8 @@
 //!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. A key an
 //!   input method takes never becomes a keystroke, so the root counts it instead ([`note_ime_press`]), unless it is a
 //!   held repeat. The same interceptor stops a repeat of a key press that closed a layer before any binding sees it,
-//!   and it is not counted, although focus has moved since ([`Closing`] says which presses repeat it). A fresh Enter
-//!   goes through as ordinary input.
+//!   and it is not counted, although focus has moved since. A press caught after a menu closed itself still counts
+//!   as moving on (R-B6QNX).
 //!   Any other move of focus while a key is down (a session chosen from its row, a pressed button that goes away, a
 //!   shell tab that exits) ends that key's repeats too, with no guard at the move itself: each press records what held
 //!   focus as it began, and the interceptor asks [`key_held_from_elsewhere`] (R-TJPYT). Work
@@ -218,11 +218,11 @@ fn default_rules() -> Rules {
 struct MovedOn {
     /// Goes up with each fresh key press, key an input method took and click ([`has_moved_on`]).
     count: u64,
-    /// The last fresh key press (not a held repeat) and when it arrived, until a click: what closed a layer that
-    /// closes now, for [`Closing`]. Kept past the key's own handling, because a close can run later in the same
-    /// update, from an event the key made a control emit (a text field's Enter reporting Submitted).
+    /// The last fresh key press that got past the closing guard and when it arrived, until a click. [`Closing`]
+    /// keeps it past the key's own handling because a close can run later in the same update, from an event the
+    /// key made a control emit (a text field's Enter reporting Submitted).
     last_press: Option<(KeyDownEvent, Instant)>,
-    /// The key that closed a layer or cancelled dictation ([`Closing`]).
+    /// One guard across a handoff, whether a key caused it or a menu closed itself (R-B6QNX).
     closing: Option<Closing>,
     /// Whether the latest key-down is a held repeat, until a click ([`key_held`], R-7H6BW). Set for every key-down,
     /// before anything can return early, so no key-down leaves another's flag behind. Separate from [`Closing`], which
@@ -243,16 +243,14 @@ struct MovedOn {
 
 impl Global for MovedOn {}
 
-/// How long after Escape closed a layer a fresh Escape still counts as a repeat, the end
-/// included. The old app's submit-repeat interval (`SUBMIT_REPEAT_MS` in `crates/farhelm-ui/assets/launch-activity.js`
-/// at `24bc0580`), which ended a repeat only once more than that had passed (`now - previous.at > SUBMIT_REPEAT_MS`).
+/// The inclusive interval for fresh presses under R-B6QNX. Held repeats have no deadline.
 const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 
-/// Escape gets a short guard after closing the last layer or cancelling dictation so tapping it twice cannot interrupt
-/// an agent in the terminal. Measure [`CLOSING_REPEAT`] from the key event that caused the close or cancellation.
-/// A swallowed tap only restarts the interval if it cancels a new hold. A fresh Enter goes straight to the new focus. For
-/// Enter and the remaining keys only a held repeat is swallowed, so the auto-repeat of the Enter that answered a question
-/// or pressed Launch never types into the terminal focus returns to. The following handoffs also keep only held repeats:
+/// R-B6QNX has two different starting points. A key that closes a layer or cancels dictation starts the interval
+/// when it goes down. A menu can disappear long after the last press, or without one, so its close starts the clock.
+/// A swallowed tap never resets either deadline unless it cancels a new hold.
+///
+/// These handoffs keep only held repeats:
 ///
 /// - A close that leaves a layer holding focus open, such as Escape closing a dialog over another: focus goes back to
 ///   a control the user is still working in, and the next tap of Escape is a fresh press. This is what
@@ -272,17 +270,25 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 /// - Escape that cancels a drag or a Shift sweep in the session list. No layer closes here either; the gesture's own
 ///   handler arms this, so the rest of the hold does not clear the marked sessions (R-7PYY6, R-AE8SZ).
 ///
-/// Any other fresh key press or a click ends it.
-struct Closing {
-    /// The closing press as it came, with the native key a held repeat is matched by.
-    press: KeyDownEvent,
-    /// When the closing or cancelling key arrived, on the executor's clock (a test's fake clock).
-    at: Instant,
-    /// Whether a fresh Escape within [`CLOSING_REPEAT`] is a repeat, while the last layer stays closed.
-    fresh_presses: bool,
-    /// A user can let go of the dictation modifier between Escape taps.
-    /// A fresh press after a layer handoff must still be the exact chord.
-    voice_escape: bool,
+/// Any other fresh key press, a click or input-method text ends it.
+enum Closing {
+    Key {
+        /// Includes the native key, so a held repeat still matches after the user releases a modifier.
+        press: KeyDownEvent,
+        /// Executor time when the key went down, even if the close ran later.
+        at: Instant,
+        /// Whether a fresh Escape within the interval counts as a repeat too.
+        fresh_presses: bool,
+        /// A user can let go of the dictation modifier between Escape taps.
+        voice_escape: bool,
+    },
+    AutoClosed {
+        /// Executor time when the menu closed, independent of the last press.
+        at: Instant,
+        /// Initially the key held across the close, including walking keys R-TJPYT lets through. A fresh press
+        /// swallowed here replaces it, since that press began at the new focus and R-TJPYT cannot catch its repeats.
+        caught: Option<KeyDownEvent>,
+    },
 }
 
 impl Closing {
@@ -292,18 +298,31 @@ impl Closing {
     /// name, so the physical key decides ([`crate::actions::same_key`]). A fresh press must be the same chord, or it is a
     /// new gesture, except that releasing the dictation modifier can turn the second Escape into plain Escape.
     fn repeated_by(&self, down: &KeyDownEvent, now: Instant) -> bool {
+        let press = match self {
+            Self::Key { press, .. }
+            | Self::AutoClosed {
+                caught: Some(press),
+                ..
+            } => press,
+            Self::AutoClosed { caught: None, .. } => return false,
+        };
         if down.is_held {
-            return crate::actions::same_key(
-                &self.press,
-                down.native_key.as_ref(),
-                &down.keystroke,
-            );
+            return crate::actions::same_key(press, down.native_key.as_ref(), &down.keystroke);
         }
-        let (first, second) = (&self.press.keystroke, &down.keystroke);
+        let Self::Key {
+            at,
+            fresh_presses: true,
+            voice_escape,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let (first, second) = (&press.keystroke, &down.keystroke);
         let same_chord = first.key == second.key
             && (first.modifiers == second.modifiers
-                || self.voice_escape && !second.modifiers.modified());
-        same_chord && self.fresh_presses && now.saturating_duration_since(self.at) <= CLOSING_REPEAT
+                || *voice_escape && !second.modifiers.modified());
+        same_chord && now.saturating_duration_since(*at) <= CLOSING_REPEAT
     }
 }
 
@@ -311,7 +330,7 @@ impl Closing {
 /// click. The layer manager's close calls this through [`return_to`], once per layer that held focus and returned it,
 /// after the closed layers have left the stack, so [`layers::focus_layer_open`] says whether a layer holding focus is
 /// still open. `held_only` is whether the closer asked to swallow only the press's held repeats (Tab out of a caret
-/// menu). Only Escape gets fresh-press suppression. Enter goes directly to the new focus ([`Closing`]).
+/// menu). R-B6QNX's self-closing menus bypass this key-based timing in [`return_to`].
 /// Cancelling dictation with Escape arms this same guard, since another tap
 /// would otherwise reach the agent just as it would after a dialog closed. A key that ends an armed launch sequence
 /// arms it from the sequence's handler, with `held_only` set (R-22S0V), as does Escape cancelling a drag or a Shift
@@ -319,10 +338,10 @@ impl Closing {
 /// focus.
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
-/// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own
-/// after a key press (a reply, its subject going) is therefore taken as closed by that press. That is harmless: the
-/// window is measured from the press, so an old press swallows only a key still held from it, which was meant for the
-/// layer that went. A press is recorded before anything acts on it ([`note_press`]), so a layer the key capture's
+/// close the key causes may run later in the same update (an event a control emits). Outside R-7W585, a layer closing
+/// on its own after a key press (a reply, its subject going) is therefore taken as closed by that press. This is
+/// harmless because the interval starts at the press. An old press swallows only a key still held from it, meant for
+/// the layer that went. A press is recorded before anything acts on it ([`note_press`]), so a layer the key capture's
 /// handler closes, inside the interceptor, is taken as closed by it, not by the press before.
 pub(crate) fn note_closing(held_only: bool, window: &Window, cx: &mut App) {
     let fresh_presses = !held_only && !layers::focus_layer_open(window, cx);
@@ -330,7 +349,7 @@ pub(crate) fn note_closing(held_only: bool, window: &Window, cx: &mut App) {
         && let Some((press, at)) = moved.last_press.clone()
     {
         let fresh_presses = fresh_presses && press.keystroke.key == "escape";
-        moved.closing = Some(Closing {
+        moved.closing = Some(Closing::Key {
             press,
             at,
             fresh_presses,
@@ -344,7 +363,7 @@ pub(crate) fn note_closing(held_only: bool, window: &Window, cx: &mut App) {
 /// Neither updates `last_press`, which may refer to another key entirely.
 pub(crate) fn note_voice_escape(down: &KeyDownEvent, at: Instant, cx: &mut App) {
     if let Some(moved) = installed_mut::<MovedOn>(cx) {
-        moved.closing = Some(Closing {
+        moved.closing = Some(Closing::Key {
             press: down.clone(),
             at,
             fresh_presses: true,
@@ -411,10 +430,19 @@ pub(crate) fn is_first_input_since(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx).0.saturating_sub(mark.0) <= 1
 }
 
+/// Distinguish a fresh press caught after a menu disappears from a repeat so the interceptor can report the
+/// former under R-0Y33Y.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PressGuard {
+    Pass,
+    Repeat,
+    AutoClosed,
+}
+
 /// Record a key-down for "the user moved on" and as the keyboard in use ([`last_input_was_keyboard`]), and say whether
 /// it is swallowed by the closing guard ([`Closing`]). Return the event time even for a swallowed or held key
 /// so [`note_voice_escape`] can time a cancellation. Every key-down marks the keyboard in use. Each fresh press
-/// outside that guard advances the count. A lone modifier arrives without a key-down.
+/// other than a repeated closing key advances the count. A lone modifier arrives without a key-down.
 ///
 /// The actions module's keystroke interceptor, which sees every key before GPUI matches a binding, calls this before
 /// it does anything else with the key (hands it to the key capture, queues a physical-key row's action), and stops a
@@ -423,14 +451,15 @@ pub(crate) fn is_first_input_since(mark: &Mark, cx: &App) -> bool {
 /// can record what holds focus here: nothing the key does has moved focus yet.
 pub(crate) fn note_press(
     down: &KeyDownEvent,
+    into_session: bool,
     window: &mut Window,
     cx: &mut App,
-) -> (bool, Instant) {
+) -> (PressGuard, Instant) {
     note_input(true, window, cx);
     let now = cx.background_executor().now();
     let focused = window.focused(cx);
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
-        return (false, now);
+        return (PressGuard::Pass, now);
     };
     // Recorded before the closing guard and before anything else can return early, so a swallowed repeat counts as
     // held too and no key-down leaves another's flag behind.
@@ -441,10 +470,21 @@ pub(crate) fn note_press(
         .as_ref()
         .is_some_and(|closing| closing.repeated_by(down, now))
     {
-        return (true, now);
+        return (PressGuard::Repeat, now);
     }
     if down.is_held {
-        return (false, now);
+        return (PressGuard::Pass, now);
+    }
+    if let Some(Closing::AutoClosed { at, caught }) = &mut moved.closing
+        && into_session
+        && !down.keystroke.modifiers.modified()
+        && matches!(down.keystroke.key.as_str(), "escape" | "enter")
+        && now.saturating_duration_since(*at) <= CLOSING_REPEAT
+    {
+        // This is new input (R-X3YRT). A launch finishing now must leave the user where they are.
+        moved.count += 1;
+        *caught = Some(down.clone());
+        return (PressGuard::AutoClosed, now);
     }
     // Any other fresh press ends the closing press's repeats, as in the old app ("any unrelated press retires the
     // submit gesture"), and becomes the press a layer closing now was closed by.
@@ -452,7 +492,7 @@ pub(crate) fn note_press(
     moved.last_press = Some((down.clone(), now));
     moved.count += 1;
     moved.press_began = focused.map(|handle| handle.downgrade());
-    (false, now)
+    (PressGuard::Pass, now)
 }
 
 /// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press
@@ -551,7 +591,7 @@ pub(crate) fn key_held(cx: &App) -> bool {
 ///
 /// This says nothing about which keys may go on after a move. The keystroke interceptor (`actions::intercept`), its one
 /// caller, lets the ones that walk through controls do so. Beside it, [`Closing`] still guards what this cannot see:
-/// Escape's half second, and a held Tab that closed a menu.
+/// the after-close interval (R-B6QNX), the rest of a press caught there, and a held Tab that closed a menu.
 pub(crate) fn key_held_from_elsewhere(window: &Window, cx: &App) -> bool {
     let Some(moved) = installed::<MovedOn>(cx) else {
         return false;
@@ -2167,11 +2207,21 @@ pub(crate) fn menu_highlight_shown(window: &Window, cx: &App) -> bool {
 ///
 /// Nothing is scrolled into view: the layer has not been drawn yet, so its start has no position to scroll to.
 ///
-/// A key press that closed a layer stops swallowing fresh presses of its key here, keeping only its held repeats
-/// ([`Closing`]): another tap of Escape can dismiss the new layer. The layer's own controls handle held Enter.
+/// The layer can take fresh presses immediately (R-B6QNX), even if the user is still holding a key the guard took.
 pub(crate) fn enter_layer(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if let Some(closing) = installed_mut::<MovedOn>(cx).and_then(|moved| moved.closing.as_mut()) {
-        closing.fresh_presses = false;
+    if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        match &mut moved.closing {
+            Some(Closing::Key { fresh_presses, .. }) => *fresh_presses = false,
+            Some(Closing::AutoClosed { at, caught }) => {
+                moved.closing = caught.take().map(|press| Closing::Key {
+                    press,
+                    at: *at,
+                    fresh_presses: false,
+                    voice_escape: false,
+                });
+            }
+            None => {}
+        }
     }
     apply(Move::To(handle), window, cx);
 }
@@ -2240,20 +2290,36 @@ pub enum ReturnTo {
     HomeOnEscape,
 }
 
+/// Which handoff R-B6QNX applies to a layer returning focus. The layer manager knows why it closed.
+pub(crate) enum CloseGuard {
+    Normal,
+    HeldOnly,
+    AutoClosed,
+}
+
 /// Return focus where `target` says because a layer closed, `opener` being what held focus when it opened, or recover
 /// if that is gone (the layer manager calls this). `instead` is the control to prefer over recovery's closest one when
-/// the opener is gone, if the layer below named one ([`layers::return_instead_to`]). [`Closing`] guards the key that
-/// closed it. `held_only` limits suppression to held repeats for a handoff inside the layers, such as Tab out of a
-/// caret menu.
+/// the opener is gone, if the layer below named one ([`layers::return_instead_to`]). Arm R-B6QNX here, even if
+/// recovery will find the new session only on the next frame.
 pub(crate) fn return_to(
     target: ReturnTo,
     opener: Option<&WeakFocusHandle>,
     instead: Option<&WeakFocusHandle>,
-    held_only: bool,
+    guard: CloseGuard,
     window: &mut Window,
     cx: &mut App,
 ) {
-    note_closing(held_only, window, cx);
+    match guard {
+        CloseGuard::AutoClosed if !layers::focus_layer_open(window, cx) => {
+            let at = cx.background_executor().now();
+            if let Some(moved) = installed_mut::<MovedOn>(cx) {
+                let caught = moved.last_press.as_ref().map(|(press, _)| press.clone());
+                moved.closing = Some(Closing::AutoClosed { at, caught });
+            }
+        }
+        CloseGuard::Normal => note_closing(false, window, cx),
+        CloseGuard::HeldOnly | CloseGuard::AutoClosed => note_closing(true, window, cx),
+    }
     // A layer closing with focus returned ends any pending move made in it, also when focus returns through recovery
     // below, which would keep it.
     // So does it end a recovery preference asked in it: recovery after the close is in the layer below.

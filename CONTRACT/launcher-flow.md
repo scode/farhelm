@@ -133,7 +133,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
   focus.
 - R-PZA4M: A launch that does not navigate only adds the session to the sidebar; selection, focus, panels, menus and
-  dialogs stay as they were, except an open session, group or host menu whose items it changes (R-2805S).
+  dialogs stay as they were, except an open session, group, marked-session or host menu whose items it changes
+  (R-2805S).
 - R-KYPFG: When nothing navigates, a display-only "Started “name”" pill shows for about four seconds and keeps nothing
   busy.
 - R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
@@ -657,11 +658,13 @@ The exception is a session's sidebar menu opened while the launch was pending wh
 launch as the reason it is unavailable. The text goes when the launch ends, so the menu closes (R-2805S) and returns
 focus as when the user closes it. A group's menu closes the same way in the rare case that the new session brings
 another group into view, which adds a Move item. So does the menu of a host that the launch creates or wakes, whose
-commands change when the host's setup ends or it resumes, before the launch itself ends.
+commands change when the host's setup ends or it resumes, before the launch itself ends. The marked-session menu closes
+too when the launch adds or removes one of its actions, such as Suspend on a host the launch held (R-ETMN8) or woke.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::a_session_menu_closes_when_the_launch_it_waits_for_ends,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::suspend_returning_after_a_launch_closes_the_marked_menu,
 review
 
 ### R-KYPFG: The Started pill

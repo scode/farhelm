@@ -330,6 +330,7 @@ pub fn open_menu(
     });
     let layer = layers::open_popover(
         Popover::menu(menu.clone(), cx.focus_handle(), anchor, start)
+            .guards_auto_close()
             // Named as the menu's opening toggle: closing returns focus to it only if it held focus as the menu
             // opened (R-DK175), and otherwise to what did, as after a macOS click.
             .returns_to(focus::ReturnTo::Control(opener.clone())),
@@ -423,7 +424,8 @@ pub(crate) struct HostMenu {
     /// A menu redraw cannot give a pending press consent to forget a host without its question.
     remove_frame: crate::prompt::ActionFrame<(HostView, bool), bool>,
     delete_focus: FocusHandle,
-    /// Set right after the layer opens; what a chosen command closes.
+    /// Set right after the layer opens. Both the chosen command and a deferred automatic close belong to this
+    /// opening, even if the host already has another menu when the deferred close runs.
     layer: Option<LayerId>,
 }
 
@@ -452,8 +454,9 @@ impl HostMenu {
         // and the action frames must forget the commands it no longer shows.
         self.rerun_frame.clear();
         self.remove_frame.clear();
-        let menu = cx.weak_entity();
-        window.defer(cx, move |window, cx| close(&menu, window, cx));
+        if let Some(layer) = self.layer {
+            window.defer(cx, move |window, cx| layers::close_auto(layer, window, cx));
+        }
         false
     }
 }

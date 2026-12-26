@@ -1420,6 +1420,54 @@ fn main_view(
     crate::hosts::tests::main_view(cx, Default::default(), vec![failed])
 }
 
+/// A right press in the rail can leave the terminal as the return target on either platform. The menu must protect
+/// it both when Re-run changes meaning and when the avatar disappears altogether.
+#[gpui::test]
+fn a_host_menu_guards_the_session_on_either_click_focus_rule(cx: &mut TestAppContext) {
+    use crate::session_list::{menu_tests::snapshot, tests::session};
+    let listed = reference_hosts();
+    let mut state = snapshot(&[(session("a").host(1), 0)], false);
+    state.extend([hosts(&listed), progress(&[])]);
+    let mut main = test_support::open_main(cx, state);
+    main.terminal_live();
+    for focuses in [false, true] {
+        main.cx
+            .update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        let all = hosts(&listed);
+        main.helm.push(CollectionChanges {
+            collection: Collection::Hosts,
+            meta: all.meta,
+            upsert: all.entries,
+            remove: vec![],
+        });
+        main.helm.push(run_changes(
+            2,
+            ProvisioningOperation::Add,
+            RunStatus::Failed,
+        ));
+        test_support::settle(main.cx);
+        open_from_avatar(main.cx, "host-rail-host-2");
+        assert!(node(&frame(main.cx), "host-menu-rerun").is_some());
+        main.helm.push(run_changes(
+            2,
+            ProvisioningOperation::Update,
+            RunStatus::Failed,
+        ));
+        test_support::settle(main.cx);
+        main.assert_menu_guard();
+        open_from_avatar(main.cx, "host-rail-host-2");
+        let rest = hosts(&[listed[0].clone(), listed[2].clone()]);
+        main.helm.push(CollectionChanges {
+            collection: Collection::Hosts,
+            meta: rest.meta,
+            upsert: rest.entries,
+            remove: vec![HostView::key(2)],
+        });
+        test_support::settle(main.cx);
+        main.assert_menu_guard();
+    }
+}
+
 /// Open a host's menu from its rail avatar, drawn under `avatar` (`host-rail-host-<id>`), with a right press, as a
 /// secondary click delivers it, and check that it opened.
 pub(in crate::hosts) fn open_from_avatar(cx: &mut VisualTestContext, avatar: &'static str) {

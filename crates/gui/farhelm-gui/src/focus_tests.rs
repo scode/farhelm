@@ -1764,6 +1764,15 @@ type Typed = Rc<RefCell<Vec<String>>>;
 fn open_recording_terminal(
     cx: &mut TestAppContext,
 ) -> (&mut VisualTestContext, FocusHandle, Typed) {
+    open_recording_surface(cx, crate::actions::TERMINAL_CONTEXT)
+}
+
+/// A terminal passes Escape through as a key. On the rest of the page, including a direct agent's controls, it
+/// arrives as Dismiss. Record both so a missing binding can't look like a swallowed press.
+fn open_recording_surface<'a>(
+    cx: &'a mut TestAppContext,
+    context: &'static str,
+) -> (&'a mut VisualTestContext, FocusHandle, Typed) {
     let slot = Rc::new(RefCell::new(None::<FocusHandle>));
     let typed: Typed = Rc::default();
     let (drawn, record) = (slot.clone(), typed.clone());
@@ -1771,8 +1780,13 @@ fn open_recording_terminal(
         let record = record.clone();
         div()
             .children(drawn.borrow().clone().map(|terminal| {
+                let dismissed = record.clone();
                 focus::track(
                     div()
+                        .key_context(context)
+                        .on_action(move |_: &crate::actions::Dismiss, _, _| {
+                            dismissed.borrow_mut().push("escape".into());
+                        })
                         .debug_selector(|| "terminal".into())
                         .size(px(40.))
                         .on_key_down(move |event: &KeyDownEvent, _, _| {
@@ -1796,6 +1810,184 @@ fn open_recording_terminal(
         "the premise: the terminal holds focus"
     );
     (cx, terminal, typed)
+}
+
+/// Exercise the guard at the handoff, independent of which menu caused it. The menu tests cover those callers.
+fn auto_closed(cx: &mut VisualTestContext, opener: &FocusHandle) -> Mark {
+    let mark = cx.update(|window, cx| {
+        focus::return_to(
+            focus::ReturnTo::Opener,
+            Some(&opener.downgrade()),
+            None,
+            focus::CloseGuard::AutoClosed,
+            window,
+            cx,
+        );
+        Mark::take(cx)
+    });
+    settle(cx);
+    assert!(focused(cx, opener));
+    mark
+}
+
+/// A vanished menu gives no warning. Both keys count as moving on even while caught, and a second tap must neither
+/// leak into the terminal nor extend the interval measured from the close.
+#[gpui::test]
+fn auto_close_guards_the_terminal_through_half_a_second(cx: &mut TestAppContext) {
+    assert_auto_close_interval(cx, crate::actions::TERMINAL_CONTEXT);
+}
+
+/// A direct agent has no terminal but the same keys can still submit or interrupt, even on a form.
+#[gpui::test]
+fn auto_close_guards_a_direct_agent_through_half_a_second(cx: &mut TestAppContext) {
+    assert_auto_close_interval(cx, crate::actions::DIRECT_AGENT_CONTEXT);
+}
+
+/// Let any earlier key grow stale before the close. Timing from that key would miss even the first press.
+fn assert_auto_close_interval(cx: &mut TestAppContext, context: &'static str) {
+    let (cx, surface, typed) = open_recording_surface(cx, context);
+    for key in ["escape", "enter"] {
+        advance(cx, Duration::from_secs(2));
+        let closed = auto_closed(cx, &surface);
+        keys(cx, key);
+        assert!(moved_on(cx, &closed));
+        advance(cx, Duration::from_millis(500));
+        keys(cx, "enter escape");
+        assert!(typed.borrow().is_empty(), "{context} received {typed:?}");
+        advance(cx, Duration::from_millis(1));
+        keys(cx, key);
+        assert_eq!(*typed.borrow(), [key], "{context}");
+        typed.borrow_mut().clear();
+    }
+}
+
+/// Continuing to type, clicking or composing commits the user to the session. The next Enter is theirs, including
+/// when the intervening key was a modified form of one of the two guarded keys.
+#[gpui::test]
+fn other_input_ends_the_auto_close_guard(cx: &mut TestAppContext) {
+    let (cx, terminal, typed) = open_recording_surface(cx, crate::actions::TERMINAL_CONTEXT);
+    for chord in ["x", "tab", "shift-enter", "cmd-escape", "click", "ime"] {
+        auto_closed(cx, &terminal);
+        match chord {
+            "click" => click(cx, "terminal"),
+            "ime" => {
+                cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
+            }
+            key => {
+                keys(cx, key);
+                assert_eq!(
+                    *typed.borrow(),
+                    [key.rsplit('-').next().unwrap_or(key)],
+                    "{key}"
+                );
+                typed.borrow_mut().clear();
+            }
+        }
+        keys(cx, "enter");
+        assert_eq!(*typed.borrow(), ["enter"], "{chord}");
+        typed.borrow_mut().clear();
+    }
+}
+
+/// Opening another dialog must retire the half second, while the rest of the press just swallowed still cannot
+/// dismiss it. Closing that dialog by hand also leaves a fresh Enter alone.
+#[gpui::test]
+fn a_new_layer_ends_auto_close_for_fresh_keys_only(cx: &mut TestAppContext) {
+    let (cx, terminal, typed) = open_recording_surface(cx, crate::actions::TERMINAL_CONTEXT);
+    auto_closed(cx, &terminal);
+    keys(cx, "escape");
+    assert!(typed.borrow().is_empty());
+    let only = handle(cx);
+    let (dialog, _, _) = open_dialog(cx, vec![("only", only.clone())], &only);
+    assert!(focused(cx, &only));
+    held(cx, "escape");
+    assert!(is_open(cx, dialog));
+    keys(cx, "escape escape enter");
+    assert!(!is_open(cx, dialog));
+    assert_eq!(*typed.borrow(), ["enter"]);
+}
+
+/// Down can walk through non-text controls even when focus moves. A repeat aimed at a vanished menu must never
+/// change a direct agent's highlighted answer, even after the interval for fresh presses ends.
+#[gpui::test]
+fn auto_close_stops_a_held_arrow(cx: &mut TestAppContext) {
+    let surface = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let anchor = Rc::new(RefCell::new(None));
+    let arrows = Rc::new(Cell::new(0));
+    let (control, out, seen) = (surface.clone(), anchor.clone(), arrows.clone());
+    let cx = open(cx, move |window, cx| {
+        let seen = seen.clone();
+        div()
+            .child(anchor_element("opener", &out, window, cx))
+            .child(focus::track(
+                div()
+                    .size(px(40.))
+                    .key_context(crate::actions::DIRECT_AGENT_CONTEXT)
+                    .on_key_down(move |event: &KeyDownEvent, _, _| {
+                        if event.keystroke.key == "down" {
+                            seen.set(seen.get() + 1);
+                        }
+                    }),
+                &control,
+                OnPress::Focus,
+            ))
+            .into_any_element()
+    });
+    choose_now(cx, &surface);
+    let only = handle(cx);
+    let menu = cx.update(|window, cx| {
+        let panel = cx.new(|_| Panel {
+            controls: vec![("only", only.clone())],
+            shown: Rc::new(Cell::new(true)),
+        });
+        let anchor = anchor.borrow().clone().expect("the opener was drawn");
+        let menu = layers::Popover::menu(panel, cx.focus_handle(), anchor, only.clone())
+            .guards_auto_close();
+        layers::open_popover(menu, &Mark::take(cx), window, cx).expect("the menu opened")
+    });
+    settle(cx);
+    assert!(focused(cx, &only));
+    keys(cx, "down");
+    assert!(is_open(cx, menu));
+    cx.update(|window, cx| layers::close_auto(menu, window, cx));
+    settle(cx);
+    assert!(focused(cx, &surface));
+    advance(cx, Duration::from_millis(501));
+    held(cx, "down");
+    assert_eq!(arrows.get(), 0);
+    keys(cx, "down");
+    assert_eq!(arrows.get(), 1);
+}
+
+/// A direct agent can have focus on a button with keyboard help. An Escape aimed at the vanished menu must never
+/// reach the binding that puts that help away.
+#[gpui::test]
+fn auto_close_leaves_focus_help_up(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        div()
+            .key_context(crate::actions::DIRECT_AGENT_CONTEXT)
+            .child(Button::new(
+                "answer",
+                "Answer",
+                HoverHelp::tooltip("Answer help"),
+                gpui::Role::Button,
+            ))
+            .into_any_element()
+    });
+    keys(cx, "tab");
+    redraw(cx);
+    advance(cx, layers::HOVER_DELAY);
+    let showing = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| layers::shown_tooltip(window, cx).is_some())
+    };
+    assert!(showing(cx));
+    let opener = crate::test_support::focused_handle(cx);
+    auto_closed(cx, &opener);
+    keys(cx, "escape");
+    assert!(showing(cx));
+    advance(cx, Duration::from_millis(501));
+    keys(cx, "escape");
+    assert!(!showing(cx));
 }
 
 /// Send an auto-repeat of `key`, held down since its last press: a key-down with `is_held` set, spelled as a press

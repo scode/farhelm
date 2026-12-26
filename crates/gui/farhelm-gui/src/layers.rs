@@ -368,6 +368,8 @@ enum Kind {
         /// Whether a press on it reaches what it covers ([`Popover::passes_pointer`]): `false` for every anchored
         /// layer but a popover opened that way, which never takes focus ([`open_popover`] makes sure).
         passes_pointer: bool,
+        /// The menu opted into R-7W585, including when its anchor disappears.
+        guards_auto_close: bool,
     },
 }
 
@@ -920,6 +922,8 @@ pub struct Popover {
     /// needs the focus tracking and the outside-press close that letting the pointer through leaves out, so it opens
     /// as an ordinary popover instead.
     pub passes_pointer: bool,
+    /// Whether this menu uses R-7W585 on an automatic close.
+    pub guards_auto_close: bool,
     /// What the popover does when the user dismisses it ([`Popover::on_dismiss`]); `None` always closes.
     pub on_dismiss: Option<DismissHook>,
 }
@@ -947,6 +951,7 @@ impl Popover {
             returns_to: focus::ReturnTo::Opener,
             traps_tab: true,
             passes_pointer: false,
+            guards_auto_close: false,
             on_dismiss: None,
         }
     }
@@ -967,8 +972,15 @@ impl Popover {
             returns_to: focus::ReturnTo::Opener,
             traps_tab: true,
             passes_pointer: false,
+            guards_auto_close: false,
             on_dismiss: None,
         }
+    }
+
+    /// Opt into R-7W585. Use [`close_auto`] when an update retires this menu and [`close`] for a chosen command.
+    pub(crate) fn guards_auto_close(mut self) -> Self {
+        self.guards_auto_close = true;
+        self
     }
 
     /// Return focus as `returns_to` says when the popover closes with focus inside it, under the rules the field of the
@@ -1178,7 +1190,7 @@ fn drawn(anchor: &Anchor) -> Option<Subject> {
 impl Anchor {
     /// The kind of an anchored layer opened on this anchor: placed and sized as the anchor asks, and letting the
     /// pointer through when `passes_pointer` says so (only ever for a popover that never takes focus).
-    fn kind(&self, passes_pointer: bool) -> Kind {
+    fn kind(&self, passes_pointer: bool, guards_auto_close: bool) -> Kind {
         Kind::Popover {
             anchor: self.bounds.clone(),
             anchor_visible: self.visible.clone(),
@@ -1189,6 +1201,7 @@ impl Anchor {
                 .cap_above
                 .filter(|_| matches!(self.placement, Placement::Above)),
             passes_pointer,
+            guards_auto_close,
         }
     }
 }
@@ -1213,7 +1226,7 @@ pub fn open_anchored(
     } = dialog;
     let drawn = drawn(&anchor)?;
     open(
-        anchor.kind(false),
+        anchor.kind(false, false),
         view,
         container,
         Some(start),
@@ -1252,6 +1265,7 @@ pub fn open_popover(
         returns_to,
         traps_tab,
         passes_pointer,
+        guards_auto_close,
         on_dismiss,
     } = popover;
     debug_assert!(
@@ -1261,7 +1275,7 @@ pub fn open_popover(
     let passes_pointer = passes_pointer && start.is_none();
     let drawn = drawn(&anchor)?;
     open(
-        anchor.kind(passes_pointer),
+        anchor.kind(passes_pointer, guards_auto_close),
         view,
         container,
         start,
@@ -1555,7 +1569,7 @@ impl Layer {
 fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
     cx.defer(move |cx| {
         // The window may have closed meanwhile; then there is nothing left to close.
-        let _ = window.update(cx, |_, window, cx| close(id, window, cx));
+        let _ = window.update(cx, |_, window, cx| close_auto(id, window, cx));
     });
 }
 
@@ -1591,11 +1605,15 @@ fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
 /// drawn) must leave that dialog open with focus inside it. A layer opened by a click on the popover's own content and
 /// anchored there still goes with it, since its anchor is no longer drawn; a centered dialog opened that way stays.
 ///
-/// Every close but [`close_all`] comes here, whatever its cause: the opener's own call, a subject or anchor going
-/// ([`Subject`]), Escape and a dialog's Close ([`dismiss`]), Tab out of a caret menu ([`close_on_tab`]), and a press
-/// outside a popover.
+/// Use this for a chosen command or toggle. An update retiring an open menu uses [`close_auto`] (R-7W585).
 pub fn close(id: LayerId, window: &mut Window, cx: &mut App) {
     close_as(id, CloseCause::Closed, window, cx);
+}
+
+/// An update took the layer away. Only menus that opted in guard the handoff (R-7W585), so anchor and subject
+/// observers can use this for every layer without knowing what opened it.
+pub(crate) fn close_auto(id: LayerId, window: &mut Window, cx: &mut App) {
+    close_as(id, CloseCause::AutoClosed, window, cx);
 }
 
 /// Close the menu `id` because Tab or Shift+Tab left it, for a menu whose own rule has Tab close it rather than stay
@@ -1609,9 +1627,11 @@ pub fn close_on_tab(id: LayerId, window: &mut Window, cx: &mut App) {
 /// Why a layer is closing, which decides where focus goes after it and which repeats of the closing key are swallowed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloseCause {
-    /// Its opener closed it, its subject or anchor went, a reset, or a press outside a popover that traps Tab: focus
+    /// Its opener closed it, a reset, or a press outside a popover that traps Tab. Focus
     /// returns as the layer's `returns_to` says.
     Closed,
+    /// The layer closed itself, including when its subject or anchor went (R-7W585).
+    AutoClosed,
     /// The user dismissed it (Escape, a dialog's Close): as `Closed`, except that a layer returning focus home on
     /// Escape only ([`focus::ReturnTo::HomeOnEscape`]) sends it home.
     Dismissed,
@@ -1624,11 +1644,8 @@ enum CloseCause {
     Left,
 }
 
-/// [`close`], saying why the layer closes ([`CloseCause`]). When focus is returned, the cause also decides which repeats
-/// of the key press that closed it the focus coordinator swallows (see [`focus::return_to`]): for `Closed` and
-/// `Dismissed`, the press's held repeats (except Enter) and a fresh Escape within the repeat interval if no layer
-/// remains open or opens next. For `TabbedOut`, only held repeats can be swallowed. A close that
-/// returns no focus swallows nothing, which is always so for `Left`, unless Escape dismissed a layer that takes none.
+/// Close the branch rooted at `id`. Keep the cause until focus returns so R-7W585 can distinguish a menu that
+/// disappeared from one the user dismissed.
 fn close_as(id: LayerId, why: CloseCause, window: &mut Window, cx: &mut App) {
     close_taking(why, window, cx, |layers| {
         let closing = layer_branch(layers, id)?;
@@ -1761,15 +1778,27 @@ fn close_taking(
             .layers
             .iter()
             .any(|layer| layer.takes_focus && layer.id.opened_after(bottom.id));
+        // The parent decides even when the keyboard was in a submenu that went with it (R-9B0KF).
+        let guard = match why {
+            CloseCause::AutoClosed
+                if matches!(
+                    bottom.kind,
+                    Kind::Popover {
+                        guards_auto_close: true,
+                        ..
+                    }
+                ) =>
+            {
+                focus::CloseGuard::AutoClosed
+            }
+            CloseCause::TabbedOut => focus::CloseGuard::HeldOnly,
+            CloseCause::AutoClosed
+            | CloseCause::Closed
+            | CloseCause::Dismissed
+            | CloseCause::Left => focus::CloseGuard::Normal,
+        };
         if covered {
-            focus::return_to(
-                focus::ReturnTo::Opener,
-                None,
-                None,
-                why == CloseCause::TabbedOut,
-                window,
-                cx,
-            );
+            focus::return_to(focus::ReturnTo::Opener, None, None, guard, window, cx);
             return;
         }
         let returns_to = match &bottom.returns_to {
@@ -1781,7 +1810,7 @@ fn close_taking(
             returns_to,
             bottom.opener.as_ref(),
             bottom.instead.as_ref(),
-            why == CloseCause::TabbedOut,
+            guard,
             window,
             cx,
         );

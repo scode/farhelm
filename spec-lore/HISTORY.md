@@ -1586,6 +1586,13 @@ retired: R-CVE73
 
 ## Keyboard focus rulebook
 
+- 2026-12-26 (R-REG31, R-Y35VV, R-S0XCJ): the menu guard in plan `menu-escape-focus-and-waiting-forms` (TODO `pf-019`)
+  narrows both “Enter after a close goes to whatever has focus” (2026-11-10) and “a new press still counts at once”
+  (2026-12-24). An Enter or Escape aimed at a menu that just vanished could submit to or interrupt the agent.
+- 2026-12-26 (R-2805S, R-KR9GC, R-V4P1S, R-PZA4M): tracing those closes for plan `menu-escape-focus-and-waiting-forms`
+  (TODO `pf-019`) turned up an omission. The marked-session menu already closed when its offered actions changed. Naming
+  it here changes nothing about when it closes.
+
 - 2026-11-10 (R-S0XCJ, R-1AA63, R-2805S, R-RBT5F, R-8E0C9, R-6V6DF, R-V4P1S, R-JEQ5E, R-DJG9G, R-P7CB7, R-GF2M4,
   R-54J4H, R-Y35VV, R-2A0B1, R-AMC9A, R-1V053, R-QTNR6, R-R9CNH, R-7MQW1, R-KE5VJ, R-RVVD7, R-CAC7H, R-YNKQ8, R-4PAGG,
   R-VHSJ2, R-9K1CK, R-REG31, R-RPNXY, R-M8STH, R-FSJA7, R-1Q5TH, R-QSX65, R-CQBAQ, R-K8WN2, R-JM7S7, R-DK175, R-KR9GC,

@@ -96,9 +96,10 @@ bell, the host rail's notices panel, status sounds).
   their row's button, detail); dialogs and the launch pill are placed against the window.
 - R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
   the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal
-  hook or focus on an approval card prevents it. With no focus-taking layer, active dictation takes plain Escape after
-  the half-second guard; otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT
-  (exceptions in detail).
+  hook or focus on an approval card prevents it. With no focus-taking layer, an Escape that the half-second after-close
+  guard takes goes nowhere and closes nothing (R-B6QNX, R-REG31). A menu that closed itself can arm it too. Any other
+  plain Escape goes to active dictation first, and otherwise a focused terminal keeps it unless dictation consumes the
+  key under R-6VHWT (exceptions in detail).
 - R-DBKX9: The topmost layer's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
@@ -107,6 +108,11 @@ bell, the host rail's notices panel, status sounds).
 - R-H223C: Only a dialog that asks for it closes on a press its veil takes.
 - R-9VHNH: Dialogs are centered, or near the window's top when the opener asks.
 - R-SH3DN: An overlay closes when its subject is gone, not when it moves.
+- R-7W585: Auto-closing a menu that opted in (`layers::close_auto`: its items, header or offers changed, the attention
+  list above it changed (R-M37S7), or its anchor or subject went) returns focus without asking its dismissal hook. When
+  no focus-taking layer stays open, it also makes the after-close guard take unmodified Enter as well as Escape on their
+  way to a session, timed from the close (R-REG31, R-B6QNX). No other close holds back a fresh Enter. A close made with
+  Escape arms the Escape guard as before.
 - R-Z0P6X: A popover is as wide as its content, or exactly its anchor's width when the opener asks.
 - R-JARBF: A popover placed above its anchor flips below only when it does not fit above but fits below, unless its
   opener caps it to the room above: then it never flips, its content must shrink to that room, and it is not drawn where
@@ -177,8 +183,9 @@ bell, the host rail's notices panel, status sounds).
 - R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip, except
   that a control drawn without help loses it (detail).
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
-- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape taken by
-  active dictation or by a direct-agent prompt editor or its form's buttons, R-X7RG1).
+- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape
+  swallowed by the after-close guard or taken by active dictation or by a direct-agent prompt editor or its form's
+  buttons, R-X7RG1).
 - R-42WBP: Pointer and focus share one tooltip and the latest call wins.
 - R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
 - R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
@@ -265,17 +272,20 @@ An armed `arm_key_capture` handler gets Escape first (R-ZTWH0). It cancels a qui
 cancelling dictation, or cancels shortcut rebinding without dismissing Settings. Next, while a focus-taking layer is
 open (a dialog, a menu such as the microphone picker, or the tab-through tunnel list, R-HW2AY), Escape closes only the
 topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
-(R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard, plain Escape while dictation is active
-(opening or listening) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open (R-Y35VV,
-R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
+(R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard (which a menu that closed itself also
+arms, for keys headed into a session, R-B6QNX, R-REG31), plain Escape while dictation is active (opening or listening)
+cancels dictation and arms the 500 ms Escape guard, leaving any never-focus popover open (R-Y35VV, R-B6QNX, R-QHC43).
+Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
 
-Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
-topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Nor does an Escape that finds
-focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). Escape also passes over the
-pointer-through popover (R-G5V54). A direct-agent prompt editor, whatever it holds, keeps every Escape that takes back a
-prompt, stops something, puts a form away or finds its target gone (a stale press), and every held repeat of one, so
-such a press neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown that a stop would
-end, goes on (R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
+Exceptions: an Escape that the after-close guard takes, whether the user or the menu itself did the closing, closes
+nothing, not even a tooltip, and leaves dictation that is opening or listening running, except that it still cancels a
+held modifier recording (R-6VHWT). While a mode the product says captures the keyboard (the quick-launch sequence) is
+armed, or while the topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Nor does an
+Escape that finds focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). Escape also
+passes over the pointer-through popover (R-G5V54). A direct-agent prompt editor, whatever it holds, keeps every Escape
+that takes back a prompt, stops something, puts a form away or finds its target gone (a stale press), and every held
+repeat of one, so such a press neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown
+that a stop would end, goes on (R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
 
 A direct agent's form (R-YC4WY) is no layer. With focus in it, Escape is its own once no focus-taking layer is open and
 no dictation is active: out of its text field first, then the form is put away. While an input method composes in that
@@ -284,6 +294,7 @@ by itself, the editor's Escape puts the form away and goes no further.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_works_from_the_buttons_beside_a_forms_line,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::auto_close_keeps_dictation_listening,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
@@ -349,6 +360,22 @@ opened until its row disappears.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone
+
+### R-7W585: Menus that close themselves over a session
+
+The session, group, marked-session and host menus opt in, however they were opened. Every other `Popover::menu` caller
+stays ordinary when its anchor or subject goes, the session header's Restart and Replace menus and the all-tabs list
+included (as are sign-in, tunnels, notices and pickers), and so do dialogs and anchored questions. A reset of the
+connection to the helm is an ordinary close too. A submenu closes with its parent (R-9B0KF).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::auto_close_on_linux_click_focus_rule,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::auto_close_on_macos_click_focus_rule,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_changed_attention_list_guards_the_session_below,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_host_menu_guards_the_session_on_either_click_focus_rule,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::only_the_sidebar_menu_guards_the_next_session,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_caught_after_auto_close_stays_caught_while_held
 
 ### R-Z0P6X: Popover width
 
@@ -825,11 +852,12 @@ test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_s
 ### R-MJM9P: Putting focus help away
 
 Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
-With a layer open, Escape goes to the layer instead. An Escape taken by active dictation or by a direct-agent prompt
-editor or those buttons (R-X7RG1, R-DBDAA) leaves focus help up.
+With a layer open, Escape goes to the layer instead. An Escape swallowed by the after-close guard (R-B6QNX), or taken by
+active dictation or by a direct-agent prompt editor or those buttons (R-X7RG1, R-DBDAA), leaves focus help up.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_leaves_focus_help_up,
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_press_on_empty_space_puts_focus_help_away
 
 ### R-42WBP: Pointer and focus share the tooltip

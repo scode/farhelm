@@ -37,7 +37,7 @@ the test in R-8E0C9.
   explanation that the first click put away (R-GJ3JZ).
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
-  session, group or host menu closes and returns focus when the result changes its items (R-2805S).
+  session, group, marked-session or host menu closes and returns focus when the result changes its items (R-2805S).
 - R-JEQ5E: A launch that fails after the user moved on shows a notice; clicking it brings back the launcher with its
   draft and error.
 - R-DJG9G: If the user has not moved on, a result may take focus and lands somewhere safe: a new session's terminal, or
@@ -51,11 +51,12 @@ the test in R-8E0C9.
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
   except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), plain Escape
-  during active dictation, and the repeats of a key first pressed elsewhere (detail). During opening or listening,
-  Escape cancels dictation and arms the half-second guard. A kept recording takes no keys. A waiting item takes none of
-  a directly integrated agent's prompt editor's keys either. Its open slash-command menu and active dictation still take
-  their keys, while its own ask bar takes answer keys only when uncovered (not while an approval card waits, R-N40W8;
-  R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names.
+  during active dictation, the repeats of a key first pressed elsewhere, and the keys R-REG31's half-second after-close
+  guard takes (detail). During opening or listening, Escape cancels dictation and arms the half-second guard. A kept
+  recording takes no keys. A waiting item takes none of a directly integrated agent's prompt editor's keys either. Its
+  open slash-command menu and active dictation still take their keys, while its own ask bar takes answer keys only when
+  uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes the
+  keys R-YC4WY names.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -97,7 +98,10 @@ the test in R-8E0C9.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
 - R-REG31: After Escape closes the last open dialog or menu or cancels voice dictation, a held Escape or a second tap
-  within half a second goes nowhere. Enter after a close goes to whatever has focus.
+  within half a second goes nowhere. After a session, group, marked-session, right-click or host menu closes on its own
+  and returns focus to a session, unmodified Escape and unmodified Enter go nowhere for half a second, nor does the rest
+  of such a press if it is held longer, unless another key or click happens first. Otherwise, Enter after a close goes
+  to whatever has focus.
 - R-RPNXY: While another dialog or menu is still open, a second Escape closes that one.
 - R-M8STH: Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus to the
   terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
@@ -116,11 +120,12 @@ the test in R-8E0C9.
   when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
-  session's or group's sidebar menu, or a host's menu, closes instead (R-2805S).
+  session's, group's or marked-session sidebar menu, or a host's menu, closes instead (R-2805S).
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
-  is gone, a session's or group's sidebar menu or a host's menu would show different items or shift them within it, an
-  anchored question's anchor goes, or the connection to the helm resets (Settings unsaved-changes and configuration
-  import exceptions in detail).
+  is gone, a session's or group's sidebar menu or a host's menu would show different items or shift them within it, the
+  actions a marked-session menu offers change, fewer than two marked sessions remain shown for a marked menu opened by
+  right press or Shift+F10, the attention list above a sidebar menu changes (R-M37S7), an anchored question's anchor
+  goes, or the connection to the helm resets (Settings unsaved-changes and configuration import exceptions in detail).
 
 **Things changing underneath**
 
@@ -191,7 +196,7 @@ The known differences, each a known gap until fixed:
 - On Linux, typing through an input method counts as moving on (R-8E0C9) by the text it produces, not by its key
   presses. A held key's repeats, and text sent again or committed without a key press, therefore count too, and a key
   that leaves no new text (Backspace on a composition's last character) does not. Text that comes without a key press
-  also ends the guards against a second Escape and held keys early (R-REG31, R-22S0V, R-Y35VV).
+  also ends the after-close and held-key guards early (R-REG31, R-22S0V, R-Y35VV).
 
 enforced_by: review
 
@@ -306,8 +311,8 @@ click. A launch the user moved on from leaves their typing where it was: its new
 brief **Started** report.
 
 Two exceptions. A Replace whose source is still the selected session selects its replacement when it finishes, even
-after the user moved on; it still moves no keyboard focus. And a session's or group's sidebar menu, or a host's menu,
-whose items the result changes closes (R-2805S), which returns focus as when the user closes it (R-DK175).
+after the user moved on; it still moves no keyboard focus. And a session's, group's or marked-session sidebar menu, or a
+host's menu, whose items the result changes closes (R-2805S), which returns focus as when the user closes it (R-DK175).
 
 Why: for the Replace exception, the session the user was looking at is gone.
 
@@ -371,7 +376,8 @@ enforced_by: review
 
 A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program. If focus
 moves into a terminal or a directly integrated agent's prompt editor while a key is down, by any route but a click, that
-key's repeats never reach it, whatever the key. A fresh press counts at once, and a click ends the guard (R-TJPYT).
+key's repeats never reach it, whatever the key. A fresh press counts at once, except as R-REG31 says, and a click ends
+the guard (R-TJPYT).
 
 The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
 the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
@@ -380,9 +386,9 @@ half-second guard (R-REG31). A kept recording (R-3J7J9) takes no keys. An open f
 first refusal (R-RPNXY). Ordinary typing stays live in toggle mode.
 
 A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
-global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter
-and ordinary keys for the surface rather than for a waiting item. Tab is not among them: as in any text field, it moves
-focus, except that plain Tab completes the highlighted choice while the surface's slash-command menu is open. The
+global and session shortcuts and for R-REG31's after-close guard, and its prompt editor, a text field, keeps Escape,
+Enter and ordinary keys for the surface rather than for a waiting item. Tab is not among them: as in any text field, it
+moves focus, except that plain Tab completes the highlighted choice while the surface's slash-command menu is open. The
 surface's own permission request answers to its keys only as R-N40W8 says.
 
 A form open in the editor's place (R-YC4WY) has its own keys once the user takes it up, and Escape then leaves its text
@@ -438,9 +444,9 @@ a directly integrated agent's session, its surface is home in place of the termi
 
 Accepted gap: because focus returns home on its own, a key the user presses then can occasionally land in a terminal
 unexpectedly. That is accepted in exchange for never having to click back into the terminal. It covers new presses only,
-which count at once: unless the user clicks in between, the repeats of a key held since before focus went home reach
-neither a terminal nor a directly integrated agent's prompt editor (R-Y35VV). A short delay before the terminal takes
-focus back is a possible later mitigation, not a rule.
+which count at once except where R-REG31's after-close guard takes them. Unless the user clicks in between, the repeats
+of a key held since before focus went home reach neither a terminal nor a directly integrated agent's prompt editor
+(R-Y35VV). A short delay before the terminal takes focus back is a possible later mitigation, not a rule.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control,
@@ -574,7 +580,21 @@ Why: so a double tap cannot interrupt an agent in its terminal.
 Cancelling voice dictation with Escape arms the same guard as closing the last dialog or menu. This also protects a
 directly integrated agent from an accidental retraction or interrupt.
 
+A menu that closes on its own (R-2805S, R-M37S7) gives no warning, so an Enter or Escape meant for it could otherwise
+submit to or interrupt the agent. The half second counts from the close. A press it catches stays caught while the key
+is held, however long. Any other key, a modified Escape or Enter, text from an input method, a click, or a newly opened
+dialog or menu ends the half second. It applies only when focus is back in a session's terminal or anywhere in a
+directly integrated agent's surface, not on a control elsewhere, such as the button that opened the menu. No other close
+holds back a fresh Enter. It goes straight through when the user closes a menu, when a reset of the connection to the
+helm closes everything, or when another popup or menu closes on its own, such as the session header's Restart and
+Replace menus or the list of all tabs.
+
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_the_terminal_through_half_a_second,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_a_direct_agent_through_half_a_second,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::only_the_sidebar_menu_guards_the_next_session,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::auto_close_protects_the_live_prompt_and_turn,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_caught_after_auto_close_stays_caught_while_held,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_guard_survives_modifier_release,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
@@ -662,8 +682,9 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_
 
 ### R-KR9GC: Focus stays inside a dialog or menu
 
-Never out to the page or a terminal behind it. The exception is a session's or group's sidebar menu, or a host's menu:
-when one of its items goes, the menu closes (R-2805S), and focus returns as when the user closes it (R-DK175).
+Never out to the page or a terminal behind it. The exception is a session's, group's or marked-session sidebar menu, or
+a host's menu: when one of its items goes, the menu closes (R-2805S), and focus returns as when the user closes it
+(R-DK175).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_vanishing_inside_a_dialog_moves_focus_to_the_closest_remaining_one,
@@ -685,6 +706,10 @@ that only becomes available or unavailable does not close the menu, unless that 
 reason moves the items below. Why: the user's click could otherwise land on Delete where Stop was, or on Remove where a
 host's Settings was.
 
+The marked-session menu closes when the actions it offers change or, when a right press or Shift+F10 opened it, when
+fewer than two marked sessions are shown. Otherwise, a change only in the text under an item or in the marked count
+leaves it open. A change in the attention list closes the sidebar's menus below it (R-M37S7).
+
 Two more things close a question the user has not answered. An anchored question closes when its anchor (the control it
 hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes
 when that button hides. And a reset of the connection to the helm closes every dialog and question, a centered one
@@ -702,6 +727,8 @@ configuration import that may have replaced the configuration takes every such f
 Why: for the Settings exceptions, the newer answer wins.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_closes_when_its_offers_change,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_changed_description_leaves_the_marked_menu_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_does_wherever_it_hangs,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,

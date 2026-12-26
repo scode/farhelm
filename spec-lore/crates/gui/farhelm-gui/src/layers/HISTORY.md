@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-X7RG1, R-MJM9P, R-7W585): a menu that closes itself gives no warning, so a key meant for it could reach
+  the agent. Plan `menu-escape-focus-and-waiting-forms` (TODO `pf-019`) names only the session, group, marked-session
+  and host menus, however opened. Other popups leave the next Enter alone.
+
 - 2026-11-14 (R-6MZVY): the maintainer decided that the initial announcement batch, refused because the user typed or
   clicked first, stays unseen until a later window start or reset (dated in `layers.rs`'s module docs; the old spec gave
   no date); source: I0099.23.
