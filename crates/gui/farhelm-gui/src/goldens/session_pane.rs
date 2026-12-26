@@ -21,7 +21,8 @@ use super::{SceneState, session_at_age};
 /// Freeze both sides of the first-buffer transition. The host band should
 /// remain visible around the glow. Show the held modifier's instruction
 /// below the picker during opening. Hands-free controls should fit beside
-/// the meter, including with a name long enough to truncate. A disconnected
+/// the meter, including with a name long enough to truncate. A failed save
+/// must leave the green readiness text distinct from the amber warning. A disconnected
 /// input must still offer the picker. The time limit leaves only a notice.
 pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
     use crate::voice::{controller::Phase, overlay};
@@ -29,7 +30,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
         since: ticker::wall_now(cx),
         level: Default::default(),
     };
-    let pane = |id: &'static str, phase: &Phase, audio: Option<(u64, f32)>| {
+    let pane = |id: &'static str, phase: &Phase, audio: Option<(u64, f32)>, not_saved: bool| {
         div()
             .id(id)
             .relative()
@@ -60,6 +61,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                 overlay::Placement::Terminal,
                 1.,
                 audio,
+                not_saved,
                 cx,
             ))
     };
@@ -68,19 +70,22 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(pane("opening", &Phase::Opening, None))
-        .child(pane("listening", &listening, Some((78, 0.25))))
+        .child(pane("opening", &Phase::Opening, None, false))
+        .child(pane("listening", &listening, Some((78, 0.25)), false))
+        .child(pane("unsaved", &listening, Some((78, 0.25)), true))
         .child(pane(
             "disconnected",
             &Phase::Error(
                 "Microphone disconnected. Choose another microphone or System Default.".into(),
             ),
             None,
+            false,
         ))
         .child(pane(
             "limit",
             &Phase::Note("10-minute limit reached. Preparing your recording for upload.".into()),
             None,
+            false,
         ))
         // A disconnected microphone uses a scrollable message in the dark pane.
         // The floating terminal notice above follows the window's appearance.
@@ -103,6 +108,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                     },
                     1.,
                     None,
+                    false,
                     cx,
                 )),
         )
@@ -124,6 +130,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                     },
                     1.,
                     None,
+                    false,
                     cx,
                 )),
         )

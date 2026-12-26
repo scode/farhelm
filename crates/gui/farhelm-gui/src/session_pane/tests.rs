@@ -6377,6 +6377,102 @@ mod voice {
         assert_eq!(kept(&mut fleet), None);
     }
 
+    /// A failed append leaves the entire recording available in memory. Even when saving works again by the
+    /// time we switch sessions, only the earlier part will survive a restart. Warn once about each risk, on
+    /// the side of the restart where it applies, without announcing readiness again.
+    #[gpui::test]
+    fn voice_a_failed_append_warns_now_and_after_recovery(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        let path = folder.path().join("voice-recordings");
+        let parked = folder.path().join("saved");
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        assert_eq!(saved_files(&folder), 2);
+        assert_eq!(test_support::announced(fleet.cx, "voice-not-saved"), None);
+        let ready = test_support::accessible_node(fleet.cx, "voice-readiness").unwrap();
+        // A regular file in place of the directory blocks the next append even for a privileged test runner.
+        std::fs::rename(&path, &parked).unwrap();
+        std::fs::write(&path, "").unwrap();
+        say(&mut fleet, &mic, 0, vec![2]);
+        let warning = Some((
+            "Not saved. Quitting loses this recording.".to_owned(),
+            Live::Polite,
+        ));
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-not-saved"),
+            warning
+        );
+        let warned = test_support::accessible_node(fleet.cx, "voice-not-saved").unwrap();
+        assert!(
+            frame(fleet.cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some("voice-not-saved")
+                    && node.role == Some(gpui::Role::Status)
+                    && !node.visible_bounds.is_empty())
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&parked, &path).unwrap();
+        say(&mut fleet, &mic, 0, vec![3]);
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-not-saved"),
+            warning
+        );
+        assert_eq!(
+            test_support::accessible_node(fleet.cx, "voice-not-saved"),
+            Some(warned)
+        );
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-readiness"),
+            Some(("Listening — speak now".into(), Live::Polite))
+        );
+        assert_eq!(
+            test_support::accessible_node(fleet.cx, "voice-readiness"),
+            Some(ready)
+        );
+
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("not saved") && !notices[0].contains("missing"));
+        let kept_now = kept(&mut fleet).unwrap();
+        assert_eq!(kept_now.reason, Some(Stopped::Switched));
+        assert!(!kept_now.saved && !kept_now.incomplete);
+        assert_eq!(
+            fleet
+                .cx
+                .update(|_, cx| recordings::recorded(kept_now.id, cx)),
+            3
+        );
+
+        // Read back through a fresh holder. The ordinary stop was saved, but no later samples may bridge the gap.
+        fleet.cx.update(|_, cx| {
+            recordings::install(cx);
+            recordings::open(path, cx);
+        });
+        settle(fleet.cx);
+        let recovered = kept(&mut fleet).unwrap();
+        assert_eq!(recovered.id, kept_now.id);
+        assert_eq!(
+            fleet
+                .cx
+                .update(|_, cx| recordings::recorded(recovered.id, cx)),
+            1
+        );
+        assert!(recovered.saved && recovered.incomplete);
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        let reason =
+            "Recording stopped when you switched away. Part of the recording may be missing.";
+        assert_kept(&mut fleet, reason);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        assert!(kept_notices(fleet.cx)[0].ends_with(reason));
+    }
+
     /// A quit or crash ends the app without a word to the recording, so what a
     /// start finds is a description that still says "recording". Offer it, send
     /// nothing, and don't mistake a choice of microphone for wanting to go on.
@@ -6400,7 +6496,10 @@ mod voice {
             controller::cancel(cx);
         });
         settle(fleet.cx);
-        assert_kept(&mut fleet, "Farhelm closed while you were recording.");
+        assert_kept(
+            &mut fleet,
+            "Farhelm closed while you were recording, so the end may be missing.",
+        );
         // No microphone problem stopped it, so a choice only sets the input.
         assert_eq!(
             hover_help(fleet.cx, "voice-kept-input").as_deref(),
@@ -6419,7 +6518,8 @@ mod voice {
     }
 
     /// The files are read in the background, usually after the window has drawn
-    /// its first frame. The bar has to appear by itself then.
+    /// its first frame. The bar has to appear by itself then, and a later continuation and ordinary stop
+    /// can change the reason but can't fill in what the crash may have lost.
     #[gpui::test]
     fn voice_a_late_read_puts_the_bar_on_screen(cx: &mut TestAppContext) {
         use farhelm_common::files::{RealFs, overwrite_private_file_sync};
@@ -6432,13 +6532,29 @@ mod voice {
             let path = folder.path().join(format!("{name}.{kind}"));
             overwrite_private_file_sync(&path, bytes, &RealFs).unwrap();
         }
-        let (mut fleet, _mic, _transfers) = live(cx);
+        let (mut fleet, mic, _transfers) = live(cx);
         assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
         fleet
             .cx
             .update(|_, cx| recordings::open(folder.path().to_owned(), cx));
         settle(fleet.cx);
-        assert_kept(&mut fleet, "Farhelm closed while you were recording.");
+        assert_kept(
+            &mut fleet,
+            "Farhelm closed while you were recording, so the end may be missing.",
+        );
+        click(fleet.cx, "voice-continue");
+        ready(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![6]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        let reason =
+            "Recording stopped when you switched away. Part of the recording may be missing.";
+        assert!(kept_notices(fleet.cx)[0].ends_with(reason));
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        assert_kept(&mut fleet, reason);
     }
 
     /// In the chat view a kept recording goes through the same Send as anywhere

@@ -8433,6 +8433,8 @@ pub(crate) fn overflowing_ask() -> PermissionRequest {
 enum Recording {
     Held,
     HandsFree,
+    UnsavedHold,
+    UnsavedHandsFree,
     Kept,
 }
 
@@ -8472,11 +8474,16 @@ impl Harness<'_> {
             self.keep_recording();
             return;
         }
-        let held = matches!(recording, Recording::Held);
+        let held = matches!(recording, Recording::Held | Recording::UnsavedHold);
+        let not_saved = matches!(
+            recording,
+            Recording::UnsavedHold | Recording::UnsavedHandsFree
+        );
         self.cx.update(|_, cx| {
-            crate::voice::controller::show_listening(self.view.entity_id(), held, cx);
+            crate::voice::controller::show_listening(self.view.entity_id(), held, not_saved, cx);
         });
         self.present();
+        assert_eq!(self.has_element("voice-not-saved"), not_saved);
         for id in ["voice-input", "voice-elapsed"] {
             assert!(self.has_element(id), "missing {id}");
         }
@@ -8523,15 +8530,23 @@ impl Harness<'_> {
             }
             return;
         }
-        let (room, held) = self.read(|_, cx| {
+        let (room, held, not_saved) = self.read(|_, cx| {
             let status = crate::voice::controller::status(cx).unwrap();
             (
                 crate::voice::overlay::composer_room(&status, asking),
                 status.cancel_hint(),
+                status.not_saved,
             )
         });
         let bar = node_bounds(nodes, "voice-status");
         let height = bar.size.height;
+        if asking {
+            assert!(room <= 66., "leave 354 px for the question, menu and draft");
+        }
+        if not_saved {
+            let warning = node_bounds(nodes, "voice-not-saved");
+            assert!(!warning.is_empty() && bar.intersect(&warning) == warning);
+        }
         assert!(
             height <= px(room),
             "recording row {height:?} exceeds {room} px"
@@ -8541,6 +8556,10 @@ impl Harness<'_> {
             assert!(node_bounds(nodes, "voice-input").bottom() <= hint.top());
             assert!(node_bounds(nodes, "voice-readiness").bottom() <= hint.top());
             assert!(node_bounds(nodes, "voice-elapsed").bottom() <= hint.top());
+            if asking && not_saved {
+                // The whole hint must fit below the warning. A key to scroll it would cancel the hold.
+                assert!(node_bounds(nodes, "voice-not-saved").bottom() <= hint.top());
+            }
             &["voice-cancel-hint"][..]
         } else {
             &["voice-cancel", "voice-send"][..]
@@ -8589,6 +8608,24 @@ fn ask_details_shrink_before_wrapped_buttons_while_recording() {
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_during_a_voice_hold() {
     wrapped_ask(Some(Recording::Held));
+}
+
+/// A failed save can last for the rest of dictation. At the pane floor the warning, all three answers
+/// and the draft must still fit, both with the hold hint and with the hands-free buttons.
+#[test]
+fn the_recording_save_warning_leaves_room_for_answers() {
+    for mode in [Recording::UnsavedHold, Recording::UnsavedHandsFree] {
+        wrapped_ask(Some(mode));
+    }
+}
+
+/// Before the question comes the warning gets its own line. Check both height budgets and the transition
+/// between them with the longest microphone label, the largest text and two draft warnings.
+#[test]
+fn the_recording_save_warning_fits_before_and_during_a_request() {
+    for mode in [Recording::UnsavedHold, Recording::UnsavedHandsFree] {
+        startup_ask(Some(mode));
+    }
 }
 
 /// A kept recording stays until the user deals with it, which can be long after the question came.
@@ -20837,12 +20874,31 @@ fn startup_ask_with(mode: Option<Recording>, with_settings: bool) {
         assert!(h.has_element(CLEAR_REFUSAL_ID));
         let refusal = node_bounds(&test_support::frame(h.cx), CLEAR_REFUSAL_ID);
         assert!(!refusal.is_empty());
+        // Moving the warning beside the meter must not repeat it or the hint.
+        let announcements = |cx: &mut gpui::VisualTestContext| {
+            ["voice-readiness", "voice-not-saved", "voice-cancel-hint"].map(|id| {
+                let words = test_support::announced(cx, id);
+                (words, test_support::accessible_node(cx, id))
+            })
+        };
+        let before = matches!(
+            mode,
+            Some(Recording::UnsavedHold | Recording::UnsavedHandsFree)
+        )
+        .then(|| announcements(h.cx));
         let mut request = overflowing_ask();
         // Nine rows force the last keyboard choice below the fold even if a warning wraps less.
         request.options.truncate(if recording { 9 } else { 3 });
         request.title = "Review this file\n".repeat(30);
         h.send(DirectAgentOutput::PermissionRequested(request));
         h.present();
+        if let Some(before) = before {
+            assert!(before[1].0.is_some() && before[1].1.is_some());
+            if matches!(mode, Some(Recording::UnsavedHold)) {
+                assert!(before[2].0.is_some() && before[2].1.is_some());
+            }
+            assert_eq!(announcements(h.cx), before);
+        }
         h.assert_attachment_note(ONE_REFUSED);
         assert!(h.has_element(CLEAR_REFUSAL_ID));
         let nodes = test_support::frame(h.cx);

@@ -281,6 +281,8 @@ mod saved {
             assert_eq!(found.id, id);
             assert_eq!(found.samples, [1]);
             let mut description = description(3);
+            // Neither the original cut-off file nor an older app's explicit Closed has the new field.
+            description.incomplete = expected == Stopped::Closed;
             description.stopped = Some(expected);
             assert_eq!(found.description, description);
         }
@@ -288,7 +290,7 @@ mod saved {
             r#"{"version":1,"session":"0b0c:7","title":"","preamble":"","started_at":3,"stopped":null,"gone":true,"maybe_uploaded":true,"uploaded":{"session":"0b0c:7","path":"/state/a"}}"#,
         )
         .unwrap();
-        assert!(gone.gone && gone.maybe_uploaded);
+        assert!(gone.gone && gone.maybe_uploaded && !gone.incomplete);
         assert_eq!(
             gone.uploaded,
             Some(HostCopy {
@@ -436,6 +438,7 @@ mod saved {
             recordings::install(cx);
             let id = recordings::begin(subject(), vec![1], cx).unwrap();
             assert_eq!(recordings::kept("a", cx), None, "still recording");
+            assert!(!recordings::is_saved(id, cx));
             recordings::keep(id, Stopped::NotReady, cx);
             assert!(!recordings::kept("a", cx).unwrap().saved);
             assert_eq!(recordings::kept("b", cx), None);

@@ -495,7 +495,7 @@ impl Harness<'_> {
             .expect("the recording was lost");
         let words = test_support::label(self.cx, "voice-kept-status").unwrap();
         assert!(
-            words.starts_with(&*reason.sentence(false).accessible_name()),
+            words.starts_with(&*reason.sentence(false, false).accessible_name()),
             "{words}"
         );
         assert_eq!(kept.reason, Some(reason));

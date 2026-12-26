@@ -17,7 +17,7 @@ use super::controller::{self, Phase, Status};
 use super::files::{Stopped, Undelivered};
 use super::recordings::{self, Kept, RecordingId};
 use crate::assets::Icon;
-use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
+use crate::components::{self, Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line, announced};
 use crate::layers::{self, Anchor, LayerId, Popover};
@@ -76,6 +76,12 @@ pub(crate) enum Placement<'a> {
 /// the editor reserves for a slash menu and permission controls.
 /// Even a brief refusal can make a long draft scroll until it expires.
 pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
+    // Beside a question the warning shares a row. Elsewhere it takes a line and the gap above it.
+    let extra = if status.not_saved && !asking {
+        HINT_LINE + 8.
+    } else {
+        0.
+    };
     if status.cancel_hint() {
         // A hold has just one button. Even at 320 px, readiness, meter and
         // time fit together, leaving the picker a row of its own. The compact
@@ -83,7 +89,7 @@ pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
         return if asking {
             3. + 17. + 27. + HINT_LINE
         } else {
-            13. + 17. + 27. + 2. * 8. + 2. * HINT_LINE
+            13. + 17. + 27. + 2. * 8. + 2. * HINT_LINE + extra
         };
     }
     match (asking, &status.phase) {
@@ -91,7 +97,7 @@ pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
         (true, _) => 78.,
         (false, Phase::Note(_)) => 13. + 48.,
         (false, Phase::Error(_)) => 13. + 48. + 8. + 27.,
-        (false, Phase::Opening | Phase::Listening { .. }) => 13. + 3. * 27. + 2. * 8.,
+        (false, Phase::Opening | Phase::Listening { .. }) => 13. + 3. * 27. + 2. * 8. + extra,
     }
 }
 
@@ -146,7 +152,48 @@ impl Refusal {
 const UPLOADING: &str = "Uploading the recording…";
 
 const CANCEL_HINT: &str = "Keep holding and press any other key to cancel.";
+const NOT_SAVED: &str = "Not saved. Quitting loses this recording.";
 const HINT_LINE: f32 = 17.;
+
+/// A separate live status. Its name and value stay the same even if a permission request makes the visible
+/// warning shorter. Changing the readiness text instead would announce Listening again (R-EF4P7).
+#[derive(IntoElement)]
+struct SaveWarning {
+    compact: bool,
+    ink: theme::Token,
+}
+
+impl RenderOnce for SaveWarning {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from("voice-not-saved");
+        let warning = announced(
+            div()
+                .id(id.clone())
+                .role(Role::Status)
+                .aria_label(NOT_SAVED)
+                .aria_value(NOT_SAVED),
+            Live::Polite,
+        )
+        .font_family(crate::assets::UI_FONT)
+        .text_color(theme::color(self.ink))
+        .text_size(metrics::TEXT_SM)
+        .line_height(px(HINT_LINE))
+        .text_center();
+        if self.compact {
+            components::with_hover_help(
+                warning.flex_none().child("Not saved"),
+                &id,
+                &HoverHelp::tooltip(NOT_SAVED),
+                false,
+                None,
+                window,
+                cx,
+            )
+        } else {
+            warning.w_full().min_w_0().child(NOT_SAVED)
+        }
+    }
+}
 
 /// A held modifier and the hands-free buttons are mutually exclusive.
 /// Other triggers need neither.
@@ -216,12 +263,17 @@ pub(crate) fn indicator(
         placement,
         opacity,
         audio,
+        status.not_saved,
         cx,
     )
 }
 
 /// The floating pill follows the app appearance. A direct agent's bar sits on the dark transcript
 /// in either appearance, so tint that ground with the recording state and keep the ink light.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the same rendering inputs for the live view and frozen golden scenes"
+)]
 pub(crate) fn draw(
     phase: &Phase,
     controls: Controls,
@@ -229,12 +281,20 @@ pub(crate) fn draw(
     placement: Placement<'_>,
     opacity: f32,
     audio: Option<(u64, f32)>,
+    not_saved: bool,
     cx: &App,
 ) -> Div {
     let terminal = matches!(placement, Placement::Terminal);
     let compact = matches!(placement, Placement::AboveComposer { asking: true, .. });
     let chrome = theme::palette(cx);
     let palette = if terminal { chrome } else { &theme::DARK };
+    let warning = || SaveWarning {
+        compact,
+        ink: palette.warn,
+    };
+    // Share the meter row in both modes. During a hold the hint needs the full width,
+    // and pressing a key to scroll it would cancel the recording.
+    let beside_meter = compact && not_saved;
     let (text, ink, frame) = match phase {
         Phase::Opening => ("Opening microphone…", palette.warn, Some(theme::DARK.warn)),
         Phase::Listening { .. } => ("Listening — speak now", palette.ok, Some(theme::DARK.ok)),
@@ -243,8 +303,8 @@ pub(crate) fn draw(
     };
     // A screen reader is told of the state when it changes, and of an error or note shown in its place (R-EF4P7).
     // macOS announces a value and Linux a name, so the words are both. The words stand alone here. The clock and the
-    // meter are elements of their own, so their updates are silent, and so is the cancel hint: it goes away when a tap
-    // is released, and as part of these words it would have every tap announce the same state twice.
+    // meter are elements of their own, so their updates are silent. The cancel hint and failed-save warning each
+    // have their own announcement, so a change in either can't repeat readiness.
     let readiness = announced(
         div()
             .id("voice-readiness")
@@ -282,7 +342,8 @@ pub(crate) fn draw(
                 div()
                     .id("voice-level")
                     .flex_none()
-                    .w(px(52.))
+                    // Keep the time and warning on the readiness row at the 320 px pane floor.
+                    .w(px(if beside_meter { 20. } else { 52. }))
                     .h(px(6.))
                     .rounded(px(3.))
                     .bg(theme::color(palette.border))
@@ -302,6 +363,9 @@ pub(crate) fn draw(
                     .flex_none()
                     .child(elapsed),
             );
+    }
+    if beside_meter {
+        pill = pill.child(warning());
     }
     if let Some(label) = picker {
         let picker = Picker::Recording {
@@ -357,6 +421,9 @@ pub(crate) fn draw(
             .tier(Tier::Primary)
             .on_click(|_, window, cx| controller::send(window, cx)),
         );
+    }
+    if not_saved && !compact {
+        pill = pill.child(warning());
     }
     place(pill, terminal, frame, opacity)
 }
@@ -462,7 +529,7 @@ pub(crate) fn kept_bar(
     let uploading = kept.reason.is_none();
     let reason = kept.reason.as_ref().map_or_else(
         || HostSentence::new("voice-kept-reason").text(UPLOADING),
-        |reason| reason.sentence(kept.maybe_uploaded),
+        |reason| reason.sentence(kept.maybe_uploaded, kept.incomplete),
     );
     let which = if kept.count > 1 {
         format!("1 of {} recordings", kept.count)

@@ -12049,7 +12049,7 @@ fn many_attachment_messages_leave_most_of_the_terminal_in_view(cx: &mut TestAppC
     within_its_share(&mut h, "alone");
 
     let target = h.owner.entity_id();
-    h.cx.update(|_, cx| crate::voice::controller::show_listening(target, false, cx));
+    h.cx.update(|_, cx| crate::voice::controller::show_listening(target, false, false, cx));
     settle(h.cx);
     let strip = within_its_share(&mut h, "dictating");
     let pill = test_support::bounds(h.cx, "voice-status");

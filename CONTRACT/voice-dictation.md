@@ -30,7 +30,8 @@ connection for dictation.
   elapsed time without resizing the terminal. Expose both states, and an error or note shown in their place, to
   assistive technology and announce each as it appears, without the elapsed time or the level. Only while a lone
   modifier is held to record, show, expose to assistive technology and announce once that another key cancels the
-  recording. Follow the placement, controls, motion and reduced-motion limits below.
+  recording. Follow the placement, controls, motion and reduced-motion limits below. If saving audio to disk fails while
+  recording, warn and announce it once without disturbing readiness.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
   held modifier's cancel gesture (R-6VHWT) throw speech away. Everything else that ends a recording closes the
@@ -41,10 +42,10 @@ connection for dictation.
   mic stopped.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is delivered (the
   host has the file, and it is in the agent's terminal or the session's chat draft) or the user discards it. Its session
-  shows why it was kept, its length, Send, Continue and Discard. While that isn't shown, a window notice names it; if
-  the session is gone, the notice offers to send it to the open session. A kept recording is never sent unasked; one
-  that is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until
-  then.
+  shows why it was kept, its length, Send, Continue and Discard, and warns plainly if it was recovered and audio may be
+  missing. While that isn't shown, a window notice names it and gives the same warning. If the session is gone, the
+  notice still warns and offers to send it to the open session. A kept recording is never sent unasked. One that is
+  recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until then.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If a listening microphone doesn't close
   within ten seconds of Send, send nothing, keep the recording and say so (R-3J7J9). If the upload fails, keep the
   recording with the reason, Send to retry and Discard. At ten minutes of audio send automatically and tell the user.
@@ -173,6 +174,10 @@ it appears. While a lone modifier is held to record, show and expose to assistiv
 cancels the recording. Show this hint only during that hold. In both states, center “Keep holding and press any other
 key to cancel.” below the microphone row without taking focus. Wrap the hint when needed.
 
+If the recording can't be saved to disk while it goes on, show an amber warning in the indicator that quitting loses it,
+without resizing the terminal. Expose it as a status of its own (`Role::Status`) and announce it once, without
+announcing readiness again.
+
 In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
 bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
 a directly integrated agent show the status above the composer in normal flow. Show the input, elapsed seconds and RMS
@@ -181,6 +186,9 @@ without taking focus. Use the shared one-second clock for elapsed time. Animate 
 times a second, and stay static under reduced motion.
 
 enforced_by: check:scripts/test-install-sh.sh,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_append_warns_now_and_after_recovery,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_recording_save_warning_leaves_room_for_answers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_recording_save_warning_fits_before_and_during_a_request,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_hint_follows_the_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
@@ -283,8 +291,14 @@ on their Send sends the recording (accepted).
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
 Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
-recording, go on in memory and say that quitting loses it. Uninstall keeps recordings with other user data (R-S2GM6). A
-settings export never includes them (R-GTD84).
+recording, go on in memory and say that quitting loses it.
+
+A later start has only what was saved. If Farhelm closed before the recording stopped, or a part couldn't be saved, the
+bar and the window notice (also the one for a session that is gone) say plainly that the end or a part may be missing. A
+normal stop afterwards, or Continue, doesn't take that warning away. A disk that takes nothing more can't record that a
+part is missing, so then the warning may be absent (accepted, R-DCCV6).
+
+Uninstall keeps recordings with other user data (R-S2GM6). A settings export never includes them (R-GTD84).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
@@ -301,6 +315,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_n
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_audio_waits_without_a_limit,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_for_the_connection,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_start_offers_what_a_crash_cut_off,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_late_read_puts_the_bar_on_screen,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_append_warns_now_and_after_recovery,
+test:crates/gui/farhelm-gui/src/voice/notice.rs::a_gone_session_still_warns_about_missing_audio,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switching_sessions_keeps_the_speech_where_it_belongs,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recovery_card_leaves_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_set_returns_on_the_main_tab_once_its_choice_is_forgotten,

@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::controller;
-use super::files::Stopped;
+use super::files::{MISSING_AUDIO, Stopped};
 use super::recordings::{self, RecordingId, Waiting};
 use crate::components::{Banner, Button, HoverHelp, Role};
 use crate::focus::Mark;
@@ -39,6 +39,7 @@ pub struct KeptRecording {
     title: Option<HostText>,
     length: Duration,
     saved: bool,
+    incomplete: bool,
     place: Place,
 }
 
@@ -75,6 +76,7 @@ impl KeptRecording {
             title: Some(HostText::from_host(title)),
             length: Duration::from_secs(42),
             saved,
+            incomplete: false,
             place,
         };
         [
@@ -129,7 +131,9 @@ impl KeptRecording {
                 };
                 sentence
                     .text(format!(" ({length}) {kept} "))
-                    .line(&Line::Sentence(reason.sentence(*maybe_uploaded)))
+                    .line(&Line::Sentence(
+                        reason.sentence(*maybe_uploaded, self.incomplete),
+                    ))
             }
             Place::Gone { .. } => {
                 let kept = if self.saved {
@@ -137,13 +141,18 @@ impl KeptRecording {
                 } else {
                     "is not saved and will be lost if Farhelm quits."
                 };
-                match &self.title {
+                let sentence = match &self.title {
                     Some(_) => named(sentence.text("The session"))
                         .text(format!(" is gone. Its voice recording ({length}) {kept}")),
                     // With no name to go by, "the session" would read as the one on screen.
                     None => sentence.text(format!(
                         "The session for a voice recording ({length}) is gone. The recording {kept}"
                     )),
+                };
+                if self.incomplete {
+                    sentence.text(MISSING_AUDIO)
+                } else {
+                    sentence
                 }
             }
         }
@@ -368,6 +377,7 @@ fn wanted(cx: &App) -> Vec<KeptRecording> {
 fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptRecording> {
     let Waiting {
         id,
+        incomplete,
         session: key,
         title,
         reason,
@@ -396,6 +406,7 @@ fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptR
     };
     Some(KeptRecording {
         id,
+        incomplete,
         title: (!title.is_empty()).then(|| HostText::from_host(title)),
         length,
         saved,
@@ -429,6 +440,21 @@ mod tests {
         assert_eq!(label("docs").accessible_name(), "Send to \"docs\"");
     }
 
+    /// A gone session has no bar and the notice omits the stop reason. A recovered gap still matters,
+    /// even if the user continued and the new audio couldn't be saved either.
+    #[test]
+    fn a_gone_session_still_warns_about_missing_audio() {
+        for mut kept in KeptRecording::samples().into_iter().skip(1) {
+            assert!(!kept.sentence().accessible_name().contains("may be missing"));
+            kept.incomplete = true;
+            assert!(
+                kept.sentence()
+                    .accessible_name()
+                    .ends_with("Part of the recording may be missing.")
+            );
+        }
+    }
+
     /// A host's right-to-left error must not reorder the notice's own words, which say whether sending again may add a
     /// second copy (R-V21EK). The error reaches the notice through the bar's sentence, so flattening that on the way
     /// would lose the isolation without anything looking wrong in left-to-right text.
@@ -436,6 +462,7 @@ mod tests {
     fn a_hosts_error_stays_isolated_from_our_words() {
         let error = "\u{5d4}\u{5d3}\u{5d9}\u{5e1}\u{5e7} \u{5de}\u{5dc}\u{5d0}";
         let mut kept = KeptRecording::samples()[0].clone();
+        kept.incomplete = true;
         kept.place = Place::Session {
             key: "a".into(),
             reason: Stopped::UploadUnclear(error.into()),
@@ -445,6 +472,11 @@ mod tests {
         let sentence = kept.sentence();
         let drawn = sentence.drawn_text();
         assert!(paints_isolated(&drawn, error), "{drawn:?}");
+        assert!(
+            sentence
+                .accessible_name()
+                .contains("Part of the recording may be missing.")
+        );
         assert!(
             sentence
                 .accessible_name()

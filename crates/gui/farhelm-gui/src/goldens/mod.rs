@@ -1559,7 +1559,7 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "voice-input",
-        size: (640., 710.),
+        size: (640., 870.),
         draw: voice_input,
         setup: no_setup,
     },

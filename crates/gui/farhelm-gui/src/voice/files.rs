@@ -26,6 +26,9 @@ use crate::host_text::{HostSentence, HostText};
 /// leaves files with any other version alone, since a newer app may still want them.
 const VERSION: u32 = 1;
 
+/// Also used when the session is gone and the notice gives no stop reason.
+pub(super) const MISSING_AUDIO: &str = " Part of the recording may be missing.";
+
 /// Why a recording is waiting for the user. Stored, so a restart can still give the reason. Names are part of the file
 /// format.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -99,10 +102,12 @@ impl Stopped {
     /// The bar's first line. A host can have written part of it, so it stays a sentence until it is drawn: escaped
     /// (R-07RYQ), and isolated from our own words, which right-to-left text would otherwise reorder (R-V21EK).
     ///
-    /// With `maybe_uploaded` it ends in the warning about a second copy, whatever the reason. Every surface that shows
-    /// a reason goes through here, so none can leave the warning out.
-    pub(crate) fn sentence(&self, maybe_uploaded: bool) -> HostSentence {
-        let sentence = self.reason();
+    /// Keep the warnings independent. A recovered recording can both lack audio and have a copy on the host.
+    pub(crate) fn sentence(&self, maybe_uploaded: bool, incomplete: bool) -> HostSentence {
+        let mut sentence = self.reason();
+        if incomplete && *self != Self::Closed {
+            sentence = sentence.text(MISSING_AUDIO);
+        }
         // The cut-off upload has a sentence of its own for it.
         if maybe_uploaded && *self != Self::UploadUnknown {
             return sentence.text(
@@ -157,7 +162,7 @@ impl Stopped {
             Self::AgentEnded => "Recording stopped because the agent ended.",
             Self::Disconnected => "Recording stopped because the session disconnected.",
             Self::Suspended => "Recording stopped because the host was suspended.",
-            Self::Closed => "Farhelm closed while you were recording.",
+            Self::Closed => "Farhelm closed while you were recording, so the end may be missing.",
         };
         sentence.text(words)
     }
@@ -215,6 +220,10 @@ pub(crate) struct Description {
     /// `None` while recording, which after a quit or crash is all that is left to say so. During an upload it already
     /// holds what a start would have to say if Farhelm went away right then.
     pub stopped: Option<Stopped>,
+    /// A gap may outlive the reason for stopping. Only the copy on disk gets this flag on a write failure:
+    /// this run still has every sample in memory (R-37E83).
+    #[serde(default)]
+    pub incomplete: bool,
     /// The copy on a host, if a finished upload has made one of exactly this audio.
     #[serde(default)]
     pub uploaded: Option<HostCopy>,
@@ -237,6 +246,7 @@ impl Description {
             preamble,
             started_at,
             stopped: None,
+            incomplete: false,
             uploaded: None,
             maybe_uploaded: false,
             gone: false,
@@ -381,7 +391,11 @@ impl Folder {
         if samples.is_empty() {
             return Err(io::Error::other("it has no audio"));
         }
-        description.stopped.get_or_insert(Stopped::Closed);
+        // An older app may already have written the inferred reason back. Either way, keep the warning
+        // even if Continue replaces that reason.
+        if *description.stopped.get_or_insert(Stopped::Closed) == Stopped::Closed {
+            description.incomplete = true;
+        }
         Ok(Found {
             id,
             description,
