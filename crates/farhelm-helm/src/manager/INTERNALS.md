@@ -65,8 +65,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-8G6T1: Version-skewed entries are re-probed on the 45-second cadence, so an upgraded host resurfaces by itself.
 - R-Y54PP: Identity-mismatch, duplicate, ownership refusal and sign-in needed are never re-probed on a timer; they wait
   for a user action.
-- R-D77PC: One connection attempt has a 20-second budget covering the transport, recording that credential cleanup is
-  due before a take-over (R-VFXDK), hellos, identity recording and the browser-link setting.
+- R-D77PC: One connection attempt has a 20-second budget covering recording that credential cleanup is due before a
+  take-over (R-VFXDK), the transport, hellos, identity recording and the browser-link setting.
 - R-6Y9YG: An expired ordinary attempt names the last observed connection stage; the ladder and re-probe cadence carry
   on as for any failure.
 - R-Z4DX3: Stage evidence is kept outside the cancelled attempt; local socket, waiting for hello and final setup are
@@ -322,7 +322,9 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_d
 
 ### R-D77PC: The per-attempt budget
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::a_peer_that_accepts_and_never_says_hello_still_advances_the_ladder
+enforced_by:
+test:crates/farhelm-helm/src/manager.rs::a_peer_that_accepts_and_never_says_hello_still_advances_the_ladder,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_deadline_reports_the_unfinished_cleanup_note
 
 ### R-6Y9YG: An expired attempt is an ordinary failure
 

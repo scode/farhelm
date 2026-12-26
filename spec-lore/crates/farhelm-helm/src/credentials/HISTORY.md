@@ -44,6 +44,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   plan `credential-delivery-follow-ups` keeps Codex's stamp for Setup (R-WPGZ2). Clearing Claude's still forces the next
   connection to reconcile both agents (R-0FYHC).
 
+- 2026-12-26 (R-VFXDK, R-D77PC): the maintainer chose to record cleanup before opening the supervisor connection so
+  Hosts can distinguish a failed local save from an SSH failure. A host that turns out to be unreachable can now cost
+  one repeated delivery. SSH may already have run for sign-in or a status check. Source: planning of
+  `credential-delivery-follow-ups`.
+
 - 2026-12-24 (R-S8F1D): the maintainer accepted that containers dropped by **Forget this host** keep their delivered
   credentials, perhaps for good. Farhelm cannot reach a machine that is gone, and the question says to revoke them where
   they came from. Source: planning of `containers-leave-nothing-behind`.

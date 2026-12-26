@@ -981,12 +981,12 @@ impl CredentialDelivery {
     }
 
     /// Record durably that `row`'s credential files need cleaning up. Must
-    /// succeed before a hello asks to take the host over from another helm
-    /// (R-VFXDK); on an error the caller sends no such hello.
+    /// succeed before the supervisor connection for a take-over opens
+    /// (R-VFXDK). A failure leaves the approval in place for Retry.
     ///
-    /// The supervisor commits the new owner before it answers, and no later
-    /// hello carries the approval. So anything recorded after the hello could
-    /// be lost to a quit, a crash or a lost reply, and this helm would then
+    /// The supervisor commits the new owner before it answers. Anything
+    /// recorded only after the hello could therefore be lost to a quit,
+    /// a crash or a lost reply, and this helm would then
     /// trust stamps the other helm had made untrue. Recording it for a
     /// take-over that never happens costs one repeated delivery, or two
     /// needless removals on the local host.
@@ -1005,6 +1005,15 @@ impl CredentialDelivery {
             }
             None => self.write_local_cleanup_due(row, true, guard).await,
         }
+        // An earlier attempt may have reached the supervisor and lost its
+        // reply. Only this attempt is known to have stopped before the dial.
+        .map_err(|_| {
+            "Farhelm couldn't record locally that credentials need cleanup, so this take-over \
+             attempt stopped before contacting this host's supervisor. Retry or the next connection \
+             attempt will continue the take-over without asking you again unless Farhelm restarts \
+             or this host's connection settings change."
+                .to_owned()
+        })
     }
 
     /// Remove both credential files from the local host if a take-over left
