@@ -14,7 +14,8 @@
 //! size or a listener while no request waits and no late-answer notice shows. Its own state is only what the user did
 //! there: which request they chose to read, what belongs to the card that is open ([`OpenCard`]), the answer bar's
 //! pause ([`Arming`]), which it starts again whenever what it shows changes or the bar is drawn somewhere else
-//! ([`BarWatch`]), and why the card's last action opened nothing.
+//! ([`BarWatch`]), why the card's last action opened nothing, and which Add host dialog a card opened last
+//! ([`OpenedAddHost`]).
 //!
 //! Placement follows the old layout script, from two elements other views draw ([`Anchors`]): the main pane, and the
 //! open session's terminal area, below its tabs and top lines. The region is as wide as the card and centered in the
@@ -46,7 +47,7 @@ use super::tunnel;
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::add::NotOpened;
+use crate::hosts::add::{ANOTHER_REQUEST_OPEN, NotOpened};
 use crate::layers::{self, Anchor};
 use crate::notices::{self, Notice};
 use crate::operations::OpKey;
@@ -314,9 +315,29 @@ struct Refused {
     id: String,
     /// The words, drawn on the card's refusal line like the helm's.
     words: HostText,
-    /// The words say that another tunnel action is in progress, which is true only while a tunnel warning is open.
-    /// Once none is, the entry is dropped ([`Region::drop_settled_refusal`]).
-    about_open_warning: bool,
+    /// How long the words stay true. Once they are not, the entry is dropped ([`Region::drop_settled_refusal`]).
+    holds: Holds,
+}
+
+/// How long a card's own refusal line stays true without another press.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// Until the next press on a card, which answers afresh.
+    UntilPressed,
+    /// While a tunnel warning is open: the words say that another tunnel action is in progress.
+    WhileWarningOpen,
+    /// While the open Add host dialog answers another waiting request ([`Region::dialog_answers_a_waiting_request`]).
+    /// The words send the user to that dialog, and would send them to a finished request once they did as told.
+    WhileOtherRequestOpen,
+}
+
+/// The Add host dialog a card opened last, so that a later press on a card can tell whose request the open dialog is
+/// ([`Region::add_host_not_opened`]). Kept after the dialog closed: its layer then no longer counts as open, and layer
+/// ids are never reused, so nothing has to clear it.
+struct OpenedAddHost {
+    /// The request the dialog answers.
+    id: String,
+    layer: layers::LayerId,
 }
 
 /// What belongs to the card that is open and to no other. Opening another request's card starts all of it afresh, so
@@ -357,8 +378,10 @@ pub struct Region {
     tunnel: TunnelOffer,
     /// Why the card's last action came to nothing (Add host: another dialog is open, or another host change is in
     /// progress; Tunnel and open: a tunnel warning is already up), shown on that request's card until the next press,
-    /// and in the last case only until the warning closes.
+    /// or only as long as the words stay true ([`Holds`]).
     refused: Option<Refused>,
+    /// The Add host dialog a card opened last, `None` before the first.
+    add_host: Option<OpenedAddHost>,
     /// What a dialog opened from a card names as where focus returns when nothing held focus at the press; a click on
     /// the card's button doesn't focus it (R-EN4P4). Never drawn, so closing falls back to what held focus when the
     /// dialog opened, or to the focus coordinator's recovery.
@@ -393,6 +416,7 @@ impl Region {
             arming,
             tunnel,
             refused: None,
+            add_host: None,
             home: cx.focus_handle(),
             list_scroll: gpui::ScrollHandle::new(),
             region_scroll: gpui::ScrollHandle::new(),
@@ -472,21 +496,33 @@ impl Region {
         open.reveal_copy_id = open.copy_id.is_focused(window);
     }
 
-    /// Drop "Another tunnel action is already in progress" once no tunnel warning is open: it is about that warning and
-    /// goes away with it. Left up, it would be false after Cancel, and after Allow it would hide why the helm refused
-    /// the answer.
+    /// Drop a refusal line about something open once that has closed ([`Holds`]). "Another tunnel action is already in
+    /// progress" goes away with the tunnel warning: left up, it would be false after Cancel, and after Allow it would
+    /// hide why the helm refused the answer. The line about another request's dialog goes once that
+    /// request no longer waits or its dialog closed.
     ///
-    /// The entry is removed and not just left undrawn, because the next warning, about something else, would bring it
-    /// back. Closing a layer draws the window again, so doing this as the region is drawn is soon enough.
+    /// The entry is removed and not just left undrawn, because the next warning or dialog, about something else, would
+    /// bring it back. Closing a layer or losing a request draws the region again, so doing this as it is drawn is soon
+    /// enough.
     fn drop_settled_refusal(&mut self, window: &Window, cx: &App) {
-        if self
-            .refused
-            .as_ref()
-            .is_some_and(|refused| refused.about_open_warning)
-            && !layers::above_approval_region_open(window, cx)
-        {
+        let settled = match self.refused.as_ref().map(|refused| refused.holds) {
+            None | Some(Holds::UntilPressed) => false,
+            Some(Holds::WhileWarningOpen) => !layers::above_approval_region_open(window, cx),
+            Some(Holds::WhileOtherRequestOpen) => {
+                !self.dialog_answers_a_waiting_request(window, cx)
+            }
+        };
+        if settled {
             self.refused = None;
         }
+    }
+
+    /// Whether a card's Add host dialog is open whose request still waits, so that closing the dialog denies the
+    /// request (R-DJJX6). A dialog whose Allow was accepted can outlive its request, and closing it denies nothing.
+    fn dialog_answers_a_waiting_request(&self, window: &Window, cx: &App) -> bool {
+        self.add_host.as_ref().is_some_and(|opened| {
+            layers::is_open(opened.layer, window, cx) && super::waiting(&opened.id, cx)
+        })
     }
 
     /// The expanded card for `approval`, one of `waiting` requests, in a region at `place`.
@@ -599,13 +635,20 @@ impl Region {
                 };
                 let opener = window.focused(cx).unwrap_or_else(|| self.home.clone());
                 let refused =
-                    crate::hosts::add::open_for_agent(request, &opener, &mark, window, cx)
-                        .err()
-                        .and_then(NotOpened::reason);
-                self.refused = refused.map(|words| Refused {
+                    match crate::hosts::add::open_for_agent(request, &opener, &mark, window, cx) {
+                        Ok(layer) => {
+                            self.add_host = Some(OpenedAddHost {
+                                id: id.clone(),
+                                layer,
+                            });
+                            None
+                        }
+                        Err(why) => self.add_host_not_opened(why, &id, window, cx),
+                    };
+                self.refused = refused.map(|(words, holds)| Refused {
                     id,
                     words: HostText::from_host(words),
-                    about_open_warning: false,
+                    holds,
                 });
             }
             (_, ApprovalAnswer::TunnelAndOpen) => {
@@ -617,7 +660,10 @@ impl Region {
                         self.refused = pressed.reason().map(|words| Refused {
                             id,
                             words: HostText::from_host(words),
-                            about_open_warning: pressed == tunnel::Pressed::AnotherTunnelAction,
+                            holds: match pressed {
+                                tunnel::Pressed::AnotherTunnelAction => Holds::WhileWarningOpen,
+                                _ => Holds::UntilPressed,
+                            },
                         });
                     }
                     Err(not_started) => {
@@ -634,6 +680,41 @@ impl Region {
             }
         }
         cx.notify();
+    }
+
+    /// What request `id`'s card says when its Add host dialog did not open because of `why`, and how long that holds.
+    /// `None` is for nothing.
+    ///
+    /// [`NotOpened::reason`] tells the user to close the dialog in the way. When that dialog answers a request,
+    /// closing it answers Deny (R-DJJX6), so following that advice would end a request the user never meant to refuse.
+    /// So with this request's own dialog open, the press says nothing (R-G4PW5): the user has what they asked for. A
+    /// double click on the button is enough to get here, since the card stays usable above the dialog. With another
+    /// request's dialog open, the card says to finish that one. A dialog whose request no longer waits, after an
+    /// accepted Allow, denies nothing on closing, so the ordinary words are right there.
+    fn add_host_not_opened(
+        &self,
+        why: NotOpened,
+        id: &str,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(&'static str, Holds)> {
+        let ordinary = why.reason().map(|words| (words, Holds::UntilPressed));
+        if why != NotOpened::AnotherDialog {
+            return ordinary;
+        }
+        // The request's own dialog counts whether or not the request still waits: the helm can have taken its Allow
+        // while the dialog's probe runs, and the user is still looking at what they asked for.
+        let own = self
+            .add_host
+            .as_ref()
+            .is_some_and(|opened| opened.id == id && layers::is_open(opened.layer, window, cx));
+        if own {
+            None
+        } else if self.dialog_answers_a_waiting_request(window, cx) {
+            Some((ANOTHER_REQUEST_OPEN, Holds::WhileOtherRequestOpen))
+        } else {
+            ordinary
+        }
     }
 
     /// The other waiting requests, as headers that open their card (`.approval-waiting-list`): about three show, and

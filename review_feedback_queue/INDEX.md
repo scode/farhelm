@@ -1610,10 +1610,6 @@ consequences.
   `URLS` (`farhelm-grid-model/src/links.rs:23`) allows `*`, so clicking `**https://example.test/a**` opens `.../a*`, and
   a bold `http://localhost:5173` is not a link.
 
-- [`review-host-double-click-advises-denying.md`](review-host-double-click-advises-denying.md) — A second press on
-  Review host… tells the user to close the open Add host dialog and try again, but that dialog is the request's own and
-  closing it denies the request (`approvals/region.rs:369`).
-
 - [`suspended-card-golden-readiness-check-inert.md`](suspended-card-golden-readiness-check-inert.md) — Test harness:
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).
