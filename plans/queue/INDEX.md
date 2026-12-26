@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [in-flight a5080c] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
-- [complete] `grant-reach.md` — Explain where Always allow applies.
+- [landing b3d3a4] `grant-reach.md` — Explain where Always allow applies.
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `settings-consent.md` — Keep explanations separate from consent.
 - [complete] `interrupt-jobs.md` — Explain which commands Stop can end.
