@@ -317,8 +317,8 @@ fn step_of(step: BuildStep) -> String {
 /// new one replaces it. A running or interrupted build, and anything that still awaits deletion, show even after a base
 /// change. A save never replaces the current snapshot, so a changed base or package list warns until a successful build
 /// records it; packages count as unchanged in any order. A base the snapshot's provider cannot run says so and offers
-/// no build, since the helm would refuse it. When the snapshot was built is written to the minute in `zone`, the
-/// viewer's local time, as the old row wrote it in UTC.
+/// no build, since the helm would refuse it; the warnings then leave out the advice to rebuild. When the snapshot was
+/// built is written to the minute in `zone`, the viewer's local time, as the old row wrote it in UTC.
 pub(super) fn snapshot_status(
     view: &RecipeView,
     details: &TensorlakeRecipeDetails,
@@ -326,6 +326,7 @@ pub(super) fn snapshot_status(
     zone: Zone,
 ) -> SnapshotStatus {
     let mut lines = Vec::new();
+    let rebuildable = snapshot_place_runs(view);
     if let Some(snapshot) = &details.snapshot {
         let mut built = vec![Words::App(format!(
             "Snapshot built {}",
@@ -348,7 +349,11 @@ pub(super) fn snapshot_status(
             lines.push(Line::app(
                 "base",
                 Tone::Warning,
-                "Base changed since this snapshot was built; rebuild it to apply the change",
+                if rebuildable {
+                    "Base changed since this snapshot was built; rebuild it to apply the change"
+                } else {
+                    "Base changed since this snapshot was built"
+                },
             ));
         }
         let mut wanted = view.packages.clone();
@@ -359,7 +364,11 @@ pub(super) fn snapshot_status(
             lines.push(Line::app(
                 "packages",
                 Tone::Warning,
-                "Packages changed since this snapshot was built; rebuild it to apply them",
+                if rebuildable {
+                    "Packages changed since this snapshot was built; rebuild it to apply them"
+                } else {
+                    "Packages changed since this snapshot was built"
+                },
             ));
         }
         if let Some(words) = view
@@ -418,7 +427,7 @@ pub(super) fn snapshot_status(
              when you delete the recipe.",
         ));
     }
-    if !snapshot_place_runs(view) {
+    if !rebuildable {
         lines.push(Line::app(
             "unsupported",
             Tone::Warning,

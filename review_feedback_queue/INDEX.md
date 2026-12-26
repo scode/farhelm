@@ -1272,10 +1272,6 @@ consequences.
   hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
   finding fixed otherwise).
 
-- [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
-  (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
-  shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
-
 - [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
@@ -1500,10 +1496,6 @@ consequences.
 - [`container-delete-drops-keyboard-focus.md`](container-delete-drops-keyboard-focus.md) — Leftover container Delete and
   Refresh are drawn disabled, not busy, while a deletion runs (`settings/containers.rs:457`), so a confirmed Delete
   loses keyboard focus (`R-DK175`); the sandbox list does it right.
-
-- [`container-recipe-told-to-rebuild-snapshot.md`](container-recipe-told-to-rebuild-snapshot.md) — `snapshot_status`
-  (`settings/recipes.rs:347`) says to rebuild the Tensorlake snapshot of a recipe switched to a container image,
-  although the same row says that base can't run there and offers no rebuild.
 
 - [`recipe-line-hides-running-preparation.md`](recipe-line-hides-running-preparation.md) — While a stale container image
   is being prepared again, Settings (`recipes/places.rs`, `image_line`) still says it "runs at next launch" instead of
@@ -4617,6 +4609,10 @@ consequences.
 - [`recipe-delete-shows-no-progress.md`](recipe-delete-shows-no-progress.md) — After the user confirms Delete on a
   recipe, the editor only greys out for up to 20 seconds; the button still reads 'Delete' and no line says that a
   deletion is running (`settings/recipes/editor.rs:745`).
+
+- [`container-recipe-told-to-rebuild-snapshot.md`](container-recipe-told-to-rebuild-snapshot.md) — After a recipe's base
+  is changed to a container image, the Tensorlake snapshot built for the old base stays in the account, and only
+  deleting the recipe or another paid build removes it.
 
 - [`leftover-build-cleanup-no-retry.md`](leftover-build-cleanup-no-retry.md) — When deleting an old build sandbox or
   snapshot fails, the recipe row says so in quiet text without mentioning cost, and the only remedies are another billed
