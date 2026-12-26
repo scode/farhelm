@@ -34,7 +34,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `claude-endpoint.md` — Use the Claude Code connection you chose.
 - [pending] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
 - [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
-- [pending] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
+- [in-flight 8e6896] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
 - [complete] `expired-signin.md` — Keep password typing away from the terminal.
 - [complete] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
