@@ -1905,9 +1905,8 @@ consequences.
   recipe is being rebuilt waits for the rebuild and fails if it fails. The previous image still works and launching
   again would use it, but the error does not say so.
 
-- [`download-has-no-progress-or-cancel.md`](download-has-no-progress-or-cancel.md) — A download of up to 100 MB shows
-  only "Downloading…": no file name, size or progress, and no way to cancel, so a slow link looks the same as a stuck
-  one and a wrong click cannot be stopped.
+- [`download-has-no-progress-or-cancel.md`](download-has-no-progress-or-cancel.md) — "Copying…" names no file, and a
+  file read for a copy or download can wait indefinitely on a stalled network mount.
 
 - [`uploaded-path-joins-typed-word.md`](uploaded-path-joins-typed-word.md) — Farhelm types an attached file's path with
   a space after it but none before, so "look at" becomes "look at/home/…", and a slow upload can land in the middle of a

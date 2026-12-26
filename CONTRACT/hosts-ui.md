@@ -42,8 +42,9 @@ itself in the session-list part.
   hosts.
 - R-RAXFJ: The rail scrolls independently while Hosts, Settings and Help stay reachable at its foot.
 - R-QVCRM: While the downloads list (R-XWERQ) has an entry or is open, the rail shows a Downloads button between the
-  notices bell and the metered count, with the number of running downloads if there are any. Otherwise the button is
-  absent. Its hover help and accessible name say how many are running.
+  notices bell and the metered count, with the running count if any. Otherwise the button is absent. A red badge counts
+  waiting failures beside the running count when expanded and in its place when collapsed. With only saved results
+  waiting, the button shows no count. Hover help and the accessible name give running, saved and failed counts.
 - R-K8ZS0: Between the notices bell and Hosts the rail counts registered metered environments running or possibly
   billing. It hides zero and warns in amber for uncertain state, failed deletion or a connected host reporting zero
   sessions on a successful refresh. Hover and the accessible name explain the count and flag a failed registry refresh.
@@ -314,9 +315,10 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_long_host_lis
 
 ### R-QVCRM: The Downloads button
 
-The button has a label when expanded (R-S9E1X).
+The button has a label when expanded (R-S9E1X). The red badge gives the number of failures beside the running count when
+expanded and in its place when collapsed. With only saved results waiting, the button shows no count.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::only_failed_saves_have_a_badge_and_red_edge,
 test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::the_last_row_leaves_the_panel_and_its_anchor_until_close,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::downloads_fit_above_metered_hosts_in_both_rail_widths
 

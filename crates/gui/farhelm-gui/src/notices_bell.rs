@@ -122,6 +122,9 @@ const ENTRY_TEXT: f32 = 13.;
 /// The width of a new entry's red edge (`.session-bell-entry`'s `border-left`).
 const NEW_EDGE: f32 = 3.;
 
+/// Downloads needs the bottom inset to tell whether the last line of a long result is visible.
+pub(crate) const ENTRY_PADDING_Y: f32 = 6.;
+
 // ---- What the bell and the list say -------------------------------------------------------------------------------
 
 /// Whether `notification` is unread under the helm's read mark `read_through`: unresolved and newer than the mark.
@@ -873,8 +876,7 @@ pub(crate) fn entry_frame(
             div()
                 .w(px(panel_width - 2. - NEW_EDGE))
                 .flex_none()
-                .pt(px(6.))
-                .pb(px(6.))
+                .py(px(ENTRY_PADDING_Y))
                 .pl(px(8.))
                 .pr(px(11.))
                 .child(content),

@@ -207,8 +207,8 @@ input (R-FV5SS).
 
 Why: a failure is the user's only explanation for a transfer that did nothing, and a later success fading it away left
 none; a blank line while a save runs reads as nothing in progress. A hidden success's work is still done: the file is in
-Downloads, or the contents are on the clipboard; a hidden skipped notice loses only the news that the copy stood down
-for a newer one (R-1JGRX).
+Downloads and its result waits in the downloads list (R-9XT34), or the contents are on the clipboard. A hidden skipped
+notice loses only the news that the copy stood down for a newer one (R-1JGRX).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::cancel_restores_copy_progress_with_or_without_another_save,

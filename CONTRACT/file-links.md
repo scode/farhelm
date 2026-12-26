@@ -70,13 +70,16 @@ ideographic and full-width marks that end a printed path or web address.
 - R-XWERQ: One list, reachable by pointer and keyboard from any session or tab, shows each running download's file, any
   nonempty session title, bytes received and, when known, the total with a thin progress bar. Cancel acts immediately
   without asking, stops only that download and leaves no partial file (double-click and completion race in detail). Once
-  the whole file arrives, "Saving…" replaces Cancel.
+  the whole file arrives, "Saving…" replaces Cancel. Waiting results (R-9XT34) show the file, any nonempty session title
+  and the saved path or failure reason. They survive a reset but not Quit and stay until they move to a notice or the
+  user closes the list after they came into view.
 - R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure names the
   file and stays until the next click or download there, or moves to a notice when the unreachable-host card goes up. A
   download goes on after its session is left or its tab closed (Cancel in the downloads list, which reports nothing,
   Quit and a window reset still end it). If the terminal or chat it was started in isn't the one shown when it ends, or
   is dimmed under that card, a notice that stays until dismissed names the file and, when it has a nonempty title, the
-  session, and says where the file was saved or why it failed.
+  session, and says where the file was saved or why it failed. A result that got no notice and that the user may have
+  missed (cases in detail) waits in the downloads list (R-XWERQ).
 - R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
   shared list and still matches the extension disclosed at hover (defaults and conditions in detail).
 - R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
@@ -396,7 +399,14 @@ offered until the whole file has arrived. After that the row says "Saving…", a
 total is what the host reported, and a file that changes while it is read can pass it. Accepted gap: a Cancel pressed
 just as the file finishes arriving can leave the finished file in Downloads with nothing said.
 
-enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::the_row_and_cancel_name_the_escaped_file,
+A waiting result names the file and, when it has a nonempty title, the session, and says where the file was saved or why
+it failed. One that was never scrolled into view, or that arrived after the list was last drawn, stays for next time. A
+close the user didn't make, such as a window reset, removes none. Waiting results survive a window reset (R-TQH4R) but
+not Quit.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::closing_clears_only_results_brought_into_view,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_result_arriving_after_the_last_frame_waits_for_next_time,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::the_row_and_cancel_name_the_escaped_file,
 test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
 test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::only_the_bar_is_clamped_to_the_reported_size,
 test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_focused_cancel_disappearing_returns_focus_to_the_panel,
@@ -406,7 +416,7 @@ test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_keyboard_user_can_s
 ### R-9XT34: Download status
 
 A terminal's saves and its contents copy share one status line (R-GJ3JZ): a success that finishes while a failure shows
-is not shown.
+is not shown there.
 
 A terminal or chat under the unreachable-host card (R-WHJ9X) draws no status line. A download's failure that is on the
 line when the card goes up moves to a notice, and so does each one that a newer failure replaced there: a host that
@@ -414,7 +424,15 @@ drops away usually fails all its downloads just before.
 
 A cancelled download reports no outcome, neither on the line nor in a notice. What the line says then is R-GJ3JZ's.
 
-enforced_by:
+A result waits in the downloads list when it gets no notice and Farhelm's window was inactive or a dialog was open over
+it when it ended, or another result kept it off the line or replaced it there before it had faded or been pressed away.
+A failure that moves to a notice when the card goes up leaves the list. A cancelled download leaves no result there
+either.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_in_an_inactive_window_waits_past_the_fade,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_behind_settings_waits,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_replaced_save_and_one_behind_a_failure_both_wait,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_result_seen_before_replacement_stays_seen,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::cancel_from_another_session_abandons_only_its_save,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::cancelling_a_chats_save_clears_its_line_without_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download,

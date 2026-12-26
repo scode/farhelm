@@ -38,6 +38,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's
   approval of the `dictation-kept-recording-follow-ups` plan.
 
+- 2026-12-26 (R-9XT34, R-TQH4R, R-XWERQ, R-QVCRM) The maintainer kept the background download notices agreed on
+  2026-12-24. Results the user may have missed without a notice wait in Downloads. They survive a reconnect, extending
+  the reset decision of 2026-11-12. The mockup shows the final saved name or the failed file and reason, with a red
+  badge for waiting failures. The maintainer declined both replacing notices and keeping only running downloads while
+  pausing the fade in an inactive window.
+
 - 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
   the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm

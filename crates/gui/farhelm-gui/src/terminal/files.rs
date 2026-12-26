@@ -68,9 +68,9 @@ use farhelm_helm_client::{FileStat, TransferError, Transfers};
 use farhelm_input_mapping::Platform;
 use farhelm_proto::{DownloadFileInfo, DownloadFileStatus};
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, Modifiers,
-    ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Task, Window,
-    div, px,
+    AnyElement, AnyWindowHandle, App, Context, FontWeight, InteractiveElement, IntoElement,
+    Modifiers, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Task,
+    Window, div, px,
 };
 
 use super::disclosure::{self, Drawn, Hidden};
@@ -364,13 +364,15 @@ impl FileLinks {
     /// A refusal comes back as its reason, which the owner words for what the click asked for ([`Hidden::file_words`])
     /// and may have to give again for another click. If the host check no longer applies to these cells and path, or
     /// found no downloadable file (a file over the limit included), the click stays silent: no transfer and no refusal,
-    /// since a refusal's advice to hover again could not lead anywhere.
+    /// since a refusal's advice to hover again could not lead anywhere. A save checks this window's activity and
+    /// dialogs when it ends, even if another window has since taken focus (R-9XT34).
     pub(crate) fn clicked(
         &mut self,
         link: &LinkRange,
         pressed: Result<(), Hidden>,
         released: Result<(), Hidden>,
         modifiers: Modifiers,
+        window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Option<Hidden> {
         if !self.ready_for(link) {
@@ -403,7 +405,7 @@ impl FileLinks {
                     match action {
                         ClickAction::Copy => self.copy(path, size, platform, cx),
                         ClickAction::Download | ClickAction::Open => {
-                            self.download(path, can_open, action == ClickAction::Open, cx);
+                            self.download(path, can_open, action == ClickAction::Open, window, cx);
                         }
                     }
                 }

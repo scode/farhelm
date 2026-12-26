@@ -3162,7 +3162,14 @@ impl AttachedTerminal {
                 let modifiers = event.modifiers;
                 let link = LinkRange::Grid(press.link.clone());
                 self.files.update(cx, |files, cx| {
-                    files.clicked(&link, press.visibility, released, modifiers, cx)
+                    files.clicked(
+                        &link,
+                        press.visibility,
+                        released,
+                        modifiers,
+                        window.window_handle(),
+                        cx,
+                    )
                 })
             };
             let action = ClickAction::of(event.modifiers, self.platform);

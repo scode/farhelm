@@ -218,16 +218,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   also treating trailing non-whitespace bytes after a complete ordinary update on the same line as a damaged message.
   From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
 
-- **Show a compact active-downloads list with progress, Cancel, and unseen finished results.** Downloads now continue
-  after switching sessions or closing a tab, leaving no way to see whether a transfer is progressing or hung, or to
-  cancel it from another session. Add one compact, keyboard-accessible list of active downloads reachable from any
-  session or tab — showing each file's name, source session, progress (bytes received, plus total size when known), and
-  a Cancel button — staying out of the way when nothing needs attention. Also retain unseen finished and failed download
-  results in the list (including final numbered filenames and which file failed) until seen
-  (`review_feedback_queue/download-result-fades-unseen.md`; council majority 2–1, with the minority alternative of
-  keeping the list strictly to active downloads and pausing the five-second in-session fade until the window is active).
-  From plan `files-arrive-whole`. Plan: `plans/queue/active-downloads-list.md`.
-
 - **Let ordinary file uploads finish across session switches.** Downloads and dictated voice recordings now survive
   switching sessions, while ordinary file uploads are still cancelled on switch
   (`review_feedback_queue/session-switch-cancels-running-upload.md`). Let ordinary file uploads finish in the background

@@ -10,8 +10,8 @@
 //! installs its theme and the text input's actions), then the bundled fonts, then Farhelm's theme, which re-projects
 //! Kit's theme from Farhelm's tokens, then Farhelm's key bindings (after Kit's, so a deeper Farhelm context wins where
 //! both bind a key), the focus coordinator's and the layer manager's registries, the ticker, the local time zone (UTC
-//! until the host's arrives), the notice center and the local state that survives resets, and, in test builds, the
-//! render counter. Last come the desktop integration's menus, after every key binding exists, because a Mac menu reads
+//! until the host's arrives), the notice center, the selected session, waiting download results and, in test builds,
+//! the render counter. Last come the desktop integration's menus, after every key binding exists, because a Mac menu reads
 //! the shortcuts it shows once, when it is set. Then the coordinator starts following the host's answer for which
 //! controls Tab reaches, and in an agent build the ticker counts every window as active so a run under headless Mutter
 //! still animates. Kit owns the motion preference, which the ticker follows live. The app's
@@ -109,6 +109,7 @@ pub(crate) fn install_app_state(cx: &mut App) -> anyhow::Result<()> {
     local_time::install(cx);
     notices::install(cx);
     local_state::install(cx);
+    crate::store::downloads::install(cx);
     cx.set_global(voice::Recorder::default());
     voice::recordings::install(cx);
     crate::terminal::install_carried(cx);

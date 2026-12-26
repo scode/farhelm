@@ -31,6 +31,8 @@
 //! session is left or its tab closed. A save that finishes or fails while its terminal is hidden or dimmed under
 //! the unavailable card reports in a notice (R-9XT34). A failure still on the line when that card goes up moves
 //! to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
+//! A result that gets no notice can still go unread. The downloads list keeps it when the window was
+//! inactive, a dialog was open, or another result took its place on the line (R-9XT34).
 //! Cancel silently removes the save and updates any progress still showing. A reset drops the request with the
 //! generic notice alone (R-1ZM6T). Quit drops it too.
 
@@ -40,16 +42,16 @@ use std::time::Duration;
 use farhelm_helm_client::{OpenOutcome, SavedDownload, TransferError};
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, Modifiers, ParentElement, SharedString, Styled, div, px,
+    AnyElement, AnyWindowHandle, App, Context, EventEmitter, Modifiers, ParentElement,
+    SharedString, Styled, div, px,
 };
 
 use super::{FileLinks, failure};
 use crate::host_text::{HostSentence, HostText};
 use crate::notices::{self, DownloadEnd, EndedDownload, Notice, Opening};
-use crate::session;
-use crate::store::downloads::DownloadId;
+use crate::store::downloads::{DownloadId, waiting};
 use crate::terminal::disclosure::message_line;
-use crate::ticker;
+use crate::{layers, session, ticker};
 
 /// How long a successful save's line stays: the old message's five seconds.
 const SUCCESS_SHOWN: Duration = Duration::from_secs(5);
@@ -69,6 +71,9 @@ pub(super) struct Status {
     /// The failures the line replaced and the one it shows, oldest first. A host that drops away can fail all its
     /// transfers at once. The line shows only the last one, but [`FileLinks::dimmed`] reports them all.
     failures: Vec<Notice>,
+    /// A download to keep if another result replaces it. Empty for one already sent to the list,
+    /// so replacing it after the user has read it can't put it back.
+    if_replaced: Option<Rc<EndedDownload>>,
     /// Takes a success away after [`SUCCESS_SHOWN`]; dropping it, with the status, cancels that.
     _fade: Option<ticker::Deadline>,
 }
@@ -146,6 +151,7 @@ impl FileLinks {
         path: String,
         can_open: bool,
         requested: bool,
+        window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
         // A check succeeded, so the session has transfers; without them there is nothing to ask.
@@ -176,8 +182,9 @@ impl FileLinks {
                     };
                     let end = ended(saved, open, requested);
                     let ended = Rc::new(EndedDownload::new(row.file, row.title, end));
-                    let reported =
-                        files.update(cx, |files, cx| files.download_ended(row.id, &ended, cx));
+                    let reported = files.update(cx, |files, cx| {
+                        files.download_ended(row.id, &ended, window, cx)
+                    });
                     if !reported.unwrap_or(false) {
                         notices::post(Notice::DownloadEnded(ended), cx);
                     }
@@ -195,8 +202,8 @@ impl FileLinks {
         );
     }
 
-    /// The save under `id` ended. Say so on the status line if the user can see it, and return whether that was so.
-    /// Otherwise the caller reports it.
+    /// Return false when the caller owes a notice. Otherwise this terminal owns the result, even if
+    /// a failure keeps it off the line or the window is inactive.
     ///
     /// The line of a hidden tab, a parked chat or a dimmed terminal comes back with it, so a "Downloading…" that is no
     /// longer true goes even though nobody sees the line now.
@@ -204,24 +211,40 @@ impl FileLinks {
         &mut self,
         id: DownloadId,
         ended: &Rc<EndedDownload>,
+        window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> bool {
         self.downloads.remove(&id);
-        let shown = self.shown(cx);
-        if shown {
-            match ended.end() {
-                DownloadEnd::Saved { .. } => {
-                    self.show(ended.status_line(SENTENCE_ID), Leaves::Fading, cx)
-                }
-                DownloadEnd::Failed(_) => {
-                    let line = ended.status_line(SENTENCE_ID);
-                    self.show_failure(line, Notice::DownloadEnded(ended.clone()), cx);
-                }
-            }
-        } else {
+        if !self.shown(cx) {
             self.clear_finished_progress(cx);
+            return false;
         }
-        shown
+        match ended.end() {
+            DownloadEnd::Saved { .. } => {
+                if self.status_leaves() == Some(Leaves::AtPress) {
+                    keep(ended.clone(), cx);
+                    return true;
+                }
+                self.show(ended.status_line(SENTENCE_ID), Leaves::Fading, cx)
+            }
+            DownloadEnd::Failed(_) => {
+                let line = ended.status_line(SENTENCE_ID);
+                self.show_failure(line, Notice::DownloadEnded(ended.clone()), cx);
+            }
+        }
+        // The click's window can lose focus while the save runs. If we can't check it, err on
+        // the side of leaving a result the user can find.
+        let in_view = window
+            .update(cx, |_, window, cx| {
+                ticker::is_active(window, cx) && !layers::dialog_open(window, cx)
+            })
+            .unwrap_or(false);
+        if in_view && let Some(status) = &mut self.status {
+            status.if_replaced = Some(ended.clone());
+        } else {
+            keep(ended.clone(), cx);
+        }
+        true
     }
 
     /// A hidden tab can come back, and a save can be cancelled from anywhere. Replace stale progress alone,
@@ -257,6 +280,19 @@ impl FileLinks {
             return;
         };
         if !status.failures.is_empty() {
+            // This includes failures that only waited because a newer failure took the line.
+            // Move all of them in the same update, leaving no second report in the list.
+            if let Some(waiting) = waiting(cx) {
+                let ids = status
+                    .failures
+                    .iter()
+                    .filter_map(|notice| match notice {
+                        Notice::DownloadEnded(result) => Some(result.key()),
+                        _ => None,
+                    })
+                    .collect();
+                waiting.update(cx, |waiting, cx| waiting.seen(&ids, cx));
+            }
             for notice in status.failures.drain(..) {
                 notices::post(notice, cx);
             }
@@ -271,8 +307,7 @@ impl FileLinks {
 
     /// Show `line` on the status line, replacing whatever it said (and cancelling that line's fade), until it `leaves`;
     /// the owner then puts a refusal away for it ([`StatusShown`]). A success (`Leaves::Fading`) does not replace a
-    /// failure still showing: it is dropped unseen, since the failure explains something the user is still waiting to
-    /// read about and the success would have faded on its own anyway.
+    /// failure still showing. A save hidden this way goes straight to the downloads list.
     ///
     /// A failure takes over the failures it replaces, since those may not have been read yet and
     /// [`Self::dimmed`] still owes them a notice. Any other line drops them: it follows a click, which counts as having
@@ -287,6 +322,13 @@ impl FileLinks {
                 let _ = files.update(cx, |files, cx| files.status_left(cx));
             })
         });
+        // A new outcome can replace a result before even one frame showed it. Starting another
+        // transfer is a press instead, as is putting away the line (R-GJ3JZ).
+        if leaves != Leaves::Replaced
+            && let Some(result) = self.status.as_mut().and_then(|old| old.if_replaced.take())
+        {
+            keep(result, cx);
+        }
         let failures = match self.status.take() {
             Some(old) if leaves == Leaves::AtPress => old.failures,
             _ => Vec::new(),
@@ -295,6 +337,7 @@ impl FileLinks {
             line,
             leaves,
             failures,
+            if_replaced: None,
             _fade: fade,
         });
         cx.emit(StatusShown);
@@ -330,6 +373,7 @@ impl FileLinks {
                     line: HostSentence::new(SENTENCE_ID).text(words),
                     leaves: Leaves::Replaced,
                     failures: Vec::new(),
+                    if_replaced: None,
                     _fade: None,
                 });
                 cx.notify();
@@ -381,6 +425,13 @@ impl FileLinks {
             )
             .child(div().truncate().child(file.named_by_parent()));
         Some(message_line(LINE_ID, label, content, cx))
+    }
+}
+
+/// Keep the same occurrence a failure's notice will identify if the host goes away (R-9XT34).
+fn keep(result: Rc<EndedDownload>, cx: &mut App) {
+    if let Some(waiting) = waiting(cx) {
+        waiting.update(cx, |waiting, cx| waiting.keep(result, cx));
     }
 }
 
