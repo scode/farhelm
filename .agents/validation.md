@@ -1114,7 +1114,8 @@ systemd or SSH substrate ran.
   workspace's glibc debug binary cannot exec on CentOS 9. A few minutes, most of it the musl build; the container image
   is cached after the first run. The musl build uses a checkout-local target, then the ELF check and the SSH fixture
   both use the run's staged payload. The script sets `FARHELM_TEST_BINARY` so the SSH test in `farhelm`'s
-  `provisioning_real` uses that payload even though Cargo also builds a local binary.
+  `provisioning_real` uses that payload even though Cargo also builds a local binary. Only `--kind release` builds the
+  whole workspace's tests for it, to reuse what the gate has built by then; other kinds build that one test binary.
 - `bash -n scripts/devbuild-mac.sh && bash -n scripts/test-provision-centos.sh` and
   `shellcheck scripts/devbuild-mac.sh scripts/test-provision-centos.sh` — syntax and shell checks for the build scripts
   that add purpose-specific Rust targets. CentOS setup installs a missing checkout pin before querying targets on older
