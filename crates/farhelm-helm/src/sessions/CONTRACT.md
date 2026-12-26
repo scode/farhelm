@@ -168,9 +168,12 @@ The merged list and the viewer marks are the session list module's.
   rest until the body ends or a minute passes without a byte, keeping neither the upload open on the host nor the host
   awake. The client stops sending once it has the answer.
 - R-6D2GZ: Stat returns the host display name with the resolved path, size and typed status.
-- R-2G1PC: Download reopens the file independently and streams an octet body with no opening Content-Length promise.
+- R-2G1PC: A relayed download reopens the file independently and streams an octet body with no opening Content-Length
+  promise.
 - R-ESSR9: A `save_to_downloads` request stages in the desktop's Downloads filesystem, privately where that filesystem
-  has file permissions, and publishes only after successful EOF.
+  has file permissions, and publishes only after successful EOF. Once the host has opened the file, the helm answers 200
+  with a stream of events. Only the last event says whether the file was saved. An error waits for a cleanup attempt and
+  uses the ordinary refusal's status and words (R-CMWST).
 - R-SH24Q: Saves never overwrite a file that was there before them, and a save's contents appear whole: `report.pdf`,
   `report (1).pdf`, and so on, keeping the final extension. Without hard links, or on a Mac drive that keeps the
   download mark in a separate file, the name first appears as an empty file (detail, with one accepted gap).
@@ -615,11 +618,22 @@ test:crates/farhelm-helm/src/downloads.rs::failed_browser_body_is_not_successful
 
 ### R-ESSR9: Saving into Downloads
 
-The desktop supplies its platform Downloads directory to the embedded helm. The reply returns the destination path as
-JSON.
+The desktop supplies its platform Downloads directory to the embedded helm. A refusal before the stream starts is an
+ordinary HTTP error. After that the body is newline-delimited `DownloadProgressEvent` JSON (`application/x-ndjson`). It
+carries progress, one `publishing` event once the whole file has arrived, and exactly one outcome. That is `saved`, with
+the destination path and any opening outcome (R-NQW57), or `error`, sent only after the helm has tried to remove what it
+staged (R-KE4A4), with the status and words an ordinary refusal would have had (R-CMWST). A body that ends without
+either did not report a save. The total is the size the host reported on opening and may prove wrong, since the file can
+change while it is read (R-2G1PC).
+
+Accepted gap: dropping the request once publication has begun does not stop it. The complete file stays in Downloads and
+nothing reports it.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
-review
+test:crates/farhelm-helm/src/downloads.rs::progress_reports_the_latest_count_after_one_tenth_of_a_second,
+test:crates/farhelm-helm/src/downloads.rs::supervisor_unauthorized_is_a_gateway_error_before_or_after_headers,
+test:crates/farhelm-helm/src/downloads.rs::write_failure_removes_staging_before_reporting_error,
+test:crates/farhelm-helm/src/downloads.rs::publication_finishes_after_the_body_is_dropped, review
 
 ### R-SH24Q: Unique save names
 

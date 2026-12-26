@@ -548,6 +548,7 @@ impl Files<'_> {
                     path,
                     open,
                     answer,
+                    ..
                 } => {
                     assert_eq!(session, "s1", "a save asks the terminal's own session");
                     self.downloads.push((path, open, Some(answer)));

@@ -7,9 +7,8 @@
 //! stub server pinning the answers; the migration's orchestrator asked that day for one definition both sides use, as
 //! [`crate::session_requests`] is for launches.
 //!
-//! NOTE: This is a published wire format. Helms and desktop apps of different releases talk to each other through it,
-//! so a field is never renamed, never changes between required and optional, and no new field is required on decode.
-//! The tests below pin every type against literal JSON, byte for byte where the helm writes it.
+//! NOTE: The helm and the desktop app that share these types are always one build (R-43VDK), so the format may
+//! change on both sides at once. The tests below pin the literal JSON so that a change is deliberate.
 //!
 //! Not here: the upload's own request. Its bytes are the raw body and its proposed name is the `filename` query
 //! parameter, which the client builds through [`crate::ui_channel::ApiPath`]'s percent-encoding rather than a serde
@@ -22,10 +21,9 @@ use crate::DownloadFileInfo;
 /// The body of both `files/stat` and `files/download`: the path as the session printed it, which the session's host
 /// resolves against the session's working directory and home.
 ///
-/// `save_to_downloads` asks the desktop helm to save into Downloads and answer a [`DownloadReply`] instead of streaming
-/// the bytes, and `open` additionally asks it to open the saved file; a helm without those capabilities refuses either.
-/// Stat ignores both. The helm has always read a body that leaves either out as `false`, and a client of another
-/// release may rely on that, so both stay optional on decode; the helm client always writes all three fields.
+/// `save_to_downloads` asks the desktop helm to save into Downloads and stream [`DownloadProgressEvent`]s
+/// in place of the bytes. `open` additionally asks it to open the saved file. The helm refuses a request
+/// for a capability it lacks. Stat ignores both flags. Omitted flags decode as false.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRequest {
     pub path: String,
@@ -52,7 +50,27 @@ pub struct FileStat {
     pub info: DownloadFileInfo,
 }
 
-/// The helm's answer to a native save: the saved file's local path, and what came of opening it when the request
+/// One line of a native save's NDJSON response (R-ESSR9). HTTP 200 says only that the host opened the file.
+/// A stream that ends without either `Saved` or `Error` has lost its outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum DownloadProgressEvent {
+    /// The file can grow or shrink during the read. The opening size never decides completion.
+    Progress {
+        received: u64,
+        total: Option<u64>,
+    },
+    /// The host reached EOF. The client can no longer cancel publication.
+    Publishing,
+    Saved(DownloadReply),
+    /// The status and text the helm would send if it could still set the HTTP status.
+    Error {
+        status: u16,
+        message: String,
+    },
+}
+
+/// The saved file's local path, and what came of opening it when the request
 /// asked to. `opened` is present only when the request asked to open, and `open_error` only when that open was refused
 /// or failed; the save itself succeeded either way.
 ///
@@ -92,14 +110,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&expected).unwrap(), json);
     }
 
-    /// Helms and desktop apps of different releases share these bodies, and both sides now derive them from one type,
-    /// so a renamed field, a changed spelling or a reordered key would change both sides together and pass every test
-    /// that only round-trips. Specified: each body's exact bytes, as the helm and the client wrote them before the
-    /// types were shared: the request with all three fields in order, a stat answer from a server helm (no
-    /// `can_open`, a null size, a snake_case refusal) and from the desktop helm, a save not asked to open (only
-    /// `path`), one that opened, one whose open was refused (`path`, `opened`, `open_error`, as the desktop helm wrote
-    /// them), and an upload's path. A stat answer without `can_open` decoding here is also what shows a missing
-    /// `Option` needs no `#[serde(default)]`, flattened fields beside it included.
+    /// Both sides use the same types, so a round trip alone would miss accidental changes to the JSON.
+    /// Pin every body and save event in both directions, including absent opening fields and null sizes.
     #[farhelm_testtrace::test]
     fn every_body_decodes_from_and_encodes_to_its_literal_json() {
         let request = |save_to_downloads, open| FileRequest {
@@ -133,17 +145,43 @@ mod tests {
             opened,
             open_error: open_error.map(Into::into),
         };
-        pinned(r#"{"path":"/dl/a (1).md"}"#, saved(None, None));
+        use DownloadProgressEvent::*;
         pinned(
-            r#"{"path":"/dl/a (1).md","opened":true}"#,
-            saved(Some(true), None),
+            r#"{"event":"progress","received":0,"total":null}"#,
+            Progress {
+                received: 0,
+                total: None,
+            },
         );
         pinned(
-            r#"{"path":"/dl/a (1).md","opened":false,"open_error":"opening downloaded files is turned off in settings"}"#,
-            saved(
+            r#"{"event":"progress","received":11,"total":3}"#,
+            Progress {
+                received: 11,
+                total: Some(3),
+            },
+        );
+        pinned(r#"{"event":"publishing"}"#, Publishing);
+        pinned(
+            r#"{"event":"error","status":500,"message":"read failed"}"#,
+            Error {
+                status: 500,
+                message: "read failed".into(),
+            },
+        );
+        pinned(
+            r#"{"event":"saved","path":"/dl/a (1).md"}"#,
+            Saved(saved(None, None)),
+        );
+        pinned(
+            r#"{"event":"saved","path":"/dl/a (1).md","opened":true}"#,
+            Saved(saved(Some(true), None)),
+        );
+        pinned(
+            r#"{"event":"saved","path":"/dl/a (1).md","opened":false,"open_error":"opening downloaded files is turned off in settings"}"#,
+            Saved(saved(
                 Some(false),
                 Some("opening downloaded files is turned off in settings"),
-            ),
+            )),
         );
         pinned(
             r#"{"path":"/att/s1/shot.png"}"#,
@@ -153,9 +191,8 @@ mod tests {
         );
     }
 
-    /// The helm has always accepted a request body that leaves `open`, or both flags, out, and a client of another
-    /// release may send one, so neither flag may become required. Specified: missing flags decode as `false`. (A save
-    /// answer without the open fields is pinned above.)
+    /// Omission must never request a native side effect. Pin the defaults independently of the client,
+    /// which always supplies both flags.
     #[farhelm_testtrace::test]
     fn optional_fields_may_be_left_out() {
         let request: FileRequest = serde_json::from_str(r#"{"path":"a.md"}"#).unwrap();
