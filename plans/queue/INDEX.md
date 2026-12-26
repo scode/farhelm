@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight f6daf9] `credential-delivery-follow-ups.md` — Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [in-flight 8bdbaf] `tensorlake-snapshot-and-setup-follow-ups.md` — Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
 - [in-flight 8eceb4] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
-- [in-flight 32a3da] `tailscale-short-name-scoping.md` — Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
+- [complete] `tailscale-short-name-scoping.md` — Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
 - [in-flight 0377b5] `config-transfer-follow-ups.md` — Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
 - [in-flight 3557c7] `file-transfer-errors-and-banners.md` — File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [pending] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
