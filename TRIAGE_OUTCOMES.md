@@ -709,27 +709,6 @@
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## trailing-r-1p2zg-contradicts-ended-direct-error-delete.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing goes wrong in the app. A reader of the rules would think that deleting a failed session in a
-  sandbox never includes stopping its agent, while the app and two other rules treat a failed session whose agent has
-  ended like any other ended one. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-supervisor/src/service/sweep/CONTRACT.md, R-1P2ZG's last sentence says 'unless its row shows Error
-  (R-KDK57)' without qualification, while the same rule's second paragraph has the qualifier 'while the listing does not
-  show its agent ended', added by af0c42880. R-399SH, R-5939G and R-P529B say an Error whose agent ended carries no run
-  check. service/handlers.rs (DeleteSessionOrSeal) maps a missing run check to an unconditional delete. Terminal agents'
-  Errors never carry the run check either. Bucket: `other`. `other` is right: text only, and the stale text errs on the
-  cautious side.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-1P2ZG.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword the
-  clause to 'unless its row shows a directly integrated agent's Error whose agent is not shown as ended'. No code
-  change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-service-core-manifest-omits-agent-credentials.md
 
 - Outcome: `fix spec`

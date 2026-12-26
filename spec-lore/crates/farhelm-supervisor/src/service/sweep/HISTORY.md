@@ -42,6 +42,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-12 (R-1P2ZG): a recorded agent host whose socket directory is refused joined the list of host states that keep
   a session undeletable, since Delete no longer contacts such a host or takes the refusal for a gone host (R-9K9QQ); it
   lasts until the directory is private again; source: plan agent-run-cleanup, PR 01, and its review.
+- 2026-12-24 (R-1P2ZG): the maintainer approved correcting the rule's last sentence, which said that deleting a session
+  in a sandbox or container never carries consent to stop its agent while the row shows Error. R-399SH and the app limit
+  that consent only for a directly integrated agent's Error whose agent is not shown as ended, where R-9BG71 limits it.
+  Source: triage outcome `trailing-r-1p2zg-contradicts-ended-direct-error-delete.md`, plan `rules-terminal-and-agents`.
 
 ## Direct agents in Delete's preflight
 

@@ -442,8 +442,9 @@ a terminal host's Restart leaves an earlier generation's record to Delete
 settle, as a direct agent's Restart refuses that host
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE); the session stays undeletable from the
 app until that host answers again, and only an unconditional Delete ends it (R-JTD92). A session in a sandbox or
-container is deleted with consent to stop its agent unless its row shows Error (R-KDK57), and one showing Error can
-still be removed with its environment (R-9953G, R-0RC7R).
+container is deleted with consent to stop its agent unless its row shows a directly integrated agent's Error whose agent
+is not shown as ended, when that consent is limited as R-9BG71 says (R-KDK57), and one showing Error can still be
+removed with its environment (R-9953G, R-0RC7R).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
