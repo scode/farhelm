@@ -7878,10 +7878,11 @@ fn a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click(cx: &mut Te
     }
 }
 
-/// The protection is only for a remote session's links on a Mac. A loosely spelled loopback link of a local session, or
-/// anywhere off a Mac, already names the right machine, so refusing its Cmd-click or claiming it is on another host
-/// would be wrong. Specified: once the helm answers that the session is local, and off a Mac without asking the helm at
-/// all, the display carries no hint and Cmd-click opens the parsed address.
+/// The protection is only for a remote session's links on a Mac. A loosely spelled loopback link of a local session
+/// already names the right machine, so refusing its Cmd-click or claiming it is on another host would be wrong. Off a
+/// Mac every loopback link opens directly, a remote session's too, which is R-47Y29's accepted gap rather than the right
+/// machine (no case here has a remote session off a Mac). Specified: once the helm answers that the session is local, and
+/// off a Mac without asking the helm at all, the display carries no hint and Cmd-click opens the parsed address.
 #[gpui::test]
 fn a_loosely_spelled_loopback_link_opens_directly_where_loopback_is_right(cx: &mut TestAppContext) {
     for platform in [Platform::Mac, Platform::Linux] {

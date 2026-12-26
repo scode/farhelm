@@ -1250,27 +1250,6 @@
   exception to R-CZ0W6 and R-4MQ7F, and one line on the lasting no-status case to R-A2A3P or R-NDD3T. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## trailing-linux-remote-loopback-link-unwarned.md
-
-- Outcome: `fix spec`
-- Assessment: In the Linux desktop app you click a localhost link that a session on a remote host printed. Your browser
-  opens that port on your own computer, which shows an error or some other program's page, and nothing says that it is
-  the wrong machine. The Mac app warns about this. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. Tunnels::destination returns a direct open for anything but a Mac before looking at the session's host.
-  The test a_loosely_spelled_loopback_link_opens_directly_where_loopback_is_right (terminal/attached/tests.rs:7404-7434)
-  says that off a Mac such a link "already names the right machine", which is untrue for a remote session. The rules
-  limit the protection to the Mac app (R-47Y29, R-99F5K) and give no reason for it. On Linux the app has no installer
-  and is run from a build (R-8QWNH), so few people have it. Not verified: Not run. Bucket: `other`. other is right: a
-  wrong page opens and no loss is shown.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-47Y29.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Accept the
-  gap in R-47Y29 until the Linux tunnel work in TODO.md, and correct the comment of the test that covers it. No code
-  change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-launcher-search-farhelm-picks-antigravity.md
 
 - Outcome: `fix code`

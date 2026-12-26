@@ -3270,6 +3270,11 @@ retired: R-0TFT7
   that Farhelm can't show ("No, only write it in the rule"). The product promise now names that accepted gap, which only
   the supervisor's R-2G0T3 did before. The alternative was a line in the question itself. Source: triage outcome
   `trailing-raw-input-approval-spec-conflict.md` and the planning answers for the `rules-terminal-and-agents` plan.
+- 2026-12-24 (R-47Y29): the maintainer accepted that the Linux desktop app has none of the Mac app's loopback
+  protection: a click on a remote session's loopback link opens that address on the user's own computer, and nothing
+  says so. The rules limited the protection to the Mac app without saying what happens elsewhere. The gap lasts until
+  tunnels from remote sessions come to Linux. Few people meet it, since that app has no installer. Source: triage
+  outcome `trailing-linux-remote-loopback-link-unwarned.md`, plan `rules-terminal-and-agents`.
 
 ## Agent CLI
 

@@ -60,7 +60,8 @@ terminal is in the terminal-links part.
   integrated agent's transcript, clicks and Cmd-clicks are refused with an explanation until Farhelm knows whether the
   session runs on this Mac; in a remote session either click also needs the remote-host hover presented fully visible
   and uncovered on screen at mouse down and unchanged at release, and Cmd-click on a loopback link that cannot be
-  tunneled is refused with an explanation rather than opening on this Mac.
+  tunneled is refused with an explanation rather than opening on this Mac. Off a Mac, a remote session's loopback link
+  opens on the user's own computer without a warning (accepted gap, detail).
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -274,6 +275,11 @@ and to be unchanged at release (module mechanics in R-SZ05K). The hover names th
 opens the link on this Mac. It also carries the tunnel offer (R-EAST9), or, for a link that cannot be tunneled, says
 that no tunnel can open it and Cmd-click won't. Cmd-click on such a link is then refused with an explanation: it opens
 nothing on this Mac and sends the helm nothing.
+
+Accepted gap: the Linux desktop app has none of this protection. A click on a loopback link of a remote session opens
+that address on the user's own computer, the wrong machine, and nothing says so. It is accepted until tunnels from
+remote sessions come to Linux (`TODO.md`, "Linux support"), because on Linux the app has no installer and is run from a
+build (R-8QWNH).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
