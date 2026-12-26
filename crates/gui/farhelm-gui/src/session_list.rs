@@ -330,8 +330,8 @@ pub struct SessionList {
     _following: session::ObservingCurrent,
     /// Settles on a change of the selection, and redraws the list, which draws the selected row.
     _selection: Subscription,
-    /// Redraws the list when the host status the rail draws changes outside the store: a setup or Update warning raised
-    /// or acknowledged ([`crate::hosts::status::observe_changes`]). The rest of that status is read from the store and
+    /// Redraws the list when a setup, Update or uninstall warning on the rail is raised or acknowledged outside
+    /// the store ([`crate::hosts::status::observe_changes`]). The rest of that status is read from the store and
     /// the operation store while drawing, which GPUI already redraws the list for.
     _host_status: Subscription,
     /// Redraws the list when the Delete notice band changes ([`delete_notice::observe`]): Dismiss changes nothing else

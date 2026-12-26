@@ -575,16 +575,15 @@ crates/gui/farhelm-gui/src/hosts/status/tests.rs:
 - `setup discovery clears the same failed run without opening Hosts`:
   `only_a_later_success_of_the_same_action_clears_the_warning`.
 - `uncertain Update survives old success and failed retries until correlated success`: partly,
-  `only_a_later_success_of_the_same_action_clears_the_warning` and
-  `a_run_that_ends_unseen_is_uncertain_and_uninstall_never_warns`, with the refused retries by
-  `a_refused_update_warns_and_a_reset_forgets_it` and `an_unreadable_plan_and_a_refused_confirmation_warn`; an older
-  run's success read again after the warning, leaving it raised: test to port (raised 2026-11-16).
+  `only_a_later_success_of_the_same_action_clears_the_warning` and `a_run_that_ends_unseen_is_uncertain`, with the
+  refused retries by `a_refused_update_warns_and_a_reset_forgets_it` and
+  `an_unreadable_plan_and_a_refused_confirmation_warn`; an older run's success read again after the warning, leaving it
+  raised: test to port (raised 2026-11-16).
 - `removing a warned host does not warn a later registration of its destination`:
   `a_host_the_registry_no_longer_lists_is_forgotten`.
 - `an accepted Update whose first applicable read is idle warns without ever observing Running`: superseded (decided by
   the migration's orchestrator on 2026-11-16): the helm withdraws a run by removing its entry and never pushes an idle
-  one, which `a_withdrawn_run_warns_and_the_next_run_does_not` and
-  `a_run_that_ends_unseen_is_uncertain_and_uninstall_never_warns` cover.
+  one, which `a_withdrawn_run_warns_and_the_next_run_does_not` and `a_run_that_ends_unseen_is_uncertain` cover.
 
 ### `tests/host-short-names.spec.ts`
 

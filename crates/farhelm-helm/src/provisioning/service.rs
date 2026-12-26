@@ -3259,7 +3259,7 @@ impl ProvisioningService {
     /// caller holds, or abort the run that called it.
     ///
     /// Reserve the Tailscale destination before taking the cache-write lock. Keep the cache-write lock across
-    /// deleting the row, purging the helm's host memory and stopping its actor. Retire the masters after dropping
+    /// deleting the row, stopping its actor and purging the helm's host memory. Retire the masters after dropping
     /// the cache-write lock, while the destination is still reserved for cleanup. Close the host's localhost tunnels
     /// last.
     /// Detached sign-in checks are cancelled after commit. Discovery can finish on its own schedule because its
@@ -3326,14 +3326,15 @@ impl ProvisioningService {
         if let Some(setup) = &self.setup_sign_in {
             setup.cancel_host(host);
         }
-        let task = self.forget_host_memory(host).await;
-        if run_task == RunTask::Abort
-            && let Some(task) = task
-        {
-            task.abort();
-            let _ = task.await;
+        if run_task == RunTask::Abort {
+            self.abort_run_task(host).await;
         }
+        // Withdraw the actor before progress so a successful uninstall doesn't trigger R-6V03Q. A push can still
+        // read hosts before the stop and progress after the purge. The next push removes the host and its mark.
         let stopped = self.manager.stop_actor(host).await;
+        if self.forget_host_memory(host).await {
+            self.manager.events().bump();
+        }
         self.delivery.forget(host);
         self.manager.forget_cache_lock(host);
         self.manager.forget_wake_outcome(host);
@@ -3458,12 +3459,12 @@ impl ProvisioningService {
     }
 
     /// Drop process-local progress, pending confirmation ids and the busy
-    /// marker for a host whose row is gone, handing back its run task's
-    /// handle for the caller to abort or merely detach.
-    async fn forget_host_memory(&self, host: HostId) -> Option<tokio::task::JoinHandle<()>> {
+    /// marker after stopping the actor. Detach any remaining handle (an uninstall or a fresh launch cleaning up).
+    /// Return whether the progress collection changed and needs a push of its own.
+    async fn forget_host_memory(&self, host: HostId) -> bool {
         let mut memory = self.memory.lock().await;
-        let task = memory.tasks.remove(&host);
-        memory.runs.remove(&host);
+        memory.tasks.remove(&host);
+        let removed_run = memory.runs.remove(&host).is_some();
         memory.automatic_runs.remove(&host);
         memory.manual_ssh_handoffs.remove(&host);
         memory.busy.remove(&host);
@@ -3490,18 +3491,24 @@ impl ProvisioningService {
             .retain(|_, plan| plan.host != Some(host));
         memory.plans.retain(|id, _| !removed.contains(id));
         memory.plan_order.retain(|id| !removed.contains(id));
-        task
+        removed_run
+    }
+
+    /// Wait for the task to drop without holding the memory lock it can need on its way out. Leave the progress
+    /// intact so host removal can withdraw the actor first.
+    async fn abort_run_task(&self, host: HostId) {
+        let task = self.memory.lock().await.tasks.remove(&host);
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
     }
 
     /// On a test timeout, wait for the installer task to drop before
     /// the fixture starts removing the unit it was installing.
     #[cfg(any(test, feature = "test-seams"))]
     pub async fn abort_run(&self, host: HostId) {
-        let task = self.memory.lock().await.tasks.remove(&host);
-        if let Some(task) = task {
-            task.abort();
-            let _ = task.await;
-        }
+        self.abort_run_task(host).await;
         self.memory.lock().await.busy.remove(&host);
     }
 

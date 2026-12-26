@@ -4613,7 +4613,7 @@ mod tests {
         let _ = waiter.await;
         drop(held);
 
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
         assert!(!service.memory.lock().await.busy.contains(&host));
     }
 
@@ -9787,12 +9787,11 @@ master.touch()
     /// UNINSTALL ends: its progress view goes with the row, so
     /// [`wait_finished`] has nothing to read.
     ///
-    /// The oracle is the connection actor gone, not the row: the row is
-    /// deleted first, and a test that asserted the purge right after seeing
-    /// it gone could catch the run between the two. The Tailscale cleanup and
-    /// the closing of the host's tunnels still come after the actor, so a
+    /// The row goes first, then the actor and finally the run. Seeing the
+    /// actor gone alone could still catch the run before the purge. Tailscale
+    /// cleanup and closing the host's tunnels come after the purge, so a
     /// test about those has to wait for them itself.
-    async fn wait_forgotten(harness: &Harness, host: HostId) {
+    async fn wait_forgotten(harness: &Harness, service: &ProvisioningService, host: HostId) {
         let forgotten = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let row_gone = harness
@@ -9802,7 +9801,10 @@ master.touch()
                     .unwrap()
                     .iter()
                     .all(|row| row.id != host);
-                if row_gone && harness.manager.status(host).is_none() {
+                if row_gone
+                    && harness.manager.status(host).is_none()
+                    && !service.memory.lock().await.runs.contains_key(&host)
+                {
                     return;
                 }
                 tokio::task::yield_now().await;
@@ -9811,7 +9813,7 @@ master.touch()
         .await;
         assert!(
             forgotten.is_ok(),
-            "the uninstalled host was not forgotten: row present = {}, actor present = {}",
+            "the uninstalled host was not forgotten: row present = {}, actor present = {}, run present = {:?}",
             harness
                 .store
                 .list_hosts()
@@ -9819,8 +9821,64 @@ master.touch()
                 .unwrap()
                 .iter()
                 .any(|row| row.id == host),
-            harness.manager.status(host).is_some()
+            harness.manager.status(host).is_some(),
+            service
+                .memory
+                .try_lock()
+                .map(|memory| memory.runs.contains_key(&host))
         );
+    }
+
+    /// A push between host removal and progress removal must already omit the host. Otherwise the sidebar
+    /// reports an unknown uninstall outcome. Check the state at each bump because a subscriber can see
+    /// the two bumps coalesced. Both Remove and the last step of Uninstall use this teardown.
+    #[farhelm_testtrace::test(flavor = "current_thread")]
+    async fn teardown_withdraws_the_actor_before_publishing_progress_removal() {
+        for (task, status) in [
+            (RunTask::Detach, RunStatus::Running),
+            (RunTask::Abort, RunStatus::Failed),
+        ] {
+            let (harness, host, _root, _backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            let _provision = harness.manager.host_provision_lock(host).await;
+            let _write = harness.manager.host_write_lock(host).await.unwrap();
+            service
+                .insert_run_for_test(ProvisioningView {
+                    host_id: host,
+                    run_id: Some("uninstall".into()),
+                    operation: Some(ProvisioningOperation::Uninstall),
+                    status,
+                    steps: Vec::new(),
+                    message: None,
+                    outcome_unknown: false,
+                })
+                .await;
+            harness.store.remove_host_row(host, None).await.unwrap();
+            assert!(harness.manager.status(host).is_some());
+            assert!(service.memory.lock().await.runs.contains_key(&host));
+
+            let snapshots = Arc::new(Mutex::new(Vec::new()));
+            let observed = Arc::clone(&snapshots);
+            let weak = Arc::downgrade(&service);
+            let manager = Arc::downgrade(&harness.manager);
+            harness.manager.events().observe_bumps(move || {
+                let service = weak.upgrade().unwrap();
+                let actor = manager.upgrade().unwrap().status(host).is_some();
+                let run = service.memory.try_lock().unwrap().runs.contains_key(&host);
+                observed.lock().unwrap().push((actor, run));
+            });
+            // The fixture has no outstanding run task. With no contended lock, both publications happen
+            // on this thread before any other publisher can run, even at the end of a cooperative budget.
+            let stopped =
+                tokio::task::unconstrained(service.forget_deleted_host_locked(host, task)).await;
+            harness.manager.events().observe_bumps(|| {});
+            assert!(stopped);
+            assert_eq!(
+                *snapshots.lock().unwrap(),
+                [(false, true), (false, false)],
+                "{task:?}"
+            );
+        }
     }
 
     /// The text of a planning refusal, asserting it is the 409 kind rather
@@ -10035,7 +10093,7 @@ master.touch()
             )
             .await
             .unwrap();
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
 
         assert_eq!(
             *backend.operations.lock().unwrap(),
@@ -10105,7 +10163,7 @@ master.touch()
             )
             .await
             .unwrap();
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
         // Closing the tunnels is the last thing the run does, after what
         // `wait_forgotten` sees, so the port is asked until it refuses.
         let ended = tokio::time::timeout(Duration::from_secs(5), async {
@@ -10481,7 +10539,7 @@ if gate.exists():
                     &[]
                 }
             } else {
-                wait_forgotten(&harness, host).await;
+                wait_forgotten(&harness, &service, host).await;
                 assert_eq!(harness.fleet.host_requests(host), list_requests + 2);
                 let options = std::fs::read_to_string(&receipt).unwrap();
                 for option in confirmed.options() {
@@ -11215,7 +11273,7 @@ if gate.exists():
             )
             .await
             .unwrap();
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
         assert!(backend.operations.lock().unwrap().ends_with(&[
             "daemon-reload".to_string(),
             "stop-supervisor".to_string(),
@@ -11946,7 +12004,7 @@ if gate.exists():
             )
             .await
             .unwrap();
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
     }
 
     /// Why this matters: the session check at planning can go stale while
@@ -12188,7 +12246,7 @@ if gate.exists():
             )
             .await
             .unwrap();
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
     }
 
     /// The reconnect after Adopt can finish while the pause still holds.
@@ -12486,7 +12544,7 @@ if gate.exists():
         assert_eq!(accepted["host_id"], host);
         let spent = router.clone().oneshot(confirm()).await.unwrap();
         assert_eq!(spent.status(), StatusCode::CONFLICT);
-        wait_forgotten(&harness, host).await;
+        wait_forgotten(&harness, &service, host).await;
 
         let local = local_row(&harness).await;
         let refused = router.oneshot(request(local, None)).await.unwrap();

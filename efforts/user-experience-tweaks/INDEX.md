@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (12)
 - [Host setup and connections](#host-setup-and-connections) (55)
-- [Installation and updates](#installation-and-updates) (25)
+- [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
 - [Launch templates](#launch-templates) (22)
 - [Launcher](#launcher) (51)
@@ -909,10 +909,6 @@
 - [`too-old-refusal-omits-stepping-release.md`](too-old-refusal-omits-stepping-release.md) — An installation from before
   0.39.0 is told to end its sessions, uninstall and accept that data may not carry over. The documented way that updates
   in place, installing 0.39.0 first, isn't mentioned in the installer or the app.
-
-- [`failed-uninstall-reported-only-in-hosts.md`](failed-uninstall-reported-only-in-hosts.md) — an uninstall run that
-  fails with Hosts closed raises no warning mark, attention row or notice (`hosts/status.rs:258`,
-  `hosts/uninstall.rs:483`) (R-0GZCQ, R-C8FF5; R-6V03Q leaves uninstall out; borderline `high`/`other`).
 
 - [`uninstall-refusals-hide-the-way-out.md`](uninstall-refusals-hide-the-way-out.md) — Uninstall on a host that is
   reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,

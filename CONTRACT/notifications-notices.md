@@ -95,7 +95,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   viewport (known gap in detail).
 - R-BBQ36: Read and cleared state of host and app notices is kept by the helm across resets and restarts.
 - R-GSDNM: Removing a host removes its notices; an unreachable host keeps its last known notices.
-- R-FVDZW: Host setup/update attention and session bells have presentations separate from rail notices.
+- R-FVDZW: Host setup, update and uninstall attention and session bells have presentations separate from rail notices.
 
 **Trash cleanup notices**
 

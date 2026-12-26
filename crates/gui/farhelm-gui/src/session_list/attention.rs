@@ -8,15 +8,15 @@
 //! Details, the menu-retirement key, the placement) and the stylesheet's `.host-attention-*` rules, at reference commit
 //! `24bc0580`. Here's the TLDR of its rules:
 //!
-//! - **One row per host, one reason each** ([`classify`]): SSH sign-in takes precedence so the user can answer a
+//! - **One row per host** ([`classify`]): SSH sign-in takes precedence so the user can answer a
 //!   pending question even while setup is under way. Otherwise work going on (a setup, Update or uninstall run, or its
 //!   requests out) over a required update, over a problem, over an optional update (R-2CZJV). A host whose Update loses
 //!   its connection stays one working row, and a skewed host keeps its required Update beside undelivered credentials,
-//!   which it cannot take until it is updated, or a setup or Update warning (R-2CZJV, R-X9NQB).
+//!   which it cannot take until it is updated, or a setup, Update or uninstall warning (R-2CZJV, R-X9NQB).
 //!   Rows are grouped problems, then working hosts, then updates, each group in the registry's order (the rail's order;
 //!   a host a session owns has no avatar but keeps its row, as R-PQK43 has the attention area keep ordinary
 //!   diagnostics and controls for it). Every fact is [`crate::hosts::status`]'s, read per frame: the update badge's
-//!   test, the work going on, and the setup or Update warning.
+//!   test, the work going on, and the setup, Update or uninstall warning.
 //! - **Problem rows** ([`problem_words`]) say what is wrong and offer Details; **working rows** say "Setting up",
 //!   "Updating" or "Uninstalling" and the current step (or "Deleting" for an environment being destroyed, below),
 //!   over a progress bar, with no button; **update rows** offer Update with the host's name for assistive technology.
@@ -72,7 +72,7 @@
 //!   reason leaves just the state. A stopped environment reads "Stopped" and a failed resume "Resume failed".
 //!   Routine suspension, resumption and startup need no row (R-9Z36J).
 //! - On ordinary SSH hosts too, "Credentials not delivered" ([`HostView::credential_warning`]) and "Tunnels failed"
-//!   ([`phase::tunnel_warning`]) follow the phase's words before the setup warning. The Hosts row, the rail
+//!   ([`phase::tunnel_warning`]) follow the phase's words before the run warnings. The Hosts row, the rail
 //!   and this list all ignore stale tunnel failures once the host disconnects.
 //!
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
@@ -103,7 +103,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::identity::{attention_name, host_mark, phase, row_name};
 use crate::hosts::offers::runs_newer_version;
-use crate::hosts::status::{self, HostStatus, Steps, Urgency, host_status};
+use crate::hosts::status::{self, HostStatus, Steps, Urgency, Warnings, host_status};
 use crate::hosts::{progress_card, update};
 use crate::theme::{self, Palette, metrics};
 use crate::{layers, session, sign_in};
@@ -146,7 +146,7 @@ const REQUIRED: &str = "Sessions stay unreachable until this host is updated.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     /// Something is wrong that Details shows (the phase's own trouble, an environment's undelivered credentials or
-    /// failed forwards, or an unacknowledged setup or Update warning).
+    /// failed forwards, or an unacknowledged setup, Update or uninstall warning).
     Problem,
     /// An SSH question or a sign-in that needs an explicit retry.
     SignIn(sign_in::Status),
@@ -175,6 +175,25 @@ enum CueReason {
     RetrySignIn,
     Identity,
     SetupOrUpdateFailed,
+    UninstallFailed,
+    UninstallUnknown,
+}
+
+/// One host can have several unseen results. Each gets its own arrival even if the edge is already amber.
+fn warning_reasons(warnings: Warnings) -> impl Iterator<Item = CueReason> {
+    [
+        warnings
+            .uninstall_failed
+            .then_some(CueReason::UninstallFailed),
+        warnings
+            .uninstall_unknown
+            .then_some(CueReason::UninstallUnknown),
+        warnings
+            .setup_or_update
+            .then_some(CueReason::SetupOrUpdateFailed),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// One host's row as one frame draws it: a snapshot, never looked up again when a button is pressed.
@@ -191,8 +210,8 @@ pub(super) struct Row {
     /// A working row's run, once a run shows; `None` while only its requests are out (an empty bar) and on other rows.
     pub(super) steps: Option<Steps>,
     cue: Option<CueReason>,
-    /// The warning has its own life even when another problem shares the row and its amber edge.
-    warning: bool,
+    /// Each warning has its own lifetime even when another problem shares the row and its amber edge.
+    warnings: Warnings,
 }
 
 /// The rows for `hosts` (each with what [`crate::hosts::status`] reads about it, in the registry's order), grouped and
@@ -201,8 +220,8 @@ pub(super) struct Row {
 ///
 /// Only a host in protocol skew with the lower protocol has a required update. A new reason for
 /// [`crate::hosts::update::urgency`] to return `Required` must be weighed against the problems here. The only problems
-/// such a host can also have are undelivered credentials and a setup or Update warning ([`phase_problem`] gives the
-/// skew itself no words then). The required update outranks both as the host cannot reconnect until it is updated
+/// such a host can also have are undelivered credentials and setup, Update or uninstall warnings ([`phase_problem`]
+/// gives the skew itself no words then). The required update outranks them as the host cannot reconnect until updated
 /// (R-JPHQX, R-X9NQB). An environment being destroyed counts as work going on: as a reason it ranks after a live run
 /// and above a problem, as the old `classify` ranked it, and its row is drawn in the working group. Pure, so the rules
 /// are tested without a window.
@@ -271,7 +290,7 @@ pub(super) fn classify<'a>(
                 cue,
                 // Live progress, a sign-in or a required update owns the visible text. The edge and accessible name
                 // also report the unresolved warning.
-                warning: status.warned,
+                warnings: status.warnings,
             })
         })
         .collect();
@@ -280,17 +299,13 @@ pub(super) fn classify<'a>(
     rows
 }
 
-/// The words for an unacknowledged setup or Update warning. A problem row shows them. A working or required update
-/// row shows only the warning's edge, and a sign-in row's edge is amber anyway, so their accessible names add them.
-const SETUP_WARNING: &str = "Setup or update needs attention";
-
 /// What is wrong with `host`, or `None` when nothing is (R-JPHQX): its phase's words for a phase that waits for someone
 /// ("Unreachable, retrying", "Identity mismatch", "Managed by another Farhelm", "Identity unverified", "Duplicate",
 /// "Disconnected" for a retired one, and a needed sign-in's), a protocol skew where the host is the newer side ("Host
 /// is on a newer version — update Farhelm") or has no Update on offer to fix it, an environment's trouble ("Stopped",
 /// "Delete failed", "Resume failed"), then "Credentials not delivered" for any host whose Farhelm-managed credentials
 /// were not delivered (an ordinary SSH host's own or an environment's) and "Tunnels failed" for a connected host whose
-/// forwards failed, and last "Setup or update needs attention" for an unacknowledged warning, every part that applies
+/// forwards failed, and last the unacknowledged run warnings, every part that applies
 /// joined by "; ". Connecting, a connected host (also one on a newer build, which is usable), a skew whose required
 /// Update is on offer (an update row says it), and an environment suspended, changing or being deleted without a
 /// failure are not problems in themselves.
@@ -303,12 +318,11 @@ fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueRe
         .as_deref()
         .map(|_| "Credentials not delivered");
     let tunnels = phase::tunnel_warning(host).map(|_| "Tunnels failed");
-    let warning = status.warned.then_some(SETUP_WARNING);
     let words: Vec<&str> = phase
         .into_iter()
         .chain(credentials)
         .chain(tunnels)
-        .chain(warning)
+        .chain(status.warnings.words())
         .collect();
     (!words.is_empty()).then(|| (words.join("; "), reason))
 }
@@ -413,13 +427,11 @@ impl Memory {
         let present: HashSet<_> = hosts
             .iter()
             .flat_map(|(host, status)| {
-                [
-                    phase_problem(host, status).1,
-                    status.warned.then_some(CueReason::SetupOrUpdateFailed),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|reason| (host.id, reason))
+                phase_problem(host, status)
+                    .1
+                    .into_iter()
+                    .chain(warning_reasons(status.warnings))
+                    .map(|reason| (host.id, reason))
             })
             .collect();
         let seen = self.cue_reasons.get_or_insert_with(HashSet::new);
@@ -430,7 +442,11 @@ impl Memory {
         rows.iter()
             .filter_map(|row| {
                 let host = row.host.id;
-                let warning = row.warning && seen.insert((host, CueReason::SetupOrUpdateFailed));
+                // Never short-circuit. Two warnings arriving together cue once, and neither should replay.
+                let mut warning = false;
+                for reason in warning_reasons(row.warnings) {
+                    warning |= seen.insert((host, reason));
+                }
                 let primary = match row.cue {
                     None => false,
                     Some(CueReason::Question) => question(host).is_some_and(|question| {
@@ -906,8 +922,10 @@ fn row_element(
     if required {
         name = name.text(" — sessions stay unreachable until this host is updated");
     }
-    if row.warning && row.kind != Kind::Problem {
-        name = name.text(format!("; {SETUP_WARNING}"));
+    if row.kind != Kind::Problem {
+        for words in row.warnings.words() {
+            name = name.text(format!("; {words}"));
+        }
     }
     let click = "; open Hosts for details";
     let (sentence, label) = (sentence.text(click), name.text(click).accessible_name());
@@ -1005,9 +1023,9 @@ fn row_element(
         )),
         Kind::Problem | Kind::Working | Kind::Update { .. } => None,
     };
-    let cue_anchor = (row.cue.is_some() || row.warning).then(|| {
+    let cue_anchor = (row.cue.is_some() || row.warnings.any()).then(|| {
         let anchor = layers::Anchor::for_element(
-            format!("attention-cue-{id}-{:?}-{}", row.cue, row.warning),
+            format!("attention-cue-{id}-{:?}-{:?}", row.cue, row.warnings),
             window,
             cx,
         );

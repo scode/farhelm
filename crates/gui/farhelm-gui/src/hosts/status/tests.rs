@@ -193,9 +193,8 @@ fn live_work_is_the_running_run_or_else_the_requests_out() {
 
 // ---- The warning, without a window -----------------------------------------------------------------------------------
 
-/// Why this matters: R-6V03Q: "When setup or Update fails or has an uncertain outcome while Hosts is closed,
-/// the host's rail avatar shows a warning mark until Hosts is opened". Opening acknowledges the mark, not the retained
-/// failure, so the same failure seen again must not warn again (the old app's "otherwise the next read of a retained
+/// A setup or Update failure while Hosts is closed marks the rail avatar (R-6V03Q). Opening acknowledges the mark
+/// even if the helm retains the failure (the old app's "otherwise the next read of a retained
 /// failure would relatch it"). Specified: an Update run that fails while Hosts is closed warns; opening Hosts clears it;
 /// the same failed run followed again after Hosts closes stays clear; a refused Update while Hosts is closed warns
 /// again; a failure while Hosts is open, followed or refused, warns nothing.
@@ -208,7 +207,7 @@ fn a_failure_while_hosts_is_closed_warns_until_hosts_opens() {
     assert!(state.warned(2));
     state.opened();
     assert!(!state.warned(2), "opening Hosts acknowledges it");
-    state.open = false;
+    state.closed();
     follow(&mut state, &seen("r1", Update, Failed));
     assert!(
         !state.warned(2),
@@ -225,9 +224,7 @@ fn a_failure_while_hosts_is_closed_warns_until_hosts_opens() {
     assert!(!open.warned(2), "Hosts shows the failure itself");
 }
 
-/// Why this matters: R-6V03Q: the mark lasts "until Hosts is opened or a later run of that same action
-/// succeeds. Starting a retry does not acknowledge the warning, and an unrelated successful action does not clear it.
-/// Setup recovery by discovery can resolve the same failed setup run." Specified: after a failed Update, a running
+/// Only a successful run of the same action resolves its failure (R-6V03Q). After a failed Update, a running
 /// retry keeps the warning and its completion clears it; a refused Update's warning survives a completed setup run; a
 /// failed setup run reported completed (discovery) clears its warning.
 #[test]
@@ -257,9 +254,9 @@ fn only_a_later_success_of_the_same_action_clears_the_warning() {
 /// host, so a run seen running that the helm stops showing without a result ended where nobody saw how. The helm drops a
 /// host with no retained run from the collection, so a withdrawn run is a missing entry. Specified: a running Update
 /// whose entry is gone warns; a running setup replaced by another run warns; the same while Hosts is open warns
-/// nothing; an uninstall that fails or vanishes never warns, since uninstall keeps its own notices.
+/// nothing.
 #[test]
-fn a_run_that_ends_unseen_is_uncertain_and_uninstall_never_warns() {
+fn a_run_that_ends_unseen_is_uncertain() {
     let mut state = State::default();
     follow(&mut state, &seen("r1", Update, Running));
     follow(&mut state, &withdrawn());
@@ -275,12 +272,114 @@ fn a_run_that_ends_unseen_is_uncertain_and_uninstall_never_warns() {
     follow(&mut open, &seen("r1", Update, Running));
     follow(&mut open, &withdrawn());
     assert!(!open.warned(2));
+}
 
-    let mut uninstall = State::default();
-    follow(&mut uninstall, &seen("r1", Uninstall, Running));
-    follow(&mut uninstall, &withdrawn());
-    follow(&mut uninstall, &seen("r2", Uninstall, Failed));
-    assert!(!uninstall.warned(2));
+/// An uninstall can disappear without a result. Say that its status is unknown, reserving "failed" for an
+/// actual failure. A result already visible in Hosts must stay acknowledged when the panel closes.
+#[test]
+fn uninstall_results_warn_only_while_hosts_is_closed() {
+    for (result, words) in [
+        (seen("r1", Uninstall, Failed), "Uninstall failed"),
+        (withdrawn(), "Uninstall status unknown"),
+        (seen("r2", Add, Running), "Uninstall status unknown"),
+    ] {
+        for open in [false, true] {
+            let mut state = State::default();
+            follow(&mut state, &seen("r1", Uninstall, Running));
+            assert!(!state.warned(2));
+            if open {
+                state.opened();
+            }
+            follow(&mut state, &result);
+            assert_eq!(
+                state.warnings(2).words().collect::<Vec<_>>(),
+                if open { vec![] } else { vec![words] }
+            );
+            state.opened();
+            state.closed();
+            follow(&mut state, &result);
+            assert!(!state.warned(2));
+        }
+    }
+}
+
+/// A replacement displaces the retained run but doesn't acknowledge its failure. Only withdrawal of the
+/// failure itself signals Adopt, and that doesn't tell us how an earlier uninstall ended.
+#[test]
+fn replacing_a_failed_uninstall_keeps_its_mark() {
+    for action in [Add, Update, Uninstall] {
+        let mut state = State::default();
+        follow(&mut state, &seen("r1", Uninstall, Failed));
+        assert!(state.warnings(2).uninstall_failed);
+        follow(&mut state, &seen("r2", action, Running));
+        assert!(state.warnings(2).uninstall_failed);
+        follow(&mut state, &withdrawn());
+        assert!(state.warnings(2).uninstall_failed);
+        state.observe(None, Some(&HashSet::new()), false);
+        assert!(!state.warned(2));
+    }
+    let mut state = State::default();
+    follow(&mut state, &seen("r1", Uninstall, Running));
+    follow(&mut state, &seen("r2", Uninstall, Failed));
+    assert!(state.warnings(2).uninstall_failed && state.warnings(2).uninstall_unknown);
+    follow(&mut state, &withdrawn());
+    assert!(!state.warnings(2).uninstall_failed && state.warnings(2).uninstall_unknown);
+}
+
+/// Adopt from the avatar doesn't open Hosts. The warning therefore has to follow the helm's withdrawal of
+/// the failed uninstall, while an ordinary Retry leaves the failure visible in both sidebar presentations.
+#[gpui::test]
+fn adopting_from_the_avatar_clears_the_failed_uninstall_but_retry_does_not(
+    cx: &mut TestAppContext,
+) {
+    use crate::hosts::menu::tests::open_from_avatar;
+    use crate::test_support::{drawn, label, one_command};
+
+    let (mut helm, cx) = main(cx, Preferences::default());
+    let mut changed = listed();
+    changed[1].state = HostStateView::IdentityMismatch {
+        recorded: "old-id".into(),
+        reported: "new-id".into(),
+    };
+    let state = hosts(&changed);
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: vec![],
+    });
+    settle(cx);
+    push_run(&mut helm, run(2, Uninstall, Failed), cx);
+    assert!(cx.update(|_, cx| crate::notices::posted_with_sequence(cx).is_empty()));
+    assert!(drawn(cx, "host-rail-warning-2"));
+    assert!(
+        label(cx, "host-rail-host-2")
+            .unwrap()
+            .contains("uninstall failed")
+    );
+    assert!(
+        label(cx, "host-attention-open-2")
+            .unwrap()
+            .contains("Uninstall failed")
+    );
+
+    open_from_avatar(cx, "host-rail-host-2");
+    click(cx, "host-menu-retry");
+    let (retry, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/retry");
+    helm.reply(retry, 200, Some(json!({})));
+    settle(cx);
+    assert!(is_warned(2, cx));
+
+    open_from_avatar(cx, "host-rail-host-2");
+    click(cx, "host-menu-adopt");
+    let (adopt, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
+    assert!(is_warned(2, cx));
+    withdraw_run(&mut helm, 2, cx);
+    helm.reply(adopt, 200, Some(json!({})));
+    settle(cx);
+    assert!(!hosts_shown(cx));
+    assert!(!drawn(cx, "host-rail-warning-2"));
+    assert!(!is_warned(2, cx));
 }
 
 /// Why this matters: a removed host has no avatar to warn, and a warning kept for its id would come back if the id
@@ -504,7 +603,10 @@ fn the_hosts_control_acknowledges_the_warning_and_failures_while_it_shows_warn_n
             sign_in: None,
             update: Some(Urgency::Optional),
             live: None,
-            warned: true,
+            warnings: crate::hosts::status::Warnings {
+                setup_or_update: true,
+                ..Default::default()
+            },
         },
         "the rail's one read of the host agrees: idle again, so its update badge shows beside the warning"
     );
@@ -731,7 +833,7 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
                 activity: Activity::Update,
                 steps: None,
             }),
-            warned: false,
+            warnings: Default::default(),
         },
         "while its plan request is out, host 2 is updating and its badge is gone"
     );

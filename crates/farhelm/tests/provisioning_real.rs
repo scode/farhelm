@@ -1287,8 +1287,8 @@ async fn real_provisioning_case(use_ssh: bool, update: bool) {
             )
             .await
             .unwrap();
-        // The run's progress goes with the host's row, so its end is the
-        // host forgotten: the row gone and then, last, its actor.
+        // Wait for the row to go and then its actor. This test doesn't need
+        // to wait for the run's progress to disappear just after the actor.
         // Bounded like `wait_real_run`'s stall window: five short host
         // commands and a supervisor stop.
         let forgotten = tokio::time::timeout(STEP_STALL_TIMEOUT, async {

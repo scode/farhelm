@@ -1,5 +1,5 @@
 //! What the host rail and the attention list read about each host, and the attention list's Always update: the update
-//! badge, the work going on, the setup or Update warning, and Always update's failed save with its Try again. This
+//! badge, the work going on, setup, Update and uninstall warnings, and Always update's failed save with its Try again. This
 //! module draws nothing; the sidebar draws the rail's marks and the attention list from it.
 //!
 //! `CONTRACT/hosts-ui.md` (the rail's badge, ring and warning mark, the Hosts control's `↑`, the attention list's
@@ -16,10 +16,11 @@
 //! - **Live work** ([`live`]) is derived, never stored: a setup, Update or uninstall run going on, with its step count
 //!   and current step, or else the host's requests out in the operation store (a confirmed setup's submission, an
 //!   Update's plan or confirmation) before any run shows.
-//! - **The warning** ([`warned`]) is the one fact this module keeps: a setup or Update that failed, was refused, or
-//!   ended without the helm reporting how, while Hosts was closed. It lasts until Hosts opens ([`opened`]) or a later
-//!   run of the same action completes. Starting a retry does not acknowledge it, and a completed run of the other
-//!   action does not clear it (R-6V03Q). Uninstall keeps its own notices and never warns, as in the old app.
+//! - **The warning mark** ([`Warnings`]) remembers failures and uncertain outcomes while Hosts was closed. Setup
+//!   and Update refusals count too. For uninstall only a run counts, since a refusal before it starts already has
+//!   its own dialog or notice. Each mark lasts until Hosts opens ([`opened`]) or that action succeeds. Adopt
+//!   also clears a failed uninstall while the helm still has that run (R-6V03Q). The row can explain a mark
+//!   throughout the visit that acknowledges it, even if the helm has since replaced that run ([`detail_warnings`]).
 //! - **Always update** ([`always_update`]) asks for the hosts the attention list shows, exactly as its Update all does
 //!   ([`update::start_all`]), then turns on "Update remote hosts automatically" under the preference row's key, as the
 //!   Settings switch saves it. The save waits until every Update asked for has its first planning answer
@@ -32,7 +33,7 @@
 //!   refuses because another preference save is in flight is a failed save too: nothing was saved.
 //!
 //! - **The notice for a message only Hosts shows** (R-1AZV3): a new host's setup that didn't start has no row and no
-//!   avatar to mark, and the mark of a listed host stands for a setup or an Update, so it would be untrue for a refused
+//!   avatar to mark, and the mark of a listed host covers setup, Update and uninstall, so it would be untrue for a refused
 //!   Suspend or Remove. While Hosts is closed a window notice says that there is something to read there
 //!   ([`announce`]). It goes when Hosts opens, when the message goes ([`settle_notices`]) or when the user chooses
 //!   another command on that host ([`command_chosen`]). A result that raises the warning posts no notice, and a warning
@@ -234,8 +235,8 @@ pub struct HostStatus {
     pub(crate) sign_in: Option<crate::sign_in::Status>,
     /// The work going on ([`live`]).
     pub live: Option<Live>,
-    /// Whether the setup or Update warning shows ([`warned`]).
-    pub warned: bool,
+    /// All the reasons for the warning mark, including ones a later run has displaced in Hosts.
+    pub(crate) warnings: Warnings,
 }
 
 /// [`HostStatus`] for `host`, from the current store and operation store; everything off while the window is inert.
@@ -251,13 +252,15 @@ pub fn host_status(host: &HostView, cx: &App) -> HostStatus {
         update: update_badge(host, progress, in_flight.is_some()),
         sign_in: crate::sign_in::status(host, cx),
         live: live(progress, in_flight),
-        warned: warned(host.id, cx),
+        warnings: kept(cx)
+            .map(|state| state.warnings(host.id))
+            .unwrap_or_default(),
     }
 }
 
 // ---- The warning -----------------------------------------------------------------------------------------------------
 
-/// The two actions that warn the rail when they fail while Hosts is closed.
+/// Only these two actions warn on a refused request. Uninstall warns through pushed progress alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// The helm's `add` operation: a host's setup, or its rerun.
@@ -265,14 +268,30 @@ pub(crate) enum Action {
     Update,
 }
 
-impl Action {
-    /// The action a run of `operation` is, or `None` for an uninstall, which never warns.
-    fn of(operation: ProvisioningOperation) -> Option<Action> {
-        match operation {
-            ProvisioningOperation::Add => Some(Action::Setup),
-            ProvisioningOperation::Update => Some(Action::Update),
-            ProvisioningOperation::Uninstall => None,
-        }
+/// The avatar and the attention list share the same words and order. Keep both uninstall outcomes since an
+/// uncertain retry doesn't settle an earlier failure, and Adopt can clear a failure without settling uncertainty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Warnings {
+    pub(crate) uninstall_failed: bool,
+    pub(crate) uninstall_unknown: bool,
+    pub(crate) setup_or_update: bool,
+}
+
+impl Warnings {
+    /// Standalone labels, most important first. The avatar uses them mid-sentence.
+    pub(crate) fn words(self) -> impl Iterator<Item = &'static str> {
+        [
+            self.uninstall_failed.then_some("Uninstall failed"),
+            self.uninstall_unknown.then_some("Uninstall status unknown"),
+            self.setup_or_update
+                .then_some("Setup or update needs attention"),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub(crate) fn any(self) -> bool {
+        self != Self::default()
     }
 }
 
@@ -295,14 +314,42 @@ struct HostWarning {
     setup: bool,
     /// Whether an Update warning shows.
     update: bool,
+    uninstall_failed: bool,
+    uninstall_unknown: bool,
 }
 
 impl HostWarning {
-    /// Show or clear `action`'s warning.
-    fn set(&mut self, action: Action, on: bool) {
-        match action {
-            Action::Setup => self.setup = on,
-            Action::Update => self.update = on,
+    /// Combine setup and Update for display only. In Hosts the current failed run already has a heading and
+    /// diagnostics, so omit that action's label there. An unknown uninstall is always a separate outcome.
+    fn warnings(&self, shown_failure: Option<ProvisioningOperation>) -> Warnings {
+        Warnings {
+            setup_or_update: (self.setup && shown_failure != Some(ProvisioningOperation::Add))
+                || (self.update && shown_failure != Some(ProvisioningOperation::Update)),
+            uninstall_failed: self.uninstall_failed
+                && shown_failure != Some(ProvisioningOperation::Uninstall),
+            uninstall_unknown: self.uninstall_unknown,
+        }
+    }
+
+    /// Each action clears only its own mark on success, even though Setup and Update share a label. A missing
+    /// outcome means we lost track of the run before seeing how it ended.
+    fn record(&mut self, operation: ProvisioningOperation, outcome: Option<RunStatus>) {
+        match (operation, outcome) {
+            (_, Some(RunStatus::Running)) => {}
+            (ProvisioningOperation::Add, result) => {
+                self.setup = result != Some(RunStatus::Completed)
+            }
+            (ProvisioningOperation::Update, result) => {
+                self.update = result != Some(RunStatus::Completed)
+            }
+            (ProvisioningOperation::Uninstall, None) => self.uninstall_unknown = true,
+            (ProvisioningOperation::Uninstall, Some(RunStatus::Failed)) => {
+                self.uninstall_failed = true
+            }
+            (ProvisioningOperation::Uninstall, Some(RunStatus::Completed)) => {
+                self.uninstall_failed = false;
+                self.uninstall_unknown = false;
+            }
         }
     }
 
@@ -316,22 +363,26 @@ impl HostWarning {
         if before == now {
             return;
         }
-        if let Some(before) = &before
-            && before.status == RunStatus::Running
-            && now.as_ref().is_none_or(|now| now.run != before.run)
-            && let Some(action) = Action::of(before.operation)
-            && !open
-        {
-            self.set(action, true);
-        }
-        if let Some(now) = &now
-            && let Some(action) = Action::of(now.operation)
-        {
-            match now.status {
-                RunStatus::Failed if !open => self.set(action, true),
-                RunStatus::Completed => self.set(action, false),
-                RunStatus::Failed | RunStatus::Running => {}
+        if let Some(before) = &before {
+            if !open
+                && before.status == RunStatus::Running
+                && now.as_ref().is_none_or(|now| now.run != before.run)
+            {
+                self.record(before.operation, None);
             }
+            // Adopt withdraws a retained failure with nothing in its place. A replacement run says nothing
+            // about the old failure, even if that replacement is itself later withdrawn.
+            if before.operation == ProvisioningOperation::Uninstall
+                && before.status == RunStatus::Failed
+                && now.is_none()
+            {
+                self.uninstall_failed = false;
+            }
+        }
+        if let Some(now) = now
+            && (!open || now.status == RunStatus::Completed)
+        {
+            self.record(now.operation, Some(now.status));
         }
     }
 }
@@ -359,25 +410,48 @@ impl State {
     /// `host`'s `action` failed or ended uncertainly: warn, unless Hosts shows.
     fn raise(&mut self, host: i64, action: Action) {
         if !self.open {
-            self.hosts.entry(host).or_default().set(action, true);
+            let warning = self.hosts.entry(host).or_default();
+            match action {
+                Action::Setup => warning.setup = true,
+                Action::Update => warning.update = true,
+            }
         }
     }
 
-    /// Hosts opened: it shows from now on, and every warning is acknowledged. The runs followed so far stay, so a
-    /// retained failure does not warn again.
+    /// Acknowledge the marks immediately. Keep their reasons available to the row for this visit, since the
+    /// helm retains only the latest run and it needn't be the one that sent the user here.
     fn opened(&mut self) {
         self.open = true;
+    }
+
+    /// Forget the acknowledged reasons, keeping the last observation so a retained failure can't warn again.
+    fn closed(&mut self) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
         for warning in self.hosts.values_mut() {
-            warning.setup = false;
-            warning.update = false;
+            *warning = HostWarning {
+                last: warning.last.take(),
+                ..Default::default()
+            };
         }
     }
 
-    /// Whether `host` shows a warning of either action.
-    fn warned(&self, host: i64) -> bool {
+    /// Only unacknowledged warnings belong on the rail or in the attention list.
+    fn warnings(&self, host: i64) -> Warnings {
+        if self.open {
+            return Warnings::default();
+        }
         self.hosts
             .get(&host)
-            .is_some_and(|warning| warning.setup || warning.update)
+            .map(|warning| warning.warnings(None))
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn warned(&self, host: i64) -> bool {
+        self.warnings(host).any()
     }
 
     /// Follow the pushed host progress, with `runs` the collection's entries (each host's retained run) once it has
@@ -464,8 +538,8 @@ fn change(cx: &mut App, change: impl FnOnce(&mut State)) {
     Kept::change(cx, change);
 }
 
-/// Whether host `host`'s rail avatar shows the setup or Update warning (R-13RXQ: a setup or Update
-/// warning has its own avatar mark and hover), and its attention row reads "Setup or update needs attention".
+/// Tests read the mark independently of the connection and the update badge beside it.
+#[cfg(test)]
 pub fn warned(host: i64, cx: &App) -> bool {
     kept(cx).is_some_and(|state| state.warned(host))
 }
@@ -490,7 +564,21 @@ pub(super) fn hosts_show(cx: &App) -> bool {
 
 /// Hosts no longer shows. The Hosts panel's `hidden`.
 pub(super) fn closed(cx: &mut App) {
-    change(cx, |state| state.open = false);
+    change(cx, State::closed);
+}
+
+/// What brought the user to Hosts that the latest run can't explain. Keep only the labels for this visit.
+/// Actual error messages and step diagnostics come from pushed progress alone.
+pub(super) fn detail_warnings(
+    host: i64,
+    progress: Option<&ProvisioningView>,
+    cx: &App,
+) -> Warnings {
+    kept(cx)
+        .filter(|state| state.open)
+        .and_then(|state| state.hosts.get(&host))
+        .map(|warning| warning.warnings(super::offers::failed_operation(progress)))
+        .unwrap_or_default()
 }
 
 // ---- The notices for a message only Hosts shows ---------------------------------------------------------------------

@@ -25,7 +25,6 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-K7PC6: A cache write refused because the connection's identity is not the row's any more also ends that connection.
 - R-0VR9F: The ensure-hosts JSON5 file is applied once at startup in one batch transaction
   (`HelmStore::ensure_ssh_hosts`), before serving begins; outside tests only the desktop app's agent builds set it.
-- R-74XK6: Remove tears the host's actor down by the ID it just committed, without a registry read that could fail.
 - R-QG53M: The local dial failure names the socket and no remedy; the helm adds no hand-start command for its own
   machine.
 
@@ -190,10 +189,6 @@ and inserts missing rows in one startup batch transaction (`HelmStore::ensure_ss
 begins, and the file is never consulted again.
 
 enforced_by: test:crates/farhelm-helm/src/ensure.rs::a_fresh_file_registers_its_hosts_with_their_remote_fields, review
-
-### R-74XK6: Remove needs no registry read
-
-enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_and_its_cached_sessions, review
 
 ### R-QG53M: No hand-start remedy for the local host
 
