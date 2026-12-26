@@ -70,8 +70,10 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   host registration API; an agent can ask for it with `farhelm agent host add --tailscale`.
 - R-8NGCK: The helm resolves a Tailscale host's node through Tailscale on its own machine (including a macOS
   `Tailscale.app` install in `~/Applications` before `/Applications`, with no CLI wrapper on PATH); the destination is a
-  node name (the one Tailscale assigned, not one a machine reports for itself; detail for networks without assigned
-  names), Tailscale DNS name or Tailscale IP, with an optional SSH login.
+  short node name in the user's own tailnet (the one Tailscale assigned, failing closed if the local tailnet cannot be
+  determined, and never a machine shared from another tailnet or a hostname a machine reports for itself; detail for
+  networks without assigned names and refusal guidance), a full Tailscale DNS name, or a Tailscale IP, with an optional
+  SSH login.
 - R-FQ3VN: A Tailscale host's SSH host key is checked against the keys Tailscale advertises, without touching
   known-hosts files; a host Tailscale cannot verify gets an actionable error (known gap in detail).
 - R-J6JCW: Changing the Tailscale setting reconnects the host, keeping its identity and sessions; it dismisses a sign-in
@@ -317,9 +319,11 @@ the plan shown before setup, Update or Uninstall, the host removal and refusal d
 for an agent's host edit or removal (R-N4JZD).
 
 Accepted gap: what SSH itself prints can name the address. That covers its sign-in questions and its error text, also on
-the card over a session and in a refusal an agent gets. When a Tailscale name matches several machines, Farhelm's error
-names candidates in the same places, because the user has to pick one. The limits on that text stay: it is bounded and
-escaped (R-SGMFC, R-07RYQ), and text printed after a sign-in question never reaches an agent (R-9AFPY). Farhelm's
+the card over a session and in a refusal an agent gets. When a Tailscale name cannot be resolved unambiguously—because
+it matches several machines, matches only a machine shared from another tailnet, cannot confirm which tailnet is local,
+or matches no assigned name while local-tailnet machines report the old name—Farhelm's error names bounded candidates in
+the same places, because the user has to pick or verify one. The limits on that text stay: it is bounded and escaped
+(R-SGMFC, R-07RYQ), and text printed after a sign-in question never reaches an agent (R-9AFPY). Farhelm's
 version-mismatch sentence and its sentences about the host a container runs on use the alias. Text from an earlier
 attempt keeps the name the host had then, until the next attempt.
 
@@ -331,6 +335,7 @@ test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_destination_s
 test:crates/farhelm-helm/src/access.rs::an_alias_names_the_place_but_does_not_change_its_route,
 test:crates/farhelm-helm/src/manager.rs::a_skew_remedy_names_the_side_that_is_behind,
 test:crates/farhelm-helm/src/manager.rs::nested_container_channel_refusal_names_the_place_host,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::candidates_remain_in_the_public_refusal,
 test:crates/farhelm-helm/src/agent_requests.rs::a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back
 
 ### R-F3FBJ: An alias when adding
@@ -417,12 +422,33 @@ After desktop startup (R-0Q0JE), the helm can use a GUI-only `Tailscale.app` on 
 `tailscale` binary or wrapper on PATH, or a login-shell lookup of its own. It checks `~/Applications` before
 `/Applications`, matching Apple's user-before-local domain order.
 
-A node name is the first label of the DNS name Tailscale assigned to the node, matched without regard to case. A machine
-chooses the hostname it reports, so that name neither matches nor makes a node name ambiguous, also for a node Tailscale
-lists without a DNS name, which is reached by its Tailscale IP. Only when the control server lists no DNS name for any
-node does the reported hostname serve as the node name. A node name that fits more than one node is refused.
+A short node name is the first label of the DNS name Tailscale assigned to a node confirmed to belong to the user's own
+tailnet, matched without regard to case. A machine shared from another tailnet never matches a short node name and must
+be entered by its full Tailscale DNS name or Tailscale IP; when a short name matches only a shared machine, the refusal
+explains that requirement and names the full Tailscale DNS name (or Tailscale IP, when unnamed) to enter where
+available, with no opt-in or confirmation prompt. If Tailscale assigns DNS names to any node but the helm cannot
+determine the local tailnet from Tailscale's status, short node names fail closed and require a full Tailscale DNS name
+or Tailscale IP (showing bounded matching assigned full names where available to verify). A machine chooses the hostname
+it reports, so that name neither matches nor makes a node name ambiguous, also for a node Tailscale lists without a DNS
+name, which is reached by its Tailscale IP. Only when the control server lists no DNS name for any node does the
+reported hostname serve as the node name, still excluding machines shared from another tailnet (which require their
+Tailscale IP). A node name that fits more than one eligible node is refused.
+
+When no node matches a Tailscale destination, the refusal explains where to find Tailscale's assigned name or IP and,
+for an unmatched short name or qualified name in the user's own tailnet, surfaces bounded, escaped candidate addresses
+of non-shared local-tailnet (and nameless non-shared) machines reporting the old hostname for the user to verify before
+editing the address, without ever connecting automatically (if both a shared machine's assigned short name and a
+local-tailnet machine's reported hostname match, the refusal names both).
 
 enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::short_names_use_the_first_available_local_suffix,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::outside_machines_require_an_explicit_address,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::an_unknown_tailnet_refuses_every_short_name,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::reported_names_only_suggest_local_addresses,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::a_shared_name_does_not_hide_a_local_hint,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::candidates_are_escaped_and_marked_when_cut,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::status_failure_limits_candidates_in_both_diagnostics,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::requires_one_node_with_a_key,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::a_self_reported_name_never_competes_with_an_assigned_one,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::a_reported_name_works_where_no_node_has_an_assigned_one,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,

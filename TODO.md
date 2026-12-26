@@ -200,14 +200,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Addresses `review_feedback_queue/container-template-summary-shows-host-number.md`. From plan
   `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
-- **Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.** Resolve short Tailscale host
-  names only to machines belonging to your own tailnet, requiring the full Tailscale name or Tailscale IP for machines
-  shared from another tailnet and explaining that requirement (showing the full name to enter where available) when a
-  short name matches only a shared machine, without adding an opt-in or confirmation prompt. Alongside this, add careful
-  replacement-name guidance to unmatched Tailscale host refusals: explain where to find Tailscale's assigned name or IP
-  and surface candidate machines reporting the old name for the user to verify, without ever connecting automatically.
-  From plan `trust-stays-with-its-machine`. Plan: `plans/queue/tailscale-short-name-scoping.md`.
-
 - **Disable container templates when settings import strips a self-matching host's identity.** When importing a settings
   bundle strips a remote container host entry's recorded Farhelm installation identity because that entry matched this
   computer, disable container templates pointing at that stripped entry (matching how import already strips that entry's

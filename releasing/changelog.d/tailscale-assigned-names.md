@@ -2,13 +2,15 @@
 kind: fixed
 ---
 
-A short Tailscale host name now finds only the machine Tailscale gave that name, never another machine that calls itself
-the same. If you added a host under a name Tailscale does not show for it, change its address to the name Tailscale
-shows. Farhelm refuses that change while the host still holds containers or recipe images and Farhelm has no record of
-which machine they are on. Such a host is reachable again once its machine is renamed in Tailscale to the name you added
-it under, which Farhelm also says when it refuses. That takes permission to rename machines there, and another machine
-that has the name must give it up first. Until then the host stays unreachable.
+A short Tailscale host name now finds only the machine Tailscale gave that name in your own tailnet. If you saved a
+machine shared from another tailnet under a short name, it now needs its full Tailscale name or Tailscale IP in Host
+settings.
 
-This matters when a machine's own hostname differs from its name in Tailscale, for example after a rename there or when
-Tailscale added "-1" to a name already taken. On networks whose control server gives no machine a DNS name, the names
-machines report still work.
+When a name no longer matches, Farhelm shows where to find the current name or IP and may list machines in your tailnet
+reporting the old name for you to verify. It never connects to a suggestion on its own. If Tailscale assigns no names on
+your network, reported hostnames still work for machines in your tailnet.
+
+If a host holds containers or recipe images and Farhelm never recorded the machine and account, you can't change its
+address. Renaming the machine in Tailscale to the saved name can restore access in your own tailnet if the name is free.
+A rename cannot restore a short name for a shared machine or help while Farhelm cannot identify your tailnet. **Forget
+this host** drops Farhelm's records of the host, containers and images without removing anything on the machine.
