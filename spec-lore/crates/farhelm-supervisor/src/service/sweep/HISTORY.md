@@ -128,6 +128,12 @@ retired: R-PEZB3
   the process at its socket is not known to be the tab's; R-1P2ZG now lists that as a state only a Delete while the
   agent runs ends. Close stopped advising "deleting the session ends it" for such a tab; source: plan
   deletes-finish-or-say-why, PR 6, and `spec-lore/HISTORY.md`, "Destructive consent".
+- 2026-12-25 (R-FECXS, R-JTD92, R-FYA95, R-1P2ZG, R-JGQCF): the maintainer revised the 2026-12-24 ruling that the
+  process at a recorded socket could not be attributed to the tab. The tab's launch record plus the verified socket peer
+  suffice, even if the terminal's tag cannot be read. A guarded Delete whose warning covered the tabs can use the same
+  verified signal as an unconditional Delete. Matching a failed run had bypassed the tab checks under that warning. It
+  now authorizes stopping that run while keeping the same host checks as for an ended agent. See `spec-lore/HISTORY.md`,
+  "Destructive consent", and the planning answers for `close-and-delete-frozen-shell-tabs`.
 
 ## Host records at startup
 

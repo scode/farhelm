@@ -1012,8 +1012,9 @@ async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
 /// Spec: with the session's own agent stopped and a host tagged and
 /// recorded as the session's agent of generation 2, stopped with SIGSTOP
 /// (premise checked), Delete requiring either an ended agent or no open
-/// tabs refuses because the host cannot be read. Its record alone cannot
-/// establish its role. The host stays stopped until an unconditional
+/// tabs refuses because the host cannot be read. A fresh confirmation
+/// cannot establish its role either, so neither refusal suggests retrying.
+/// The host stays stopped until an unconditional
 /// Delete succeeds, with the host gone when it returns.
 #[farhelm_testtrace::test]
 async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
@@ -1042,9 +1043,12 @@ async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
             .delete_session_with(&session.id, guard)
             .await
             .expect_err("the stopped host cannot be read");
+        let refused = format!("{refused:#}");
         assert!(
-            format!("{refused:#}").contains("cannot be read"),
-            "{guard:?}: {refused:#}"
+            refused.contains("cannot be read")
+                && refused.contains("main program")
+                && !refused.contains("Check the session and try again"),
+            "{guard:?}: {refused}"
         );
         assert_eq!(
             process_state(leftover.pid),
