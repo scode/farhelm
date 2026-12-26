@@ -237,13 +237,12 @@ impl DirectPeer {
 /// is served by the session's runtime rather than a terminal, and what the
 /// viewer does reaches the agent through the attachment's input side.
 ///
-/// Specified: an attach naming the direct-agent stream is answered
-/// `Attached`; the first message is a snapshot whose transcript holds the
-/// initial prompt's reply (`echo 2`), and `ReplayComplete` follows it
-/// directly; a prompt sent on the channel then arrives back live as the
-/// user's prompt and the agent's reply; a permission request arrives live,
-/// and answering it with one of its options reaches the agent, whose reply
-/// names the option chosen.
+/// An attach naming the direct-agent stream gets `Attached`, then a
+/// snapshot with the launch prompt, its supervisor-assigned ID and the
+/// reply (`echo 2`), then `ReplayComplete`. A prompt sent on the channel
+/// arrives back live with its sender's ID and the agent's reply. A
+/// permission request arrives live, and answering it with one of its
+/// options reaches the agent, whose reply names the option chosen.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     let (_state, sup, _handle, _host) = direct_fixture().await;
@@ -267,7 +266,13 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
         peer.replayed[&2], 1,
         "only the snapshot precedes ReplayComplete"
     );
-    assert!(said(&transcript_of(&peer.on(2)[0])).contains("echo 2"));
+    let transcript = transcript_of(&peer.on(2)[0]);
+    assert!(transcript.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::UserPrompt { text, prompt_id: Some(id), .. }
+            if text == "hello" && !id.is_empty()
+    )));
+    assert!(said(&transcript).contains("echo 2"));
 
     peer.input(
         2,
@@ -285,7 +290,8 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     .await;
     assert!(peer.on(2).iter().any(|event| matches!(
         event,
-        DirectAgentOutput::UserPrompt { text, .. } if text == "again"
+        DirectAgentOutput::UserPrompt { text, prompt_id: Some(id), .. }
+            if text == "again" && id == "prompt-1"
     )));
 
     peer.input(
@@ -294,7 +300,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
             text: "ask".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
-            prompt_id: "prompt-1".to_string(),
+            prompt_id: "prompt-2".to_string(),
         },
     )
     .await;
@@ -2283,7 +2289,7 @@ fn a_restart_names_each_prompt_its_run_still_held() {
         text: text.to_string(),
         attachments: attachments.iter().map(|path| path.to_string()).collect(),
         recordings: Vec::new(),
-        prompt_id: None,
+        prompt_id: Some(format!("prompt-{id}")),
     };
     let run = |queued: Vec<QueuedPrompt>| CarriedRun {
         transcript: vec![before.clone()],
@@ -2416,7 +2422,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            b"FHDA\x00\x0afrom the future".to_vec(),
+            b"FHDA\x00\x0bfrom the future".to_vec(),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -2547,7 +2553,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x0afrom the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x0bfrom the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -3182,7 +3188,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 10, which this build cannot read",
+        "the checkpoint is in format 11, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -9526,7 +9532,7 @@ async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x0afrom the future".to_vec();
+    let newer = b"FHDA\x00\x0bfrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
         (2, launch(None), Stopped::Unusable, "later launch"),
@@ -11238,7 +11244,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x0afrom the future".to_vec(),
+        b"FHDA\x00\x0bfrom the future".to_vec(),
         "s1",
     )
     .await;
@@ -11364,7 +11370,7 @@ async fn only_an_unconfirmed_launch_nothing_followed_reads_an_older_host() {
                     text: "held here".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
-                    prompt_id: None,
+                    prompt_id: Some("held-here".to_string()),
                 }],
                 ..KnownRun::default()
             },

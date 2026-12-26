@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use agent_host::protocol::{Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::AgentKind;
 use farhelm_proto::direct_agent::{
-    AnsweredField, DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind,
-    PromptRecording, QuestionField, QuestionFieldKind, QuestionOption, QuestionOutcome,
+    AnsweredField, ContextUsage, DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput,
+    NoticeKind, PromptRecording, QuestionField, QuestionFieldKind, QuestionOption, QuestionOutcome,
     QuestionValue, ToolBody,
 };
 use serde_json::json;
@@ -735,6 +735,38 @@ fn question_answer_fixture() -> Vec<u8> {
 /// beside them. From format 8 on `mid-turn` itself has the IDs.
 const PROMPT_IDS: &str = "prompt-ids";
 
+/// Two written prompts, with the earlier request still unanswered
+/// even though the turn ended locally. Include a previous run's loss
+/// to pin the list's own encoding independently of transcript events.
+fn split_fixture() -> Vec<u8> {
+    use crate::direct_agent::prompts::{After, PromptState, Undelivered};
+    let mut core = turn_core();
+    core.on_input(crate::direct_agent::acp::tests::prompt("also this"), 5)
+        .unwrap();
+    core.assign(0);
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    }
+    let mut body = core.checkpoint_body();
+    assert_eq!(body.runtime.record.unread(), 2);
+    assert_eq!(body.driver["prompt_requests"][1]["split"], 2);
+    let mut record = PromptRecord::new(body.runtime.record.ledger.clone());
+    record.accept("lost".into(), 0);
+    record.change("lost", PromptState::Undelivered, 0);
+    record.accepted += body.runtime.record.accepted;
+    record.entries.append(&mut body.runtime.record.entries);
+    body.runtime.record = record;
+    body.runtime.undelivered.0.push(Undelivered {
+        prompt_id: "lost".into(),
+        text: Some("edit this".into()),
+        attachments: vec!["/uploads/notes".into()],
+        missing_files: 0,
+        uncertain: false,
+        after: After::First,
+    });
+    encode(body)
+}
+
 /// Every state this build writes a golden for. `mid-turn` keeps an
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
@@ -747,6 +779,7 @@ fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     fixtures.push(("after-gap", after_gap_fixture()));
     fixtures.push(("questions", questions_fixture()));
     fixtures.push(("question-answer", question_answer_fixture()));
+    fixtures.push(("split", split_fixture()));
     fixtures
 }
 
@@ -774,7 +807,7 @@ fn restored(blob: &[u8]) -> (DirectAgentOutput, String) {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("its driver restores");
-    let core = Core::restore(restored, 0, driver, protocol);
+    let core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
     let status = core.status();
     (core.snapshot(), format!("{status:?}"))
 }
@@ -925,7 +958,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 9's test does):
+/// what this build writes with the goldens (only format 10's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -1043,7 +1076,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 9.
+/// prompts after an upgrade (R-AE47K), though this build writes format 10.
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -1053,7 +1086,7 @@ fn format_six_blobs_match_the_golden_fixtures() {
 
 /// A format 7 host still knows after an upgrade that its agent's output was
 /// lost, and which prompts are waiting (R-AE47K), though this build writes
-/// format 9. [`PROMPT_IDS`] was written after the other goldens, once
+/// format 10. [`PROMPT_IDS`] was written after the other goldens, once
 /// waiting prompts kept the ID they were sent with.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
@@ -1078,44 +1111,36 @@ fn format_eight_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V8, &names);
 }
 
-/// Give the golden `name` the activity time that this build writes when it
-/// differs from the fixture's. The fixtures are from a build in which every
-/// line from an agent dated activity. Now only work or a new question does
-/// (R-R1Z4Y), so the agent's answer to a model switch (`switched`) and to a
-/// clear's `session/new` (`clear-configuring`) leave the time of what came
-/// before: setup finishing, and the last turn's end. The format is the
-/// same, a fixture is never rewritten, and any other difference still fails
-/// the comparison.
-fn date_activity_by_work(name: &str, golden: &mut serde_json::Value) {
-    let (old, new) = match name {
-        "switched" => (5, 3),
-        "clear-configuring" => (1_011, 1_006),
-        _ => return,
-    };
-    let runtime = &mut golden["runtime"];
-    assert_eq!(runtime["last_activity_ms"], old, "{name}");
-    runtime["last_activity_ms"] = json!(new);
-}
-
-/// A running host can return these bytes after any upgrade. Pin the
-/// format's own fields as written and check what each blob shows on
-/// adoption. Stream fields may change encoding independently (R-FTVTY).
-///
-/// Two activity times differ from the goldens on purpose
-/// ([`date_activity_by_work`]).
+/// Format 9 introduced the guarantee that a pending permission
+/// preserved the action. Its views are still checked on every upgrade.
 #[test]
 fn format_nine_blobs_match_the_golden_fixtures() {
+    let mut names = V2_NAMES.to_vec();
+    names.extend([
+        "switched",
+        "pending",
+        "fallback",
+        "after-gap",
+        "questions",
+        "question-answer",
+    ]);
+    check_adopted(FORMAT_V9, &names);
+}
+
+/// Pin the format's own fields as written. Stream fields may evolve
+/// independently, but adoption must still yield the same view.
+#[test]
+fn format_ten_blobs_match_the_golden_fixtures() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V9, &names);
+    let goldens = check_adopted(FORMAT_V10, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
-        date_activity_by_work(name, &mut golden_body);
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V9),
-            "this build writes format 9"
+            header(FORMAT_V10),
+            "this build writes format 10"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1124,7 +1149,7 @@ fn format_nine_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 9's golden fixtures that do not exist yet. Run by hand
+/// Writes format 10's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1134,7 +1159,7 @@ fn format_nine_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V9);
+    let dir = golden_dir(FORMAT_V10);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
@@ -1181,7 +1206,8 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
-    let mut again = Core::restore(restored, core.offset(), driver, protocol);
+    let mut again =
+        Core::restore(restored, core.offset(), driver, protocol).expect("consistent prompt state");
     assert_eq!(encode(again.checkpoint_body()), blob);
     let status = again.status();
     assert!(status.waiting, "the permission request survived");
@@ -1323,7 +1349,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V9)[..], "written in format 9");
+    assert_eq!(blob[..6], header(FORMAT_V10)[..], "written in format 10");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -1332,7 +1358,8 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
-    let mut again = Core::restore(restored, core.offset(), driver, protocol);
+    let mut again =
+        Core::restore(restored, core.offset(), driver, protocol).expect("consistent prompt state");
     assert_eq!(encode(again.checkpoint_body()), blob);
     let status = again.status();
     assert_eq!(status.conversation.as_deref(), Some("conv-2"));
@@ -1474,6 +1501,267 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
     );
 }
 
+// ---- Prompt state across upgrades ---------------------------------------------
+
+/// Formats through 6 could fill every byte of the queue before IDs
+/// existed. An upgrade must preserve its measure and give a prompt the
+/// same ID each time the same checkpoint is read.
+#[test]
+fn legacy_queue_at_its_byte_limit_keeps_its_derived_ids() {
+    use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, queued_prompt_bytes};
+    let mut body = golden_mid_turn(FORMAT_V6, false);
+    let bytes = DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES - queued_prompt_bytes("", &[], &[], None);
+    let text = "x".repeat(bytes);
+    assert_eq!(
+        queued_prompt_bytes(&text, &[], &[], None),
+        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
+    );
+    body["driver"]["queued"] = json!([{"text":text, "attachments":[]}]);
+    let old = blob_in(FORMAT_V6, &body);
+    let mut first = adopted(&old);
+    let saved = first.checkpoint_body();
+    let expected = saved.runtime.record.clone();
+    let waiting = &expected.entries.last().unwrap().prompt_id;
+    assert!(waiting.starts_with("held-"));
+    assert!(saved.driver["queued"][0].get("prompt_id").is_none());
+    assert_eq!(adopted(&old).checkpoint_body().runtime.record, expected);
+    let mut next = adopted(&encode(saved));
+    assert_eq!(next.checkpoint_body().runtime.record, expected);
+    let queued = snapshot_of(&next).queued_prompts;
+    assert_eq!(queued[0].text, text);
+    next.on_input(DirectAgentInput::RetractQueued { id: queued[0].id }, 5)
+        .unwrap();
+    assert_eq!(
+        next.checkpoint_body()
+            .runtime
+            .record
+            .get(waiting)
+            .unwrap()
+            .state,
+        crate::direct_agent::prompts::PromptState::TakenBack
+    );
+}
+
+/// An older sender could repeat IDs. A second adoption must preserve
+/// the distinction between identical waiting prompts, and the original
+/// ID on an unwritten prompt that already has an echo.
+#[test]
+fn old_repeated_ids_keep_distinct_places_in_the_queue() {
+    let mut body = golden_mid_turn(FORMAT_V9, false);
+    let held = body["driver"]["queued"][0].clone();
+    body["driver"]["queued"] = json!([held, held]);
+    let mut core = adopted(&blob_in(FORMAT_V9, &body));
+    let saved = core.checkpoint_body();
+    assert_eq!(
+        saved.runtime.intents[0].prompt_id.as_deref(),
+        Some("prompt-1")
+    );
+    let ids = saved
+        .runtime
+        .record
+        .entries
+        .iter()
+        .map(|e| e.prompt_id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids[1], "prompt-2");
+    assert_ne!(ids[1], ids[2]);
+    let mut next = adopted(&encode(saved));
+    let held = snapshot_of(&next).queued_prompts;
+    next.on_input(DirectAgentInput::RetractQueued { id: held[1].id }, 7)
+        .unwrap();
+    let record = next.checkpoint_body().runtime.record;
+    assert!(record.get(&ids[1]).unwrap().open());
+    assert!(!record.get(&ids[2]).unwrap().open());
+}
+
+/// An older supervisor can have trimmed the echo before the update.
+/// The unanswered request still names two files, one of them a recording.
+/// A second adoption must keep that count without needing the echo back.
+#[test]
+fn a_legacy_prompt_without_its_echo_keeps_the_file_count() {
+    let mut body = golden_mid_turn(FORMAT_V9, false);
+    let rows = body["runtime"]["transcript"].as_array_mut().unwrap();
+    assert!(
+        rows.iter().any(|row| row["prompt_id"] == "prompt-1"
+            && row["attachments"].as_array().unwrap().len() == 2)
+    );
+    rows.clear();
+    let mut legacy = adopted(&blob_in(FORMAT_V9, &body));
+    let mut again = adopted(&encode(legacy.checkpoint_body()));
+    let record = again.checkpoint_body().runtime.record;
+    assert_eq!(record.entries[0].missing_files, 2);
+}
+
+/// A pre-10 checkpoint forgot the first turn when another prompt
+/// split it. Even after checkpointing again, text following the second
+/// write might belong to the first turn. The second reply settles it.
+#[test]
+fn a_legacy_split_cannot_prove_a_read_from_text() {
+    let mut core = turn_core();
+    core.assign(0);
+    let mut next = 0;
+    while let Some((start, bytes)) = core.next_unsent() {
+        next = start + bytes.len() as u64;
+        core.acknowledged(next, InputOutcome::Written);
+    }
+    core.on_input(crate::direct_agent::acp::tests::prompt("also this"), 5)
+        .unwrap();
+    assert!(core.assign(next));
+    let mut body = body_of(&encode(core.checkpoint_body()));
+    assert_eq!(body["driver"]["prompt_requests"][1]["split"], 2);
+    assert_eq!(body["runtime"]["intents"].as_array().unwrap().len(), 1);
+    remove_prompt_record(&mut body);
+    let mut legacy = adopted(&blob_in(FORMAT_V9, &body));
+    let mut core = adopted(&encode(legacy.checkpoint_body()));
+    assert_eq!(
+        core.checkpoint_body().runtime.record.entries[0].legacy_turn,
+        Some(2)
+    );
+    core.reconcile(&info(next, next, StdinState::Open));
+    assert!(core.assign(next));
+    let (start, bytes) = core.next_unsent().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["id"], 3);
+    core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    assert_eq!(core.checkpoint_body().runtime.record.unread(), 1);
+    stdout(
+        &mut core,
+        &line(json!({
+            "jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}
+            }}
+        })),
+        6,
+    );
+    assert_eq!(core.checkpoint_body().runtime.record.unread(), 1);
+    stdout(&mut core, &line(json!({"id":3,"result":{}})), 7);
+    assert_eq!(core.checkpoint_body().runtime.record.unread(), 0);
+}
+
+/// The previous sender could fill the write-ahead record with short
+/// prompts. Grandfather those promises, including across a second
+/// restart. Even a confirmed write isn't evidence of a read.
+#[test]
+fn legacy_prompts_survive_a_second_adoption_above_the_read_limit() {
+    use crate::direct_agent::prompts::{After, PromptState, Undelivered};
+    use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, queued_prompt_bytes};
+    let mut body = golden_mid_turn(FORMAT_V9, false);
+    let count = MAX_INTENTS;
+    let size = MAX_INTENT_BYTES / count;
+    let intents = (0..count)
+        .map(|i| {
+            let mut bytes =
+                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":i+3,"method":"session/prompt",
+            "params":{"sessionId":"conv-1","prompt":[{"type":"text","text":"pending"}]}}))
+                .unwrap();
+            bytes.resize(size - 1, b' ');
+            bytes.push(b'\n');
+            json!({"start":i*size,"kind":"prompt","bytes":base64(&bytes)})
+        })
+        .collect::<Vec<_>>();
+    body["runtime"]["intents"] = json!(intents);
+    body["runtime"]["transcript"] = json!([]);
+    body["driver"]["next_id"] = json!(count + 3);
+    body["driver"]["next_turn"] = json!(count + 1);
+    body["driver"]["turn"]["turn"] = json!(count);
+    body["driver"]["turn"]["rpc_id"] = json!(count + 2);
+    body["driver"]["requests"][0] = json!({"call":{"t":"prompt","turn":count},"id":count+2});
+    let room = DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES / 16 - queued_prompt_bytes("", &[], &[], None);
+    body["driver"]["queued"] = json!(vec![json!({"text":"x".repeat(room),"attachments":[]}); 16]);
+    let mut core = adopted(&blob_in(FORMAT_V9, &body));
+    core.reconcile(&info(0, 0, StdinState::Open));
+    assert!(core.assign(0));
+    let mut saved = core.checkpoint_body();
+    assert_eq!(saved.runtime.record.unread(), count);
+    assert_eq!(saved.runtime.record.entries.len(), count + 16);
+
+    // Fill the other non-sheddable budgets too. This is deliberately
+    // larger than the record the new admission check can produce.
+    for i in 0..64 {
+        let id = format!("old-{i}");
+        saved.runtime.record.accept(id.clone(), 0);
+        saved.runtime.record.change(&id, PromptState::TakenBack, 0);
+    }
+    saved.runtime.stdout_partial = base64(&vec![b'x'; MAX_PARTIAL]);
+    saved.runtime.stderr_partial = base64(&[b'x'; 4096]);
+    let list = &mut saved.runtime.undelivered;
+    for i in 0..128 {
+        list.0.push(Undelivered {
+            prompt_id: format!("lost-{i}"),
+            text: Some(String::new()),
+            attachments: vec![],
+            missing_files: 0,
+            uncertain: false,
+            after: After::First,
+        });
+    }
+    let padding = 1024 * 1024 - serde_json::to_vec(&list).unwrap().len();
+    list.0[0].text = Some("x".repeat(padding));
+    assert_eq!(serde_json::to_vec(&list).unwrap().len(), 1024 * 1024);
+    let blob = encode(saved);
+    assert!(blob.len() <= CHECKPOINT_BUDGET, "{} bytes", blob.len());
+    let mut again = adopted(&blob);
+    again.reconcile(&info(
+        MAX_INTENT_BYTES as u64,
+        MAX_INTENT_BYTES as u64,
+        StdinState::Open,
+    ));
+    assert!(again.delivered());
+    assert_eq!(again.checkpoint_body().runtime.record.unread(), count);
+    let next = encode(again.checkpoint_body());
+    let mut still_open = adopted(&next);
+    assert_eq!(still_open.checkpoint_body().runtime.record.unread(), count);
+    assert_eq!(
+        still_open
+            .on_input(crate::direct_agent::acp::tests::prompt("one more"), 8)
+            .unwrap_err(),
+        "the agent is not reading its input"
+    );
+}
+
+/// None of format 10's evidence can be silently ignored under an old
+/// header. Corruption of one ID must not settle another prompt.
+#[test]
+fn only_format_ten_can_hold_the_prompt_record() {
+    let clean = body_of(&encode(mid_turn_core().checkpoint_body()));
+    for format in FORMAT_V1..FORMAT_V10 {
+        let old = golden_mid_turn(format, false);
+        assert!(decode(&blob_in(format, &old)).is_ok());
+        for pointer in [
+            "/runtime/record",
+            "/runtime/undelivered",
+            "/runtime/conversation",
+            "/runtime/intents/0/prompt_id",
+            "/driver/turn/prompt_id",
+            "/driver/prompt_requests",
+        ] {
+            let (path, key) = pointer.rsplit_once('/').unwrap();
+            let mut bad = old.clone();
+            let field = clean.pointer(pointer).unwrap();
+            bad.pointer_mut(path).unwrap()[key] = field.clone();
+            assert!(
+                decode(&blob_in(format, &bad)).is_err(),
+                "{format}: {pointer}"
+            );
+        }
+    }
+    let mut bad = clean.clone();
+    bad["runtime"]["record"]["entries"][1]["prompt_id"] = json!("prompt-1");
+    assert!(decode(&blob_of(&bad)).is_err());
+    let mut bad = clean.clone();
+    bad["runtime"]["record"]["entries"][0]["unknown"] = json!(false);
+    assert!(decode(&blob_of(&bad)).is_err());
+    let lost =
+        json!({"prompt_id":"lost","text":"a","attachments":[],"uncertain":true,"after":"First"});
+    let mut good = clean.clone();
+    good["runtime"]["undelivered"] = json!([lost]);
+    assert!(decode(&blob_of(&good)).is_ok());
+    good["runtime"]["undelivered"] = json!([lost, lost]);
+    assert!(decode(&blob_of(&good)).is_err());
+    good["runtime"]["undelivered"] = json!([lost]);
+    good["runtime"]["undelivered"][0]["text"] = json!("x".repeat(1024 * 1024));
+    assert!(decode(&blob_of(&good)).is_err());
+}
+
 // ---- Hostile blobs ----------------------------------------------------------------------
 
 /// A blob's body as JSON (every format's body is one JSON object).
@@ -1483,7 +1771,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V9, body)
+    blob_in(FORMAT_V10, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -1492,6 +1780,25 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
     blob.extend_from_slice(&format.to_be_bytes());
     blob.extend_from_slice(&serde_json::to_vec(body).expect("encodes"));
     blob
+}
+
+/// Remove only the fields a pre-10 checkpoint couldn't contain, so
+/// testing an older format's constraints still reaches those checks.
+fn remove_prompt_record(body: &mut Value) {
+    let runtime = body["runtime"].as_object_mut().unwrap();
+    for field in ["record", "undelivered", "conversation"] {
+        runtime.remove(field);
+    }
+    for intent in runtime["intents"].as_array_mut().unwrap() {
+        intent.as_object_mut().unwrap().remove("prompt_id");
+    }
+    body["driver"]
+        .as_object_mut()
+        .unwrap()
+        .remove("prompt_requests");
+    if let Some(turn) = body["driver"]["turn"].as_object_mut() {
+        turn.remove("prompt_id");
+    }
 }
 
 /// Take the IDs off a driver state's waiting prompts, as a state written
@@ -1522,6 +1829,7 @@ fn remove_forms_offer(driver: &mut serde_json::Value) {
 /// waiting prompts, and no forms offer (a body read from an older golden
 /// has none to take off). Leave transcript fields for the reader to judge.
 fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
+    remove_prompt_record(&mut body);
     remove_waiting_ids(&mut body["driver"]);
     let driver = body["driver"].as_object_mut().expect("a driver object");
     driver.remove("forms_offered");
@@ -1579,12 +1887,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 10;
+    newer[5] = 11;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 10 is unknown");
+        panic!("format 11 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(10));
-    assert!(refusal.is_newer_format(), "format 10 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(11));
+    assert!(refusal.is_newer_format(), "format 11 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -1964,6 +2272,7 @@ fn a_lost_tool_state_record_requires_format_seven() {
         "premise: nothing lost"
     );
     remove_forms_offer(&mut body["driver"]);
+    remove_prompt_record(&mut body);
     for cause in ["gap", "dropped_notification", "evicted_running"] {
         body["driver"]["tool_state_lost"] = json!(cause);
         let mut core = adopted(&blob_in(FORMAT_V7, &body));
@@ -2445,7 +2754,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V9 {
+    for format in FORMAT_V1..=FORMAT_V10 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -2517,8 +2826,11 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V9 {
+    for format in FORMAT_V1..=FORMAT_V10 {
         let mut body = body.clone();
+        if format < FORMAT_V10 {
+            remove_prompt_record(&mut body);
+        }
         if format < FORMAT_V8 {
             remove_forms_offer(&mut body["driver"]);
         }
@@ -2597,7 +2909,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V9)[..]);
+    assert_eq!(next[..6], header(FORMAT_V10)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -2849,7 +3161,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 9 and remembers `call-1` under its own ID, ended.
+/// next is in format 10 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -2861,7 +3173,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
-    let mut core = Core::restore(restored, 0, driver, protocol);
+    let mut core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
     let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
         panic!("a snapshot")
     };
@@ -2894,7 +3206,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V9)[..]);
+    assert_eq!(written[..6], header(FORMAT_V10)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -2935,7 +3247,8 @@ fn a_request_adopted_without_its_action_offers_only_a_refusal() {
             QueuedPromptIds::starting_at_one(),
         )
         .expect("driver");
-        let mut core = Core::restore(restored, 0, driver, protocol);
+        let mut core =
+            Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
         let pending = |core: &Core| {
             let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
                 panic!("a snapshot")
@@ -2993,7 +3306,7 @@ fn a_request_about_a_call_running_across_adoption_is_cancelled() {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
-    let mut core = Core::restore(restored, 0, driver, protocol);
+    let mut core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
     let pending = |core: &Core| {
         let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
             panic!("a snapshot")
@@ -3117,7 +3430,7 @@ fn adopted(blob: &[u8]) -> Core {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
-    Core::restore(restored, 0, driver, protocol)
+    Core::restore(restored, 0, driver, protocol).expect("consistent prompt state")
 }
 
 /// The snapshot a viewer attaching to `core` starts from.
@@ -3856,6 +4169,25 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
     assert!(held, "{fresh:?}");
     let asked = snapshot_of(&core).pending_permissions;
     assert_eq!(asked[1].body, request.body, "the call's kept action");
+}
+
+/// Why: builds between the context reading and format 10 saved the reading
+/// in format 9, which no golden shows. An update from one must drop neither
+/// the reading nor the prompt still waiting for a sign of a read (R-ACCKR).
+///
+/// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
+/// adopted with that reading and its one sent prompt still unread, and both
+/// survive a second adoption, now from format 10.
+#[test]
+fn a_format_9_context_reading_survives_beside_an_open_prompt() {
+    let mut body = golden_mid_turn(FORMAT_V9, false);
+    body["driver"]["meta"]["context"] = json!({"used": 42, "size": 100});
+    let mut first = adopted(&blob_in(FORMAT_V9, &body));
+    let again = adopted(&encode(first.checkpoint_body()));
+    for core in [&first, &again] {
+        assert_eq!(snapshot_of(core).meta.context, ContextUsage::new(42, 100));
+        assert_eq!(core.record.unread(), 1);
+    }
 }
 
 /// Why: the uncertain mark goes with the turn that had it, and a session

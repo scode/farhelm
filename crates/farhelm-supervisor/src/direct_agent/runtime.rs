@@ -172,6 +172,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::prompts::{MAX_UNREAD, PromptRecord, PromptState, UndeliveredList};
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
@@ -324,7 +325,10 @@ enum Delivery {
     /// Has a position. Sending still waits for the checkpoint and a free
     /// input slot. On restore, reconcile this position before using it.
     Assigned { start: u64 },
-    /// Handed to this connection, awaiting its acknowledgement.
+    /// The connection owns the bytes. Restart must assume they can go
+    /// out, but events it drains while writing still predate the frame.
+    Handing { start: u64 },
+    /// The connection finished writing the frame. Awaiting its acknowledgement.
     Sent { start: u64 },
     /// The host accepted this on an earlier connection. Only `Info` can
     /// tell us when the host finishes writing it.
@@ -357,9 +361,10 @@ impl Delivery {
     fn start(self) -> Option<u64> {
         match self {
             Self::Unassigned => None,
-            Self::Assigned { start } | Self::Sent { start } | Self::Inherited { start, .. } => {
-                Some(start)
-            }
+            Self::Assigned { start }
+            | Self::Handing { start }
+            | Self::Sent { start }
+            | Self::Inherited { start, .. } => Some(start),
         }
     }
 
@@ -368,7 +373,10 @@ impl Delivery {
     fn candidate_start(self) -> Option<u64> {
         match self {
             Self::Assigned { start } => Some(start),
-            Self::Unassigned | Self::Sent { .. } | Self::Inherited { .. } => None,
+            Self::Unassigned
+            | Self::Handing { .. }
+            | Self::Sent { .. }
+            | Self::Inherited { .. } => None,
         }
     }
 
@@ -383,6 +391,7 @@ impl Delivery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Intent {
     delivery: Delivery,
+    prompt_id: Option<String>,
     bytes: Vec<u8>,
     kind: OutboundKind,
     /// In a checkpoint the host accepted, so a runtime that replaces this
@@ -404,12 +413,12 @@ impl Intent {
     }
 
     /// Whether the agent cannot have seen this message before output
-    /// position `through`: this connection has not handed it over, or it
+    /// position `through`: this connection has yet to finish the frame, or it
     /// is an inherited one proved unwritten that far
     /// ([`Delivery::Inherited`]).
     fn unsent_through(&self, through: u64) -> bool {
         match self.delivery {
-            Delivery::Unassigned | Delivery::Assigned { .. } => true,
+            Delivery::Unassigned | Delivery::Assigned { .. } | Delivery::Handing { .. } => true,
             Delivery::Sent { .. } => false,
             Delivery::Inherited {
                 unwritten_through, ..
@@ -578,6 +587,9 @@ pub(crate) struct Core {
     protocol: &'static str,
     driver: Box<dyn DirectAgentDriver>,
     transcript: Transcript,
+    record: PromptRecord,
+    undelivered: UndeliveredList,
+    conversation: u64,
     /// The carried transcript, set aside while `session/load` replays the
     /// conversation's history into `transcript`, which starts with this
     /// run's checkout notices. A replay that finishes takes this run's
@@ -738,7 +750,15 @@ impl Core {
         driver: Box<dyn DirectAgentDriver>,
         carried: Vec<DirectAgentOutput>,
     ) -> Self {
+        let mut record = PromptRecord::new(driver.prompt_ledger());
+        if plan.initial_prompt.is_some() {
+            record.accept(record.initial_id(), 0);
+        }
         let mut core = Core {
+            next_input_seq: record.accepted,
+            record,
+            undelivered: UndeliveredList::default(),
+            conversation: 0,
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: None,
             run_id: None,
@@ -767,7 +787,6 @@ impl Core {
             dirty: false,
             urgent: false,
             reset_viewers: false,
-            next_input_seq: 0,
             unsaved_queue_change: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
@@ -787,11 +806,14 @@ impl Core {
     /// the host before replay or delivery. A saved position alone cannot
     /// tell us whether the host accepted the message.
     pub(crate) fn restore(
-        restored: Restored,
+        mut restored: Restored,
         offset: u64,
-        driver: Box<dyn DirectAgentDriver>,
+        mut driver: Box<dyn DirectAgentDriver>,
         protocol: &'static str,
-    ) -> Self {
+    ) -> Result<Self, Unreadable> {
+        driver
+            .restore_prompts(&mut restored)
+            .map_err(Unreadable::Body)?;
         let intents: VecDeque<Intent> = restored
             .intents
             .into_iter()
@@ -801,6 +823,7 @@ impl Core {
                     .start
                     .map_or(Delivery::Unassigned, |start| Delivery::Assigned { start }),
                 bytes: intent.bytes,
+                prompt_id: intent.prompt_id,
                 kind: intent.kind,
                 recorded: true,
                 seq,
@@ -812,6 +835,9 @@ impl Core {
             wire_tap: None,
             run_id: None,
             plan: restored.plan,
+            record: restored.record,
+            undelivered: restored.undelivered,
+            conversation: restored.conversation,
             protocol,
             before_clear: driver.prior_choices(),
             driver,
@@ -869,7 +895,7 @@ impl Core {
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
         core.pin_if_starting();
-        core
+        Ok(core)
     }
 
     /// Pin the transcript's current-run startup notices if the run is
@@ -1351,7 +1377,7 @@ impl Core {
 
     /// The kinds of the messages the agent cannot have seen before output
     /// position `through`, oldest first ([`Intent::unsent_through`]): this
-    /// connection has not handed them over, or they are inherited ones an
+    /// connection has yet to finish their frames, or they are inherited ones an
     /// `Info` proved unwritten that far. No answer to them can be in output
     /// lost before `through`, so a clear waiting on one need not give up
     /// while the host is still committed to writing it (R-650Q4). The driver
@@ -1613,6 +1639,7 @@ impl Core {
         }
         self.driver.on_end(why, now_ms, &mut out);
         self.apply(out, now_ms);
+        self.settle_prompts();
         // Nothing unwritten can reach the agent any more.
         for intent in std::mem::take(&mut self.intents) {
             if intent.kind.is_users() {
@@ -1626,6 +1653,19 @@ impl Core {
                 );
             }
         }
+    }
+
+    /// Classify open prompts before losing the evidence of handoff.
+    /// A reply proves a read independently of a delayed write ACK.
+    fn settle_prompts(&mut self) {
+        let unsent = self
+            .intents
+            .iter()
+            .filter(|i| i.delivery.waits_to_send())
+            .filter_map(|i| i.prompt_id.as_deref())
+            .collect();
+        self.record.settle(&unsent, self.next_input_seq);
+        self.next_input_seq += 1;
     }
 
     /// `detail`, with the last lines the agent wrote to stderr, newest
@@ -1702,7 +1742,15 @@ impl Core {
         if self.deferred || !self.step_room() {
             return Err(NOT_READING_INPUT.to_string());
         }
-        if matches!(input, DirectAgentInput::SendPrompt { .. }) {
+        let mut accepted = None;
+        if let DirectAgentInput::SendPrompt { prompt_id, .. } = &input {
+            if self.record.get(prompt_id).is_some() {
+                return Err("This prompt ID has already been used.".into());
+            }
+            if self.record.unread() >= MAX_UNREAD {
+                return Err(NOT_READING_INPUT.to_string());
+            }
+            accepted = Some(prompt_id.clone());
             let len = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
             if len > DIRECT_AGENT_MAX_PROMPT_MESSAGE {
                 return Err("the prompt is too large".to_string());
@@ -1717,6 +1765,10 @@ impl Core {
         }
         let mut out = Effects::observed(now_ms);
         self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
+        if let Some(id) = accepted {
+            self.record.accept(id, self.next_input_seq);
+            self.next_input_seq += 1;
+        }
         self.apply(out, now_ms);
         self.urgent = true;
         Ok(())
@@ -1831,6 +1883,7 @@ impl Core {
     /// Input can arrive while it is being encoded or sent, so neither an
     /// intent nor a retraction at or after `mark` is covered.
     pub(crate) fn recorded_through(&mut self, mark: u64) {
+        self.record.recorded_through(mark);
         for intent in &mut self.intents {
             if intent.seq < mark {
                 intent.recorded = true;
@@ -1905,11 +1958,12 @@ impl Core {
         let Some(index) = self
             .intents
             .iter()
-            .position(|i| i.delivery.candidate_start() == Some(start))
+            .position(|i| i.delivery.start() == Some(start))
         else {
             return;
         };
         let intent = self.intents.remove(index).expect("just found");
+        self.undelivered_prompt(intent.prompt_id);
         for later in &mut self.intents {
             if later.delivery.waits_to_send() {
                 later.delivery = Delivery::Unassigned;
@@ -1970,8 +2024,21 @@ impl Core {
             rehydrate,
             fresh_transcript,
             queue_removed,
+            read_prompts,
+            taken_back,
+            dropped_prompts,
             protocol_broken,
         } = out;
+        for id in read_prompts {
+            self.record.read(&id);
+        }
+        if let Some(id) = taken_back {
+            self.record
+                .change(&id, PromptState::TakenBack, self.next_input_seq);
+        }
+        for id in dropped_prompts {
+            self.undelivered_prompt(Some(id));
+        }
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
         // queue"), so the step asks for one at once.
@@ -1991,6 +2058,7 @@ impl Core {
         // a cleared conversation"), so the step asks for one at once rather
         // than at the next due checkpoint.
         if fresh_transcript {
+            self.conversation += 1;
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
@@ -2075,7 +2143,12 @@ impl Core {
             if message.kind == OutboundKind::NewConversation {
                 self.repeat_recovery_warnings.clear();
             }
+            if let Some(id) = &message.prompt_id {
+                self.record
+                    .change(id, PromptState::Sent, self.next_input_seq);
+            }
             self.intents.push_back(Intent {
+                prompt_id: message.prompt_id,
                 delivery: Delivery::Unassigned,
                 bytes: message.bytes,
                 kind: message.kind,
@@ -2083,6 +2156,13 @@ impl Core {
                 seq: self.next_input_seq,
             });
             self.next_input_seq += 1;
+        }
+        // A failed setup can leave the agent process alive indefinitely.
+        // Don't wait for an exit to settle its launch prompt.
+        if matches!(self.driver.phase(), DriverPhase::Failed(_))
+            && self.record.entries.iter().any(|p| p.open())
+        {
+            self.settle_prompts();
         }
         // The move to ready is told after the events of the step that made
         // it ([`Self::emit`]); every later step's events follow it.
@@ -2116,7 +2196,8 @@ impl Core {
         let whole =
             matches!(event, DirectAgentOutput::PermissionRequested(_)).then(|| event.clone());
         for part in fit_event(event) {
-            self.transcript.push(part.clone());
+            self.transcript
+                .push_observing_trim(part.clone(), |event| self.record.losing_echo(event));
             if whole.is_none() {
                 self.fresh.push(part);
             }
@@ -2252,6 +2333,7 @@ impl Core {
     /// so neither adoption nor a deferred re-read dates it by receipt.
     pub(crate) fn reconcile(&mut self, info: &Info) {
         self.replay_end = info.end;
+        self.driver.on_replay_start(info.end);
         self.replay_exit = info.child_exit.is_some();
         let accepted = info.input_accepted;
         let written = info.input_written;
@@ -2263,6 +2345,9 @@ impl Core {
                 continue;
             };
             if end <= written {
+                if let Some(id) = &intent.prompt_id {
+                    self.driver.on_prompt_written(id, Some(info.end));
+                }
                 continue;
             }
             if start >= accepted {
@@ -2275,7 +2360,7 @@ impl Core {
                 intent.delivery = Delivery::Unassigned;
                 kept.push_back(intent);
             } else if info.stdin == StdinState::Closed {
-                lost.push(intent.kind);
+                lost.push((intent.kind, intent.prompt_id));
             } else {
                 intent.delivery = Delivery::Inherited {
                     start,
@@ -2285,7 +2370,8 @@ impl Core {
             }
         }
         self.intents = kept;
-        for kind in lost {
+        for (kind, id) in lost {
+            self.undelivered_prompt(id);
             self.lost(kind);
         }
         // An earlier supervisor may have seen the discard and checkpointed
@@ -2310,16 +2396,31 @@ impl Core {
                 return true;
             }
             if intent.end().is_some_and(|end| end <= info.input_written) {
+                if let Some(id) = &intent.prompt_id {
+                    self.driver.on_prompt_written(id, Some(info.end));
+                    self.dirty = true;
+                }
                 return false;
             }
             if info.stdin == StdinState::Closed {
-                lost.push(intent.kind);
+                lost.push((intent.kind, intent.prompt_id.clone()));
                 return false;
             }
             true
         });
-        for kind in lost {
+        for (kind, id) in lost {
+            self.undelivered_prompt(id);
             self.lost(kind);
+        }
+    }
+
+    /// A later response on this run must never mark discarded input read.
+    fn undelivered_prompt(&mut self, id: Option<String>) {
+        if let Some(id) = id {
+            self.driver.forget_prompt(&id);
+            self.record
+                .change(&id, PromptState::Undelivered, self.next_input_seq);
+            self.next_input_seq += 1;
         }
     }
 
@@ -2403,18 +2504,20 @@ impl Core {
 
     /// The next candidate's start and bytes. [`flush`] waits for checkpoint
     /// acceptance and the connection's permission to send.
+    #[cfg(test)]
     pub(crate) fn next_unsent(&self) -> Option<(u64, Vec<u8>)> {
         self.intents
             .iter()
             .find_map(|intent| Some((intent.delivery.candidate_start()?, intent.bytes.clone())))
     }
 
-    /// The intent starting at `start` was handed to the connection.
+    /// The frame is out. An acknowledgement during the write may
+    /// already have retired the intent.
     pub(crate) fn mark_sent(&mut self, start: u64) {
         if let Some(intent) = self
             .intents
             .iter_mut()
-            .find(|i| i.delivery.candidate_start() == Some(start))
+            .find(|i| i.delivery.start() == Some(start))
         {
             intent.delivery = Delivery::Sent { start };
         }
@@ -2425,12 +2528,23 @@ impl Core {
         match outcome {
             InputOutcome::Written => {
                 // The host writes in order: everything up to `end` is out.
-                self.intents
-                    .retain(|intent| intent.end().is_none_or(|e| e > end));
+                self.intents.retain(|intent| {
+                    if intent.end().is_none_or(|e| e > end) {
+                        return true;
+                    }
+                    if let Some(id) = &intent.prompt_id {
+                        // Acknowledgements keep coming while output waits.
+                        // Only the next Info can date that unread tail.
+                        self.driver
+                            .on_prompt_written(id, (!self.deferred).then_some(self.replay_end));
+                    }
+                    false
+                });
             }
             InputOutcome::Discarded => {
                 if let Some(index) = self.intents.iter().position(|i| i.end() == Some(end)) {
                     let intent = self.intents.remove(index).expect("just found");
+                    self.undelivered_prompt(intent.prompt_id);
                     self.lost(intent.kind);
                 }
             }
@@ -2590,6 +2704,9 @@ impl Core {
             protocol: self.protocol.to_string(),
             driver: self.driver.save(),
             runtime: RuntimeV1Out {
+                record: self.record.clone(),
+                undelivered: self.undelivered.clone(),
+                conversation: self.conversation,
                 transcript: self.transcript_events(),
                 earlier_omitted: self.transcript.omitted,
                 set_aside: self
@@ -2606,6 +2723,7 @@ impl Core {
                     .intents
                     .iter()
                     .map(|intent| IntentV1 {
+                        prompt_id: intent.prompt_id.clone(),
                         start: intent.delivery.start(),
                         bytes: checkpoint::base64(&intent.bytes),
                         kind: intent.kind,
@@ -4557,7 +4675,12 @@ async fn start_replay(
     // Decoding the checkpoint decides whether we can drive the agent.
     let run_id = Some(run_digest(b"agent-host\0", &info.tag));
     let restored = tokio::task::spawn_blocking(move || {
-        let restored = checkpoint::decode(&blob)?;
+        let mut restored = checkpoint::decode(&blob)?;
+        if restored.format < checkpoint::FORMAT_V10
+            && let Some(FailedRun::Id(bytes)) = run_id
+        {
+            restored.record.ledger = uuid::Uuid::from_bytes(bytes).simple().to_string();
+        }
         let (driver, protocol) = super::restore_driver(
             kind,
             &restored.protocol,
@@ -4571,7 +4694,7 @@ async fn start_replay(
                 "the saved model and effort settings are newer than the checkpoint".into(),
             ));
         }
-        Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
+        Core::restore(restored, offset, driver, protocol)
     })
     .await;
     let mut core = match restored {
@@ -5038,10 +5161,11 @@ impl<'a> Feed<'a> {
         }
     }
 
-    /// The sink: one event. Events after one that ended the connection are
-    /// dropped, since the connection is abandoned anyway.
+    /// Once closed, keep accounting for unread output. A request may
+    /// see the close on an acknowledgement and only then deliver output
+    /// before it returns. A marked Replace needs that evidence too.
     fn take(&mut self, event: AgentEvent) {
-        if self.ended.is_none() {
+        if matches!(self.ended, None | Some(Ended::Closed)) {
             self.fed = true;
             self.ended = on_event(self.shared, event, self.last_seq);
         }
@@ -5060,11 +5184,16 @@ impl<'a> Feed<'a> {
     }
 }
 
-/// Feed one host event to the runtime's core. Returns how the connection
-/// ends, if it does.
+/// A close freezes the run Restart is copying. A late reply must
+/// never release a waiting prompt into that transcript. Keep track of
+/// any unread output even after ignoring the reply (R-M429Y).
 fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> {
     let now = now_ms();
     let mut state = shared.state.lock().expect("direct agent state lock");
+    if state.closed {
+        state.unread |= matches!(event, AgentEvent::Output { .. } | AgentEvent::Gap { .. });
+        return Some(Ended::Closed);
+    }
     apply_event(state.core.as_mut(), event, last_seq, now)
 }
 
@@ -5132,15 +5261,9 @@ async fn flush(
         // written, makes way; `serve` comes back here after each.
         return Ok(Flushed::Done);
     }
-    let Some((start, bytes)) = with_core(shared, |core| core.next_unsent()).flatten() else {
+    let Some((start, bytes)) = take_input(shared, connection.next_input_position())? else {
         return Ok(Flushed::Done);
     };
-    if connection.next_input_position() != start {
-        return Err(Ended::Lost(format!(
-            "the next input would start at {}, not at {start}",
-            connection.next_input_position()
-        )));
-    }
     let mut feed = Feed::new(shared, *last_seq);
     // A reply can arrive during the checkpoint wait. Observing the
     // driver's intent before that wait would put the next message ahead
@@ -5157,12 +5280,7 @@ async fn flush(
     let sent = connection
         .send_input(&bytes, &mut |event| feed.take(event))
         .await;
-    // Marked sent before the events are judged: the input counts as sent
-    // once its frame is queued, whatever happens to the connection next.
-    if sent.is_ok() {
-        with_core(shared, |core| core.mark_sent(start));
-    }
-    feed.finish()?;
+    finish_input(feed, start, &sent)?;
     match sent {
         Ok(_) => Ok(Flushed::Done),
         // Refused before anything was sent, and the connection is still
@@ -5178,13 +5296,57 @@ async fn flush(
                 what,
                 "the agent host client refused an input"
             );
-            if bytes.is_empty() || bytes.len() > agent_host::protocol::MAX_INPUT {
-                with_core(shared, |core| core.refused_input(start));
-            }
             Ok(Flushed::Refused)
         }
         Err(error) => Err(Ended::Lost(error.to_string())),
     }
+}
+
+/// Restart closes under this lock too. It must see either a message
+/// that can never go out or a handoff that may already have succeeded.
+fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ended> {
+    let mut state = shared.state.lock().expect("direct agent state lock");
+    if state.closed {
+        return Err(Ended::Closed);
+    }
+    let Some(core) = &mut state.core else {
+        return Ok(None);
+    };
+    let Some((start, intent)) = core
+        .intents
+        .iter_mut()
+        .find_map(|intent| Some((intent.delivery.candidate_start()?, intent)))
+    else {
+        return Ok(None);
+    };
+    if start != next {
+        return Err(Ended::Lost(format!(
+            "the next input would start at {next}, not at {start}"
+        )));
+    }
+    intent.delivery = Delivery::Handing { start };
+    Ok(Some((start, intent.bytes.clone())))
+}
+
+/// A local refusal proves nothing went out, even if an event ended
+/// this connection. Settle it before returning that event. Once Restart
+/// has closed the run, preserve the uncertainty it may already have copied.
+fn finish_input(feed: Feed<'_>, start: u64, sent: &Result<u64, ClientError>) -> Result<(), Ended> {
+    {
+        let mut state = feed.shared.state.lock().expect("direct agent state lock");
+        if state.closed {
+            return Err(Ended::Closed);
+        }
+        if let Some(core) = &mut state.core {
+            match sent {
+                Ok(_) => core.mark_sent(start),
+                Err(ClientError::InvalidRequest(_)) => core.refused_input(start),
+                // A transport error leaves delivery for adoption to resolve.
+                Err(_) => {}
+            }
+        }
+    }
+    feed.finish()
 }
 
 /// How one [`flush`] ended, which tells `serve` whether flushing again

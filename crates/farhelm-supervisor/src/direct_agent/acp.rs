@@ -155,7 +155,7 @@ use farhelm_proto::direct_agent::{
     DirectAgentOutput, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
     PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
     PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta, StopReason,
-    StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
+    StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -165,11 +165,13 @@ use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
+    FORMAT_V10,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
     Rehydrate, SessionEnd, StepBound, held_prompt_label, is_false,
 };
+use super::prompts::{MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording};
 use super::transcript::{
     MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, context_fits,
     fit_body, fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
@@ -431,7 +433,7 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 9: frozen within a format, so a field is never changed or removed,
+/// 10: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
@@ -440,7 +442,8 @@ const STEP_BOUND: StepBound = StepBound {
 /// request's observation time. Format 6 added a waiting prompt's
 /// recordings. Format 7 added `tool_state_lost` and a waiting prompt's
 /// ID. Format 8 added `forms_offered`, `next_question` and `questions`, see
-/// [`state_fits_format`]. Format 9 added nothing). Fields of
+/// [`state_fits_format`]. Format 9 added nothing. Format 10 added prompt
+/// requests and the prompt ID on a turn). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -477,7 +480,10 @@ pub(crate) struct AcpState {
     next_permission: u64,
     turn: Option<Turn>,
     next_turn: u64,
-    queued: VecDeque<QueuedPrompt>,
+    queued: PromptQueue,
+    /// Format 10. Separate from requests that still hold a turn open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prompt_requests: Vec<PromptRpc>,
     /// Formats 1 and 2's record of the tool calls still running, oldest
     /// first, by the stream ID each was shown under (the agent's own ID as
     /// `wire_id` fitted it). Read only: [`AcpDriver::restore`] turns each
@@ -1104,78 +1110,45 @@ struct Turn {
     /// cancel ends it here.
     uncertain: bool,
     cancel_sent: bool,
-    /// The ID of the prompt that started it, for a stop from a viewer that
-    /// knows only its prompt (`CONTRACT.md`, R-HCKBW). Not in a checkpoint:
-    /// a supervisor restart makes every viewer attach again, and the
-    /// snapshot then gives it the turn's number.
-    #[serde(skip)]
-    prompt_id: Option<String>,
-}
-
-/// Everything the driver needs to send a waiting prompt and echo it to
-/// viewers after a supervisor restart. Queue IDs are assigned afresh.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct QueuedPrompt {
-    text: String,
-    attachments: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    recordings: Vec<QueuedRecording>,
-    /// Format 7. The ID its sender gave it, which the queue listing and
-    /// the `UserPrompt` return, so a viewer recognizes its prompt even
-    /// after a supervisor restart. None for a prompt an older build
-    /// queued. It never enters an ACP message.
+    /// A stop may name this prompt even after adoption. Only turns
+    /// opened before format 10 can lack it on restore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_id: Option<String>,
 }
 
-/// Format 6 freezes this shape even if the viewer protocol later changes
-/// `PromptRecording`. An older checkpoint has no record of dictation.
+/// A prompt can outlive its turn. A mid-turn send ends the previous
+/// turn locally, but its eventual RPC reply still proves a read. Keep
+/// that request number on its successor even when the predecessor was
+/// already read and no longer has an entry of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct QueuedRecording {
-    attachment: usize,
-    duration_ms: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instruction: Option<std::ops::Range<usize>>,
+struct PromptRpc {
+    rpc_id: u64,
+    prompt_id: String,
+    split: Option<u64>,
+    /// Before format 10 a split erased the previous request. Even after
+    /// another checkpoint we can't assume this prompt went out alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prior_work_unknown: bool,
+    written: Option<PromptWrite>,
 }
 
-impl From<PromptRecording> for QueuedRecording {
-    fn from(recording: PromptRecording) -> Self {
-        Self {
-            attachment: recording.attachment,
-            duration_ms: recording.duration_ms,
-            instruction: recording.instruction,
-        }
-    }
+/// A write discovered at adoption may postdate output still to replay.
+/// Remember that boundary even across a second checkpoint mid-replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromptWrite {
+    /// None while output is deferred, including in the checkpoint
+    /// that lets the runtime reconnect and read the deferred output.
+    ignore_through: Option<u64>,
+    alone: bool,
 }
 
-impl QueuedPrompt {
-    /// Use the same projection for the viewer, the queue budget and
-    /// validation on restore. A recording never enters an ACP message.
-    fn stream_recordings(&self) -> Vec<PromptRecording> {
-        self.recordings
-            .iter()
-            .map(|recording| PromptRecording {
-                attachment: recording.attachment,
-                duration_ms: recording.duration_ms,
-                instruction: recording.instruction.clone(),
-            })
-            .collect()
-    }
-
-    /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
-    /// size, since escaping can multiply a prompt's length. The protocol
-    /// crate's measure writes the same fields this entry's checkpoint
-    /// encoding does, so the desktop app's estimate agrees with this count
-    /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
-    fn bytes(&self) -> usize {
-        queued_prompt_bytes(
-            &self.text,
-            &self.attachments,
-            &self.stream_recordings(),
-            self.prompt_id.as_deref(),
-        )
+impl PromptWrite {
+    /// Only an answer to the prompt itself (or a later one) proves a
+    /// read while this line could have preceded the write.
+    fn precedes(&self, line_end: u64) -> bool {
+        self.ignore_through.is_some_and(|end| line_end > end)
     }
 }
 
@@ -1277,7 +1250,8 @@ impl AcpState {
             next_permission: 0,
             turn: None,
             next_turn: 1,
-            queued: VecDeque::new(),
+            queued: PromptQueue::default(),
+            prompt_requests: Vec::new(),
             open_tools: VecDeque::new(),
             meta: SessionMeta::default(),
             plan: Vec::new(),
@@ -1512,16 +1486,8 @@ pub(crate) struct AcpDriver {
     /// a new choice copies it into the checkpoint.
     line_end: u64,
     adapter: &'static dyn AcpAdapter,
-    /// The id of each prompt in `state.queued`, in the same order
-    /// (`QueuedPrompt::id` on the stream, R-6A50T). Kept in step with the
-    /// queue by the queue's own methods ([`Self::enqueue`] and its
-    /// siblings), the only code that changes either. Not saved: the
-    /// frozen checkpoint formats have no room for them (R-AE47K), and a
-    /// restore gives every prompt it finds a fresh id from [`Self::ids`],
-    /// so a retraction quoting an id from before it matches nothing.
-    queued_ids: VecDeque<u64>,
-    /// Where [`Self::queued_ids`] come from: shared by every driver in the
-    /// supervisor process ([`QueuedPromptIds`]).
+    /// A launch's first send has no viewer to supply its ID.
+    initial_id: String,
     ids: QueuedPromptIds,
 }
 
@@ -1539,7 +1505,7 @@ impl AcpDriver {
             state: AcpState::new(run_tag),
             line_end: 0,
             adapter,
-            queued_ids: VecDeque::new(),
+            initial_id: format!("initial-{run_tag:016x}"),
             ids,
         }
     }
@@ -1566,7 +1532,7 @@ impl AcpDriver {
     /// nothing that carries the ID ([`Self::conversation_fits`]).
     ///
     /// Every prompt the state holds gets a fresh id from `ids`, oldest
-    /// first ([`Self::queued_ids`]).
+    /// first ([`PromptQueue`]).
     ///
     /// Parts that contradict each other are refused too
     /// ([`consistency_refusal`]): no build ever saved them, and a run
@@ -1591,7 +1557,11 @@ impl AcpDriver {
                 state.permissions.len(),
                 MAX_PENDING_PERMISSIONS,
             ),
-            ("queued prompts", state.queued.len(), MAX_QUEUED_PROMPTS),
+            (
+                "unread prompts",
+                state.prompt_requests.len(),
+                MAX_MIGRATED_OPEN,
+            ),
             ("open tool calls", state.open_tools.len(), MAX_OPEN_TOOLS),
             ("tool calls", state.calls.len(), MAX_OPEN_TOOLS),
             (
@@ -1777,28 +1747,27 @@ impl AcpDriver {
                 "{retained} bytes of kept tool call actions, over {MAX_RETAINED_ACTION_BYTES}"
             ));
         }
-        // Queued prompts are listed whole in every snapshot, so they are
-        // held to the byte budget and the same attachment, recording and ID
-        // checks a viewer applies to the echo.
-        let queued_bytes = state
-            .queued
-            .iter()
-            .map(QueuedPrompt::bytes)
-            .fold(0usize, usize::saturating_add);
-        if queued_bytes > MAX_QUEUED_PROMPT_BYTES {
-            return Err(format!(
-                "{queued_bytes} bytes of queued prompts, over {MAX_QUEUED_PROMPT_BYTES}"
-            ));
-        }
-        for prompt in &state.queued {
-            DirectAgentOutput::UserPrompt {
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-                recordings: prompt.stream_recordings(),
-                prompt_id: prompt.prompt_id.clone(),
+        state.queued.restore(ids)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut previous = None;
+        for p in &state.prompt_requests {
+            if !fits_stream_id(&p.prompt_id)
+                || !seen.insert(&p.prompt_id)
+                || p.rpc_id >= state.next_id
+                || previous.is_some_and(|prev| prev >= p.rpc_id)
+                || p.split.is_some_and(|id| id >= p.rpc_id)
+            {
+                return Err("invalid prompt request".into());
             }
-            .validate()
-            .map_err(|error| format!("a queued prompt: {error}"))?;
+            previous = Some(p.rpc_id);
+        }
+        if state
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.prompt_id.as_deref())
+            .is_some_and(|id| !fits_stream_id(id))
+        {
+            return Err("invalid turn prompt ID".into());
         }
         // A failed run's detail is its error in every listing. Earlier builds
         // stored some unclamped (an agent's refusal to start, word for word),
@@ -1851,12 +1820,11 @@ impl AcpDriver {
             }
         }
         questions_fit(&state.questions)?;
-        let queued_ids = state.queued.iter().map(|_| ids.next()).collect();
         Ok(AcpDriver {
+            initial_id: format!("initial-{:016x}", state.run_tag),
             state,
             line_end: 0,
             adapter,
-            queued_ids,
             ids,
         })
     }
@@ -1918,6 +1886,7 @@ impl AcpDriver {
             "the agent's session failed to start"
         };
         self.state.phase = Phase::Failed { detail };
+        self.state.prompt_requests.clear();
         self.state.startup.clear();
         self.state.requests.clear();
         self.settle_calls(out);
@@ -1994,11 +1963,12 @@ impl AcpDriver {
     /// empties every viewer's list follows the warnings, and only when
     /// something was dropped.
     fn drop_queued(&mut self, why: &str, out: &mut Effects) {
-        let dropped = self.take_queue();
+        let dropped = self.state.queued.take_all();
         if dropped.is_empty() {
             return;
         }
         for prompt in dropped {
+            out.dropped_prompts.extend(prompt.prompt_id);
             out.notice(
                 NoticeKind::Warning,
                 format!(
@@ -2010,64 +1980,11 @@ impl AcpDriver {
         self.queue_changed(None, out);
     }
 
-    // ---- The prompt queue -----------------------------------------------------
-    //
-    // `state.queued` and `queued_ids` change only through the methods here,
-    // so the two stay the same length and in the same order, and every
-    // change a viewer must see is told with `queue_changed`.
-
-    /// Put `prompt` behind the prompts already waiting, under a fresh id.
-    fn enqueue(&mut self, prompt: QueuedPrompt) {
-        self.state.queued.push_back(prompt);
-        self.queued_ids.push_back(self.ids.next());
-    }
-
-    /// Take the oldest waiting prompt, for delivery.
-    fn dequeue(&mut self) -> Option<QueuedPrompt> {
-        let prompt = self.state.queued.pop_front()?;
-        self.queued_ids.pop_front();
-        Some(prompt)
-    }
-
-    /// Empty the queue, returning what it held, oldest first.
-    fn take_queue(&mut self) -> VecDeque<QueuedPrompt> {
-        self.queued_ids.clear();
-        std::mem::take(&mut self.state.queued)
-    }
-
-    /// Remove the waiting prompt named `id`; whether one was there.
-    fn retract(&mut self, id: u64) -> bool {
-        let Some(index) = self.queued_ids.iter().position(|queued| *queued == id) else {
-            return false;
-        };
-        self.queued_ids.remove(index);
-        self.state.queued.remove(index);
-        true
-    }
-
-    /// The queue as a snapshot or a queue update lists it: each waiting
-    /// prompt with its id, oldest first.
-    fn queue_listing(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
-        debug_assert_eq!(self.queued_ids.len(), self.state.queued.len());
-        self.state
-            .queued
-            .iter()
-            .zip(&self.queued_ids)
-            .map(|(prompt, id)| farhelm_proto::direct_agent::QueuedPrompt {
-                id: *id,
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-                recordings: prompt.stream_recordings(),
-                prompt_id: prompt.prompt_id.clone(),
-            })
-            .collect()
-    }
-
     /// Tell viewers the queue as it now stands (R-6A50T), naming the prompt
     /// a viewer took back when that is what changed it.
     fn queue_changed(&self, retracted: Option<u64>, out: &mut Effects) {
         out.event(DirectAgentOutput::QueueUpdated {
-            prompts: self.queue_listing(),
+            prompts: self.state.queued.listing(),
             retracted,
         });
     }
@@ -2646,7 +2563,14 @@ impl AcpDriver {
                     // session started follow it at once to an agent that takes a
                     // prompt mid-turn; to any other, when its turn ends.
                     self.setup_finished();
-                    self.send_prompt(text, Vec::new(), Vec::new(), None, now_ms, out);
+                    self.send_prompt(
+                        text,
+                        Vec::new(),
+                        Vec::new(),
+                        Some(self.initial_id.clone()),
+                        now_ms,
+                        out,
+                    );
                     self.send_queued(now_ms, out);
                 }
                 StartupStep::Carry {
@@ -3341,6 +3265,10 @@ impl AcpDriver {
             pair.model = pair.model.or_else(|| saved.model.clone());
             pair.effort = pair.effort.or_else(|| saved.effort.clone());
         }
+        // A successful session/new follows all prior prompt requests
+        // on the same input stream. Waiting prompts still belong to
+        // the queue and have no RPC yet.
+        self.read_through(u64::MAX, out);
         self.state.session_id = Some(session_id);
         self.state.plan.clear();
         // The old conversation's calls are gone with it. The tag and the
@@ -3496,9 +3424,9 @@ impl AcpDriver {
 
     // ---- Turns ----------------------------------------------------------------
 
-    /// Send the text and file links as the next turn. Only viewers get
-    /// the recording metadata and the prompt's ID, which is None for the
-    /// launch's own prompt. A turn still open here is one the agent
+    /// Send the text and file links as the next turn. The agent never
+    /// sees the recording metadata or Farhelm's prompt ID. Even the
+    /// launch prompt has one. A turn still open here is one the agent
     /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
     /// sent during one): it ends as finished in this same step, before the
     /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
@@ -3513,13 +3441,23 @@ impl AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
-        if self.state.turn.is_some() {
+        let split = self.state.turn.as_ref().map(|turn| turn.rpc_id);
+        if split.is_some() {
             debug_assert!(self.mid_turn_open(), "a prompt sent into a closed turn");
             self.end_turn(StopReason::EndTurn, TurnEnd::Superseded, now_ms, out);
         }
         let turn = self.state.next_turn;
         self.state.next_turn += 1;
         let id = self.request(Call::Prompt { turn });
+        if let Some(prompt_id) = &prompt_id {
+            self.state.prompt_requests.push(PromptRpc {
+                rpc_id: id,
+                prompt_id: prompt_id.clone(),
+                split,
+                prior_work_unknown: false,
+                written: None,
+            });
+        }
         let mut blocks = vec![json!({ "type": "text", "text": text })];
         for path in &attachments {
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -3530,6 +3468,7 @@ impl AcpDriver {
             &json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
                      "params": { "sessionId": self.session_id(), "prompt": blocks } }),
         );
+        out.outbound.last_mut().expect("just sent").prompt_id = prompt_id.clone();
         out.event(DirectAgentOutput::UserPrompt {
             text,
             attachments,
@@ -3606,7 +3545,7 @@ impl AcpDriver {
         // between it and its `TurnStarted`, which viewers rely on reading
         // back to back (R-6A50T).
         while self.takes_prompt_now()
-            && let Some(prompt) = self.dequeue()
+            && let Some(prompt) = self.state.queued.dequeue()
         {
             self.queue_changed(None, out);
             let recordings = prompt.stream_recordings();
@@ -3632,9 +3571,9 @@ impl AcpDriver {
         if how != TurnEnd::Superseded {
             self.cancel_running_calls(out);
         }
-        // The turn's own request is forgotten, so an answer the agent gives
-        // it later (a superseded turn's `end_turn`, a cancelled uncertain
-        // turn's) is an answer to nothing, which `on_response` ignores.
+        // A late answer can still settle an unread prompt. Remove only
+        // the request that holds the turn open. No reply to this turn
+        // can finish another turn or prevent a clear.
         self.state
             .requests
             .retain(|request| request.id != turn.rpc_id);
@@ -3813,6 +3752,44 @@ impl AcpDriver {
 
     // ---- Incoming ---------------------------------------------------------------
 
+    /// ACP reads a single ordered stream. A reply to a later prompt
+    /// covers earlier ones even when a gap swallowed their replies.
+    fn read_through(&mut self, rpc_id: u64, out: &mut Effects) {
+        let n = self
+            .state
+            .prompt_requests
+            .partition_point(|p| p.rpc_id <= rpc_id);
+        out.read_prompts
+            .extend(self.state.prompt_requests.drain(..n).map(|p| p.prompt_id));
+    }
+
+    /// A split can leave several prompts unanswered. Only the first
+    /// could have gone out alone, even if a later turn is open now.
+    /// Output of either turn proves the agent read at least that far.
+    fn work_observed(&mut self, out: &mut Effects) {
+        if let Some(first) = self.state.prompt_requests.first()
+            && first
+                .written
+                .as_ref()
+                .is_some_and(|w| w.alone && w.precedes(self.line_end))
+        {
+            self.read_through(first.rpc_id, out);
+        }
+    }
+
+    /// A request can introduce a new call. It can also be a late
+    /// request about a command Farhelm cancelled at a previous turn's
+    /// end, which tells us nothing about the next prompt.
+    fn request_observed(&mut self, tool_id: Option<&str>, out: &mut Effects) {
+        if let Some(raw) = tool_id
+            && let Some(index) = self.newest_call(&tool_wire_id(raw))
+            && !self.state.calls[index].running
+        {
+            return;
+        }
+        self.work_observed(out);
+    }
+
     fn on_response(
         &mut self,
         id: u64,
@@ -3821,6 +3798,26 @@ impl AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
+        // A split turn's request is gone from requests. Its answer can
+        // still prove a read of the successor, but only after the write.
+        let mut through = None;
+        for p in &mut self.state.prompt_requests {
+            if p.rpc_id == id {
+                through = Some(id);
+            }
+            if p.split == Some(id) {
+                p.split = None;
+                if p.written
+                    .as_ref()
+                    .is_some_and(|w| w.precedes(self.line_end))
+                {
+                    through = Some(p.rpc_id);
+                }
+            }
+        }
+        if let Some(rpc) = through {
+            self.read_through(rpc, out);
+        }
         let Some(index) = self.state.requests.iter().position(|r| r.id == id) else {
             // An answer to nothing this driver is waiting for: a request
             // whose turn already ended here (a cancel that ended an
@@ -4239,6 +4236,9 @@ impl AcpDriver {
             (params.session_id.as_ref(), self.state.session_id.as_deref()),
             (Some(theirs), Some(ours)) if theirs != ours
         );
+        if !other_conversation && params.session_id.is_some() {
+            self.request_observed(params.tool_call.tool_call_id.as_deref(), out);
+        }
         let refusal = if let Phase::Failed { .. } = self.state.phase {
             Some("after its session failed to start")
         } else if self.state.phase == Phase::Clearing {
@@ -4623,6 +4623,7 @@ impl AcpDriver {
             Ok(fields) => fields,
             Err(why) => return decline(why, out),
         };
+        self.request_observed(asked.tool_call_id.as_deref(), out);
         if self.state.questions.len() >= MAX_PENDING_QUESTIONS {
             return decline("while too many questions were waiting", out);
         }
@@ -5571,6 +5572,38 @@ impl DirectAgentDriver for AcpDriver {
                     _ => true,
                 };
                 if ours && let Some(update) = params.get("update") {
+                    if session_id.is_some() {
+                        match update.get("sessionUpdate").and_then(Value::as_str) {
+                            Some("agent_message_chunk" | "agent_thought_chunk")
+                                if update.get("content").and_then(content_text).is_some() =>
+                            {
+                                self.work_observed(out)
+                            }
+                            Some("tool_call")
+                                if update.get("toolCallId").is_some_and(Value::is_string) =>
+                            {
+                                self.work_observed(out)
+                            }
+                            // A locally cancelled or forgotten command
+                            // can still report its end. Only a call running
+                            // here had a start we can place after a write
+                            // that went out with no commands running.
+                            Some("tool_call_update")
+                                if update
+                                    .get("toolCallId")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|id| {
+                                        self.running_call(&tool_wire_id(id)).is_some()
+                                    }) =>
+                            {
+                                self.work_observed(out)
+                            }
+                            Some("plan") if update.get("entries").is_some_and(Value::is_array) => {
+                                self.work_observed(out)
+                            }
+                            _ => {}
+                        }
+                    }
                     self.on_update(session_id, update.clone(), plan, out);
                 }
             }
@@ -5635,24 +5668,7 @@ impl DirectAgentDriver for AcpDriver {
                         recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
                         prompt_id,
                     };
-                    let queued_bytes = self
-                        .state
-                        .queued
-                        .iter()
-                        .map(QueuedPrompt::bytes)
-                        .fold(prompt.bytes(), usize::saturating_add);
-                    if self.state.queued.len() >= MAX_QUEUED_PROMPTS {
-                        return Err("too many prompts are waiting for the agent".to_string());
-                    }
-                    // One escape-heavy prompt can meet the byte budget with
-                    // nothing else queued, so this refusal names the size,
-                    // and what still works: sending it once the turn ends.
-                    if queued_bytes > MAX_QUEUED_PROMPT_BYTES {
-                        return Err("the prompts waiting for the agent are too large; send it \
-                                    when the turn ends"
-                            .to_string());
-                    }
-                    self.enqueue(prompt);
+                    self.state.queued.enqueue(prompt, self.ids)?;
                     self.queue_changed(None, out);
                     self.send_queued(now_ms, out);
                     return Ok(());
@@ -5787,7 +5803,8 @@ impl DirectAgentDriver for AcpDriver {
             // raced the queue moving on, and the viewer already has, or is
             // about to get, the update showing why (R-HCKBW).
             DirectAgentInput::RetractQueued { id } => {
-                if self.retract(id) {
+                if let Some(prompt) = self.state.queued.retract(id) {
+                    out.taken_back = prompt.prompt_id;
                     out.queue_removed = true;
                     self.queue_changed(Some(id), out);
                 }
@@ -5950,6 +5967,7 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn on_end(&mut self, why: SessionEnd, now_ms: u64, out: &mut Effects) {
+        self.state.prompt_requests.clear();
         self.omit_replay_time(out);
         // An agent that dies mid-replay (a damaged conversation that crashes
         // its load, say) must not take the carried transcript with it.
@@ -6082,6 +6100,215 @@ impl DirectAgentDriver for AcpDriver {
         }
     }
 
+    fn prompt_ledger(&self) -> String {
+        format!("{:016x}", self.state.run_tag)
+    }
+
+    fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>) {
+        if let Some((index, p)) = self
+            .state
+            .prompt_requests
+            .iter_mut()
+            .enumerate()
+            .find(|(_, p)| p.prompt_id == id)
+        {
+            p.written = Some(PromptWrite {
+                ignore_through,
+                alone: index == 0
+                    && !p.prior_work_unknown
+                    && p.split.is_none()
+                    && self.state.tool_state_lost.is_none()
+                    && !self.state.calls.iter().any(|call| call.running)
+                    && !self.state.requests.iter().any(|r| r.id < p.rpc_id),
+            });
+        }
+    }
+
+    fn on_replay_start(&mut self, end: u64) {
+        for prompt in &mut self.state.prompt_requests {
+            if let Some(write) = &mut prompt.written {
+                write.ignore_through.get_or_insert(end);
+            }
+        }
+    }
+
+    fn forget_prompt(&mut self, id: &str) {
+        self.state.prompt_requests.retain(|p| p.prompt_id != id);
+    }
+
+    fn restore_prompts(
+        &mut self,
+        restored: &mut super::checkpoint::Restored,
+    ) -> Result<(), String> {
+        let record = &mut restored.record;
+        let initial = restored.plan.initial_prompt.is_some();
+        self.initial_id = record.initial_id();
+        let starting = matches!(
+            self.phase(),
+            DriverPhase::Starting | DriverPhase::NotStarted
+        );
+        if restored.format < FORMAT_V10 {
+            if initial && starting {
+                record.accept(self.initial_id.clone(), 0);
+            }
+            // Old checkpoints only kept the current turn's request. The
+            // write-ahead messages still name every outstanding RPC.
+            // Prompt intents are a suffix of all prompts issued. The
+            // host writes one at a time, in order. Match their turns by
+            // number so a dropped or unreadable transcript row can't
+            // give its neighbour the wrong ID. Replayed history has no
+            // TurnStarted. Stay within this run even across a Restart.
+            let mut remaining = restored
+                .intents
+                .iter()
+                .filter(|i| i.kind == OutboundKind::Prompt)
+                .count();
+            let history = restored
+                .transcript
+                .rsplit(|event| {
+                    matches!(event, DirectAgentOutput::Notice { text, .. }
+                if text == farhelm_proto::direct_agent::RESTART_SEPARATOR)
+                })
+                .next()
+                .unwrap_or_default();
+            let mut echoes = std::collections::HashMap::new();
+            for pair in history.windows(2) {
+                if let [
+                    DirectAgentOutput::UserPrompt {
+                        prompt_id: Some(id),
+                        ..
+                    },
+                    DirectAgentOutput::TurnStarted { turn, .. },
+                ] = pair
+                {
+                    echoes.insert(*turn, id);
+                }
+            }
+            for (index, intent) in restored.intents.iter_mut().enumerate() {
+                if intent.kind != OutboundKind::Prompt {
+                    continue;
+                }
+                let turn = self.state.next_turn.saturating_sub(remaining as u64);
+                // Bound the space spent on old, arbitrary-length IDs in
+                // three places (record, RPC, intent). Earlier excess
+                // intents get compact names that survive re-adoption.
+                let id = echoes
+                    .get(&turn)
+                    .filter(|id| {
+                        remaining <= super::prompts::MAX_UNREAD
+                            && record.get(id).is_none()
+                            && !id.starts_with(&format!("legacy-{}-", record.ledger))
+                    })
+                    .map_or_else(|| record.legacy_id(index), |id| (*id).clone());
+                remaining -= 1;
+                let request = serde_json::from_slice::<Value>(&intent.bytes).ok();
+                let entry = record.accept(id.clone(), 0);
+                entry.legacy_turn = Some(turn);
+                // Old checkpoints can already have lost the echo. The
+                // outstanding request still has one link per attachment.
+                if let Some(blocks) = request
+                    .as_ref()
+                    .and_then(|v| v.pointer("/params/prompt")?.as_array())
+                {
+                    entry.missing_files = blocks
+                        .iter()
+                        .filter(|block| block["type"] == "resource_link")
+                        .take(farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS)
+                        .count() as u8;
+                }
+                record.change(&id, PromptState::Sent, 0);
+                intent.prompt_id = Some(id.clone());
+                if let Some(rpc_id) = request.and_then(|v| v.get("id")?.as_u64()).filter(|n| {
+                    *n < self.state.next_id
+                        && self
+                            .state
+                            .prompt_requests
+                            .last()
+                            .is_none_or(|p| p.rpc_id < *n)
+                }) {
+                    if let Some(turn) = &mut self.state.turn
+                        && turn.rpc_id == rpc_id
+                    {
+                        turn.prompt_id = Some(id.clone());
+                    }
+                    self.state.prompt_requests.push(PromptRpc {
+                        rpc_id,
+                        prompt_id: id,
+                        split: None,
+                        prior_work_unknown: true,
+                        written: None,
+                    });
+                }
+            }
+            if let Some(turn) = &mut self.state.turn
+                && turn.prompt_id.is_none()
+            {
+                turn.prompt_id = Some(echoes.get(&turn.turn).map_or_else(
+                    || format!("turn-{}-{}", record.ledger, turn.turn),
+                    |id| (*id).clone(),
+                ));
+            }
+            for (index, held) in self.state.queued.iter().enumerate() {
+                let id = held
+                    .prompt_id
+                    .clone()
+                    .filter(|id| record.get(id).is_none())
+                    .unwrap_or_else(|| {
+                        let mut id = format!("held-{}-{index}", record.ledger);
+                        while record.get(&id).is_some() {
+                            id.push('-');
+                        }
+                        id
+                    });
+                record.accept(id, 0).legacy_clear =
+                    self.state.phase == Phase::Clearing && !self.clear_has_opened();
+            }
+            record.recorded_through(1);
+        } else {
+            let unread: std::collections::HashSet<_> = record
+                .entries
+                .iter()
+                .filter(|p| p.state == PromptState::Sent && !p.read)
+                .map(|p| &p.prompt_id)
+                .collect();
+            if self
+                .state
+                .prompt_requests
+                .iter()
+                .any(|p| !unread.contains(&p.prompt_id))
+            {
+                return Err("a prompt request has no open prompt".into());
+            }
+            if self
+                .state
+                .turn
+                .as_ref()
+                .is_some_and(|t| t.prompt_id.is_none())
+            {
+                return Err("a turn has no prompt ID".into());
+            }
+            if starting
+                && initial
+                && record
+                    .get(&self.initial_id)
+                    .is_none_or(|p| p.state != PromptState::Waiting)
+            {
+                return Err("the launch prompt is missing from the prompt record".into());
+            }
+        }
+        self.state.queued.bind(
+            record
+                .entries
+                .iter()
+                .filter(|p| {
+                    p.state == PromptState::Waiting
+                        && !(starting && initial && p.prompt_id == self.initial_id)
+                })
+                .map(|p| p.prompt_id.clone()),
+            restored.format < FORMAT_V10,
+        )
+    }
+
     fn phase(&self) -> DriverPhase {
         match &self.state.phase {
             Phase::NotStarted => DriverPhase::NotStarted,
@@ -6101,7 +6328,7 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn queued_prompts(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
-        self.queue_listing()
+        self.state.queued.listing()
     }
 
     /// During a clear, the one request it waits for; its setup goes a step
@@ -6296,7 +6523,8 @@ fn is_zero(position: &u64) -> bool {
 /// position before format 4, or a position without choices in any format;
 /// a permission request time before format 5, recordings before format 6,
 /// a lost-tool-state guard or a waiting prompt's ID before format 7,
-/// anything about form questions before format 8, and
+/// anything about form questions before format 8, a turn ID or a list
+/// of unread prompt requests before format 10, and
 /// under format 1 what only format 2 can hold ([`state_in_format_one`]).
 /// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
@@ -6307,6 +6535,14 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     // the fourth, and the timestamp is the seventh field of PermissionWait.
     // AcpState itself needs no positional check: an array has none of the
     // named fields every format is required to hold below.
+    if format < FORMAT_V10
+        && (has("prompt_requests")
+            || saved
+                .get("turn")
+                .is_some_and(|turn| turn.get("prompt_id").is_some() || turn.get(5).is_some()))
+    {
+        return Err("a prompt request or turn prompt ID requires format 10".into());
+    }
     if format < FORMAT_V8
         && let Some(field) = FORMAT_EIGHT_FIELDS.into_iter().find(|field| has(field))
     {
@@ -7104,7 +7340,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 9, R-AE47K), so no session a running host holds is
+/// (formats 1 to 10, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

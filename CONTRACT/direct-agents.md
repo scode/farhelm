@@ -87,7 +87,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   choice with an optional text shares one screen, other forms go a question at a time to a review, and nothing is sent
   without an explicit Submit, Decline or Cancel question after R-N40W8's guard. One row that opens keeps what was asked
   and answered. Chat stays chat (detail).
-- R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
+- R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Accepted
+  prompts in a connected session go straight to the host's single prompt queue and are sent in order once
   the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
   except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
   working at once, in order, ending its open turn there (exception in detail); `Esc` takes back the newest queued prompt
@@ -656,7 +657,8 @@ A directly integrated session has one prompt queue, and it is on the session's h
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR); the desktop app keeps none. Enter sends a prompt to
 the host at once, whatever the agent is doing short of waiting on a form (below), and the host gives it to the agent or
 holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB; a prompt past either bound
-is refused, and the app, which checks the same bounds first, keeps the draft and its attachments and says why. While the
+is refused, and the app, which checks the same bounds first, keeps the draft and its attachments and says why. The
+host also refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). While the
 app is not connected to the host, Enter refuses the prompt the same way. A prompt on its way to the host shows as
 `sending…` and one the host holds as queued. Since the queue lives on the host, it outlives the desktop app, disconnects
 and supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run with an empty

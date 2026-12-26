@@ -201,10 +201,10 @@ showed, if it is still open. With no such prompt, or on a second press for the s
 permission request or a pending change shown, the stop names what is shown. Stop turn names the turn that its line was
 drawn for, and a click that began over an earlier frame does nothing.
 
-A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. Only the
-next event can establish that the prompt went to the agent (R-6A50T), and a launch's prompt has no ID to name. A press
-then waits only for that evidence, and the stop goes out by the number of the turn that started. Repeated presses in the
-same gap still send at most one stop. Another prompt, a warning, a refusal or a phase change consumes it without
+A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. The
+viewer waits for the next event to establish that the prompt went to the agent (R-6A50T). A press waits only for
+that evidence, and the stop goes out by the number of the turn that started. Repeated presses in the same gap
+still send at most one stop. Another prompt, a warning, a refusal or a phase change consumes it without
 sending. Snapshot history never qualifies. A replacement snapshot, a failure or loss of the attachment drops the pending
 press, even if the surface later shows a turn. A prompt the user queued may have taken the turn over by the time the
 stop arrives, which then does nothing. The ordinary rules for sending prompts and settling held prompts do not change

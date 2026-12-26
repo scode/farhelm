@@ -1,0 +1,44 @@
+{
+  "snapshot": {
+    "meta": {
+      "mid_turn_prompts": true
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "prompt-1",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "started_at_ms": 4,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "finished_at_ms": 5,
+        "stop_reason": "end_turn",
+        "t": "turn_finished",
+        "turn": 1
+      },
+      {
+        "prompt_id": "id of also this",
+        "t": "user_prompt",
+        "text": "also this"
+      },
+      {
+        "started_at_ms": 5,
+        "t": "turn_started",
+        "turn": 2
+      }
+    ],
+    "turn": {
+      "started_at_ms": 5,
+      "turn": 2,
+      "uncertain": false
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 2, started_at_ms: 5, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 3, conversation: None, yolo_latched: false, ended_before_opening: false }"
+}

@@ -1,0 +1,70 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "auto",
+      "mid_turn_prompts": true,
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ]
+    },
+    "pending": {
+      "id": 5,
+      "kind": {
+        "can_give_up": true,
+        "t": "clear"
+      }
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "initial-0123456789abcdef",
+        "t": "user_prompt",
+        "text": "fix the build"
+      },
+      {
+        "started_at_ms": 1004,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "observed_at_ms": 1005,
+        "t": "assistant_text_delta",
+        "text": "I fixed the build."
+      },
+      {
+        "finished_at_ms": 1006,
+        "stop_reason": "end_turn",
+        "t": "turn_finished",
+        "turn": 1
+      }
+    ]
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+}

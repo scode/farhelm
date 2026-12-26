@@ -3509,6 +3509,11 @@ retired: R-0TFT7
   tunnels from remote sessions come to Linux. Few people meet it, since that app has no installer. Source: triage
   outcome `trailing-linux-remote-loopback-link-unwarned.md`, plan `rules-terminal-and-agents`.
 
+- 2026-12-24 (R-ATSYP): the maintainer chose one record on the host for messages in the chat view. Ending a turn
+  locally gives no assurance that the agent read the message. To bound the record even when an agent takes messages
+  mid-turn and hangs, the host refuses new messages at 64 sent without evidence of a read. Source is the
+  `keep-typed-messages` plan.
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side

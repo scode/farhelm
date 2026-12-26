@@ -959,6 +959,17 @@ impl Transcript {
     /// among it (`CONTRACT.md`, R-BWGME, R-650Q4). Viewers get them live
     /// (`super::runtime`'s `emit`).
     pub(crate) fn push(&mut self, event: DirectAgentOutput) {
+        self.push_observing_trim(event, |_| {});
+    }
+
+    /// A live runtime can still need information from a row the transcript
+    /// no longer has room for. Let it inspect every eviction, even when
+    /// merging a delta into the last row pushed us over the limit.
+    pub(crate) fn push_observing_trim(
+        &mut self,
+        event: DirectAgentOutput,
+        on_trim: impl FnMut(&DirectAgentOutput),
+    ) {
         if matches!(
             event,
             DirectAgentOutput::Snapshot(_)
@@ -985,7 +996,7 @@ impl Transcript {
         {
             self.bytes = self.bytes - *last_len + new_len;
             *last_len = new_len;
-            self.trim();
+            self.trim(on_trim);
             return;
         }
         let pin = self.pins.as_ref().is_some_and(|pins| {
@@ -999,14 +1010,14 @@ impl Transcript {
         if pin && let Some(pins) = &mut self.pins {
             pins.push(self.events.len() - 1);
         }
-        self.trim();
+        self.trim(on_trim);
     }
 
     /// Drop the oldest events past the bounds, marking the drop. Pinned
     /// notices stay while any other event but the newest can go instead,
     /// so the run's startup notices outlive a long `session/load` replay,
     /// also those that arrive while it replays (R-PS4ZX).
-    fn trim(&mut self) {
+    fn trim(&mut self, mut on_trim: impl FnMut(&DirectAgentOutput)) {
         while self.events.len() > TRANSCRIPT_EVENTS
             || (self.bytes > TRANSCRIPT_BYTES && self.events.len() > 1)
         {
@@ -1022,9 +1033,10 @@ impl Transcript {
             if victim >= self.events.len() - 1 {
                 victim = 0;
             }
-            let Some((_, len)) = self.events.remove(victim) else {
+            let Some((event, len)) = self.events.remove(victim) else {
                 break;
             };
+            on_trim(&event);
             if let Some(pins) = &mut self.pins {
                 pins.retain(|&at| at != victim);
                 for at in pins.iter_mut().filter(|at| **at > victim) {

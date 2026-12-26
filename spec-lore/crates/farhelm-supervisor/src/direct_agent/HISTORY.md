@@ -619,3 +619,12 @@ cited rule; nothing here is a current rule.
 - 2026-12-24 (R-ZE9PQ, `trailing-reattach-snapshot-before-old-link-removed.md`): A reconnect must account for input
   accepted on the old link. Otherwise a message could come back as unsent and still run, or a take-back could lose the
   message.
+
+## Which prompts the agent read
+
+- 2026-12-24 (R-ACCKR, R-AE47K, R-PS4ZX, R-650Q4): the maintainer chose one record on the host for what became of
+  each prompt and accepted that output the agent was already finishing can count as a read. Format 10 keeps that
+  evidence across adoption. The limit of 64 sent without evidence of a read applies to new admissions, since an
+  older checkpoint can already hold more. A close and a handoff must also be ordered. Otherwise a Restart can show
+  a waiting message as sent when the old runtime could no longer send it. Sources are the `keep-typed-messages`
+  plan and triage outcome `prompt-released-as-restart-closes-shown-sent.md`.

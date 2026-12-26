@@ -314,6 +314,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   an older viewer cannot read. `new_conversation` keeps its shape and no longer discards held prompts, as it had since
   protocol 100. Source: plan `stop-first-then-clear`.
 
+- 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now
+  has an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on
+  the echo, so a viewer need not change to read it. Source is the `keep-typed-messages` plan.
+
 retired: R-8R7K7
 
 retired: R-DPFP7
