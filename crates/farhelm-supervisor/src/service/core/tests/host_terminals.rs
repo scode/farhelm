@@ -604,6 +604,7 @@ fn add_test_tab(entry: &SessionEntry, host: HostTerminal) {
             created_ns: 1,
             scoped: false,
             host,
+            shell_reaped: false,
             end_failed: false,
             host_ended: false,
             failed_ends: 0,
@@ -2464,10 +2465,7 @@ async fn a_record_naming_another_sessions_host_refuses_and_touches_nothing() {
         delete_s1(&sup, farhelm_proto::DeleteGuard::Unconditional).await,
         "a record naming another terminal's host refuses",
     );
-    assert!(
-        refused.contains("serves a host for another terminal"),
-        "{refused}"
-    );
+    assert!(refused.contains("belongs to another terminal"), "{refused}");
     assert!(runs(child), "the other session's program was not swept");
     assert_eq!(other.received(), b"", "nothing was written to it");
     assert!(!other.shutdown_seen(), "the foreign host received Shutdown");
@@ -4147,6 +4145,9 @@ async fn readoption_tab_fixture(state: &StateDir) -> (Arc<Supervisor>, TestHost)
         dummy_exe(),
         SupervisorTimeouts::default(),
         SupervisorSeams {
+            // A placeholder that disappears before its tag was read
+            // would otherwise need the machine's manager for cleanup.
+            scopes: Arc::new(crate::scope::ScopeManager::disabled()),
             readoption_passes: Some(Arc::clone(&passes)),
             ..SupervisorSeams::default()
         },
@@ -4174,6 +4175,7 @@ async fn readoption_tab_fixture(state: &StateDir) -> (Arc<Supervisor>, TestHost)
         created_ns: 42,
         scoped: true,
         host,
+        shell_reaped: false,
         end_failed: false,
         host_ended: false,
         failed_ends: 0,
@@ -4326,6 +4328,42 @@ async fn readoption_leaves_an_end_failed_tab_to_the_reap() {
     assert_eq!(readoption_tab(&sup).await.host, old.host);
     assert_eq!(test_host.connections(), connections);
     end_discoverable(test_host);
+}
+
+/// A checked exit awaiting another sweep has no failed-end mark.
+/// Reconnecting before the next check could put the shell back on
+/// screen and lose the deadline. Even an already queued adoption
+/// must leave the check to the reap (R-NN9S9).
+#[farhelm_testtrace::test]
+async fn readoption_leaves_a_tab_with_a_checked_exit_to_the_reap() {
+    let state = StateDir::new();
+    let (sup, peer) = readoption_tab_fixture(&state).await;
+    let old = readoption_tab(&sup).await;
+    old.host.abort();
+    wait_until_ended(&old.host).await;
+    let host = HostTerminal::unavailable(peer.socket(), crate::hosts::Unavailability::Busy, None);
+    let entry = sup.sessions.lock().await.get("s1").unwrap().clone();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    {
+        let mut tabs = entry.session.host_tabs.lock().unwrap();
+        tabs[0].host = host.clone();
+        tabs[0].shell_reaped = true;
+        tabs[0].retry_at = Some(deadline);
+    }
+    assert!(host.liveness().may_readopt() && !readoption_tab(&sup).await.end_failed);
+    assert!(sup.session_tabs(&entry).is_empty() && runs(peer.child_pid()));
+    let connections = peer.connections();
+    let mut schedule = super::super::host_handover::ReadoptSchedule::default();
+    assert_eq!(sup.readopt_pass(&mut schedule).await, None);
+    assert!(!sup.readopt_tab_one("s1", "t1", &host).await);
+    assert!(
+        !sup.install_readopted_tab("s1", &entry.session.host_tabs, &host, old)
+            .await
+    );
+    assert_eq!(peer.connections(), connections);
+    assert!(sup.session_tabs(&entry).is_empty());
+    assert_eq!(readoption_tab(&sup).await.retry_at, Some(deadline));
+    end_discoverable(peer);
 }
 
 /// A vanished placeholder becomes a finished tab that the normal close
@@ -6240,6 +6278,7 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
         created_ns: 1,
         scoped: false,
         host: host.clone(),
+        shell_reaped: false,
         end_failed: false,
         host_ended: false,
         failed_ends: 0,
@@ -7802,4 +7841,713 @@ async fn a_later_launch_of_the_other_kind_leaves_a_terminal_session_as_it_is() {
     assert!(!crate::service::status::entry_info(&entry).unknown_authoritative);
     drop(entry);
     end_discoverable(own);
+}
+
+// ---- Closing a tab after losing its host -----------------------------------
+
+/// The state left by a reload that could not identify a tab. Publish the
+/// placeholder before putting a listener at its socket so Close has to
+/// establish ownership for itself. The session and tab IDs have to name
+/// a real scope even in tests where the manager is a fake.
+#[cfg(target_os = "linux")]
+pub(super) struct ClosingTab {
+    pub(super) sup: Arc<Supervisor>,
+    pub(super) entry: Arc<SessionEntry>,
+    pub(super) id: String,
+    pub(super) tab_id: String,
+    pub(super) socket: PathBuf,
+    pub(super) record: PathBuf,
+    state: StateDir,
+}
+
+#[cfg(target_os = "linux")]
+impl ClosingTab {
+    /// Keep the background retries out of the fixture. An unidentified
+    /// host is one the supervisor won't try again on its own, but Close
+    /// still has to read its tag afresh.
+    pub(super) async fn new(scopes: crate::scope::ScopeManager, faults: FaultHooks) -> Self {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                scopes: Arc::new(scopes),
+                readoption_passes: Some(Arc::default()),
+                faults,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(sup.owns_state_dir());
+        let id = uuid::Uuid::new_v4().to_string();
+        let tab_id = uuid::Uuid::new_v4().to_string();
+        let socket = socket_in_state(&state);
+        let record = crate::launch::tab_host_record_path(state.path(), &id, &tab_id);
+        let name =
+            crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap()).unwrap();
+        let launch = super::super::host_launch::LaunchHostRecord {
+            socket: name,
+            starter: ended_starter(),
+        };
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, launch.encode()).unwrap();
+        let host = HostTerminal::unavailable(
+            &socket,
+            crate::hosts::Unavailability::Unidentified("not identified at reload".into()),
+            None,
+        );
+        assert!(host.is_startup_placeholder() && !host.liveness().may_readopt());
+        let mut row = host_row(&id, &socket);
+        row.terminal_address.clear();
+        sup.store.insert_session(row, None).await.unwrap();
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.info.id = id.clone();
+        entry.session.host_tabs.lock().unwrap().push(HostTab {
+            tab_id: tab_id.clone(),
+            created_ns: u64::MAX,
+            scoped: false,
+            host,
+            shell_reaped: false,
+            end_failed: false,
+            host_ended: false,
+            failed_ends: 0,
+            retry_at: None,
+        });
+        let entry = Arc::new(entry);
+        sup.sessions.lock().await.insert(id.clone(), entry.clone());
+        assert_eq!(sup.session_tabs(&entry).len(), 1);
+        Self {
+            sup,
+            entry,
+            id,
+            tab_id,
+            socket,
+            record,
+            state,
+        }
+    }
+
+    /// Keep the manager out of tests of host identity alone.
+    async fn scopeless() -> Self {
+        Self::new(
+            crate::scope::ScopeManager::disabled(),
+            FaultHooks::default(),
+        )
+        .await
+    }
+
+    /// A tag whose stamp is distinguishable from the unknown one and
+    /// whose scope selection can outlive the connection it came from.
+    pub(super) fn tag(&self, scoped: bool) -> crate::hosts::HostTag {
+        crate::hosts::HostTag {
+            session_id: self.id.clone(),
+            created_ns: 42,
+            role: crate::hosts::HostRole::Tab {
+                tab_id: self.tab_id.clone(),
+                scoped,
+            },
+        }
+    }
+
+    /// A real host is necessary for the verified signal and for cases
+    /// that have to confirm its exit. Leave the child unmarked so the
+    /// sweep can reach it only through a pin. `None` gives the host a
+    /// tag this build can't read, with no scope evidence either way.
+    pub(super) async fn start(
+        &self,
+        scoped: Option<bool>,
+    ) -> (crate::hosts::HostProcess, crate::hosts::HostProcess) {
+        use crate::hosts::{self, HostProcess};
+        let child = hosts::ChildSpec {
+            argv: vec!["/bin/sleep".into(), "600".into()],
+            cwd: self.state.path().into(),
+            env: Vec::new(),
+            size: terminal_host::protocol::Size { cols: 80, rows: 24 },
+            journal_cap: hosts::DEFAULT_JOURNAL_CAP,
+            initial_snapshot: None,
+        };
+        let name =
+            hosts::HostName::parse(self.socket.file_name().unwrap().to_str().unwrap()).unwrap();
+        let start = match scoped {
+            Some(scoped) => hosts::start_host(
+                &hosts::test_program::unit_test_host_program(),
+                self.state.path(),
+                name,
+                child,
+                &self.tag(scoped),
+            ),
+            None => hosts::spawn::start_with_unreadable_tag(self.state.path(), name, child),
+        }
+        .unwrap();
+        let launch = super::super::host_launch::LaunchHostRecord {
+            socket: start.name().clone(),
+            starter: start.starter().unwrap(),
+        };
+        std::fs::write(&self.record, launch.encode()).unwrap();
+        assert_eq!(start.finish().await.unwrap().socket, self.socket);
+        let mut conn = hosts::HostConnection::connect(&self.socket).await.unwrap();
+        let info = conn.info().await.unwrap();
+        assert!(info.child_exit.is_none());
+        assert_eq!(
+            hosts::HostTag::decode(&info.tag).ok(),
+            scoped.map(|value| self.tag(value))
+        );
+        (
+            conn.peer().unwrap(),
+            HostProcess::current(info.child_pid).unwrap(),
+        )
+    }
+
+    /// Read the cell even when a failed sweep has hidden the tab from
+    /// the session listing.
+    pub(super) fn tab(&self) -> HostTab {
+        find_host_tab(&self.entry.session.host_tabs, &self.tab_id).expect("tab still in the cell")
+    }
+
+    /// A user's Close can act on a live tab the reap must leave alone.
+    pub(super) async fn close(&self) -> Result<(), RequestError> {
+        self.sup.close_tab(&self.id, &self.tab_id).await
+    }
+
+    /// Enter through the ticker's guard and wait for its actual result.
+    /// Advance only this fixture's deadline, after checking the backoff.
+    pub(super) async fn reap(&self) -> Result<(), RequestError> {
+        let claim = self.sup.lifecycle_locks.claim(&self.id).await;
+        {
+            let mut tabs = self.entry.session.host_tabs.lock().unwrap();
+            if tabs[0].end_failed {
+                assert!(tabs[0].retry_at.is_some());
+                tabs[0].retry_at = Some(tokio::time::Instant::now());
+            }
+        }
+        self.sup
+            .close_tab_claimed(claim, &self.id, &self.tab_id, true)
+            .await
+    }
+
+    /// A refusal before teardown cannot authorize the reap to take over
+    /// a live shell, even long after the failure.
+    pub(super) fn assert_unmarked(&self) {
+        let tab = self.tab();
+        assert!(!tab.end_failed && !tab.host_ended && tab.retry_at.is_none());
+        assert_eq!(self.sup.session_tabs(&self.entry).len(), 1);
+        assert!(self.record.exists());
+    }
+
+    /// A retry keeps the record, and only proof of a host's end hides
+    /// the tab. Measure from before the attempt, so scheduling pauses
+    /// after a reply cannot make a correct deadline look too short.
+    pub(super) fn assert_retry(&self, before: tokio::time::Instant, failures: u32, ended: bool) {
+        let tab = self.tab();
+        assert!(tab.end_failed);
+        assert_eq!(tab.host_ended, ended);
+        assert_eq!(tab.failed_ends, failures);
+        assert!(tab.retry_at.unwrap() >= before + Duration::from_secs(1 << (failures - 1)));
+        assert_eq!(self.sup.session_tabs(&self.entry).is_empty(), ended);
+        assert!(self.record.exists());
+    }
+}
+
+/// A tab record can lead to a real, answering host without authorizing
+/// its shutdown. Even a host of the right session must name the exact
+/// tab (R-W9XEF). Neither a failed pin nor a failed end would establish
+/// that Close checked the tag first.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_refuses_agent_and_sibling_tags() {
+    let f = ClosingTab::scopeless().await;
+    let sibling = crate::hosts::HostTag {
+        role: crate::hosts::HostRole::Tab {
+            tab_id: uuid::Uuid::new_v4().to_string(),
+            scoped: false,
+        },
+        ..f.tag(false)
+    };
+    for tag in [agent_tag(&f.id), sibling.encode().unwrap()] {
+        let peer = start_test_host_at(&f.socket, tag, false);
+        assert!(runs(peer.child_pid()));
+        let refusal = f.close().await.unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Conflict);
+        assert!(refusal.message.contains("another terminal"), "{refusal:?}");
+        assert_eq!(peer.connections(), 1);
+        assert!(!peer.shutdown_seen() && runs(peer.child_pid()));
+        f.assert_unmarked();
+        peer.close().await;
+    }
+}
+
+/// A directory others can access invalidates even a record for an
+/// answering host. No connection may displace its viewer (R-9K9QQ).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_checks_the_directory_before_contact() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = ClosingTab::scopeless().await;
+    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    let dir = f.socket.parent().unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o750);
+    assert!(runs(peer.child_pid()));
+    let refusal = f.close().await.unwrap_err();
+    assert!(refusal.message.contains("0700"), "{refusal:?}");
+    assert_eq!(peer.connections(), 0);
+    assert!(!peer.shutdown_seen() && runs(peer.child_pid()));
+    f.assert_unmarked();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    peer.close().await;
+}
+
+/// The first Info authorizes the host, but does not pin its child.
+/// Withhold the next reply and leave an attachment in the map to catch
+/// a premature detach even though a placeholder accepts no new viewers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_requires_a_pinned_child() {
+    use crate::service::{grid_stream::HostAttach, terminals::AttachInput};
+    let f = ClosingTab::scopeless().await;
+    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    peer.answer_one_info();
+    let key = AttachmentKey::new(&f.id, TerminalId::Tab(f.tab_id.clone()));
+    let (input, _errors) = HostAttach::new(f.tab().host);
+    let (notify, _rx) = mpsc::channel(1);
+    let (forwarder_shutdown, mut shutdown) = tokio::sync::watch::channel(false);
+    f.sup.attachments.lock().await.insert(
+        key.clone(),
+        ActiveAttach {
+            channel: 1,
+            lease: "viewer".into(),
+            notify,
+            input: AttachInput::Grid(input),
+            forwarder_shutdown,
+            pause: tokio::sync::watch::channel(None).0,
+            forwarder: tokio::spawn(async move {
+                let _ = shutdown.changed().await;
+            }),
+        },
+    );
+    assert!(runs(peer.child_pid()));
+    let refusal = f.close().await.unwrap_err();
+    assert!(
+        refusal
+            .message
+            .contains("shell process could not be verified"),
+        "{refusal:?}"
+    );
+    assert!(f.sup.attachments.lock().await.contains_key(&key));
+    assert_eq!(peer.connections(), 1);
+    assert!(!peer.shutdown_seen() && runs(peer.child_pid()));
+    f.assert_unmarked();
+    peer.close().await;
+}
+
+/// Stop can beat the reap to a hidden tab. A click that showed no
+/// tabs must leave both the agent and the live shell alone even in
+/// that window (R-JGQCF).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn closing_a_gone_placeholder_needs_tab_consent_before_stop() {
+    let f = ClosingTab::scopeless().await;
+    let (host, shell) = f.start(Some(false)).await;
+    let _guard = KillHostOnDrop(host);
+    std::fs::remove_file(&f.socket).unwrap();
+    f.entry.session.host_tabs.lock().unwrap()[0].host = HostTerminal::gone(&f.socket, None);
+    let (agent, peer) = adopt_test_host(None).await;
+    let mut entry = entry_with(Some(agent.clone()), LastOutcome::Running);
+    entry.info.id = f.id.clone();
+    entry.session.host_tabs = Arc::clone(&f.entry.session.host_tabs);
+    assert!(f.sup.session_tabs(&entry).is_empty());
+    f.sup
+        .sessions
+        .lock()
+        .await
+        .insert(f.id.clone(), Arc::new(entry));
+    assert!(runs(peer.child_pid()));
+    assert_eq!(shell.is_running(), Ok(true));
+    let reply = control_reply(
+        &f.sup,
+        ControlMsg::StopSession {
+            req_id: 1,
+            session_id: f.id.clone(),
+            failed_run: None,
+            refuse_if_tabs_open: true,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+        if message.contains("no tabs")),
+        "{reply:?}"
+    );
+    assert!(runs(peer.child_pid()) && !peer.shutdown_seen());
+    assert_eq!(host.is_running(), Ok(true));
+    assert_eq!(shell.is_running(), Ok(true));
+    assert!(f.record.exists() && !f.tab().end_failed && f.tab().retry_at.is_none());
+    f.close().await.unwrap();
+    agent.abort();
+    peer.close().await;
+}
+
+/// A missing socket alone can hide a tab at re-adoption. When the
+/// reap finds its host alive, with or without a useful answer, the
+/// shell must survive and the user must have a tab to close (R-7FHN1).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn closing_a_gone_placeholder_automatically_restores_a_live_tab() {
+    for missing in [false, true] {
+        let f = ClosingTab::scopeless().await;
+        let (host, shell) = f.start(Some(false)).await;
+        if missing {
+            std::fs::remove_file(&f.socket).expect("unlink the live host's socket");
+        }
+        f.entry.session.host_tabs.lock().unwrap()[0].host = HostTerminal::gone(&f.socket, None);
+        assert!(f.tab().reap_due() && f.sup.session_tabs(&f.entry).is_empty());
+        assert_eq!(host.is_running(), Ok(true));
+        assert_eq!(shell.is_running(), Ok(true));
+        let refused = f.reap().await.expect_err("the shell still runs");
+        assert!(
+            refused.message.contains("may still be running"),
+            "{refused:?}"
+        );
+        f.assert_unmarked();
+        assert!(!f.tab().reap_due());
+        assert_eq!(host.is_running(), Ok(true));
+        assert_eq!(shell.is_running(), Ok(true));
+        f.close().await.expect("a user can close the restored tab");
+        assert_eq!(host.is_running(), Ok(false));
+        assert!(!f.record.exists());
+    }
+}
+
+/// A placeholder has no runtime to announce a shell exit. Close learns
+/// it from the checked host. A failed sweep must schedule another check,
+/// but a later answer reporting a live shell must stop the reap and
+/// wake the parked worker to reconnect (R-7FHN1, R-WQRM7). While the hidden
+/// tab waits, it must not hold Stop's open-tab guard (R-JGQCF).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep() {
+    use tokio::time::Instant;
+    let f = ClosingTab::new(
+        crate::scope::ScopeManager::disabled(),
+        FaultHooks {
+            tab_close_sweep_fault: Some(Arc::new(|stage| {
+                assert_eq!(stage, TabCloseSweep::BeforeEnd);
+                Err("first sweep failed".into())
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    let tag = f.tag(false).encode().unwrap();
+    // Wait out the constructor's scan so only the reap can have
+    // prompted the worker to connect at the end of the test.
+    let passes = f.sup.seams.readoption_passes.as_ref().unwrap();
+    poll_until("the initial re-adoption pass", || {
+        passes.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    // A damaged record left the placeholder holding the record path.
+    // A successful repair must survive every later recheck.
+    f.entry.session.host_tabs.lock().unwrap()[0].host = HostTerminal::unavailable(
+        &f.record,
+        crate::hosts::Unavailability::UnreadableTabRecord("damaged".into()),
+        None,
+    );
+    let peer = start_test_host(TestHostSpec {
+        socket: Some(f.socket.clone()),
+        tag: tag.clone(),
+        exited: Some(0),
+        ..Default::default()
+    });
+    assert!(!f.tab().reap_due() && f.record.exists());
+    for attempt in 0..2 {
+        let before = Instant::now();
+        let error = if attempt == 0 {
+            f.close().await
+        } else {
+            f.reap().await
+        }
+        .unwrap_err();
+        assert!(error.message.contains("first sweep failed"), "{error:?}");
+        let tab = f.tab();
+        assert!(!tab.host_ended && !tab.end_failed && !peer.shutdown_seen());
+        assert!(tab.shell_reaped && f.sup.session_tabs(&f.entry).is_empty());
+        // The strip shows no tab, so a Stop that named none goes through.
+        assert!(!f.sup.has_open_tabs_for_stop(&f.entry));
+        assert!(tab.retry_at.unwrap() >= before + Duration::from_secs(1 << attempt));
+        assert!(f.record.exists());
+        f.entry.session.host_tabs.lock().unwrap()[0].retry_at = Some(Instant::now());
+        assert!(f.tab().reap_due());
+    }
+    peer.close().await;
+    // A verified process with an unreadable tag must neither be
+    // signalled nor cancel the pending check. Use a real host because
+    // a stand-in would fail the command-line check first.
+    let (host, shell) = f.start(None).await;
+    let _guard = KillHostOnDrop(host);
+    let before = Instant::now();
+    let refusal = f.reap().await.unwrap_err();
+    assert!(
+        refusal.message.contains("confirm its shell exited"),
+        "{refusal:?}"
+    );
+    assert_eq!(shell.is_running(), Ok(true));
+    assert!(f.tab().shell_reaped && !f.tab().end_failed);
+    assert!(f.tab().retry_at.unwrap() >= before + Duration::from_secs(4));
+    assert!(f.sup.session_tabs(&f.entry).is_empty());
+    let conn = crate::hosts::HostConnection::connect(&f.socket)
+        .await
+        .unwrap();
+    assert_eq!(conn.peer(), Some(host));
+    conn.shutdown().await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while host.is_running().unwrap() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the unreadable host to end");
+    f.entry.session.host_tabs.lock().unwrap()[0].retry_at = Some(Instant::now());
+    let live = start_test_host_at(&f.socket, tag, false);
+    assert!(runs(live.child_pid()));
+    let refusal = f.reap().await.unwrap_err();
+    assert!(
+        refusal.message.contains("may still be running"),
+        "{refusal:?}"
+    );
+    f.assert_unmarked();
+    assert_eq!(f.tab().host.socket(), f.socket);
+    poll_until("the relisted tab to reconnect", || {
+        assert!(runs(live.child_pid()) && !live.shutdown_seen());
+        !f.tab().host.is_placeholder()
+    })
+    .await;
+    assert!(matches!(
+        f.tab().host.liveness(),
+        Liveness::Running { child: Some(_) }
+    ));
+    assert!(runs(live.child_pid()) && !live.shutdown_seen());
+    f.tab().host.abort();
+    live.close().await;
+}
+
+/// A failed first sweep of a live tab leaves the next attempt to the
+/// user. Once the host's end fails the reap takes over, but must still
+/// settle the record and verify the listener on each try (R-P4JPM).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_retries_only_an_unconfirmed_end() {
+    use std::sync::atomic::AtomicBool;
+    use tokio::time::Instant;
+    let fail_first = AtomicBool::new(true);
+    let f = ClosingTab::new(
+        crate::scope::ScopeManager::disabled(),
+        FaultHooks {
+            tab_close_sweep_fault: Some(Arc::new(move |stage| {
+                if stage == TabCloseSweep::BeforeEnd && fail_first.swap(false, Ordering::SeqCst) {
+                    return Err("first sweep failed".into());
+                }
+                Ok(())
+            })),
+            tab_host_end_fault: Some(Arc::new(|| Err("end failed".into()))),
+            ..Default::default()
+        },
+    )
+    .await;
+    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    assert!(runs(peer.child_pid()));
+    let refused = f.close().await.unwrap_err();
+    assert!(
+        refused.message.contains("first sweep failed"),
+        "{refused:?}"
+    );
+    f.assert_unmarked();
+    assert!(runs(peer.child_pid()) && !peer.shutdown_seen());
+
+    let before = Instant::now();
+    let failed = f.close().await.unwrap_err();
+    assert!(failed.message.contains("end failed"), "{failed:?}");
+    f.assert_retry(before, 1, false);
+    assert!(
+        !runs(peer.child_pid()),
+        "the checked connection gave the sweep its root"
+    );
+    peer.close().await;
+
+    let replacement = start_test_host_at(&f.socket, agent_tag(&f.id), false);
+    assert!(runs(replacement.child_pid()));
+    let before = Instant::now();
+    let refused = f.reap().await.unwrap_err();
+    assert!(refused.message.contains("another terminal"), "{refused:?}");
+    f.assert_retry(before, 2, false);
+    assert_eq!(replacement.connections(), 1);
+    assert!(runs(replacement.child_pid()) && !replacement.shutdown_seen());
+
+    std::fs::remove_file(&f.record).unwrap();
+    let before = Instant::now();
+    let refused = f.reap().await.unwrap_err();
+    assert!(refused.message.contains("missing"), "{refused:?}");
+    assert_eq!(replacement.connections(), 1);
+    assert_eq!(f.tab().failed_ends, 3);
+    assert!(f.tab().retry_at.unwrap() >= before + Duration::from_secs(4));
+    replacement.close().await;
+}
+
+/// A damaged record leaves the handle pointing at the record itself.
+/// Once repaired, the new contents alone give Close the host address.
+/// No second restart is necessary.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_checks_a_repaired_record() {
+    let f = ClosingTab::scopeless().await;
+    let (host, _) = f.start(Some(false)).await;
+    let contents = std::fs::read(&f.record).unwrap();
+    std::fs::write(&f.record, b"broken").unwrap();
+    f.entry.session.host_tabs.lock().unwrap()[0].host = HostTerminal::unavailable(
+        &f.record,
+        crate::hosts::Unavailability::UnreadableTabRecord("broken".into()),
+        None,
+    );
+    assert_eq!(f.tab().host.socket(), f.record);
+    let refused = f.close().await.unwrap_err();
+    assert!(refused.message.contains("damaged"), "{refused:?}");
+    assert_eq!(host.is_running(), Ok(true));
+    f.assert_unmarked();
+    std::fs::write(&f.record, contents).unwrap();
+    f.close().await.unwrap();
+    assert_eq!(host.is_running(), Ok(false));
+    assert!(!f.record.exists() && f.entry.session.host_tabs.lock().unwrap().is_empty());
+}
+
+/// No record can stand in for a runtime that failed to learn its peer.
+/// A valid listener at the recorded address must stay untouched.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_an_unreadable_tab_requires_an_adopted_process() {
+    let f = ClosingTab::scopeless().await;
+    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    let unnamed = HostTerminal::unnamed_for_test(crate::hosts::Unavailability::Busy);
+    assert!(!unnamed.is_startup_placeholder() && unnamed.adopted_process().is_none());
+    f.entry.session.host_tabs.lock().unwrap()[0].host = unnamed;
+    assert!(runs(peer.child_pid()));
+    let refused = f.close().await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(refused.message.contains("can't be read"), "{refused:?}");
+    f.assert_unmarked();
+    assert_eq!(peer.connections(), 0);
+    assert!(runs(peer.child_pid()));
+    peer.close().await;
+}
+
+/// After the first sweep an aborted runtime can leave a retry mark
+/// but no host identity. The mark cannot authorize a fresh connection
+/// to the session's agent in place of that tab (R-W9XEF).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn closing_an_unreadable_tab_on_retry_spares_a_replacement() {
+    let f = ClosingTab::scopeless().await;
+    let peer = start_test_host_at(&f.socket, agent_tag(&f.id), false);
+    {
+        let mut tabs = f.entry.session.host_tabs.lock().unwrap();
+        tabs[0].host = HostTerminal::unnamed_at_for_test(
+            &f.socket,
+            crate::hosts::Unavailability::ShutdownUnconfirmed,
+        );
+        tabs[0].end_failed = true;
+        tabs[0].retry_at = Some(tokio::time::Instant::now());
+    }
+    assert!(f.tab().reap_due() && runs(peer.child_pid()));
+    let refused = f.reap().await.unwrap_err();
+    assert!(
+        refused.message.contains("process is unknown"),
+        "{refused:?}"
+    );
+    assert_eq!(peer.connections(), 0);
+    assert!(!peer.shutdown_seen() && runs(peer.child_pid()));
+    assert!(f.record.exists() && f.tab().end_failed && !f.tab().host_ended);
+    peer.close().await;
+}
+
+/// Losing a runtime changes neither which process was adopted nor
+/// which child it pinned. The reap cannot act on the loss alone. A
+/// failed first sweep still needs a user's second click, and only that
+/// click may kill the unmarked child and original host (R-KQHJK).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacement() {
+    use std::sync::atomic::AtomicBool;
+    let fail = AtomicBool::new(true);
+    let pinned = Arc::new(std::sync::OnceLock::<crate::hosts::HostProcess>::new());
+    let child_at_end = Arc::clone(&pinned);
+    let f = ClosingTab::new(
+        crate::scope::ScopeManager::disabled(),
+        FaultHooks {
+            // Ending the host could itself kill the child by hangup. Check
+            // the effect of the sweep while the host is still there.
+            tab_host_end_fault: Some(Arc::new(move || {
+                assert_eq!(child_at_end.get().unwrap().is_running(), Ok(false));
+                Ok(())
+            })),
+            tab_close_sweep_fault: Some(Arc::new(move |_| {
+                if fail.swap(false, Ordering::SeqCst) {
+                    Err("injected sweep failure".into())
+                } else {
+                    Ok(())
+                }
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    let (adopted, child) = f.start(Some(false)).await;
+    pinned.set(child).unwrap();
+    let _guard = KillHostOnDrop(adopted);
+    let terminal = HostTerminal::adopt(
+        &f.socket,
+        crate::hosts::Adoption::Fresh,
+        test_host_options(None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(terminal.adopted_process(), Some(adopted));
+    terminal.abort();
+    let lost = terminal.unavailable_again(
+        crate::hosts::Unavailability::Unidentified("replaced".into()),
+        None,
+    );
+    assert_eq!(
+        lost.leftover_child_root().unwrap(),
+        Some((child.pid, child.start))
+    );
+    {
+        let mut tabs = f.entry.session.host_tabs.lock().unwrap();
+        tabs[0].created_ns = 42;
+        tabs[0].host = lost;
+    }
+    std::fs::remove_file(&f.socket).unwrap();
+    let replacement = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    assert!(runs(replacement.child_pid()));
+    assert!(!f.tab().reap_due());
+    f.reap()
+        .await
+        .expect_err("the reap must skip an unavailable tab");
+    let refused = f.close().await.unwrap_err();
+    assert!(
+        refused.message.contains("injected sweep failure"),
+        "{refused:?}"
+    );
+    f.assert_unmarked();
+    assert_eq!(child.is_running(), Ok(true));
+    assert_eq!(adopted.is_running(), Ok(true));
+    f.close().await.unwrap();
+    assert_eq!(child.is_running(), Ok(false));
+    assert_eq!(adopted.is_running(), Ok(false));
+    // Socket cleanup may probe the listener without sending Hello.
+    assert!(f.socket.exists());
+    assert!(runs(replacement.child_pid()) && !replacement.shutdown_seen());
+    assert!(!f.record.exists());
+    replacement.close().await;
 }

@@ -319,6 +319,7 @@ start could not be settled and left an `Unidentified` placeholder is final and n
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_of_a_tab_obeys_the_cell_and_stop_fences,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_leaves_an_end_failed_tab_to_the_reap,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_leaves_a_tab_with_a_checked_exit_to_the_reap,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_learns_a_tab_placeholders_tag_and_keeps_known_metadata_on_failure,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_of_a_gone_tab_keeps_its_adopted_process

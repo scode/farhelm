@@ -38,8 +38,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
   not confirm, keeps the tab (hidden once its host is confirmed ended, R-YDVED) and retries on its own, backing off to
   about a minute apart; a user's close that fails while the shell still runs is reported and retried only by the user.
-- R-BV9CM: A tab close's retry lives only while the supervisor runs; after a supervisor restart, what remains is left to
-  the session's Delete (accepted).
+- R-BV9CM: A tab close's retry lives only while the supervisor runs. After a supervisor restart, what remains is left to
+  a new Close or Stop while the tab is still listed, and otherwise to the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux; for tabs without a
   scope, and for programs that ignore SIGHUP, cheap sanity checks only.
 
@@ -140,7 +140,13 @@ test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_stalled_tab_takes_the_st
 
 ### R-1TMAS: Closing a tab
 
-enforced_by:
+Close ends a frozen shell tab directly when Farhelm can verify which terminal host process belongs to it, even if the
+supervisor restarted and has to identify the process from the tab's launch record. Close refuses if it cannot verify the
+process or confirm the cleanup (R-A2RY0, R-W9PAV).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_its_shell_and_daemonized_child_and_nothing_else,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_an_environment_scrubbed_double_fork_through_its_scope,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab, review

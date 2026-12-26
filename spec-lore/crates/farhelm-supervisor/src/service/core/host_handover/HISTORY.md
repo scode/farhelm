@@ -16,6 +16,11 @@ removing a cited rule; nothing here is a current rule.
   unknown whatever the row records; source: triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize
   the newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
 
+- 2026-12-26 (R-06A3M): the maintainer confirmed that a tab left as a placeholder at startup can be closed from its
+  launch record. Close checks it afresh, so even a record that has since been repaired can establish which terminal to
+  end. This revises the 2026-12-24 ruling to refuse the close and name a possible Delete. See the planning answers for
+  `close-and-delete-frozen-shell-tabs` and `spec-lore/HISTORY.md`, "Destructive consent".
+
 ## The startup reclaim
 
 - undated (R-AVBFC, R-ZS4XF): the maintainer approved the startup reclaim of orphaned terminal hosts, recorded with the

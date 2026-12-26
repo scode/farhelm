@@ -115,19 +115,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
   plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Let a confirmed Delete of an ended session end a known-process frozen terminal tab directly.** When a confirmed
-  Delete covers open tabs, the session's agent is confirmed ended, and Farhelm knows which running program holds a
-  frozen shell tab's connection (preserving the tab-vs-agent distinction in recorded launch files so Delete can use the
-  same verified socket-peer evidence the restart-then-delete workaround already uses), end that tab and delete the
-  session directly instead of refusing after a supervisor restart. Keep refusing with honest wording (dropping "Check
-  the session and try again") when the program is unknown, the tab's stored details are damaged, or the session's agent
-  record itself is unreadable. On 2026-12-25 the maintainer adopted the council's reserved recommendation for this
-  change (`product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, Q1), revising the 2026-12-24
-  ruling to keep refusing Delete after a supervisor restart. Settle
-  `review_feedback_queue/failed-chat-delete-ends-unreadable-tab.md` in the same plan so failed-chat Delete and
-  ended-session Delete share one consistent rule. From plan `deletes-finish-or-say-why`. Plan:
-  `plans/queue/close-and-delete-frozen-shell-tabs.md`.
-
 - **Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the Notifications
   bell.** Whenever Stop, Restart, Rename, or session creation (including Clone and **Restart with…**; consider folding
   in terminal-tab open/close, which shares the same 20-second wait) fails after the 20-second reply bound or cannot be
@@ -137,15 +124,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Addresses `review_feedback_queue/late-restart-launch-failure-only-logged.md` and
   `review_feedback_queue/timed-out-action-line-never-settles.md`. From plan `deletes-finish-or-say-why`. Plan:
   `plans/queue/late-action-bell-notifications.md`.
-
-- **Let Close end a verified unresponsive or frozen shell tab directly.** When a live shell tab stops answering and its
-  contact loss is lasting, **Close** currently refuses even when Farhelm still holds the verified terminal-host process
-  identity. Let **Close** end an unresponsive or frozen shell tab directly whenever Farhelm can verify which running
-  program belongs to it, using the same process-identity and cleanup safety checks **Delete** already uses so it never
-  stops an unrelated process and the user does not have to delete a whole session with a working agent just to clear one
-  tab. Keep refusing when the terminal cannot be verified. Pairs with the ended-session Delete frozen-tab follow-up.
-  From plans `deletes-finish-or-say-why` and `tab-closes-ask-and-report`. Plan:
-  `plans/queue/close-and-delete-frozen-shell-tabs.md`.
 
 - **Ask before closing a newly shown shell tab right after the previous shell tab exited on its own.** On both Mac and
   Linux, even when Skip session confirmations is turned on, ask once before closing the newly revealed shell tab when

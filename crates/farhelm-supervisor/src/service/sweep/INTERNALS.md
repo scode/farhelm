@@ -57,8 +57,9 @@ the environment Delete's lock order, and what is left of the retired supervisor-
   an unscoped launch or tab keeps the sweep required.
 - R-GVF5A: Delete combines the agent's and every tab's scope selection and keeps the sweep when discovery is incomplete
   (no agent terminal).
-- R-V4D35: Terminal tabs get their own scopes named from session and tab IDs; whether a tab's open chose a scope is
-  recorded in its host's tag, and an unreadable tag counts as unscoped.
+- R-V4D35: Terminal tabs get their own scopes named from session and tab IDs. The host's tag records whether the open
+  chose a scope. If the tag was never read, closing the tab requires the portable sweep and, on platforms with scopes,
+  the user manager (R-EJ80N).
 - R-QTPAC: Delete collects tab units from the session's tab hosts and also from the manager by a session-specific glob;
   a manager enumeration failure can refuse Delete.
 - R-7Z3VW: Delete also hangs up tab shells identified by their terminal hosts, even when the process table hides their
@@ -263,12 +264,14 @@ test:crates/farhelm-supervisor/src/service/sweep.rs::a_failed_kill_exit_status_i
 
 A usable answer is cached for the supervisor's life. After any other answer, every launch, Restart and tab open probes
 again, sharing a probe already running. Teardown probes again after a definite negative when it holds evidence of a
-scope, and always for Delete, and waits a minute after a time-out (R-EJ80N). Restart and a tab open also ask a manager
-believed usable one question before they stop or start anything, since the cached answer outlives the manager.
+scope, when it closes a tab whose tag was never read (R-V4D35), and always for Delete. It waits a minute after a
+time-out (R-EJ80N). Restart, a tab open and a close whose tab tag was never read also ask a manager believed usable one
+question before they stop or start anything, since the cached answer outlives the manager.
 
 Why: a busy manager is not an absent one.
 
 enforced_by: test:crates/farhelm-supervisor/src/scope.rs::availability_is_probed_at_most_once,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_with_an_unread_tag_requires_both_sweeps,
 test:crates/farhelm-supervisor/src/scope.rs::a_timed_out_probe_is_retried_after_the_interval_not_cached,
 test:crates/farhelm-supervisor/src/scope.rs::teardown_reprobes_a_negative_verdict_and_can_find_the_manager_usable,
 test:crates/farhelm-supervisor/src/scope.rs::a_negative_verdict_is_never_final_for_teardown,
@@ -318,12 +321,21 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later
 ### R-V4D35: Tab scopes
 
 A tab has no database row, so whether its open selected a scope is recorded in its terminal host's tag, and closing the
-tab decides from that whether an unconfirmable scope fails the close. The session's own launch is no substitute. A tab
-whose host's tag cannot be read (a startup placeholder) counts as unscoped, which keeps the portable sweep required.
+tab decides from that whether an unconfirmable scope fails the close. The session's own launch is no substitute.
+
+A startup placeholder whose tag was never read may have a scope. On platforms with scopes, closing such a tab requires
+the user manager to stop and confirm the tab's derived scope. Before the first sweep of a host that may still run, Close
+confirms the manager still answers. A failed check refuses the close as a conflict before touching the shell (R-TMNM3,
+R-EJ80N). Even an absent scope proves nothing about containment, so the portable sweep stays required (R-HBEHS),
+including after the host ends. Where scopes are disabled the portable sweep alone suffices. Once the tab's scope choice
+is known, retries use it even if the host is gone.
 
 Why: a session an earlier release started without a scope can have a tab with one, and the reverse.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::tab_reap_follows_the_tabs_own_scope_marker,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_with_an_unread_tag_requires_both_sweeps,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_remembers_its_scope_on_retry,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_uses_the_child_and_scope_it_kept,
 test:crates/farhelm-supervisor/src/scope.rs::tab_unit_names_are_keyed_by_both_ids_and_refuse_anything_else
 
 ### R-QTPAC: Two sources of tab units

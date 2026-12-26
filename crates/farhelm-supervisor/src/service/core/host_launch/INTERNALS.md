@@ -30,7 +30,7 @@ CONTRACT.
 - R-KBE93: The automatic tab reap is driven by the host's exit event through the liveness notifier, with no poll; the
   ordinary tick also runs it for closes a busy session put off.
 - R-7FHN1: Automatic tab cleanup is checked under the lifecycle claim before signalling; an old exit observation alone
-  never authorizes ending a shell that is live now.
+  never authorizes ending a shell that is live now. A hidden placeholder found live is listed again.
 
 **Restart's sequence**
 
@@ -174,15 +174,21 @@ test:crates/farhelm/tests/e2e/host_creates.rs::a_forked_second_stage_that_ends_d
 
 Since the close's stopped runtime announces nothing, the reap closes the tab again until one attempt succeeds: one
 second after the failure, then doubling to at most a minute between tries, so a close that keeps failing holds the
-session's lifecycle claim and a reap slot only that often. A retry whose own sweep fails moves the next try on too. The
-mark is in memory only.
+session's lifecycle claim and a reap slot only that often. Every failed retry backs off, even one that failed to verify
+the host, pin its child or check the scope before sweeping (R-KW9AD). The mark is in memory only.
+
+Once a close confirmed a placeholder's host ended, or found it already gone, retries only sweep. The one sweep of a host
+found gone counts as the sweep after the end. Retrying the end could act on a replacement at the socket.
 
 A user's close of a tab whose shell still runs, whose sweep before the end fails, keeps the tab unmarked: the mark lets
 the reap close a tab whatever its shell is doing, and a later close of a live tab must still root its sweep at the live
-child. Two closes whose first sweep fails are marked, because they lose nothing by it: the reap's retry of an earlier
-failed close, and the reap's first close of a tab whose shell already exited.
+child. A failed first sweep keeps an earlier mark. The reap also marks a failed first sweep after a runtime reports the
+shell exited. For a placeholder whose checked host reported the exit, schedule a fresh check without granting permission
+to end a live shell (R-7FHN1).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_retries_only_an_unconfirmed_end,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_gone_placeholder_hides_it_and_retries_only_the_sweep,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_retry_sweep_advances_the_tab_reaps_backoff, review
 
@@ -197,11 +203,26 @@ enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_r
 
 Beyond R-W9PAV (an unconfirmed tab close is retried): the supervisor checks automatic tab cleanup under the lifecycle
 claim before signalling. A close that could not confirm the host ended is retried when due. For other tabs, the runtime
-must report that the shell exited or that its host is gone. The tab's host is then ended through its runtime or by the
-verified signal, which checks the host's own identity, so a host that went away cannot redirect cleanup to another
-process.
+must report that the shell exited or that its host is gone, or a close must have confirmed the placeholder's shell
+exited over the checked connection. If the first sweep then fails, retry on the same backoff and check that exit again
+before acting. The tab's host is then ended through its runtime, over a connection whose tag was just checked (R-W9XEF),
+or by the verified signal, which checks the host's own identity, so a host that went away cannot redirect cleanup to
+another process.
+
+An exit learned from a checked host hides the tab at once. An unreadable answer on a later check leaves the exit in
+place and backs off. A live answer restores the tab and cancels the check.
+
+When re-adoption reports a placeholder's host gone without evidence of shell exit, the reap settles its record first
+(R-KW9AD). Without a failed close to retry, it must leave the shell alone. If the host answers with a live shell or its
+process is found but the host cannot answer usefully, the tab returns to the strip so the user can close it. If settling
+fails, the reap delays the next check on the same backoff (R-P4JPM) without marking the tab, since the mark would
+authorize ending a live shell. If settling confirms the host is gone, a failed sweep marks the tab for cleanup only
+(R-7KBNE).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_live_tabs_failed_first_close_is_not_taken_over_by_the_reap,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_gone_placeholder_automatically_restores_a_live_tab,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_retries_only_an_unconfirmed_end,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit, review
 
 ### R-R68CG: Earlier records are not Restart's

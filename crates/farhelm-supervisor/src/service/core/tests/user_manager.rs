@@ -827,3 +827,322 @@ async fn a_platform_without_scopes_starts_sessions_and_tabs_unscoped() {
     let tabs = entry.session.host_tabs.lock().unwrap();
     assert!(!tabs[0].scoped);
 }
+
+// ---- Scope evidence for a tab left unavailable at startup -------------------
+
+/// Both the marked sleeper and the monitor must be reaped even when
+/// the assertion that Close did its share of the cleanup fails.
+struct TabChild(std::process::Child);
+
+impl Drop for TabChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A process outside the tab's tree, reachable only by the pair of
+/// environment markers. The fake manager merely logs scope signals.
+fn marked_sleeper(tab: &super::host_terminals::ClosingTab) -> TabChild {
+    let mut child = TabChild(crate::procs::sleeper::spawn(&[
+        (crate::launch::SESSION_ID_ENV_VAR, &tab.id),
+        (crate::launch::TAB_ID_ENV_VAR, &tab.tab_id),
+    ]));
+    assert!(child.0.try_wait().unwrap().is_none());
+    child
+}
+
+/// The arguments Podman discovery reads from a main conmon. The shell
+/// waits on its open stdin, so its argv stays put until the test ends.
+/// No real Podman, scope, or container is involved.
+fn tab_monitor() -> TabChild {
+    use std::os::unix::process::CommandExt;
+    let id = "a".repeat(64);
+    let mut child = TabChild(
+        std::process::Command::new("/bin/sh")
+            .arg0("conmon")
+            .args([
+                "-s",
+                "--",
+                "--cid",
+                &id,
+                "--name",
+                "tab-container",
+                "--exit-command-arg",
+                "container",
+                "--exit-command-arg",
+                "cleanup",
+                "--exit-command-arg",
+                &id,
+            ])
+            .env_clear()
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(child.0.try_wait().unwrap().is_none());
+    child
+}
+
+/// With an unreadable tag the unit might hold jobs even if the
+/// supervisor last saw no manager. A timeout must delay the next probe,
+/// while a definite negative permits immediate recovery. Verify the
+/// derived unit's collection, the independent portable sweep and the
+/// session's Podman warning (R-EJ80N, R-V4D35, R-1E79V).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn closing_a_placeholder_with_an_unread_tag_requires_both_sweeps() {
+    use super::host_terminals::ClosingTab;
+
+    let ops = Arc::new(ScopeOps::default());
+    let sink = Arc::clone(&ops);
+    let monitor = tab_monitor();
+    // A missing executable fails both stop and the follow-up check for
+    // absence. /bin/false would actually confirm absence (exit code 1).
+    let scopes = ScopeManager::fake_vanishing_after_signal(
+        "SIGTERM",
+        Arc::new(move |op| {
+            sink.lock().unwrap().push(op.clone());
+        }),
+    )
+    .with_monitor(monitor.0.id(), dummy_exe());
+    let f = ClosingTab::new(scopes, FaultHooks::default()).await;
+    let (host, shell) = f.start(None).await;
+    let mut job = marked_sleeper(&f);
+    let manager = &f.sup.seams.scopes;
+    manager.start_over(vec![FakeProbe::TimedOut, FakeProbe::Usable]);
+    ops.lock().unwrap().clear();
+    for _ in 0..2 {
+        let refused = f.close().await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        assert!(
+            refused.message.contains("didn't answer in time"),
+            "{refused:?}"
+        );
+        f.assert_unmarked();
+        assert_eq!(*ops.lock().unwrap(), [ScopeOp::Probe]);
+    }
+    manager.start_over(vec![FakeProbe::Absent, FakeProbe::Usable]);
+    let refused = f.close().await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(refused.message.contains("isn't working"), "{refused:?}");
+    f.assert_unmarked();
+    assert!(!any_kill(&ops));
+    assert_eq!(host.is_running(), Ok(true));
+    assert_eq!(shell.is_running(), Ok(true));
+    assert!(job.0.try_wait().unwrap().is_none());
+
+    // Once the positive probe is cached, a dead manager must still
+    // prevent the portable sweep from touching the marked job.
+    ops.lock().unwrap().clear();
+    assert_eq!(manager.reprobe().await, Ok(()));
+    for why in [NoManager::Unusable, NoManager::TimedOut] {
+        manager.fail_questions(Some(why));
+        assert_eq!(f.close().await.unwrap_err().kind, ErrorKind::Conflict);
+        f.assert_unmarked();
+        assert!(!any_kill(&ops));
+        assert!(job.0.try_wait().unwrap().is_none());
+        assert_eq!(host.is_running(), Ok(true));
+        assert_eq!(shell.is_running(), Ok(true));
+    }
+    manager.fail_questions(None);
+    f.close().await.unwrap();
+    let unit = crate::scope::tab_unit_name(&f.id, &f.tab_id).unwrap();
+    {
+        let ops = ops.lock().unwrap();
+        assert_eq!(ops.first(), Some(&ScopeOp::Probe));
+        let killed = ops
+            .iter()
+            .position(|op| matches!(op, ScopeOp::Kill { unit: name, .. } if *name == unit))
+            .expect("signal the derived unit");
+        assert!(
+            ops[killed + 1..].contains(&ScopeOp::Exists(unit)),
+            "{ops:?}"
+        );
+    }
+    assert!(
+        job.0.try_wait().unwrap().is_some(),
+        "the portable sweep must run too"
+    );
+    assert_eq!(host.is_running(), Ok(false));
+    assert!(!f.record.exists());
+    {
+        let warnings = f.entry.session.notifications.lock().unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.notification.text.contains("tab-container")),
+            "missing warning for the unconfirmed Podman stop"
+        );
+    }
+
+    // A manager that cannot exist on this platform is different from
+    // one that failed to answer. Only the portable sweep applies.
+    let f = ClosingTab::new(ScopeManager::disabled(), FaultHooks::default()).await;
+    let (host, _) = f.start(None).await;
+    let mut job = marked_sleeper(&f);
+    f.close().await.unwrap();
+    assert_eq!(host.is_running(), Ok(false));
+    assert!(job.0.try_wait().unwrap().is_some());
+    assert!(!f.record.exists());
+}
+
+/// A missing listener confirms the host ended before the first sweep.
+/// Even a failure *checking* whether a scope exists must hide the tab,
+/// tell the helm and leave the reap a retry. Put a new listener at the
+/// socket to catch any retry that settles or shuts it down again.
+#[farhelm_testtrace::test]
+async fn closing_a_gone_placeholder_hides_it_and_retries_only_the_sweep() {
+    use super::host_terminals::ClosingTab;
+    use crate::hosts::terminal::test_host::start_test_host_at;
+    use crate::service::hints::test_support::HintProbe;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::time::Instant;
+    for timeout in [false, true] {
+        let fail = AtomicBool::new(!timeout);
+        let scopes = ScopeManager::fake_vanishing(0, Arc::new(|_| {}));
+        let f = ClosingTab::new(
+            scopes,
+            FaultHooks {
+                tab_close_sweep_fault: Some(Arc::new(move |stage| {
+                    assert_eq!(stage, TabCloseSweep::AfterEnd);
+                    if fail.swap(false, Ordering::SeqCst) {
+                        Err("final sweep failed".into())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            },
+        )
+        .await;
+        let manager = &f.sup.seams.scopes;
+        if timeout {
+            manager.start_over(vec![FakeProbe::TimedOut]);
+        }
+        assert!(!f.socket.exists());
+        let mut hint = HintProbe::attach(&f.sup).await;
+        let before = Instant::now();
+        let failed = f.close().await.unwrap_err();
+        let why = if timeout {
+            "didn't answer in time"
+        } else {
+            "final sweep failed"
+        };
+        assert!(failed.message.contains(why), "{failed:?}");
+        f.assert_retry(before, 1, true);
+        hint.expect_hint("hiding a tab whose host is gone").await;
+        let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+        let rival = HostProcess::current(peer.child_pid()).unwrap();
+        let mut job = marked_sleeper(&f);
+        manager.start_over(vec![FakeProbe::Usable]);
+        f.reap().await.unwrap();
+        assert!(job.0.try_wait().unwrap().is_some());
+        assert_eq!(peer.connections(), 0);
+        assert_eq!(rival.is_running(), Ok(true));
+        assert!(f.entry.session.host_tabs.lock().unwrap().is_empty());
+        assert!(!f.record.exists());
+        peer.close().await;
+    }
+}
+
+/// Once Close reads a scope from the tag, the retry must still demand
+/// that scope even after the host has ended. A replacement at the old
+/// socket must never get a second settle (R-P4JPM).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn closing_a_placeholder_remembers_its_scope_on_retry() {
+    use super::host_terminals::ClosingTab;
+    use crate::hosts::terminal::test_host::start_test_host_at;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::time::Instant;
+
+    let fail = AtomicBool::new(true);
+    let f = ClosingTab::new(
+        ScopeManager::fake_vanishing(0, Arc::new(|_| {})),
+        FaultHooks {
+            tab_close_sweep_fault: Some(Arc::new(move |stage| {
+                if stage == TabCloseSweep::AfterEnd && fail.swap(false, Ordering::SeqCst) {
+                    return Err("after the end".into());
+                }
+                Ok(())
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    let (host, _) = f.start(Some(true)).await;
+    assert_eq!((f.tab().created_ns, f.tab().scoped), (u64::MAX, false));
+    let before = Instant::now();
+    let failed = f.close().await.unwrap_err();
+    assert!(failed.message.contains("after the end"), "{failed:?}");
+    assert_eq!(host.is_running(), Ok(false));
+    f.assert_retry(before, 1, true);
+    assert_eq!((f.tab().created_ns, f.tab().scoped), (42, true));
+
+    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    let rival = HostProcess::current(peer.child_pid()).unwrap();
+    let manager = &f.sup.seams.scopes;
+    manager.start_over(vec![FakeProbe::Absent, FakeProbe::Usable]);
+    let before = Instant::now();
+    let refused = f.reap().await.unwrap_err();
+    let unit = crate::scope::tab_unit_name(&f.id, &f.tab_id).unwrap();
+    assert!(refused.message.contains(&unit), "{refused:?}");
+    f.assert_retry(before, 2, true);
+    f.reap().await.unwrap();
+    assert_eq!(peer.connections(), 0);
+    assert_eq!(rival.is_running(), Ok(true));
+    assert!(!f.record.exists());
+    peer.close().await;
+}
+
+/// On a platform that named no peer, a failed reconnect leaves a
+/// placeholder with an earlier child pin. The unmarked child outlives
+/// the socket. Even a retry must reach it, and the known unscoped tag
+/// must keep an unavailable manager from blocking cleanup (R-KQHJK).
+#[farhelm_testtrace::test]
+async fn closing_a_placeholder_uses_the_child_and_scope_it_kept() {
+    use super::host_terminals::ClosingTab;
+    use crate::hosts::terminal::test_host::{adopt_test_host_at, placeholder_without_peer};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::time::Instant;
+
+    let fail = AtomicBool::new(true);
+    let f = ClosingTab::new(
+        ScopeManager::fake(false, Arc::new(|_| {})),
+        FaultHooks {
+            tab_close_sweep_fault: Some(Arc::new(move |stage| {
+                assert_eq!(stage, TabCloseSweep::AfterEnd);
+                if fail.swap(false, Ordering::SeqCst) {
+                    Err("sweep failed".into())
+                } else {
+                    Ok(())
+                }
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    let (old, peer) = adopt_test_host_at(&f.socket, f.tag(false).encode().unwrap(), None).await;
+    let child = HostProcess::current(peer.child_pid()).unwrap();
+    old.abort();
+    let kept = placeholder_without_peer(&old);
+    assert!(kept.is_startup_placeholder());
+    assert_eq!(
+        kept.leftover_child_root().unwrap(),
+        Some((child.pid, child.start))
+    );
+    {
+        let mut tabs = f.entry.session.host_tabs.lock().unwrap();
+        tabs[0].created_ns = 42;
+        tabs[0].host = kept;
+    }
+    std::fs::remove_file(&f.socket).unwrap();
+    let before = Instant::now();
+    let failed = f.close().await.unwrap_err();
+    assert!(failed.message.contains("sweep failed"), "{failed:?}");
+    f.assert_retry(before, 1, true);
+    assert_eq!(child.is_running(), Ok(true));
+    f.reap().await.unwrap();
+    assert_eq!(child.is_running(), Ok(false));
+    assert!(!f.record.exists());
+    drop(peer);
+}

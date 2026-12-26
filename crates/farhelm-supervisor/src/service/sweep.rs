@@ -490,17 +490,18 @@ fn environ_markers_of(pid: u32, session_id: &str, target: &SweepTarget) -> Optio
 
 /// What a tab reap anchors its descendant walk on.
 ///
-/// Not a `bool` because the two callers differ on a safety property, not
-/// on an optimization: see [`Supervisor::reap_tab_tree`]'s `anchor` docs
-/// for the sibling-tab reap that asking about an already-destroyed tab
-/// terminal produced.
+/// A close must use evidence for this tab alone. Looking up a terminal
+/// again after destroying it used to let a sweep reach a sibling tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabReapAnchor {
     /// Look the tab's terminal up and use its root process as the
     /// closure's root when it is alive — what a reap performed while the
     /// terminal still exists does.
     TerminalIfLive,
-    /// Do not look the terminal up at all: the caller knows it is gone.
+    /// The runtime may be unavailable. Recheck the child it pinned even
+    /// if it last saw its host gone (R-KQHJK).
+    PinnedChild,
+    /// Look for survivors by scope and marker alone.
     MarkerOnly,
 }
 

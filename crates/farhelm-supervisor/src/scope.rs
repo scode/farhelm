@@ -341,6 +341,10 @@ enum Mode {
         exists_calls: std::sync::Mutex<std::collections::HashMap<String, usize>>,
         matching_units: Vec<String>,
         sink: ScopeOpSink,
+        /// A test-owned conmon in the fake unit. The real Podman
+        /// discovery path still checks its argv, identity and cgroup.
+        #[cfg(target_os = "linux")]
+        monitor: Option<(u32, String)>,
         /// When set, each probe waits for a permit before answering, so a
         /// test can hold a probe in flight and cancel its caller there.
         probe_gate: Option<Arc<tokio::sync::Semaphore>>,
@@ -805,6 +809,22 @@ impl ScopeManager {
         manager
     }
 
+    /// For a test of one fake scope, report a stand-in monitor on every
+    /// query. Always pair it with the test's choice of Podman program.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn with_monitor(mut self, pid: u32, podman: PathBuf) -> Self {
+        let Mode::Fake { monitor, .. } = &mut self.mode else {
+            panic!("only a fake manager takes a test monitor");
+        };
+        let groups = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+        let group = groups
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .expect("unified cgroup");
+        *monitor = Some((pid, group.into()));
+        self.with_podman(podman)
+    }
+
     /// Make this fake fail every question from now on the way `why` says, or
     /// answer them again.
     #[cfg(test)]
@@ -856,6 +876,8 @@ impl ScopeManager {
                 exists_calls: std::sync::Mutex::new(std::collections::HashMap::new()),
                 matching_units,
                 sink,
+                #[cfg(target_os = "linux")]
+                monitor: None,
                 probe_gate: None,
                 questions_fail: std::sync::Mutex::new(None),
             },
@@ -925,8 +947,9 @@ impl ScopeManager {
     /// stops the running agent, since a manager found dead only afterwards
     /// would leave the user with neither the old agent nor a new one. A tab
     /// open uses it because a tab whose scope cannot be made closes by
-    /// itself without a word. Neither cares whether the unit exists; a
-    /// retried create does.
+    /// itself without a word. Close of a tab whose tag was never read
+    /// needs an answer before sweeping the shell (R-V4D35). Only a
+    /// retried create cares whether the unit exists.
     pub(crate) async fn confirm_answering(&self, unit: &str) -> Result<bool, NoManager> {
         let error = match self.exists(unit).await {
             Ok(exists) => return Ok(exists),
@@ -1274,6 +1297,18 @@ impl ScopeManager {
     /// exit or cgroup move may change it. Signal confirmation still comes
     /// from the manager, and callers must never use a partial PID record.
     pub(crate) async fn process_members(&self, unit: &str) -> Option<ScopeMembers> {
+        #[cfg(all(test, target_os = "linux"))]
+        if let Mode::Fake {
+            monitor: Some((pid, group)),
+            ..
+        } = &self.mode
+        {
+            return Some(ScopeMembers {
+                pids: vec![*pid],
+                truncated: false,
+                group: group.clone(),
+            });
+        }
         #[cfg(test)]
         if matches!(self.mode, Mode::Fake { .. }) {
             return Some(ScopeMembers {
@@ -2473,10 +2508,9 @@ mod tests {
         }
     }
 
-    /// Neither a create nor a teardown health-checks a manager that was
-    /// usable. The residual where it dies later is intentional: only a
-    /// negative answer is ever probed again. (Restart and a tab open check
-    /// for themselves, with `confirm_answering`.)
+    /// A positive probe stays cached even if the manager dies later.
+    /// Callers that need a fresh answer before taking action must use
+    /// `confirm_answering` separately.
     #[farhelm_testtrace::test]
     async fn a_positive_verdict_is_never_reprobed() {
         let ops = Arc::new(std::sync::Mutex::new(Vec::new()));

@@ -3074,6 +3074,66 @@ async fn a_shutdown_on_a_connection_ended_unnoticed_goes_out_anew() {
     drop(server);
 }
 
+/// Both listeners are in this process, so the peer alone cannot tell
+/// them apart. Neither a stream resume nor a second try at Shutdown
+/// may send anything beyond Info to the sibling (R-W9XEF).
+#[farhelm_testtrace::test]
+async fn a_tab_reconnect_checks_the_tag_before_read_or_shutdown() {
+    use std::os::fd::AsRawFd as _;
+    let tab = |id: &str| Info {
+        tag: HostTag {
+            session_id: "s1".into(),
+            created_ns: 1,
+            role: crate::hosts::HostRole::Tab {
+                tab_id: id.into(),
+                scoped: false,
+            },
+        }
+        .encode()
+        .unwrap(),
+        ..info(0)
+    };
+    for shutdown in [false, true] {
+        let stand_in = StandIn::new();
+        let (terminal, server, _) =
+            adopt(&stand_in, Adoption::Fresh, &tab("first"), options()).await;
+        assert!(terminal.tag().is_some());
+        let client = async {
+            if shutdown {
+                // SAFETY: only the reading side of this fixture's socket.
+                assert_eq!(
+                    unsafe { libc::shutdown(server.stream.as_raw_fd(), libc::SHUT_RD) },
+                    0
+                );
+                let report = terminal.shutdown().await.unwrap();
+                assert!(!report.goodbye && !report.ended);
+            } else {
+                drop(server);
+                wait_until(&terminal, "the replacement to be refused", |t| {
+                    matches!(
+                        t.liveness(),
+                        Liveness::Unavailable {
+                            reason: Unavailability::Replaced,
+                            ..
+                        }
+                    )
+                })
+                .await;
+            }
+        };
+        let sibling = async {
+            let mut new = stand_in.accept_hello().await;
+            for _ in 0..if shutdown { 1 } else { 2 } {
+                assert_eq!(new.next().await, ClientMessage::Info);
+                new.send(&HostMessage::InfoReply(tab("second"))).await;
+            }
+            assert!(new.buf.is_empty());
+            assert_eq!(new.stream.read_buf(&mut new.buf).await.unwrap(), 0);
+        };
+        within("tab reconnect", async { tokio::join!(client, sibling) }).await;
+    }
+}
+
 /// A reconnect that finds another process at the socket, one that does not
 /// answer, makes the terminal unavailable as `Replaced`, naming the adopted
 /// host rather than the process found.
