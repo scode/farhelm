@@ -800,13 +800,25 @@ fn a_child_that_cannot_start_refuses_the_start() {
     assert!(!dir.path().join("h").exists());
 }
 
+/// The first stage reports the socket path limit in one line and exits 1
+/// (CONTRACT.md, "Start and readiness"). A client showing just that line
+/// needs the reason even when the socket path contains a newline.
+#[test]
+fn a_long_socket_path_does_not_hide_the_reason_for_refusal() {
+    let socket = format!("{{dir}}/\n{}", "x".repeat(128));
+    let (_dir, started) = start_raw(&encode_spawn(&spec(&["/bin/sh"])), &["--socket", &socket]);
+    assert_eq!(started.status, 1, "{}", started.stderr);
+    assert_eq!(started.stderr, "the agent socket path is too long\n");
+}
+
 /// Usage errors and an existing socket path are refused before anything
 /// starts.
 ///
 /// Why: the host never replaces a file it did not create. Spec: no
 /// arguments exits 2, and so does a relative socket path; an existing socket
-/// path exits 1 and leaves the file alone; a malformed child spec, and a
-/// terminal host's child spec, exit 1.
+/// path exits 1, reports the collision without printing the path, and
+/// leaves the file alone. A malformed child spec and a terminal host's
+/// child spec exit 1.
 #[test]
 fn bad_starts_are_refused() {
     let (_, started) = start_raw(b"", &[]);
@@ -833,6 +845,7 @@ fn bad_starts_are_refused() {
         })
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stderr, b"the agent socket already exists\n");
     assert_eq!(std::fs::read(dir.path().join("taken")).unwrap(), b"x");
     let (_, started) = start_raw(b"not a spec", &["--socket", "{dir}/h"]);
     assert_eq!(started.status, 1);

@@ -232,41 +232,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and the command line. From plan `agents-start-behind-wrappers`. Plan:
   `plans/queue/restart-and-teardown-follow-ups.md`.
 
-- **End post-resize activity suppression immediately on user keyboard or paste input.** Record terminal resizes when
-  `terminal.resize()` runs (on attach and resize) and clear the post-resize activity ignore window immediately whenever
-  real keyboard or paste input is sent to the session (ignoring clicks, mouse movements, and focus events), so a command
-  typed right after opening or resizing an idle shell or screen-watched agent counts right away even if input arrives
-  before the next screen check. Keep the passive two-check settle window unchanged for resize-only redraws, and drop the
-  workaround typing loop from `scripts/gui-e2e-smoke.py`. From plan `status-follows-the-agent`. Plan:
-  `plans/queue/session-activity-and-status-follow-ups.md`.
-
-- **Preserve age and read state and suppress turn-finished sounds when restarting ended sessions.** Fix both Antigravity
-  (Farhelm) and terminal sessions together so restarting an ended session and reloading its old conversation preserves
-  its previous activity age and read state and does not play a spurious turn-finished chime, while a prompt supplied at
-  launch, typed right away, or genuine new work and questions still count immediately
-  (`review_feedback_queue/restart-startup-marks-session-unread.md`). From plan `status-follows-the-agent`. Plan:
-  `plans/queue/session-activity-and-status-follow-ups.md`.
-
-- **Keep the last recorded work timestamp when an Antigravity (Farhelm) agent dies while its host service is away.**
-  When an Antigravity (Farhelm) agent dies mid-turn while its host's Farhelm service is away, stop dating its activity
-  to "just now" when the service returns; keep the timestamp of its last recorded work while continuing to show the exit
-  status and any explanation (unlike finished-while-away work, ended rows never show an unread dot). From plan
-  `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
-
-- **Replace "agent host" wording in Antigravity (Farhelm) refusals and warnings.** Across **Stop**, **Restart**,
-  **Replace**, **Delete**, bulk **Restart**, and neighboring user-visible Antigravity messages
-  (`review_feedback_queue/agent-host-wording-blames-machine.md`), replace "agent host" with wording about the session's
-  agent process or Farhelm not being able to tell whether the agent is running, so users are not sent to check their
-  machine connection. Keep clear statements of what did not happen, when to retry, and any specific recovery advice.
-  From plan `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
-
-- **Update an Antigravity (Farhelm) session's activity time when a newly sent prompt starts a turn.** Date an
-  immediately dispatched Antigravity (Farhelm) turn as soon as the prompt starts the turn (not when merely queued behind
-  an active turn) so a newly running session does not sit at the top of the list showing an old age for up to a minute.
-  Coordinate with `review_feedback_queue/quick-answer-never-marked-unread.md` (fixing it first or in the same change) so
-  answers finishing within a minute of that turn-start timestamp do not miss their unread dot. From plan
-  `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
-
 - **Delete declined ready checkouts in the background right after falling back.** When a launch declines a ready
   checkout (for example because a Git hook touched a file changed by incoming commits) or fails to update it from GitHub
   before handing files to the session, hand that copy to the existing post-launch background cleanup (renaming it into

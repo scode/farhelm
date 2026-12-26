@@ -185,11 +185,9 @@ client.
 
 ### A bound only an unusual message reaches
 
-- `replace * with + in start`, on the readiness report's 64 KiB bound (1088 bytes under the mutant): as for the terminal
-  host, the second stage reports `ok` or a one-line error, and only an error quoting a very long path could pass 1088
-  bytes: `starting <program>: <error>`, or the socket path's refusal as too long for a socket, which quotes the whole
-  path. The mutant would then cut that line short. The start has failed either way, and what is lost is the end of a
-  message about a path the starter chose itself.
+- `replace * with + in start` cuts the readiness report's bound from 64 KiB to 1088 bytes. A very long executable path
+  can push `starting <program>: <error>` past that bound. The start fails either way, but the mutant cuts off the end of
+  the message. The socket path's length doesn't matter here because the refusal never quotes it.
 
 ### Peer credentials
 

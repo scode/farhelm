@@ -2368,7 +2368,7 @@ impl Core {
             self.notice(
                 NoticeKind::Warning,
                 format!(
-                    "{} was not delivered: Farhelm could not send it to the agent's host",
+                    "{} was not delivered: Farhelm could not send it to the agent process",
                     capitalized(intent.kind.noun())
                 ),
             );
@@ -4470,13 +4470,13 @@ impl DirectAgentHandle {
             // this lock, so the order cannot deadlock.
             if self.shared.status.borrow().link != Link::Connected {
                 return Err(
-                    "the agent's host is not connected right now; try again shortly".to_string(),
+                    "The agent process isn't connected right now. Try again shortly.".to_string(),
                 );
             }
             match state.core.as_mut() {
                 Some(core) if seen.is_some() => core.on_viewer_input(input, now_ms()),
                 Some(core) => core.on_input(input, now_ms()),
-                None => Err("the agent's host is not adopted yet".to_string()),
+                None => Err("The agent process isn't ready yet. Try again shortly.".to_string()),
             }
         };
         refresh(&self.shared);
@@ -4694,15 +4694,18 @@ fn unserved_link(link: &Link) -> String {
             reason,
             stopped: Some(_),
             ..
-        } => format!("the agent's host cannot be read ({reason})"),
+        } => format!("Farhelm can't use the agent process ({reason})."),
         Link::Unavailable {
             reason,
             stopped: None,
             ..
-        } => format!("the agent's host cannot be read right now ({reason}); attach again shortly"),
-        Link::Gone => "the agent's host is gone".to_string(),
+        } => format!(
+            "Farhelm can't reach the agent process right now ({reason}). Try reconnecting shortly."
+        ),
+        Link::Gone => "The agent process is gone.".to_string(),
         Link::Connecting | Link::Connected | Link::Closed { .. } => {
-            "the agent's host is still being adopted; attach again shortly".to_string()
+            "Farhelm is still connecting to the agent process. Try reconnecting shortly."
+                .to_string()
         }
     }
 }
@@ -4883,7 +4886,7 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
                     ended
                 }
                 Err(ConnectError::Gone(_)) => Ended::Gone,
-                Err(error) => Ended::Lost(error.to_string()),
+                Err(error) => Ended::Lost(agent_connect_problem(&error)),
             }
         };
         match ended {
@@ -5165,6 +5168,47 @@ fn tag_is_adoptable(found: &HostTag, wanted: &HostTag) -> bool {
     }
 }
 
+/// Attach and lifecycle refusals quote the connection failure. The shared
+/// client's Display assumes a terminal, even for a direct agent.
+pub(crate) fn agent_connect_problem(error: &ConnectError) -> String {
+    match error {
+        ConnectError::Gone(why) => why.to_string(),
+        ConnectError::Busy { .. } => "it stayed busy".into(),
+        ConnectError::Unavailable { reason, .. } => reason.to_string(),
+    }
+}
+
+/// As for [`agent_connect_problem`], but for a request on an open connection.
+/// Keep the cause so a timeout and a broken protocol remain distinguishable.
+pub(crate) fn agent_client_problem(error: &ClientError) -> String {
+    match error {
+        ClientError::Closed => "the agent process closed the connection".into(),
+        ClientError::Host { code, message } => {
+            format!("the agent process refused a request ({code:?}): {message}")
+        }
+        ClientError::Malformed(why) => format!("the agent process broke the protocol: {why}"),
+        ClientError::Timeout => "the agent process did not answer in time".into(),
+        ClientError::Io(why) => format!("the connection to the agent process failed: {why}"),
+        ClientError::ReadAlreadyStarted => "Farhelm is already reading the agent's output".into(),
+        ClientError::EventQueueFull
+        | ClientError::InvalidRequest(_)
+        | ClientError::InputWindowFull { .. } => error.to_string(),
+    }
+}
+
+/// A direct agent's attach and Delete errors quote this reason verbatim.
+/// The shared tag decoder's Display calls the process a host, which in the
+/// app would point the user at the machine.
+pub(crate) fn agent_tag_problem(error: &UnreadableTag) -> String {
+    match error {
+        UnreadableTag::NotFarhelm => "it has no Farhelm tag".into(),
+        UnreadableTag::UnknownVersion(version) => {
+            format!("this build cannot read tag version {version}")
+        }
+        UnreadableTag::Malformed(why) => format!("its tag is malformed: {why}"),
+    }
+}
+
 /// Why a runtime configured for `wanted` refuses a host whose tag is `tag`,
 /// as the reason it reports and the cause's [`Stopped`], or `None` when it
 /// adopts the host ([`tag_is_adoptable`]).
@@ -5179,13 +5223,13 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
     match HostTag::decode(tag) {
         Ok(found) if tag_is_adoptable(&found, wanted) => None,
         Ok(found) if found.session_id != wanted.session_id => Some((
-            "the host belongs to another session".to_string(),
+            "it belongs to another session".to_string(),
             Stopped::Foreign,
         )),
         Ok(found) => Some((
             match found.role {
-                HostRole::Tab { .. } => "the host is one of this session's tabs",
-                HostRole::Agent { .. } => "the host is a later launch of this session",
+                HostRole::Tab { .. } => "it belongs to one of this session's tabs",
+                HostRole::Agent { .. } => "it belongs to a later launch of this session",
             }
             .to_string(),
             Stopped::Unusable,
@@ -5199,7 +5243,7 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
                 | UnreadableTag::NotFarhelm
                 | UnreadableTag::Malformed(_) => Stopped::Foreign,
             };
-            Some((format!("its tag cannot be read: {error}"), stopped))
+            Some((agent_tag_problem(&error), stopped))
         }
     }
 }
@@ -5462,7 +5506,7 @@ pub(crate) async fn read_host_run(
 
 /// The reason a host without any checkpoint is refused with. Every launch
 /// starts its host with one, so such a host is not one Farhelm can read.
-const NO_CHECKPOINT: &str = "the host holds no checkpoint";
+const NO_CHECKPOINT: &str = "it holds no checkpoint";
 
 /// Run one connection: adopt the host, then follow it.
 async fn serve(
@@ -5516,11 +5560,11 @@ async fn serve(
         Ok((Child::Reaped, newest)) => (None, newest),
         Ok((Child::Unpinned, info)) => {
             return Ended::Lost(format!(
-                "the host says its child {} runs, but the child could not be read to pin it",
+                "Farhelm could not check whether the agent (process {}) is still running",
                 info.child_pid
             ));
         }
-        Err(error) => return Ended::Lost(error.to_string()),
+        Err(error) => return Ended::Lost(agent_client_problem(&error)),
     };
     // The pin asked again, still before `Read`, and only its newest answer
     // may settle the record (`Core::reconcile`): the connection counts the
@@ -5617,7 +5661,7 @@ async fn serve(
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(error) => break Some(Ended::Lost(error.to_string())),
+                    Err(error) => break Some(Ended::Lost(agent_client_problem(&error))),
                 };
                 if let Some(ended) = apply_event(Some(&mut core), event, last_seq, now_ms()) {
                     break Some(ended);
@@ -5806,7 +5850,7 @@ async fn follow(
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(error) => return Ended::Lost(error.to_string()),
+                    Err(error) => return Ended::Lost(agent_client_problem(&error)),
                 };
                 if let Some(ended) = on_event(shared, event, *last_seq) {
                     return ended;
@@ -5825,7 +5869,7 @@ async fn follow(
                         with_core(shared, |core| core.settle_inherited(&info));
                         refresh(shared);
                     }
-                    Err(error) => return Ended::Lost(error.to_string()),
+                    Err(error) => return Ended::Lost(agent_client_problem(&error)),
                 }
             }
             () = tokio::time::sleep(config.checkpoint_interval) => {}
@@ -5945,7 +5989,7 @@ fn apply_event(
     if let AgentEvent::Checkpoint { seq, .. } = event {
         return (seq != last_seq).then(|| {
             Ended::Lost(
-                "the host replaced its checkpoint with one this connection did not write"
+                "the agent process replaced its checkpoint with one this connection did not write"
                     .to_string(),
             )
         });
@@ -6031,7 +6075,7 @@ async fn flush(
             );
             Ok(Flushed::Refused)
         }
-        Err(error) => Err(Ended::Lost(error.to_string())),
+        Err(error) => Err(Ended::Lost(agent_client_problem(&error))),
     }
 }
 
@@ -6139,7 +6183,7 @@ async fn publish_checkpoint(
             Ok(offset)
         }
         Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(format!(
-            "the host rejected a checkpoint: {reason:?}"
+            "the agent process rejected a checkpoint: {reason:?}"
         ))),
         // A blob over the host's limit, refused before it was sent: a bug,
         // since the encoder keeps every checkpoint within its budget. A
@@ -6153,7 +6197,7 @@ async fn publish_checkpoint(
                 run_id: shared.status.borrow().run_id(),
             })
         }
-        Err(error) => Err(Ended::Lost(error.to_string())),
+        Err(error) => Err(Ended::Lost(agent_client_problem(&error))),
     }
 }
 
@@ -6197,20 +6241,21 @@ async fn resume_deferred_output(
         match AgentConnection::connect_with(&config.socket, config.deadlines).await {
             Ok(pair) => pair,
             Err(ConnectError::Gone(_)) => return Err(Ended::Gone),
-            Err(error) => return Err(Ended::Lost(error.to_string())),
+            Err(error) => return Err(Ended::Lost(agent_connect_problem(&error))),
         };
     if tag_refusal(&info.tag, &config.tag).is_some()
         || info.checkpoint_seq != *last_seq
         || info.checkpoint_offset != at
     {
         return Err(Ended::Lost(
-            "the host's checkpoint changed while the agent's output was deferred".to_string(),
+            "the agent process's checkpoint changed while the agent's output was deferred"
+                .to_string(),
         ));
     }
     resumed
         .start_read(at)
         .await
-        .map_err(|error| Ended::Lost(error.to_string()))?;
+        .map_err(|error| Ended::Lost(agent_client_problem(&error)))?;
     with_core(shared, |core| {
         core.reconcile(&info);
         core.resume_output();

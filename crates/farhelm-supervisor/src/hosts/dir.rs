@@ -54,6 +54,15 @@ impl SocketDir {
         }
     }
 
+    /// Directory errors reach the app, where "host" names the machine.
+    /// The maintenance stop report still uses [`Self::what`] for its labels.
+    fn error_noun(self) -> &'static str {
+        match self {
+            SocketDir::Hosts => self.what(),
+            SocketDir::Agents => "agent process",
+        }
+    }
+
     /// This directory of `state_dir`, whether or not it exists.
     pub fn of(self, state_dir: &Path) -> PathBuf {
         state_dir.join(self.name())
@@ -73,7 +82,7 @@ pub fn agents_dir(state_dir: &Path) -> PathBuf {
 }
 
 /// Why a socket directory cannot be used. `what` names the kind of host the
-/// directory is for ([`SocketDir::what`]), so a message says which of the
+/// directory is for (`SocketDir::error_noun`), so a message says which of the
 /// two it was.
 #[derive(Debug, thiserror::Error)]
 pub enum HostsDirError {
@@ -105,7 +114,10 @@ pub enum HostsDirError {
     /// A socket path that is not an entry of a state directory's socket
     /// directory of this kind, so no directory check can vouch for it
     /// ([`check_agent_socket`]).
-    #[error("{what} socket {path} is not in a state directory's {dir} directory")]
+    #[error(
+        "{what} socket folder {} is not the {dir} folder inside a Farhelm state folder",
+        .path.parent().unwrap_or(Path::new(".")).display()
+    )]
     NotInSocketDir {
         what: &'static str,
         path: PathBuf,
@@ -145,7 +157,7 @@ fn ensure_socket_dir_as(
 ) -> Result<PathBuf, HostsDirError> {
     let path = which.of(state_dir);
     let io_error = |source| HostsDirError::Io {
-        what: which.what(),
+        what: which.error_noun(),
         path: path.clone(),
         source,
     };
@@ -202,7 +214,7 @@ fn existing_socket_dir_as(
         Ok(meta) => check_socket_dir(which, path, &meta, owner).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(HostsDirError::Io {
-            what: which.what(),
+            what: which.error_noun(),
             path,
             source,
         }),
@@ -243,7 +255,7 @@ fn check_agent_socket_as(socket: &Path, owner: libc::uid_t) -> Result<(), HostsD
         .filter(|dir| dir.file_name() == Some(std::ffi::OsStr::new(which.name())));
     let Some(state_dir) = dir.and_then(Path::parent) else {
         return Err(HostsDirError::NotInSocketDir {
-            what: which.what(),
+            what: which.error_noun(),
             path: socket.to_path_buf(),
             dir: which.name(),
         });
@@ -260,7 +272,7 @@ fn check_socket_dir(
     meta: &fs::Metadata,
     owner: libc::uid_t,
 ) -> Result<PathBuf, HostsDirError> {
-    let what = which.what();
+    let what = which.error_noun();
     if !meta.is_dir() {
         return Err(HostsDirError::NotADirectory { what, path });
     }
@@ -448,7 +460,7 @@ mod tests {
     /// `<state>/agents` at mode 0700 and leaves `hosts` absent;
     /// `existing_agents_dir` returns it, and is `None` for a state directory
     /// without one; at mode 0755 both refuse with `WrongMode`, whose message
-    /// names an agent host directory; a symlink there is `NotADirectory`;
+    /// names an agent process directory; a symlink there is `NotADirectory`;
     /// judged against another owner it is `WrongOwner`.
     #[test]
     fn the_agents_directory_is_held_to_the_same_rules() {
@@ -476,7 +488,7 @@ mod tests {
             match result {
                 Err(error @ HostsDirError::WrongMode { mode: 0o755, .. }) => {
                     assert!(
-                        error.to_string().starts_with("agent host directory"),
+                        error.to_string().starts_with("agent process directory"),
                         "{error}"
                     );
                 }

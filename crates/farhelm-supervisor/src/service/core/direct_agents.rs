@@ -85,7 +85,8 @@ use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{
     CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
-    conversation_connect_error, conversation_read_error, read_host_run,
+    agent_client_problem, agent_connect_problem, agent_tag_problem, conversation_connect_error,
+    conversation_read_error, read_host_run,
 };
 use crate::direct_agent::transcript::open_call_endings;
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
@@ -139,7 +140,7 @@ impl AgentLaunchRecord {
     pub(crate) fn decode(text: &str) -> Result<Self, String> {
         let mut lines = text.lines();
         if lines.next() != Some(AGENT_RECORD_HEADER) {
-            return Err("it is not an agent host launch record this build reads".into());
+            return Err("it is not an agent launch record this build reads".into());
         }
         let socket = lines
             .next()
@@ -204,7 +205,8 @@ pub(crate) fn agent_socket_path(state_dir: &Path, name: &HostName) -> anyhow::Re
 pub(crate) fn checked_agent_socket(state_dir: &Path, name: &HostName) -> anyhow::Result<PathBuf> {
     let socket = agent_socket_path(state_dir, name)?;
     crate::hosts::check_agent_socket(&socket)
-        .with_context(|| format!("refusing to contact the agent host at {}", socket.display()))?;
+        .inspect_err(|error| warn!(socket = %socket.display(), %error, "refused agent socket"))
+        .context("refusing to contact the agent process")?;
     Ok(socket)
 }
 
@@ -324,7 +326,7 @@ pub(super) async fn find_recorded_launch_host(
         // one whose existence cannot be told may be anything.
         Ok(None) if tokio::fs::try_exists(path).await.unwrap_or(true) => {
             return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
-                "the launch record {} is not an agent host's",
+                "the launch record {} is not an agent launch record",
                 path.display()
             ));
         }
@@ -353,10 +355,34 @@ pub(super) async fn find_recorded_launch_host(
         Ok(tag) if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) => {
             RecordedLaunchHost::Matched(RecordedHost { name, socket })
         }
-        Ok(_) | Err(_) => RecordedLaunchHost::Unresolved(anyhow::anyhow!(
-            "the agent host socket recorded in {} is served by a host that is not this launch's",
-            path.display()
-        )),
+        tag => {
+            warn!(record = %path.display(), socket = %socket.display(), ?tag, "unexpected agent tag");
+            RecordedLaunchHost::Unresolved(anyhow::Error::msg(recorded_agent_mismatch(
+                &tag, session_id,
+            )))
+        }
+    }
+}
+
+/// Explain a failed launch match without exposing another session's identity.
+/// No build wrote version zero of the tag. Only a higher version calls
+/// for an update before retrying, as in the runtime's tag refusal.
+fn recorded_agent_mismatch(
+    tag: &Result<HostTag, crate::hosts::UnreadableTag>,
+    session_id: &str,
+) -> &'static str {
+    use crate::hosts::UnreadableTag;
+    use crate::hosts::tag::TAG_VERSION;
+
+    match tag {
+        Ok(tag) if tag.session_id == session_id => {
+            "another process from this session answered instead"
+        }
+        Ok(_) => "the agent process belongs to another session",
+        Err(UnreadableTag::UnknownVersion(version)) if *version > TAG_VERSION => {
+            "a newer version of Farhelm started it, so update Farhelm on this host first"
+        }
+        Err(_) => "Farhelm could not identify the agent process",
     }
 }
 
@@ -452,9 +478,9 @@ pub(crate) async fn look_up_agent_record(
     end_starter: bool,
 ) -> AtAgentRecord {
     if held.contains(&record.socket) {
+        warn!(record = %path.display(), "recorded agent host already held");
         return AtAgentRecord::Unresolved(anyhow::anyhow!(
-            "the agent host recorded in {} is held by a session's runtime",
-            path.display()
+            "a session is already using the recorded agent process"
         ));
     }
     let socket = if end_starter {
@@ -480,13 +506,12 @@ pub(crate) async fn look_up_agent_record(
     match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
         Err(ConnectError::Gone(_)) => AtAgentRecord::Gone { socket },
         Err(error @ (ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. })) => {
+            warn!(record = %path.display(), socket = %socket.display(), %error, "agent host unavailable");
             AtAgentRecord::NoAnswer {
                 socket,
                 peer,
-                error: anyhow::Error::new(error).context(format!(
-                    "the agent host recorded in {} cannot be read",
-                    path.display()
-                )),
+                error: anyhow::Error::msg(agent_connect_problem(&error))
+                    .context("the recorded agent process cannot be read"),
             }
         }
         Ok((connection, info)) => AtAgentRecord::Answered {
@@ -517,12 +542,19 @@ pub(crate) async fn fence_agent_record_start(
     Ok(socket)
 }
 
-/// The error for agent launch `record`'s first stage (read from `path`)
-/// not confirmed ended, for `why`.
+/// The process we knew about may already have exited while something
+/// else still answers at the socket. Asking the user to check that PID
+/// could point them at an unrelated process.
+fn unconfirmed_agent_shutdown(pid: u32) -> String {
+    format!("Farhelm last saw process {pid} and could not confirm shutdown")
+}
+
+/// Name the starter the user may need to check. The signal diagnostic
+/// can include the private socket path, so keep it in the log.
 fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> anyhow::Error {
+    warn!(record = %path.display(), pid = record.starter.pid, %why, "unconfirmed agent start");
     anyhow::anyhow!(
-        "the agent host start recorded in {} (process {}) could not be confirmed ended: {why}",
-        path.display(),
+        "Farhelm could not confirm that the process starting the agent (process {}) ended",
         record.starter.pid
     )
 }
@@ -808,21 +840,22 @@ fn stopped_direct_refusal(
     // the wording cannot drift from what Delete does.
     let (cause, update_helps) = match stopped {
         Stopped::NewerCheckpoint => (
-            "this session's agent host holds state written by a newer Farhelm".to_string(),
+            "this session's agent process holds state written by a newer Farhelm".to_string(),
             true,
         ),
-        // Whose host this is cannot be told: this build cannot read the
-        // tag, so the wording names only where the host answers.
+        // A reply to this session's request doesn't establish ownership.
+        // A newer tag is unreadable and a foreign one may name another session.
         Stopped::NewerTag => (
-            "the agent host at this session's socket was started by a newer Farhelm".to_string(),
+            "the agent process that answered for this session was started by a newer Farhelm"
+                .to_string(),
             true,
         ),
         Stopped::Foreign => (
-            format!("the agent host at this session's socket cannot be used ({reason})"),
+            format!("the agent process that answered for this session cannot be used ({reason})"),
             false,
         ),
         Stopped::Unusable => (
-            format!("this session's agent host cannot be used ({reason})"),
+            format!("this session's agent process cannot be used ({reason})"),
             false,
         ),
     };
@@ -845,8 +878,7 @@ fn stopped_direct_refusal(
             (true, false) => "update Farhelm on this host to use it",
             (false, true) => "delete the session to end it",
             (false, false) => {
-                "Farhelm leaves that host running and neither restarts, stops nor deletes through \
-                 it"
+                "Farhelm leaves that process running and can't stop, restart, or delete this session"
             }
         };
         format!("nothing was {verb}; {way_out}")
@@ -889,8 +921,8 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
 }
 
 /// Why [`Supervisor::end_agent_host`] refuses to end an agent host whose
-/// tag is `tag` for session `session_id` (completing "the agent host at
-/// `<socket>` ..."), or `None` when the tag reads as that session's, of any
+/// tag is `tag` for session `session_id` (completing "the agent process
+/// ..."), or `None` when the tag reads as that session's, of any
 /// role or launch generation.
 ///
 /// This is the whole of Delete's test of whose a recorded host is, so it is
@@ -903,7 +935,10 @@ pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<Str
     match HostTag::decode(tag) {
         Ok(tag) if tag.session_id == session_id => None,
         Ok(_) => Some("belongs to another session".to_string()),
-        Err(error) => Some(format!("carries a tag this build cannot read: {error}")),
+        Err(error) => Some(format!(
+            "cannot be identified ({})",
+            agent_tag_problem(&error)
+        )),
     }
 }
 
@@ -1332,7 +1367,7 @@ pub(crate) fn direct_runtime_retrying(status: &DirectStatus) -> bool {
 
 /// The refusal of an action on a direct session whose runtime is retrying
 /// ([`direct_runtime_retrying`]) its host at `socket`, so cannot tell
-/// whether the agent runs, in the form "`whose` agent host … (or, when the
+/// whether the agent runs, in the form "`whose` agent process … (or, when the
 /// directory cannot be checked, "`whose` agent socket folder …"), so
 /// `outcome`; what to do". `whose` names the session the way the action's
 /// other messages do ("this session's", "The original session's" where the
@@ -1362,7 +1397,9 @@ pub(super) fn retrying_host_refusal_for(
     use crate::hosts::HostsDirError;
     match checked {
         Ok(()) => {
-            format!("{whose} agent host cannot be read right now, so {outcome}; try again shortly")
+            format!(
+                "{whose} agent process cannot be checked right now, so {outcome}; try again shortly"
+            )
         }
         Err(error @ HostsDirError::Io { .. }) => format!(
             "{whose} agent socket folder cannot be checked ({error}), so {outcome}; retry once \
@@ -1374,7 +1411,7 @@ pub(super) fn retrying_host_refusal_for(
             | HostsDirError::WrongMode { .. }
             | HostsDirError::NotInSocketDir { .. }),
         ) => format!(
-            "{whose} agent host is not contacted while its socket folder is unsafe ({refused}), \
+            "{whose} agent process is not contacted while its socket folder is unsafe ({refused}), \
              so {outcome}; make that folder private again and retry"
         ),
     }
@@ -1496,6 +1533,22 @@ impl std::fmt::Display for SessionHostUnsettled {
 }
 
 impl std::error::Error for SessionHostUnsettled {}
+
+/// The connection failure of a check of a recorded agent host
+/// ([`Supervisor::check_recorded_agent_host`]). It displays without the
+/// shared client's terminal wording ([`agent_connect_problem`]) and keeps
+/// the error itself, because Restart explains the same failure in terms of
+/// the conversation it wanted to read ([`conversation_connect_error`]).
+#[derive(Debug)]
+struct AgentUnreachable(ConnectError);
+
+impl std::fmt::Display for AgentUnreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&agent_connect_problem(&self.0))
+    }
+}
+
+impl std::error::Error for AgentUnreachable {}
 
 /// How an attempt to commit a direct agent's reported conversation ended
 /// ([`Supervisor::record_direct_conversation`]), for the ticker's decision
@@ -1629,9 +1682,7 @@ impl LaunchedHost {
             LaunchedHost::Terminal(terminal) => {
                 format!("the terminal host at {}", terminal.socket().display())
             }
-            LaunchedHost::Direct(direct) => {
-                format!("the agent host at {}", direct.socket.display())
-            }
+            LaunchedHost::Direct(_) => "the agent process".to_string(),
         }
     }
 
@@ -1886,7 +1937,7 @@ impl Supervisor {
                 return Err(HostSpawnFailure::Host {
                     artifacts,
                     error: anyhow::anyhow!(
-                        "Farhelm's supervisor is stopping, so no agent host was started"
+                        "Farhelm's supervisor is stopping, so no agent process was started"
                     ),
                     left: HostLeft::Nothing,
                 });
@@ -1928,7 +1979,7 @@ impl Supervisor {
         };
         let not_started = |artifacts, error: anyhow::Error| HostSpawnFailure::Host {
             artifacts,
-            error: error.context("starting the session's agent host"),
+            error: error.context("starting the session's agent process"),
             left: HostLeft::Nothing,
         };
         let name = match crate::hosts::free_agent_host_name(&self.state_dir) {
@@ -1961,27 +2012,40 @@ impl Supervisor {
         {
             return Err(not_started(
                 artifacts,
-                anyhow::Error::new(error).context("recording the launch's agent host"),
+                anyhow::Error::new(error).context("recording the launch's agent process"),
             ));
         }
+        // A refusal gives the user the first stage's reason. Keep the
+        // socket for the log before finish takes ownership of it.
+        let socket = starting.socket().to_path_buf();
         let spawned = match starting.finish().await {
             Ok(spawned) => spawned,
             Err(error) => {
-                let left = match &error {
-                    SpawnError::MayRemain { socket, .. } => HostLeft::MayRemain {
-                        socket: socket.clone(),
-                    },
+                // MayRemain's Display includes the socket that rollback needs.
+                // The caller reports whether cleanup succeeded. Keep the start
+                // failure there, and the socket in the log. Other errors carry
+                // details the user may need, including the socket path limit.
+                let (error, left) = match error {
+                    SpawnError::MayRemain { socket, reason } => {
+                        warn!(socket = %socket.display(), %reason, "agent start unconfirmed");
+                        (anyhow::Error::msg(reason), HostLeft::MayRemain { socket })
+                    }
+                    SpawnError::Refused { status, .. } => {
+                        warn!(socket = %socket.display(), status, "agent start refused");
+                        (anyhow::Error::new(error), HostLeft::Nothing)
+                    }
                     SpawnError::StateDir(_)
                     | SpawnError::HostsDir(_)
                     | SpawnError::Tag(_)
                     | SpawnError::Name(_)
                     | SpawnError::Start { .. }
-                    | SpawnError::Refused { .. }
-                    | SpawnError::Abandoned { .. } => HostLeft::Nothing,
+                    | SpawnError::Abandoned { .. } => {
+                        (anyhow::Error::new(error), HostLeft::Nothing)
+                    }
                 };
                 return Err(HostSpawnFailure::Host {
                     artifacts,
-                    error: anyhow::Error::new(error).context("starting the session's agent host"),
+                    error: error.context("starting the session's agent process"),
                     left,
                 });
             }
@@ -2085,11 +2149,11 @@ impl Supervisor {
                             Err(why) => Err(why),
                         };
                         let left = ended.err().map(|why| {
+                            warn!(session = %id, socket = %socket.display(), %why, "unconfirmed agent end");
                             format!(
-                                "an agent host may still be running at {} ({why}), so session \
-                                 {id} is kept as a launching record rather than deleted; delete \
-                                 it to end the host and reap the agent's processes",
-                                socket.display()
+                                "an agent process may still be running ({why}), so Farhelm kept \
+                                 session {id}. Delete it to end the agent and its processes. \
+                                 Original error"
                             )
                         });
                         (left, child)
@@ -2285,7 +2349,7 @@ impl Supervisor {
             }
             RecordedLaunchHost::Matched(_) => super::LaunchEvidence::Present,
             RecordedLaunchHost::Unresolved(error) => super::LaunchEvidence::Unresolved(
-                error.context("the interrupted launch's agent host cannot be accounted for"),
+                error.context("the interrupted launch's agent process cannot be accounted for"),
             ),
         }
     }
@@ -2547,13 +2611,13 @@ impl Supervisor {
             {
                 CheckedLaunchHost::Gone => Ok(()),
                 // The connection drops here, which leaves the host as it was.
-                CheckedLaunchHost::Ours { socket, .. } => anyhow::bail!(
-                    "the recorded agent host at {} is still running",
-                    socket.display()
-                ),
+                CheckedLaunchHost::Ours { socket, .. } => {
+                    warn!(socket = %socket.display(), "recorded agent host still running");
+                    anyhow::bail!("the recorded agent process is still running")
+                }
             },
             None if tokio::fs::try_exists(path).await.unwrap_or(true) => Err(anyhow::anyhow!(
-                "the launch record {} is not an agent host's",
+                "the launch record {} is not an agent launch record",
                 path.display()
             )),
             None => Ok(()),
@@ -2668,9 +2732,9 @@ impl Supervisor {
                 // any other host that may still run (R-RZ3CE).
                 if tokio::fs::try_exists(&path).await.unwrap_or(true) {
                     anyhow::bail!(
-                        "the launch record {} is not an agent host's record this build reads \
+                        "the launch record {} is not an agent launch record this build reads \
                          (if a newer Farhelm wrote it, update Farhelm on this machine), so the \
-                         host it names may still run",
+                         process it names may still run",
                         path.display()
                     );
                 }
@@ -2695,8 +2759,10 @@ impl Supervisor {
                     // Only Restart is looking for the conversation here.
                     // A failed start's rollback checks a process that may
                     // never have opened one. Keep its launch diagnostics.
-                    match error.downcast::<ConnectError>() {
-                        Ok(error) => connection_refusal(conversation_connect_error(&socket, error)),
+                    match error.downcast::<AgentUnreachable>() {
+                        Ok(AgentUnreachable(error)) => {
+                            connection_refusal(conversation_connect_error(&socket, error))
+                        }
                         Err(other) => other,
                     }
                 })? {
@@ -2713,12 +2779,14 @@ impl Supervisor {
                     match child {
                         Child::Running(root) => earlier.roots.push(root),
                         Child::Reaped => {}
-                        Child::Unpinned => anyhow::bail!(
-                            "the agent host recorded in {} says its child {} runs, but the child \
-                             could not be read, so its process tree could not be confirmed ended",
-                            path.display(),
-                            info.child_pid
-                        ),
+                        Child::Unpinned => {
+                            warn!(record = %path.display(), pid = info.child_pid, "unreadable agent child");
+                            anyhow::bail!(
+                                "Farhelm could not check the agent (process {}), so its process \
+                                 tree could not be confirmed ended",
+                                info.child_pid
+                            )
+                        }
                     }
                     earlier.hosts.push(EarlierHost {
                         generation,
@@ -2886,21 +2954,12 @@ impl Supervisor {
                 .is_some_and(|direct| direct.socket().file_name() == socket.file_name())
         });
         if held {
-            anyhow::bail!(
-                "the agent host recorded in {} is held by a session's runtime",
-                path.display()
-            );
+            warn!(record = %path.display(), "recorded agent host already held");
+            anyhow::bail!("a session is already using the recorded agent process");
         }
         super::host_launch::fence_starter(record.starter, &socket, &self.seams.faults)
             .await
-            .map_err(|why| {
-                anyhow::anyhow!(
-                    "the agent host start recorded in {} (process {}) could not be confirmed \
-                     ended: {why}",
-                    path.display(),
-                    record.starter.pid
-                )
-            })?;
+            .map_err(|why| starter_unconfirmed(path, record, &why))?;
         let (connection, info) =
             match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
                 Err(ConnectError::Gone(_)) => {
@@ -2908,10 +2967,9 @@ impl Supervisor {
                     return Ok(CheckedLaunchHost::Gone);
                 }
                 Err(error) => {
-                    return Err(anyhow::Error::new(error).context(format!(
-                        "the agent host recorded in {} cannot be read",
-                        path.display()
-                    )));
+                    warn!(record = %path.display(), %error, "agent host unavailable");
+                    return Err(anyhow::Error::new(AgentUnreachable(error))
+                        .context("the recorded agent process cannot be read"));
                 }
                 Ok(connected) => connected,
             };
@@ -2930,16 +2988,19 @@ impl Supervisor {
                     connection: Box::new(connection),
                 })
             }
-            Ok(tag) if tag.session_id == session_id => Err(SessionHostUnsettled(format!(
-                "the agent host socket recorded in {} is served by another of this session's \
-                 hosts",
-                path.display()
-            ))
-            .into()),
-            Ok(_) | Err(_) => anyhow::bail!(
-                "the agent host socket recorded in {} is served by another host",
-                path.display()
-            ),
+            Ok(tag) if tag.session_id == session_id => {
+                warn!(record = %path.display(), ?tag, "agent tag identifies another launch or tab");
+                Err(SessionHostUnsettled(
+                    "another process from this session answered instead".to_string(),
+                )
+                .into())
+            }
+            tag => {
+                warn!(record = %path.display(), ?tag, "agent tag does not identify the session");
+                Err(anyhow::Error::msg(recorded_agent_mismatch(
+                    &tag, session_id,
+                )))
+            }
         }
     }
 
@@ -3111,7 +3172,7 @@ impl Supervisor {
     ) -> anyhow::Result<()> {
         let Some(record) = read_agent_launch_record(artifacts.host()).await? else {
             anyhow::bail!(
-                "the failed restart's launch record {} is not an agent host's",
+                "the failed restart's launch record {} is not an agent launch record",
                 artifacts.host().display()
             );
         };
@@ -3254,9 +3315,9 @@ impl Supervisor {
         session_id: &str,
     ) -> Result<Option<(AgentConnection, agent_host::protocol::Info)>, NotReached> {
         if let Err(refused) = crate::hosts::check_agent_socket(socket) {
+            warn!(socket = %socket.display(), %refused, "refused agent socket");
             return Err(NotReached::Refused(format!(
-                "the agent host at {} was left alone: {refused}",
-                socket.display()
+                "the agent process was left alone: {refused}"
             )));
         }
         let (connection, info) =
@@ -3273,20 +3334,19 @@ impl Supervisor {
                         }
                         ConnectError::Gone(_) => None,
                     };
+                    warn!(socket = %socket.display(), %error, "agent host unavailable");
                     return Err(NotReached::NoAnswer {
                         why: format!(
-                            "the agent host at {} did not answer usefully: {error}",
-                            socket.display()
+                            "Farhelm couldn't communicate with the agent process: {}",
+                            agent_connect_problem(&error)
                         ),
                         peer,
                     });
                 }
             };
         if let Some(why) = agent_host_tag_refusal(&info.tag, session_id) {
-            return Err(NotReached::Refused(format!(
-                "the agent host at {} {why}",
-                socket.display()
-            )));
+            warn!(socket = %socket.display(), %why, "agent tag refused");
+            return Err(NotReached::Refused(format!("the agent process {why}")));
         }
         Ok(Some((connection, info)))
     }
@@ -3350,16 +3410,16 @@ impl Supervisor {
             Ok((Child::Running(root), _)) => Ok(Some(root)),
             Ok((Child::Reaped, _)) => Ok(None),
             Ok((Child::Unpinned, info)) => {
+                warn!(socket = %socket.display(), pid = info.child_pid, "unreadable agent child");
                 let why = format!(
-                    "the agent host at {} says its child {} runs, but the child could not be \
-                     read, so its process tree could not be confirmed ended",
-                    socket.display(),
+                    "Farhelm could not check the agent (process {}), so its process tree \
+                     could not be confirmed ended",
                     info.child_pid
                 );
                 match mode {
                     LeaveUnreadHost => {
                         return EndedStart {
-                            ended: Err(format!("{why}; the host was left running")),
+                            ended: Err(format!("{why}. Farhelm left the agent process running")),
                             child: Err(why),
                         };
                     }
@@ -3371,9 +3431,10 @@ impl Supervisor {
                 // connection that times out might be to a different process.
                 let verified = connection.peer();
                 drop(connection);
+                warn!(socket = %socket.display(), %error, "agent host stopped answering");
                 let why = format!(
-                    "the agent host at {} stopped answering before its child was read: {error}",
-                    socket.display()
+                    "Farhelm couldn't tell whether the agent is still running: {}",
+                    agent_client_problem(&error)
                 );
                 let ended = match mode {
                     LeaveUnreadHost => Err(why.clone()),
@@ -3428,9 +3489,9 @@ impl Supervisor {
             .agent_host_shutdown_fault()
             .and_then(|fault| fault().err());
         if let Some(error) = faulted {
+            warn!(socket = %socket.display(), %error, "unconfirmed agent shutdown");
             return Err(format!(
-                "the agent host at {} did not confirm its shutdown: {error}",
-                socket.display()
+                "the agent process did not confirm its shutdown: {error}"
             ));
         }
         // Read before anything is sent: the process the tag was read from,
@@ -3448,10 +3509,15 @@ impl Supervisor {
                 self.agent_host_found_gone(socket).await;
                 Ok(())
             }
-            HostOutcome::Unconfirmed(why) => Err(format!(
-                "the agent host at {} did not confirm its shutdown: {why}",
-                socket.display()
-            )),
+            HostOutcome::Unconfirmed(why) => {
+                warn!(socket = %socket.display(), %why, "unconfirmed agent shutdown");
+                Err(match peer {
+                    Some(process) => unconfirmed_agent_shutdown(process.pid),
+                    None => "the agent process did not confirm its shutdown and Farhelm \
+                             could not identify it"
+                        .into(),
+                })
+            }
         }
     }
 
@@ -3460,7 +3526,8 @@ impl Supervisor {
     /// host as a runtime or failed create verified it or as Delete's
     /// preflight found it serving a recorded socket (R-FYA95, R-JTD92),
     /// and account for it once confirmed ended. If the signal checks
-    /// (R-BY6RJ, R-B3W16) fail, `Err` says why the host may still run.
+    /// (R-BY6RJ, R-B3W16) fail, `Err` names the last known process. The log
+    /// keeps the signal failure, which can include the socket path.
     pub(crate) async fn signal_agent_host(
         &self,
         socket: &Path,
@@ -3472,10 +3539,10 @@ impl Supervisor {
                 self.agent_host_found_gone(socket).await;
                 Ok(())
             }
-            HostOutcome::Unconfirmed(why) => Err(format!(
-                "the agent host at {} could not be confirmed ended: {why}",
-                socket.display()
-            )),
+            HostOutcome::Unconfirmed(why) => {
+                warn!(socket = %socket.display(), %why, "unconfirmed agent end");
+                Err(unconfirmed_agent_shutdown(process.pid))
+            }
         }
     }
 
@@ -3956,9 +4023,9 @@ impl Supervisor {
         // With no runtime, the host refusing may be the row's own launch's
         // rather than an earlier one's. Don't call it an earlier launch then.
         let whose = if old.is_some() {
-            "an earlier agent host"
+            "an earlier agent process"
         } else {
-            "an agent host"
+            "an agent process"
         };
         let mut earlier = match self
             .settle_earlier_agent_hosts(&id, old.as_ref().map(DirectAgentHandle::socket))
@@ -3974,13 +4041,13 @@ impl Supervisor {
                 }
                 let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
                     format!(
-                        "{whose} of this session may still be running ({error:#}), so nothing \
-                         was restarted; try again, and if this persists, delete the session"
+                        "Nothing was restarted because {whose} of this session may still be running \
+                         ({error:#}). Try again. If this persists, delete the session."
                     )
                 } else {
                     format!(
-                        "{whose} this session recorded may still be running ({error:#}), so \
-                         nothing was restarted; try again"
+                        "Nothing was restarted because {whose} recorded for this session may still \
+                         be running ({error:#}). Try again."
                     )
                 };
                 return Err(RequestError::new(ErrorKind::Conflict, message).into());
@@ -4094,9 +4161,9 @@ impl Supervisor {
                     ));
                 }
                 return Err(anyhow::anyhow!(
-                    "could not read whether the agent host's child still runs ({why}), so its \
-                     process tree could not be confirmed stopped and nothing was restarted; try \
-                     again"
+                    "Nothing was restarted. Farhelm couldn't check whether the agent is still \
+                     running ({why}), so it can't confirm that all the agent's processes stopped. \
+                     Try again."
                 ));
             }
         };
@@ -4128,8 +4195,8 @@ impl Supervisor {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 format!(
-                    "the agent's processes were stopped, but {whose} this session recorded could \
-                     not be confirmed ended ({error:#}), so nothing was restarted; try again"
+                    "Farhelm stopped the agent's processes but couldn't confirm that {whose} \
+                     recorded for this session ended ({error:#}). Nothing was restarted. Try again."
                 ),
             )
             .into());
@@ -4307,13 +4374,12 @@ impl Supervisor {
                         match ended {
                             Ok(()) => (None, child),
                             Err(why) => {
-                                warn!(session = %id, error = %format!("{why:#}"),
+                                warn!(session = %id, socket = %socket.display(), error = %format!("{why:#}"),
                                     "a failed restart's agent host may still be running");
                                 error = error.context(format!(
-                                    "an agent host, or a start of one, may still be running at {} \
-                                     ({why:#}), so the launch is kept as a launching record \
-                                     rather than unwound",
-                                    socket.display()
+                                    "an agent process may still be starting or running ({why:#}). \
+                                     Try restarting the session, or delete it to end the agent. \
+                                     Original error"
                                 ));
                                 (Some(socket), child)
                             }
@@ -4413,7 +4479,7 @@ impl Supervisor {
                         .await;
                     }
                 }
-                return Err(error.context("starting the restarted agent's host"));
+                return Err(error.context("starting the restarted agent process"));
             }
         };
         let confirmed = self
@@ -5138,6 +5204,39 @@ mod failed_restart_tests {
             } else {
                 result.expect("nothing started");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::{recorded_agent_mismatch, unconfirmed_agent_shutdown};
+    use crate::hosts::UnreadableTag;
+    use crate::hosts::tag::TAG_VERSION;
+
+    /// A different process can answer after the one we saw ended.
+    /// An unconfirmed shutdown must identify the PID as historical.
+    #[test]
+    fn an_unconfirmed_shutdown_names_only_the_last_known_process() {
+        let message = unconfirmed_agent_shutdown(123);
+        assert!(message.contains("last saw process 123"), "{message}");
+    }
+
+    /// Retrying against a newer tag requires an update. A malformed
+    /// tag or version zero gives no such reason to update.
+    #[test]
+    fn only_a_newer_recorded_agent_calls_for_an_update() {
+        for (error, update) in [
+            (UnreadableTag::UnknownVersion(TAG_VERSION + 1), true),
+            (UnreadableTag::UnknownVersion(0), false),
+            (UnreadableTag::Malformed("bad tag"), false),
+        ] {
+            let message = recorded_agent_mismatch(&Err(error), "s1");
+            assert_eq!(
+                message.contains("update Farhelm on this host first"),
+                update,
+                "{message}"
+            );
         }
     }
 }

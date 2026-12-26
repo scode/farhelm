@@ -998,8 +998,9 @@ async fn handle_stop_session(
             Some(Ok(root)) => root.map(|root| (root.pid, root.start)),
             Some(Err(why)) => {
                 let message = format!(
-                    "nothing was stopped: could not read whether the agent host's child still \
-                     runs ({why}), so its process tree cannot be confirmed cleaned up; try again"
+                    "Nothing was stopped. Farhelm couldn't check whether the agent is still \
+                     running ({why}), so it can't confirm that all the agent's processes stopped. \
+                     Try again."
                 );
                 reply_error(&tx, req_id, ErrorKind::Internal, message).await;
                 return;
@@ -1508,10 +1509,14 @@ pub(super) fn teardown_failure_message(error: TeardownError) -> String {
         ),
         TeardownError::Sweep(error) => format!("killing process tree: {error:#}"),
         TeardownError::HostDiscovery(error) => {
-            format!("could not check this session's hosts, so nothing was deleted: {error:#}")
+            format!("could not check this session's processes, so nothing was deleted: {error:#}")
         }
         TeardownError::HostShutdown(message) => format!(
             "could not confirm that this session's terminal hosts ended, so the session was kept \
+             for a retry: {message}"
+        ),
+        TeardownError::AgentShutdown(message) => format!(
+            "could not confirm that this session's agent process ended, so the session was kept \
              for a retry: {message}"
         ),
         TeardownError::FailClosed(message) => message,

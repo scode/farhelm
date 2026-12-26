@@ -784,7 +784,10 @@ async fn a_rollback_ends_an_agent_host_whose_child_it_cannot_read() {
     let stuck: BoundaryGate = Arc::new(|| Box::pin(std::future::pending()));
     // At once, since each waits out real deadlines.
     tokio::join!(
-        roll_back_unread_host(None, "the child could not be read"),
+        roll_back_unread_host(
+            None,
+            "could not check whether the agent (process 1) is still running"
+        ),
         roll_back_unread_host(Some(stuck), "did not answer in time"),
     );
 }
@@ -1181,7 +1184,8 @@ impl LostStart {
     }
 
     /// Run the create, expected to fail: its message, and its agent's tree
-    /// with whether the agent ran when the create returned.
+    /// with whether the agent ran when the create returned. The unconfirmed
+    /// start's socket is needed for cleanup but belongs only in the log.
     async fn fail(&self) -> (String, LostAgent) {
         use crate::direct_agent::runtime::tests::StandInAgentHost;
 
@@ -1220,12 +1224,17 @@ impl LostStart {
                     StandInAgentHost::dying_before_its_child_is_read(&socket, tag, agent)
                 }
             };
-            *self.host.lock().unwrap() = Some((host, socket));
+            *self.host.lock().unwrap() = Some((host, socket.clone()));
+            socket
         };
-        let ((message, _), ()) = tokio::join!(self.failing.refused_create(), serve);
+        let ((message, _), socket) = tokio::join!(self.failing.refused_create(), serve);
         assert!(
-            message.contains("starting the session's agent host"),
+            message.contains("starting the session's agent process"),
             "premise: {message}"
+        );
+        assert!(
+            !message.contains(&socket.display().to_string()),
+            "the refusal exposed the socket: {message}"
         );
         let host = self.host.lock().unwrap().take();
         assert!(
@@ -1294,7 +1303,8 @@ async fn a_lost_agent_host_start_ends_the_agent_it_had_running() {
 /// but the sweep fails and the agent runs on. The session is kept as a failed
 /// one or, when the end of the start could not be confirmed either, as a
 /// launch that may still run, whose Stop is refused and stops nothing
-/// (R-Y0HXW, R-2ABHP). Its Delete then succeeds, and the agent and its child
+/// (R-Y0HXW, R-2ABHP). In that case the error gives Delete advice before
+/// the original failure. Its Delete then succeeds, and the agent and its child
 /// have ended when it returns.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
@@ -1305,6 +1315,10 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
         let (message, mut agent) = lost.fail().await;
         agent.tree.assert_running(&format!("{what}: premise"));
         let shown = if start_unconfirmed {
+            assert!(
+                message.contains("Delete it to end the agent and its processes. Original error:"),
+                "{what}: {message}"
+            );
             let shown = failing.listed().await;
             let row = failing.sup.store.session(&shown.id).await.unwrap().unwrap();
             assert_eq!(row.outcome, LastOutcome::Launching, "{what}: {message}");
@@ -1351,10 +1365,10 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_lost_agent_host_start_whose_agent_cannot_be_read_keeps_the_session() {
     for (reading, why) in [
-        (Reading::Unpinnable, "the child could not be read"),
+        (Reading::Unpinnable, "could not check the agent (process 1)"),
         (
             Reading::HostGone,
-            "stopped answering before its child was read",
+            "Farhelm couldn't tell whether the agent is still running",
         ),
     ] {
         let lost = LostStart::new(false, reading, false).await;
@@ -1575,7 +1589,7 @@ async fn a_failed_create_signals_the_host_that_froze_during_the_child_check() {
         "{message}"
     );
     assert!(
-        message.contains("stopped answering before its child was read"),
+        message.contains("couldn't tell whether the agent is still running"),
         "{message}"
     );
     failing.assert_kept(&message).await;
@@ -1593,7 +1607,7 @@ async fn a_failed_create_spares_a_replacement_host_it_cannot_verify() {
         (HelperMode::Foreign, Some("belongs to another session")),
         (
             HelperMode::Unreadable,
-            Some("carries a tag this build cannot read"),
+            Some("cannot be identified (it has no Farhelm tag)"),
         ),
         (HelperMode::Silent, None),
     ] {
@@ -1643,7 +1657,10 @@ async fn a_failed_create_retries_once_when_the_first_tag_check_fails() {
             .success(),
         "{message}"
     );
-    assert!(message.contains("did not answer usefully"), "{message}");
+    assert!(
+        message.contains("couldn't communicate with the agent process"),
+        "{message}"
+    );
     failing.assert_kept(&message).await;
 }
 
