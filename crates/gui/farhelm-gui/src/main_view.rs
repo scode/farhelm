@@ -67,8 +67,8 @@ use crate::actions::{
     TemplateNumberKey,
 };
 use crate::actions::{
-    CloseTerminalTab, DeleteSession, NewSession, NewTerminalTab, QuickSwitcher, RenameSession,
-    TemplateList,
+    CloseTerminalTab, DeleteSession, FocusApprovalCard, NewSession, NewTerminalTab, QuickSwitcher,
+    RenameSession, TemplateList,
 };
 use crate::components::{Banner, Button, HoverHelp, Role, Tier};
 use crate::components::{scroll_from_controls, scroll_handle};
@@ -407,6 +407,13 @@ impl Render for MainView {
             .on_action(cx.listener(|main, _: &RenameSession, window, cx| {
                 if !SessionPane::surface_is_composing(&main.session_pane, window, cx) {
                     session_list::rename::open_for_selected(window, cx);
+                }
+            }))
+            // R-54J4H reaches through dialogs and menus. A composing TextInput has already stopped the
+            // action at the field. Check the terminal here and consume the chord even with no card.
+            .on_action(cx.listener(|main, _: &FocusApprovalCard, window, cx| {
+                if !SessionPane::surface_is_composing(&main.session_pane, window, cx) {
+                    crate::focus::focus_approval_card(window, cx);
                 }
             }))
             // Taken whatever the switcher does with it, as a once-per-press shortcut's handler must be (`actions.rs`).

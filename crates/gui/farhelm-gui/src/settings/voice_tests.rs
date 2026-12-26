@@ -15,6 +15,96 @@ use crate::{actions, layers};
 /// The preamble's Discard.
 const DISCARD: &str = "settings-footer-discard-voice";
 
+/// Use the real main window for the competing approval binding. Push the card only after the
+/// test has clicked its field or button, since it can cover either one.
+fn voice_page(cx: &mut TestAppContext) -> crate::test_support::MainWindow<'_> {
+    let main = crate::test_support::open_main(
+        cx,
+        vec![
+            super::tests::preferences_state(&Preferences {
+                welcome_seen: Some(true),
+                ..Default::default()
+            }),
+            crate::approvals::region_tests::waiting(&[]),
+        ],
+    );
+    main.cx
+        .simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
+    settle(main.cx);
+    let opener = crate::test_support::focused_handle(main.cx);
+    main.cx.update(|window, cx| {
+        super::open_at(
+            Section::Voice,
+            &opener,
+            &crate::focus::Mark::take(cx),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    settle(main.cx);
+    assert!(drawn(main.cx, voice::SHORTCUT));
+    main
+}
+
+/// Settings owns every key while capturing. Rejecting the reserved chord leaves the old
+/// binding intact and keeps focus in Settings even with a waiting card.
+#[gpui::test]
+fn voice_capture_rejects_the_approval_shortcut(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::{push, stop};
+    let mut main = voice_page(cx);
+    click(main.cx, voice::SHORTCUT);
+    push(&mut main.helm, &[stop("r", "box")], &[]);
+    settle(main.cx);
+    assert!(drawn(main.cx, "approval-r-from-copy"));
+    assert!(main.cx.update(|_, cx| actions::key_capture_armed(cx)));
+    let before = crate::test_support::focused_handle(main.cx);
+    main.helm.commands();
+    keys(main.cx, actions::FOCUS_APPROVAL_CHORD);
+    assert!(drawn(main.cx, "settings-voice-shortcut-invalid"));
+    assert!(crate::test_support::focused(main.cx, &before));
+    assert!(sent(&mut main.helm).is_empty());
+}
+
+/// A dialog field lies outside the session pane. Keep its composition, then allow the
+/// shortcut after commit without closing Settings or dropping the unsaved preamble.
+#[gpui::test]
+fn approval_shortcut_from_dialog(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::{push, stop};
+    let mut main = voice_page(cx);
+    fill(main.cx, voice::PREAMBLE, "Draft");
+    let field = main.cx.update(|_, cx| {
+        let dialog = layers::last_opened::<SettingsDialog>(cx).unwrap();
+        let form = dialog.read(cx).preamble.as_ref().unwrap();
+        form.read(cx).input.input().clone()
+    });
+    push(&mut main.helm, &[stop("r", "box")], &[]);
+    settle(main.cx);
+    assert!(drawn(main.cx, "approval-r-from-copy"));
+    main.cx.update(|window, cx| {
+        assert!(field.focus_handle(cx).is_focused(window));
+        field.compose_for_test(Some("s"), window, cx);
+        assert!(field.is_composing(window, cx));
+    });
+    keys(main.cx, actions::FOCUS_APPROVAL_CHORD);
+    main.cx.update(|window, cx| {
+        assert!(field.is_composing(window, cx));
+        field.compose_for_test(None, window, cx);
+        assert_eq!(field.text(cx).as_ref(), "Drafts");
+    });
+    keys(main.cx, actions::FOCUS_APPROVAL_CHORD);
+    assert!(crate::test_support::focus_in(
+        main.cx,
+        "approval-r-from-copy"
+    ));
+    assert!(drawn(main.cx, voice::PREAMBLE));
+    keys(main.cx, "escape");
+    main.cx.update(|window, cx| {
+        assert!(field.focus_handle(cx).is_focused(window));
+        assert_eq!(field.text(cx).as_ref(), "Drafts");
+    });
+}
+
 /// A rebind takes Escape ahead of the dialog and frees the app-wide
 /// slot, so the next key can reach its usual recipient.
 #[gpui::test]

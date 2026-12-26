@@ -1852,6 +1852,16 @@ retired: R-976QA
 - 2026-12-24 (R-R42A3, R-W4PPP): the session bell's list left the known gaps, because its entries and the sidebar
   panel's are now a scroll stop of their own; source: the triage outcome
   `notifications-panel-not-keyboard-scrollable.md`.
+- 2026-12-26 (R-54J4H, R-Y35VV, R-1W0T8): the maintainer chose Shift+Cmd+A on a Mac and Ctrl+Shift+A on Linux to focus
+  Copy ID on the open approval card. A stray Enter there approves nothing. They knew about the Mac Services shortcut on
+  the same chord and the cost of reserving both chords for Farhelm. A stored dictation shortcut on either chord falls
+  back to Right Option, and a configuration containing one as its dictation shortcut is refused on import. Source: plan
+  `approval-card-focus-and-shortcut`.
+- 2026-12-26 (R-613A0, R-GF2M4, R-1AA63, R-S0XCJ, R-EN4P4): the maintainer chose to keep the keyboard on the next
+  waiting approval card even over an open dialog or menu. Escape goes back, as does running out of cards. A focused card
+  going away is now an exception to the rule confirmed on 2026-11-10 that when focus is lost on the page it goes home to
+  the terminal. Otherwise the next Tab or Enter meant for a card could reach the program. Source: plan
+  `approval-card-focus-and-shortcut`.
 
 ## Input that arrives before the screen catches up
 

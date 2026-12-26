@@ -4850,9 +4850,7 @@ type Place = Rc<dyn Fn(&Window) -> Option<gpui::Point<gpui::Pixels>>>;
 ///
 /// Unlike a real card's buttons, which a press leaves unfocused (R-EN4P4), Allow follows the ordinary click rule. That
 /// lets these tests force focus onto the card while a dialog is open, to check what the layers do with it there. On a
-/// real card neither a press nor Tab gets there: opening a dialog moves focus into it, and Tab stays inside. The one
-/// route seen in the code is an accessibility request to focus the card's button, which GPUI grants without asking the
-/// layers; nobody has tried it with a screen reader.
+/// real card, the shortcut and accessibility requests can take focus there. Tab from the dialog stays in the dialog.
 struct Card {
     allow: FocusHandle,
     shown: Rc<Cell<bool>>,
@@ -5299,28 +5297,23 @@ fn a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open(
     assert!(is_open(cx, dialog), "and the switcher stayed open");
 }
 
-/// Why this matters: the old "Rename wraps Close through Save while a real approval remains usable". A card stays
-/// usable over an ordinary dialog, and a key meant for the card must not act on the dialog behind it: Escape there
-/// would close a Rename and lose its text. The dialog's own rules (its veil, its Escape and focus return) are the
-/// existing dialog tests'; only Tab is checked here, since the card's controls must stay out of the dialog's Tab.
-///
-/// Specified, where a click focuses controls: with a card shown, Tab in a dialog of Save and Close wraps between the
-/// two; a press on Allow answers it and leaves focus there, Enter answers again and Escape does nothing, the dialog
-/// staying open throughout; Tab from Allow goes back into the dialog; with focus back on Allow, the card going sends
-/// focus into the dialog.
+/// Tab wraps separately in the dialog and on the card. Escape leaves the card for the dialog's prior control.
+/// A repeat must do nothing, since closing the dialog behind the card could lose a draft. A fresh press closes it.
 #[gpui::test]
 fn an_approval_card_stays_usable_over_a_dialog(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
     cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     let card = install_card(cx, top_right());
     let (save, close) = (handle(cx), handle(cx));
-    let (dialog, container, _) = open_dialog(
+    let (dialog, _, _) = open_dialog(
         cx,
         vec![("save", save.clone()), ("close", close.clone())],
         &save,
     );
     assert!(focused(cx, &save), "the premise: the dialog starts on Save");
-    keys(cx, "tab tab");
+    keys(cx, "tab");
+    assert!(focused(cx, &close));
+    keys(cx, "tab");
     assert!(
         focused(cx, &save),
         "Tab wrapped through Close to Save, past the card"
@@ -5334,22 +5327,23 @@ fn an_approval_card_stays_usable_over_a_dialog(cx: &mut TestAppContext) {
     );
     keys(cx, "enter");
     assert_eq!(card.answers.get(), 2, "Enter on Allow answered it");
+    for key in ["tab", "shift-tab"] {
+        keys(cx, key);
+        assert!(
+            focused(cx, &card.allow),
+            "{key} wraps on the only card control"
+        );
+    }
+    crate::test_support::press(cx, "escape", false);
+    assert!(is_open(cx, dialog));
+    assert!(focused(cx, &save));
+    assert_eq!(card.answers.get(), 2, "Escape gave no answer");
+    held(cx, "escape");
+    assert!(is_open(cx, dialog));
+    assert!(focused(cx, &save));
+    crate::test_support::release(cx, "escape");
     keys(cx, "escape");
-    assert!(is_open(cx, dialog), "Escape on Allow left the dialog open");
-    assert!(focused(cx, &card.allow), "and focus on Allow");
-    keys(cx, "tab");
-    let in_dialog =
-        |cx: &mut VisualTestContext| cx.update(|window, cx| container.contains_focused(window, cx));
-    assert!(in_dialog(cx), "Tab from Allow went back into the dialog");
-
-    click(cx, "card-allow");
-    assert!(
-        focused(cx, &card.allow),
-        "the premise: Allow has focus again"
-    );
-    card.shown.set(false);
-    redraw(cx);
-    assert!(in_dialog(cx), "the card going sent focus into the dialog");
+    assert!(!is_open(cx, dialog));
 }
 
 /// Why this matters: a screen reader can put focus on a card's button over a dialog, where Tab does not go, and focus
@@ -5383,7 +5377,7 @@ fn a_focus_request_may_reach_a_card_over_a_dialog_but_not_the_page(cx: &mut Test
 /// A dialog whose subject goes (the retired host's) or whose work finishes (the held rename's) closes through the same
 /// close as one its opener closes, so the opener's close stands for all of them.
 ///
-/// The old cases focused Allow without answering. With a dialog open, Tab stays inside the dialog and never reaches the
+/// The old cases focused Allow without answering. Tab from a dialog stays inside the dialog and never reaches the
 /// card, and the GUI crates' lints ban moving focus directly. So a press on Allow released off it focuses it, without the
 /// click that answers. Only this stand-in lets a press do that; [`Card`] says how focus could get onto a real card.
 ///
@@ -5729,7 +5723,8 @@ fn a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_the
 ///
 /// Specified, where a click focuses controls: with a dialog raised above the approval region, a press on a page button
 /// clear of its box and of a card reaches nothing and leaves focus in the dialog; a press on the card's Allow, clear of
-/// the box, answers the card and focuses Allow, and the dialog stays open.
+/// the box, answers the card and focuses Allow, and the dialog stays open. Tab in either direction from there
+/// must reach the raised dialog so the keyboard cannot walk behind a consent warning.
 #[gpui::test]
 fn cards_beside_a_raised_dialog_stay_usable(cx: &mut TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
@@ -5776,6 +5771,12 @@ fn cards_beside_a_raised_dialog_stay_usable(cx: &mut TestAppContext) {
     );
     assert!(focused(cx, &card.allow), "and focused Allow");
     assert!(is_open(cx, raised), "with the dialog still open");
+    for key in ["tab", "shift-tab"] {
+        request_focus(cx, &card.allow);
+        assert!(focused(cx, &card.allow));
+        keys(cx, key);
+        assert!(focused(cx, &save), "{key} moved into the raised dialog");
+    }
 }
 
 /// Why this matters: a screen reader lists the page's controls while a dialog covers them, and GPUI carries out its press

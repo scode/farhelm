@@ -1806,6 +1806,14 @@ impl RenderOnce for TextInput {
                 held.set(Some(event.is_held));
             }
         });
+        // R-54J4H can leave any field, even a dialog's. Only the focused field is on the dispatch
+        // path, so it can protect its composition without the main view tracking every editor.
+        let state = self.state.clone();
+        let wrapper = wrapper.capture_action(move |_: &actions::FocusApprovalCard, window, cx| {
+            if state.is_composing(window, cx) {
+                cx.stop_propagation();
+            }
+        });
         // The Edit menu's Copy, Paste and Select All dispatch the terminal's actions ([`EditCommand`]), which Kit's
         // field does not handle, so they bubble up to here and go back down to the field as Kit's own. The menu then
         // does in a field what Cmd+C, Cmd+V and Cmd+A do. Paste is handed on only while the field is editable, because

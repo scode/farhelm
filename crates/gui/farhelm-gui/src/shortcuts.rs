@@ -176,10 +176,10 @@ struct Section {
 ///
 /// Voice is configurable and Mac-only. Fixed app shortcuts generally use Command on a Mac and Ctrl+Shift on Linux.
 /// The old split between chords that follow the operating system and chords that follow the build (R-1W0T8) comes
-/// to the same thing in the desktop app, since a Mac build runs only on a Mac. Three rows differ: New exists
+/// to the same thing in the desktop app, since a Mac build runs only on a Mac. New exists
 /// in the Mac app only (R-8CDKF: "the Linux app has no New shortcut"; decided for the overview by the migration's
 /// orchestrator on 2026-11-13); Delete is Cmd+W on a Mac and Ctrl+Shift+Backspace on Linux, the one shortcut whose key
-/// differs; and terminal text size takes Shift on a Mac too, where unshifted Command was the old web page's own zoom.
+/// differs. Focusing a waiting approval, stepping terminal text size and switching tabs take Shift on a Mac too.
 /// Close terminal tab shows Cmd+W on a Mac too, the same chord as Delete session, since there one chord does both
 /// (whichever applies to the shown terminal), and Ctrl+Shift+W on Linux.
 /// Paste via file upload is not an app shortcut but the terminal's own, the one terminal key listed (R-MV5XQ,
@@ -190,11 +190,11 @@ struct Section {
 /// A binding to a name no template has any more is listed as stored: the store says what the key would try to start.
 fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section> {
     let mac = matches!(platform, Platform::Mac);
-    let app = |key: &'static str| {
+    let chord = |key: &'static str, shift: bool| {
         let modifiers = ChordModifiers {
             command: mac,
             control: !mac,
-            shift: !mac,
+            shift,
         };
         Keys::Chord(Chord {
             modifiers,
@@ -202,6 +202,8 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
             key,
         })
     };
+    let app = |key| chord(key, !mac);
+    let shifted = |key| chord(key, true);
     let row = |name: Name, keys: Keys| Row { name, keys };
     let words = |words: &'static str, keys: Keys| row(Name::Words(words), keys);
     let typed = |name: &'static str, keys: &'static str| words(name, Keys::Typed(keys));
@@ -215,6 +217,7 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         words("Quick switcher", app("K")),
         words("Delete session", app(if mac { "W" } else { "Backspace" })),
         words("Rename session", app("L")),
+        words("Focus approval dialog", shifted("A")),
         words("Keyboard shortcuts", app("/")),
     ]);
 
@@ -246,18 +249,6 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         typed("In a sequence: cancel", "Escape"),
     ]);
 
-    let shifted_terminal = |key: &'static str| {
-        let modifiers = ChordModifiers {
-            command: mac,
-            control: !mac,
-            shift: true,
-        };
-        Keys::Chord(Chord {
-            modifiers,
-            alt: false,
-            key,
-        })
-    };
     // Paste via file upload is the one row only a focused terminal or directly integrated agent's surface answers
     // (R-8SP9C lists it in the dialog although the dialog's other rows are app-wide). Its Linux chord is Ctrl+Alt+V,
     // since Ctrl+Shift+V is Linux's Paste.
@@ -275,10 +266,10 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
     let terminal = vec![
         words("New terminal tab", app("T")),
         words("Close terminal tab", app("W")),
-        words("Smaller terminal text", shifted_terminal("−")),
-        words("Larger terminal text", shifted_terminal("+")),
-        words("Previous terminal tab", shifted_terminal("[")),
-        words("Next terminal tab", shifted_terminal("]")),
+        words("Smaller terminal text", shifted("−")),
+        words("Larger terminal text", shifted("+")),
+        words("Previous terminal tab", shifted("[")),
+        words("Next terminal tab", shifted("]")),
         words("Paste via file upload", paste_via_file_upload),
     ];
 

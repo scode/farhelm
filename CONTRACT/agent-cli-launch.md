@@ -138,9 +138,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 
 - R-M0M1Z: `agent host add` asks to add an SSH host (optionally as a Tailscale host); a Tailscale request with an
   unacceptable destination is refused before any card.
-- R-P4Z9C: A host-add request shows its card without opening a dialog or moving focus; the card's action opens the
-  prefilled Add host dialog, labelled with the asker, with **Tailscale host** checked when the agent asked for it; the
-  card lists **Tailscale host: Yes** only then.
+- R-P4Z9C: A host-add request shows its card without opening a dialog or moving focus on arrival (keyboard focus already
+  on a card may move on to it, R-613A0). The card's action opens the prefilled Add host dialog, labelled with the asker,
+  with **Tailscale host** checked when the agent asked for it; the card lists **Tailscale host: Yes** only then.
 - R-G4PW5: A host-add request never opens the dialog by itself, opening it is not approval, and an existing draft or
   modal is kept; while another dialog is open or host work is in flight, the card's action is refused with a reason that
   clears once that dialog closes, that other waiting request finishes, or the host change ends (for another waiting

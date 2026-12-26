@@ -350,6 +350,7 @@ impl WithField {
     /// The pane and session list share a root so the test can move between Welcome, the terminal and sidebar controls.
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = root::attach(window, cx);
+        crate::approvals::region::install(window, cx);
         let list = cx.new(SessionList::new);
         WithField {
             root,
@@ -362,6 +363,10 @@ impl WithField {
 
 impl Render for WithField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Like MainView, give the independent approval region the pane's bounds and handle the
+        // shortcut above the sidebar, where a composing page field must not let it bubble.
+        let anchor = crate::layers::Anchor::for_element("test-pane", window, cx);
+        crate::approvals::region::set_pane(anchor.clone(), cx);
         let sidebar = div()
             .w(px(300.))
             .h_full()
@@ -383,7 +388,17 @@ impl Render for WithField {
             .flex()
             .flex_row()
             .child(sidebar)
-            .child(div().flex_1().h_full().child(self.pane.clone()));
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .child(self.pane.clone())
+                    .child(anchor.track()),
+            )
+            .on_action(|_: &crate::actions::FocusApprovalCard, window, cx| {
+                focus::focus_approval_card(window, cx);
+            });
         root::wrap(content, &self.root, window, cx)
     }
 }
@@ -392,12 +407,40 @@ impl Render for WithField {
 fn open_with_field(cx: &mut TestAppContext) -> (Fleet<'_>, TextInputState) {
     let field = Rc::new(RefCell::new(None));
     let kept = field.clone();
-    let fleet = open(cx, a_and_b(), WithField::new, move |view| {
+    let mut state = a_and_b();
+    state.push(crate::approvals::region_tests::waiting(&[]));
+    let fleet = open(cx, state, WithField::new, move |view| {
         *kept.borrow_mut() = Some(view.field.clone());
         view.pane.clone()
     });
     let field = field.borrow_mut().take().expect("the view was built");
     (fleet, field)
+}
+
+/// The session filter here stands for a page text field outside the session pane. Nothing
+/// about a dialog or terminal can guard its composition. Once committed, the same key works.
+#[gpui::test]
+fn approval_shortcut_from_filter(cx: &mut TestAppContext) {
+    use crate::actions::FOCUS_APPROVAL_CHORD;
+    use crate::approvals::region_tests::{push, stop};
+    let (mut fleet, field) = open_with_field(cx);
+    let cx = fleet.cx;
+    click(cx, "filter");
+    push(&mut fleet.helm, &[stop("r", "box")], &[]);
+    settle(cx);
+    assert!(test_support::drawn(cx, "approval-r-from-copy"));
+    cx.update(|window, cx| {
+        assert!(field.focus_handle(cx).is_focused(window));
+        field.compose_for_test(Some("日本"), window, cx);
+        assert!(field.is_composing(window, cx));
+    });
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    cx.update(|window, cx| {
+        assert!(field.is_composing(window, cx));
+        field.compose_for_test(None, window, cx);
+    });
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    assert!(test_support::focus_in(cx, "approval-r-from-copy"));
 }
 
 /// A case R-QTNR6 settles: "The user selects a session and, before its terminal finishes
@@ -2245,6 +2288,7 @@ mod voice {
         // later pushes, including the suspension these tests exercise.
         let mut snapshot = a_and_b();
         snapshot.push(crate::hosts::tests::hosts(&[]));
+        snapshot.push(crate::approvals::region_tests::waiting(&[]));
         helm.connect(snapshot);
         cx.run_until_parked();
         let (main, cx) = test_support::open_view(cx, MainView::new);
@@ -5366,6 +5410,108 @@ mod voice {
                 }
             });
         }
+    }
+
+    /// Shift is the key that cancels the hold. The A that follows it is a fresh press,
+    /// so it still reaches Copy ID (R-6VHWT) without typing into the terminal.
+    #[gpui::test]
+    fn voice_shift_cancels_right_command_before_the_approval_shortcut(cx: &mut TestAppContext) {
+        use crate::actions::{CONTEXT, FocusApprovalCard};
+        use crate::approvals::region_tests::{push, stop};
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let prefs = preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".into()],
+            welcome_seen: Some(true),
+            voice_shortcut: Some("right-command".into()),
+            ..Default::default()
+        });
+        fleet.helm.push(CollectionChanges {
+            collection: Collection::Preferences,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: Vec::new(),
+        });
+        push(&mut fleet.helm, &[stop("r", "box")], &[]);
+        settle(fleet.cx);
+        // Exercise the Mac event sequence on Linux too. Only the Mac binding is missing there.
+        if THIS_PLATFORM == Platform::Linux {
+            fleet.cx.update(|_, cx| {
+                cx.bind_keys([gpui::KeyBinding::new(
+                    "cmd-shift-a",
+                    FocusApprovalCard,
+                    Some(CONTEXT),
+                )])
+            });
+        }
+        assert!(test_support::drawn(fleet.cx, "approval-r-from-copy"));
+        assert!(terminal_focused(fleet.cx));
+        let command = gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        fleet.cx.simulate_event(modifier(54, command));
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        assert_eq!(mic.starts.borrow().len(), 1);
+        fleet.cx.simulate_event(modifier(
+            56,
+            gpui::Modifiers {
+                shift: true,
+                ..command
+            },
+        ));
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(terminal_focused(fleet.cx));
+        let native_key = Some(gpui::NativeKey {
+            identity: gpui::NativeKeyIdentity::Mac(0),
+            shift: true,
+        });
+        let keystroke = gpui::Keystroke::parse("cmd-shift-a").unwrap();
+        fleet.cx.simulate_event(gpui::KeyDownEvent {
+            native_key: native_key.clone(),
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        fleet.cx.simulate_event(gpui::KeyUpEvent {
+            native_key,
+            keystroke,
+        });
+        fleet.cx.simulate_event(modifier(56, command));
+        fleet.cx.simulate_event(modifier(54, Default::default()));
+        settle(fleet.cx);
+        assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
+        assert!(fleet.input(0).is_empty());
+        assert!(transfers.take().is_empty());
+    }
+
+    /// A card takes no layer. Hands-free recording can continue through the shortcut and
+    /// must still take the first Escape, leaving focus on Copy ID.
+    #[gpui::test]
+    fn voice_escape_on_an_approval_card_cancels_recording_first(cx: &mut TestAppContext) {
+        use crate::approvals::region_tests::{push, stop};
+        let (mut fleet, mic, mut transfers) = live(cx);
+        push(&mut fleet.helm, &[stop("r", "box")], &[]);
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        fleet.cx.simulate_event(option(61, true));
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| controller::status(cx).unwrap().toggle)
+        );
+        keys(fleet.cx, crate::actions::FOCUS_APPROVAL_CHORD);
+        assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        keys(fleet.cx, "escape");
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(transfers.take().is_empty());
+        assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
     }
 
     /// Mac bindings and physical rows must both yield to a hold.

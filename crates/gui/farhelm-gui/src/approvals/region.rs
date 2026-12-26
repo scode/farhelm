@@ -5,8 +5,11 @@
 //! CONTRACT/agent-cli-approvals.md: the oldest waiting request opens first as one expanded card, centered at the top
 //! of the main area below the session's tabs, at most 660 pixels wide; the other waiting requests are listed below it
 //! as headers that open their card; the card's header and answer bar stay visible within the region's cap; cards stay
-//! usable over open dialogs. R-GF2M4: a request arriving, a list change or an expiry moves no focus and opens
-//! nothing. Ported from the old app's `ApprovalCards` region (`approvals.rs`) and `approval-layout.js`, with the
+//! usable over open dialogs. Arriving requests take no focus (R-GF2M4). The region supplies the open card's Copy ID
+//! to the focus coordinator, which owns the move between cards (R-613A0) and the return when a card goes away or
+//! the user presses Escape (R-EN4P4, R-P1QYF).
+//!
+//! Ported from the old app's `ApprovalCards` region (`approvals.rs`) and `approval-layout.js`, with the
 //! `.approval-cards`, `.approval-waiting*` and `.approval-late` rules of `app.css` at the reference commit.
 //!
 //! The region is the layer manager's approval slot ([`layers::install_approval_region`]), installed once per window at
@@ -351,8 +354,7 @@ struct OpenCard {
     id: String,
     /// The body's scroll state: a different card starts at its top, or at its refusal if its last answer was refused.
     body_scroll: gpui::ScrollHandle,
-    /// Copy ID's focus handle, where focus goes when the user opens the card from its focused header. One per card: a
-    /// handle shared by all of them would pass focus silently from a card that went away to the next one.
+    /// One Copy ID handle per card. Sharing one would pass focus to the next card even after a mouse answer (R-613A0).
     copy_id: FocusHandle,
     /// Focus has just moved to Copy ID, which no frame had drawn yet, so it still has to be brought into view.
     reveal_copy_id: bool,
@@ -399,7 +401,7 @@ pub struct Region {
     pinned: Pinned,
     /// Where the expanded card's answer bar was last drawn ([`BarWatch::last`]).
     bar: Rc<RefCell<Option<BarPlace>>>,
-    /// What belongs to the expanded card, `None` before the first ([`Self::opened`]).
+    /// What belongs to the expanded card, cleared when the region draws none ([`Self::opened`]).
     open: Option<OpenCard>,
     /// Restarts the pause whenever what the region shows changes, and redraws.
     _store: session::ObservingCurrent,
@@ -473,13 +475,11 @@ impl Region {
         cx.notify();
     }
 
-    /// A header was pressed: its request opens, and the answers pause as for any change of the expanded request.
+    /// Open the chosen request and pause the answers as for any change of the expanded request.
     ///
-    /// `header_focused` says that the header held focus, which a click never gives it (R-EN4P4); a click on a header that
-    /// already holds focus counts too. The header goes away as its card opens, so focus moves to the card's Copy ID
-    /// (R-613A0). Left to recovery, focus would go home to a
-    /// terminal, which would take the user's next key. With a dialog or menu open, [`focus::focus_control`] moves
-    /// nothing, and recovery goes there.
+    /// The header goes away when chosen. Ordinary recovery can't tell a click on an already focused header
+    /// (R-613A0) from a click elsewhere that made the focused control disappear. Check focus at the press,
+    /// which itself leaves focus alone (R-EN4P4).
     fn choose(
         &mut self,
         id: String,
@@ -496,7 +496,7 @@ impl Region {
         }
         // Opened here and not only when the card is drawn: until then this would be the previous card's Copy ID.
         let open = self.opened(&id, cx);
-        focus::focus_control(&open.copy_id, &Mark::take(cx), window, cx);
+        focus::focus_chosen_approval(&open.copy_id, window, cx);
         open.reveal_copy_id = open.copy_id.is_focused(window);
     }
 
@@ -602,7 +602,7 @@ impl Region {
     }
 
     /// Bring the opened card's Copy ID into view once this frame is drawn, if focus moved there before any frame had
-    /// drawn it. [`focus::focus_control`] scrolls only to a control that has a position (R-RQADB), and in a window so
+    /// drawn it. The coordinator scrolls only to a control that has a position (R-RQADB), and in a window so
     /// short that the region scrolls as a whole, the header the user pressed may lie well below the top of the card.
     fn reveal_copy_id(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.open.as_mut() else {
@@ -794,6 +794,8 @@ impl Render for Region {
             // Nothing with a size or a listener: an empty region must cover nothing (the slot's contract). The
             // measurements of parts no longer drawn are forgotten, so they do not hold the next card's placement.
             self.pinned = Pinned::default();
+            self.open = None;
+            layers::set_approval_landing(None, window, cx);
             return div().into_any_element();
         };
         // The terminal area's top only while a session is open, by the store's word, never by falling back on a stale
@@ -818,6 +820,8 @@ impl Render for Region {
             self.pinned.list.set(px(0.));
         }
         if expanded.is_none() {
+            // A late-answer notice can outlive the last card. Its Dismiss button isn't a waiting request.
+            self.open = None;
             self.pinned.card = CardMeasure::default();
         }
         let occupants = usize::from(late.is_some())
@@ -836,6 +840,7 @@ impl Render for Region {
         }
         let notice = late.map(|notice| late_notice(notice, self.pinned.notice.clone(), cx));
         let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, cx));
+        layers::set_approval_landing(self.open.as_ref().map(|open| &open.copy_id), window, cx);
         self.reveal_copy_id(window, cx);
         let list = (!others.is_empty()).then(|| self.waiting_list(&others, window, cx));
         let region = div()
@@ -879,7 +884,7 @@ impl Render for Region {
 
 /// One waiting request's header (`.approval-waiting`): what it asks, bold, then "From host" and the host as host text.
 /// Its accessible name says both, the host escaped as everywhere. Choosing it takes it out of the list, so a press must
-/// not leave focus on it (R-EN4P4); chosen from the keyboard, it hands focus to the card it opens ([`Region::choose`]).
+/// not give it focus (R-EN4P4). [`Region::choose`] handles a header that already holds focus.
 fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
     let palette = theme::palette(cx);
     let summary = model::sentence_case(&model::summary(&approval.action));

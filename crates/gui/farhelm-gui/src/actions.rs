@@ -223,6 +223,24 @@ pub(crate) fn close_terminal_tab_binding() -> KeyBinding {
     KeyBinding::new(CLOSE_TERMINAL_TAB_LINUX, CloseTerminalTab, Some(CONTEXT))
 }
 
+/// R-54J4H uses Shift on both platforms, leaving Cmd+A for Select All.
+const FOCUS_APPROVAL_MAC: &str = "cmd-shift-a";
+const FOCUS_APPROVAL_LINUX: &str = "ctrl-shift-a";
+
+/// The approval shortcut belongs to the app even when no request waits (R-Y35VV).
+pub(crate) const FOCUS_APPROVAL_CHORD: &str = if cfg!(target_os = "macos") {
+    FOCUS_APPROVAL_MAC
+} else {
+    FOCUS_APPROVAL_LINUX
+};
+
+/// The chip beside the waiting count uses the same spelling as Keyboard shortcuts.
+pub(crate) const FOCUS_APPROVAL_SHORTCUT_NAME: &str = if cfg!(target_os = "macos") {
+    "⌘+Shift+A"
+} else {
+    "Ctrl+Shift+A"
+};
+
 /// The Rename shortcut's chords (R-JV4T2): Cmd+L on a Mac, Ctrl+Shift+L on Linux. Spelled
 /// once here, for its binding, its row in [`TERMINAL_KEYS`] and the tests.
 const RENAME_SESSION_MAC: &str = "cmd-l";
@@ -376,6 +394,8 @@ actions!(
         /// Open Rename for the open session (R-JV4T2: Cmd+L on a Mac, Ctrl+Shift+L on Linux). Runs once per press
         /// (`ONCE_PER_PRESS`).
         RenameSession,
+        /// Reach Copy ID even over an open dialog. Enter there answers nothing (R-54J4H).
+        FocusApprovalCard,
         /// Open the quick switcher, to find and open any session by typing part of its title, host or folder
         /// (R-WTM2M: Cmd+K on a Mac, Ctrl+Shift+K on Linux, also from a focused terminal). Runs once per press
         /// (`ONCE_PER_PRESS`).
@@ -543,6 +563,7 @@ pub fn install(cx: &mut App) {
         // R-JV4T2. The main view hands it to the session list's Rename editor for the open
         // session; it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(RENAME_SESSION_CHORD, RenameSession, Some(CONTEXT)),
+        KeyBinding::new(FOCUS_APPROVAL_CHORD, FocusApprovalCard, Some(CONTEXT)),
         // R-WTM2M. The main view hands it to the session list's quick switcher; it works from
         // a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(QUICK_SWITCHER_CHORD, QuickSwitcher, Some(CONTEXT)),
@@ -1186,6 +1207,7 @@ const ONCE_PER_PRESS: &[&dyn Action] = &[
     // of the lists areas append to); this comment is also what keeps rustfmt from joining the entries.
     &DeleteSession,
     &RenameSession,
+    &FocusApprovalCard,
     // A held Cmd+T or Ctrl+Shift+T opens one tab, and a held close chord closes one, rather than one per repeat.
     &NewTerminalTab,
     &CloseTerminalTab,
@@ -1364,6 +1386,11 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
         RENAME_SESSION_MAC,
         RENAME_SESSION_LINUX,
         "rename the open session",
+    ),
+    app(
+        FOCUS_APPROVAL_MAC,
+        FOCUS_APPROVAL_LINUX,
+        "focus a waiting approval",
     ),
     // The Mac app menu's chords (`MAC_MENU_CHORDS`); Linux has no menu bar.
     mac_app("cmd-q", "quit the app"),

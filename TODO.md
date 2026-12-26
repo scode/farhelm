@@ -177,15 +177,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
   plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Return keyboard focus safely to the underlying dialog when a focused approval card disappears.** Plan this after
-  `screen-readers-reach-controls` lands. Whenever a focused control on an approval card disappears over an open dialog —
-  whether focus arrived via a screen reader or a future keyboard shortcut, and whether the user answered the card, the
-  request expired, or another request replaced it — return keyboard focus to the dialog's prior control (or its safe
-  default answer if that control is gone or destructive) instead of falling back to whichever button sits closest on
-  screen. Handle the underlying dialog closing first cleanly, and test all four cases against a real destructive
-  confirmation dialog. From plan `card-presses-hit-their-target`. Plan:
-  `plans/queue/approval-card-focus-and-shortcut.md`.
-
 - **Let a confirmed Delete of an ended session end a known-process frozen terminal tab directly.** When a confirmed
   Delete covers open tabs, the session's agent is confirmed ended, and Farhelm knows which running program holds a
   frozen shell tab's connection (preserving the tab-vs-agent distinction in recorded launch files so Delete can use the
@@ -395,27 +386,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   still running from that earlier turn shown as active rather than labeled `unfinished`, and updates those tool rows in
   place as results arrive, including across reconnects. From plan `direct-transcript-reads-right`. Plan:
   `plans/queue/chat-malformed-requests-and-transcript.md`.
-
-- **Keep keyboard focus across waiting approval cards and add a global shortcut to reach them.** When working on an
-  approval card from the keyboard and it closes while another waiting request opens in its place, keep keyboard focus on
-  a harmless control on the new card (such as Copy ID or a focusable card heading where Enter approves nothing) instead
-  of dropping focus back into the terminal or a shell tab; never steal focus from someone typing in a terminal or
-  answering with the mouse, and return focus once the queue is empty. In the same follow-up, add a dedicated window-wide
-  keyboard shortcut that focuses the waiting approval card on that harmless control from anywhere in the window —
-  including a terminal or an open dialog — without closing the dialog or losing drafts
-  (`review_feedback_queue/no-shortcut-reaches-approval-cards.md`). Show the shortcut on the card and in Keyboard
-  shortcuts, keep Tab and Shift+Tab navigating inside the card while focused over a dialog, let Escape return focus to
-  where you came from without answering, and protect any SSH tunnel consent warning raised above the cards so the
-  shortcut cannot activate controls behind it. Confirm the cross-platform key chord during planning. From plan
-  `approval-cards-tell-everything`. Plan: `plans/queue/approval-card-focus-and-shortcut.md`.
-
-- **Fix the Restart approval heading for fresh-start sessions and auto-clear stale Add host refusal lines.** Update the
-  Restart approval card heading and its label in the waiting-requests list whenever a fresh conversation is possible
-  (such as Claude sessions) so it does not unconditionally promise to resume while the details below warn it may start a
-  new conversation. In the same small follow-up, automatically clear stale Add host refusal lines ("close the other
-  dialog first" and "wait for the host change to finish") as soon as the blocking dialog closes or the host change ends,
-  matching how the tunnel warning line clears (`review_feedback_queue/add-host-refusal-line-stays-stale.md`). From plan
-  `approval-cards-tell-everything`. Plan: `plans/queue/approval-card-focus-and-shortcut.md`.
 
 - **Make Replace ask on permanently lost status even with confirmations skipped, and name sandboxes/containers in bulk
   Delete.** Make both single-session Replace everywhere and bulk Restart/Replace (whenever any marked session would be

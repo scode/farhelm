@@ -4,7 +4,7 @@ depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/direct_agent",
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 exports = ["crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/voice"]
 implements = ["helm-connection","desktop-chrome-and-ui","security","keyboard-focus","session-view","hosts-ui","terminal-tabs","direct-agents","launcher-flow","terminal-core","templates-quick-launch"]
-implements_rules = ["R-EF4P7","R-2P4J5","R-D30DP","R-3J7J9","R-GP73S","R-MQ7CY","R-ZQ22V","R-9BKQW","R-E34JP","R-818J3","R-5YFKT","R-DYVZK","R-WP6AH","R-9XT34","R-G7ACS","R-VA304","R-EJ3YB","R-Q8HQG","R-NY7J3"]
+implements_rules = ["R-EF4P7","R-2P4J5","R-D30DP","R-3J7J9","R-GP73S","R-MQ7CY","R-ZQ22V","R-9BKQW","R-E34JP","R-818J3","R-5YFKT","R-DYVZK","R-WP6AH","R-9XT34","R-G7ACS","R-VA304","R-EJ3YB","R-Q8HQG","R-NY7J3","R-WSGMQ"]
 mixed = ["crates/gui/farhelm-gui/src","crates/gui/farhelm-gui/src/announcements","crates/gui/farhelm-gui/src/feedback","crates/gui/farhelm-gui/src/help_menu","crates/gui/farhelm-gui/src/marks","crates/gui/farhelm-gui/src/notices_bell","crates/gui/farhelm-gui/src/permission","crates/gui/farhelm-gui/src/rail_notices","crates/gui/farhelm-gui/src/shortcuts","crates/gui/farhelm-gui/src/sign_in","crates/gui/farhelm-gui/src/sounds","crates/gui/farhelm-gui/src/sounds/owner","crates/gui/farhelm-gui/src/trash","crates/gui/farhelm-gui/src/trash/cue","crates/gui/farhelm-gui/src/trash/dialog","crates/gui/farhelm-gui/src/trash/listing","crates/gui/farhelm-gui/src/update_readout","crates/gui/farhelm-gui/src/update_readout/view","crates/gui/farhelm-gui/src/welcome","crates/gui/farhelm-gui/src/whats_new","crates/gui/farhelm-gui/tests/fixtures/terminal"]
 
 [[owns]]

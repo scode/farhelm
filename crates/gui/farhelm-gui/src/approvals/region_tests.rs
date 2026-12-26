@@ -1,5 +1,5 @@
 //! Tests of the approval region: where it places itself, which request opens, what it does as requests come and go,
-//! and that it answers, over an open dialog too, without taking focus from what the user is doing.
+//! and how the keyboard reaches, follows and leaves waiting requests, including over an open dialog.
 //!
 //! They matter because the region is the only way the user sees an agent's request: a card placed off the pane, a
 //! request that never opens, a card that takes focus from a terminal (so Enter typed there answers it), or a card that
@@ -37,6 +37,7 @@ use super::card::BOX_MIN_HEIGHT;
 use super::card_tests::{assert_fact_label, texts_within};
 use super::model::{OWN_HOST_HELP, TunnelOffer};
 use super::region::{self, Place, place};
+use crate::actions::{FOCUS_APPROVAL_CHORD, FOCUS_APPROVAL_SHORTCUT_NAME};
 use crate::focus;
 use crate::host_text::tests::paints_isolated;
 use crate::layers::{self, Anchor};
@@ -1252,17 +1253,11 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     );
 }
 
-/// Focus stays inside an open dialog, except where it is on a card already (R-EN4P4, R-1Q5TH). A header that holds focus
-/// over a dialog goes away once chosen like any other, and moving focus to the card that opens would then leave the user
-/// typing at a card while a question waits (R-613A0). Specified: with a dialog open and focus on a waiting header, Enter
-/// opens the header's card and focus goes to the dialog's control; the stand-in terminal receives neither that Enter nor
-/// a letter typed after it.
-///
-/// The test puts focus on the header itself. Tab doesn't go from a dialog to a card, but assistive technology can focus
-/// any control.
+/// The waiting header disappears when selected. Even over a dialog, Enter and a click on that focused header
+/// both put the keyboard on Copy ID so the next Enter can neither answer the request nor dismiss the dialog.
 #[gpui::test]
-fn a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog(cx: &mut TestAppContext) {
-    let (_helm, cx, terminal) = open(cx, &[stop("first", "box"), stop("second", "laptop")]);
+fn a_focused_header_over_a_dialog_takes_focus_to_copy_id(cx: &mut TestAppContext) {
+    let (mut helm, cx, terminal) = open(cx, &[stop("first", "box"), stop("second", "laptop")]);
     terminal_at_home(cx, &terminal);
     tab_to(cx, "approval-second-waiting");
     let header = cx
@@ -1274,9 +1269,7 @@ fn a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog(cx: &mut Test
         focused(cx, &answer),
         "premise: the dialog took focus as it opened"
     );
-    // Stands in for assistive technology, which focuses a control without the coordinator's checks.
-    cx.update(|window, cx| focus::force_focus(&header, window, cx));
-    settle(cx);
+    test_support::request_focus(cx, &header);
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("approval-second-waiting"),
@@ -1285,43 +1278,360 @@ fn a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog(cx: &mut Test
     let typed = terminal_keys(cx);
     keys(cx, "enter");
     settle(cx);
-    assert_eq!(
-        expanded(cx).as_deref(),
-        Some("second"),
-        "the header opened its card"
-    );
+    on_copy_id(cx, "second");
     assert!(any_open(cx), "premise: the dialog is still open");
-    assert!(
-        focused(cx, &answer),
-        "focus went to the dialog and not to {:?}",
-        focused_id(cx)
-    );
+    // Walk in both directions on real card controls. A trap that swallowed Tab would pass a test
+    // with only one focusable button in the region.
+    keys(cx, "tab");
+    assert_ne!(focused_id(cx).as_deref(), Some("approval-second-from-copy"));
+    keys(cx, "shift-tab");
+    on_copy_id(cx, "second");
+    tab_to(cx, "approval-first-waiting");
+    click_drawn(cx, "approval-first-waiting");
+    on_copy_id(cx, "first");
     keys(cx, "x");
     assert_eq!(terminal_keys(cx), typed, "nothing reached the terminal");
+    keys(cx, "escape");
+    assert!(focused(cx, &answer));
+    assert!(any_open(cx));
+    assert!(helm.commands().is_empty());
 }
 
-/// The other side of R-613A0: only the user's own choice moves focus. When the open request goes and the next one opens in
-/// its place, focus must not pass to the new card (R-GF2M4). The region keeps Copy ID's focus handle, and one kept for the
-/// next card too would do exactly that without a word. Specified: with focus on first's Copy ID, first is withdrawn;
-/// second's card opens and focus goes home to the stand-in terminal.
+/// The next card must not get the keyboard from someone typing, or from a user who switched to the mouse
+/// while on a card. In both cases Deny removes the first request and the next one opens with focus at home.
 #[gpui::test]
-fn a_card_that_opens_by_itself_takes_no_focus(cx: &mut TestAppContext) {
-    let (mut helm, cx, terminal) = open(cx, &[stop("first", "box"), stop("second", "laptop")]);
+fn arrivals_and_mouse_answers_never_focus_a_card(cx: &mut TestAppContext) {
+    let (mut helm, cx, terminal) = open(cx, &[]);
     terminal_at_home(cx, &terminal);
-    tab_to(cx, "approval-first-from-copy");
-    push(&mut helm, &[stop("second", "laptop")], &["first"]);
-    settle(cx);
-    assert_eq!(
-        expanded(cx).as_deref(),
-        Some("second"),
-        "premise: the next request opened"
-    );
+    for on_card in [false, true] {
+        push(
+            &mut helm,
+            &[stop("first", "box"), stop("second", "laptop")],
+            &[],
+        );
+        settle(cx);
+        assert_eq!(expanded(cx).as_deref(), Some("first"));
+        assert!(focused(cx, &terminal));
+        test_support::advance(cx, ARM_DELAY);
+        if on_card {
+            tab_to(cx, "approval-first-from-copy");
+        }
+        let before = test_support::focused_handle(cx);
+        click(cx, "approval-first-answer-deny");
+        let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/first");
+        assert_eq!(body, json!({"answer": "deny"}));
+        assert!(focused(cx, &before));
+        push(&mut helm, &[stop("second", "laptop")], &["first"]);
+        helm.reply(command, 204, None);
+        settle(cx);
+        assert_eq!(expanded(cx).as_deref(), Some("second"));
+        assert!(
+            focused(cx, &terminal),
+            "on card before the click: {on_card}"
+        );
+        push(&mut helm, &[], &["second"]);
+        settle(cx);
+        assert!(!drawn(cx));
+    }
+}
+
+/// The open card itself must show the platform's shortcut so users can find it while a request waits.
+#[gpui::test]
+fn the_open_card_shows_the_approval_shortcut(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(cx, &[stop("first", "box")]);
     assert!(
-        focused(cx, &terminal),
-        "focus went home and not to {:?}",
-        focused_id(cx)
+        texts_within(&frame(cx), "approval-first-card")
+            .iter()
+            .any(|text| text.text.as_ref() == FOCUS_APPROVAL_SHORTCUT_NAME)
     );
 }
+
+// ---- The approval shortcut in the main window ----------------------------------------------------------------------
+
+/// An interrupted session gives the test three distinct destinations on the page. The recovery card is home,
+/// Restart is a harmless return target, and Replace's inline confirmation is destructive. The real main view
+/// handles the shortcut, including when focus is in a layer.
+fn interrupted_window(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let session = crate::session_list::tests::session("a").status(json!({"state": "interrupted"}));
+    let mut snapshot = crate::session_list::menu_tests::snapshot(&[(session, 0)], false);
+    snapshot.push(waiting(&[]));
+    let mut main = test_support::open_main(cx, snapshot);
+    main.cx.simulate_resize(size(px(1400.), px(1100.)));
+    settle(main.cx);
+    // Settle startup writes (e.g. marking the open session seen) before counting approval answers.
+    for command in main.helm.commands() {
+        main.helm.reply(command.id, 200, None);
+    }
+    settle(main.cx);
+    assert_eq!(
+        focused_id(main.cx).as_deref(),
+        Some("session-interrupted-card")
+    );
+    keys(main.cx, "tab");
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-card-restart"));
+    (main.helm, main.cx)
+}
+
+/// Check both the expanded request and the control. A stale focus handle must not count as a landing.
+fn on_copy_id(cx: &mut VisualTestContext, id: &str) {
+    assert_eq!(expanded(cx).as_deref(), Some(id));
+    assert_eq!(focused_id(cx), Some(format!("approval-{id}-from-copy")));
+}
+
+/// Keyboard answers, expiry racing an answer (410), and withdrawal without a reply all hand focus to the
+/// next Copy ID. Once only the late notice is left, the user gets the page control back, or Cancel if
+/// the shortcut was pressed on Delete. The next Enter must never delete the session.
+#[gpui::test]
+fn keyboard_focus_follows_waiting_cards_until_the_queue_empties(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    for over_delete in [false, true] {
+        if over_delete {
+            cx.update(|window, cx| {
+                let mark = focus::Mark::take(cx);
+                crate::prompt::ask(
+                    test_support::question("alpha"),
+                    None,
+                    &mark,
+                    |_, _, _| panic!("deleted"),
+                    window,
+                    cx,
+                )
+            })
+            .expect("Delete opened");
+            settle(cx);
+        }
+        let requests = ["accepted", "expired", "withdrawn", "last"].map(|id| stop(id, "box"));
+        push(&mut helm, &requests, &[]);
+        settle(cx);
+        let from = if over_delete {
+            "prompt-confirm"
+        } else {
+            "session-card-restart"
+        };
+        assert_eq!(focused_id(cx).as_deref(), Some(from));
+        keys(cx, FOCUS_APPROVAL_CHORD);
+        on_copy_id(cx, "accepted");
+        for (index, status) in [(0, 204), (1, 410)] {
+            let id = &requests[index].id;
+            let deny = format!("approval-{id}-answer-deny");
+            test_support::advance(cx, ARM_DELAY);
+            assert!(answers_presses(cx, &deny));
+            tab_to(cx, &deny);
+            keys(cx, "enter");
+            let (command, body) =
+                one_command(&mut helm, Method::Post, &format!("/api/approvals/{id}"));
+            assert_eq!(body, json!({"answer": "deny"}));
+            // Follow R-6XCCZ so the 410 exercises a late answer after the card has gone.
+            push(&mut helm, &requests[index + 1..], &[id]);
+            helm.reply(
+                command,
+                status,
+                (status == 410).then(|| json!("request expired")),
+            );
+            settle(cx);
+            on_copy_id(cx, &requests[index + 1].id);
+        }
+        assert!(label(cx, "approval-late").is_some());
+        push(&mut helm, &requests[3..], &["withdrawn"]);
+        settle(cx);
+        on_copy_id(cx, "last");
+        test_support::advance(cx, ARM_DELAY);
+        assert!(answers_presses(cx, "approval-last-answer-deny"));
+        keys(cx, "enter");
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard())
+                .and_then(|item| item.text()),
+            Some(requests[3].session.id.clone())
+        );
+        assert!(helm.commands().is_empty());
+        push(&mut helm, &[], &["last"]);
+        settle(cx);
+        assert!(
+            drawn(cx) && expanded(cx).is_none(),
+            "only the notice remains"
+        );
+        let target = if over_delete {
+            "prompt-cancel"
+        } else {
+            "session-card-restart"
+        };
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+        keys(cx, FOCUS_APPROVAL_CHORD);
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+        assert_eq!(any_open(cx), over_delete);
+        assert!(helm.commands().is_empty());
+        click(cx, "approval-late-dismiss");
+    }
+}
+
+/// Choosing with the mouse only carries focus along if the header itself had it. A click from Deny
+/// replaces the card, leaving the keyboard in the underlying dialog.
+#[gpui::test]
+fn clicking_a_header_from_deny_returns_to_the_dialog(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    let save = test_support::handle(cx);
+    test_support::open_dialog(cx, vec![("save", save.clone())], &save);
+    push(&mut helm, &[stop("a", "box"), stop("b", "box")], &[]);
+    settle(cx);
+    assert!(focused(cx, &save));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "a");
+    test_support::advance(cx, ARM_DELAY);
+    tab_to(cx, "approval-a-answer-deny");
+    click_drawn(cx, "approval-b-waiting");
+    assert_eq!(expanded(cx).as_deref(), Some("b"));
+    assert!(focused(cx, &save));
+    assert!(helm.commands().is_empty());
+}
+
+/// Replace asks inline, so there is no layer to supply Cancel. Both Escape and answering the last request
+/// must go home while Confirm replace is still drawn. Otherwise an extra Enter would discard a conversation.
+#[gpui::test]
+fn a_card_never_returns_to_the_interrupted_sessions_replace_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-card-replace"));
+    keys(cx, "enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(!any_open(cx));
+    let confirm = test_support::focused_handle(cx);
+    push(&mut helm, &[stop("first", "box")], &[]);
+    settle(cx);
+    assert!(focused(cx, &confirm));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-interrupted-card"));
+    assert!(test_support::drawn(cx, "prompt-confirm"));
+    assert!(helm.commands().is_empty());
+
+    test_support::request_focus(cx, &confirm);
+    assert!(focused(cx, &confirm));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    test_support::advance(cx, ARM_DELAY);
+    tab_to(cx, "approval-first-answer-deny");
+    keys(cx, "enter");
+    let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/first");
+    assert_eq!(body, json!({"answer": "deny"}));
+    push(&mut helm, &[], &["first"]);
+    helm.reply(command, 204, None);
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-interrupted-card"));
+    assert!(test_support::drawn(cx, "prompt-confirm"));
+}
+
+/// Open the same raised warning as Tunnel and open on both platforms. Linux has no such button, so
+/// this uses the warning's entry point directly. The real button and expiry path are exercised below.
+fn raise_warning(cx: &mut VisualTestContext) -> layers::LayerId {
+    let warning = cx
+        .update(|window, cx| {
+            let mark = focus::Mark::take(cx);
+            crate::terminal::tunnels::ask_consent(&mark, window, cx)
+        })
+        .expect("the tunnel warning opened");
+    settle(cx);
+    assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    warning
+}
+
+/// The shortcut must not reach behind the trust decision, even if another layer covers the warning.
+/// A visible part of the card beside the warning still accepts clicks without taking focus.
+#[gpui::test]
+fn the_approval_shortcut_stops_at_the_tunnel_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    let first = stop("first", "box");
+    let expected = first.session.id.clone();
+    push(&mut helm, &[first], &[]);
+    settle(cx);
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+    let warning = raise_warning(cx);
+    let cancel = test_support::focused_handle(cx);
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    assert!(focused(cx, &cancel));
+    assert!(cx.update(|_, cx| cx.read_from_clipboard()).is_none());
+    click(cx, "approval-first-from-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard())
+            .and_then(|item| item.text()),
+        Some(expected)
+    );
+    assert!(focused(cx, &cancel));
+    let save = test_support::handle(cx);
+    let (dialog, _, _) = test_support::open_dialog(cx, vec![("save", save.clone())], &save);
+    assert!(test_support::is_open(cx, warning) && focused(cx, &save));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    assert!(focused(cx, &save));
+    assert!(test_support::is_open(cx, warning) && test_support::is_open(cx, dialog));
+    assert!(helm.commands().is_empty());
+}
+
+/// Neither pressing the shortcut twice nor a round trip through a card's warning should forget
+/// where the user was. Escape from the card must still find Restart, distinct from home.
+#[gpui::test]
+fn cancelling_a_tunnel_warning_preserves_the_way_back_to_the_page(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    push(&mut helm, &[tunnel_link()], &[]);
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "a");
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "a");
+    raise_warning(cx);
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    on_copy_id(cx, "a");
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+    assert_eq!(expanded(cx).as_deref(), Some("a"));
+    assert!(helm.commands().is_empty());
+}
+
+/// Escape in Add host denies its request. The keyboard was in the dialog when the card went,
+/// so it must go back to the page even if the queue advanced before the reply closed the dialog.
+#[gpui::test]
+fn denying_in_add_host_returns_to_the_page_even_with_another_card_waiting(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    for another in [false, true] {
+        let requests = [
+            host_add("add", "build", "ops@new.example"),
+            stop("next", "box"),
+        ];
+        let waiting = if another {
+            &requests[..]
+        } else {
+            &requests[..1]
+        };
+        push(&mut helm, waiting, &[]);
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+        keys(cx, FOCUS_APPROVAL_CHORD);
+        on_copy_id(cx, "add");
+        test_support::advance(cx, ARM_DELAY);
+        tab_to(cx, "approval-add-answer-allow");
+        keys(cx, "enter");
+        assert!(crate::hosts::add::tests::destination_focused(cx));
+        keys(cx, "escape");
+        let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/add");
+        assert_eq!(body, json!({"answer":"deny"}));
+        assert!(any_open(cx));
+        push(&mut helm, &waiting[1..], &["add"]);
+        settle(cx);
+        assert!(any_open(cx));
+        assert_eq!(expanded(cx).as_deref(), another.then_some("next"));
+        helm.reply(command, 204, None);
+        settle(cx);
+        assert!(!any_open(cx));
+        assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+    }
+}
+
+// ---- Scrolling and pressing the cards ------------------------------------------------------------------------------
 
 /// A region that scrolls as a whole (R-AVDHZ) starts at its top, whatever the user scrolled when it last had to. A card
 /// that opens can be the one that makes it scroll, and with the old place kept, the top of the card and the Copy ID that
@@ -1469,7 +1779,7 @@ fn click_drawn(cx: &mut VisualTestContext, id: &str) {
 
 /// Press Tab until the element drawn as `id` holds focus; fails if it never does. Bounded well above the number of
 /// stops on a card.
-fn tab_to(cx: &mut VisualTestContext, id: &str) {
+pub(crate) fn tab_to(cx: &mut VisualTestContext, id: &str) {
     for _ in 0..30 {
         if focused_id(cx).as_deref() == Some(id) {
             return;
@@ -1941,12 +2251,18 @@ fn tunnel_link() -> PendingApproval {
 #[gpui::test]
 fn an_expiring_tunnel_warning_returns_to_cancel_over_delete(cx: &mut TestAppContext) {
     const TUNNEL: &str = "approval-a-answer-tunnel-and-open";
-    for (prior, expected) in [
-        ("prompt-confirm", "prompt-cancel"),
-        ("prompt-link", "prompt-link"),
+    for (prior, expected, next) in [
+        ("prompt-confirm", "prompt-cancel", false),
+        ("prompt-confirm", "prompt-cancel", true),
+        ("prompt-link", "prompt-link", false),
+        ("prompt-link", "prompt-link", true),
     ] {
         let mut app = cx.new_app();
-        let (mut helm, cx, terminal) = open_with(&mut app, &[tunnel_link()], |window, cx| {
+        let mut requests = vec![tunnel_link()];
+        if next {
+            requests.push(stop("b", "box"));
+        }
+        let (mut helm, cx, terminal) = open_with(&mut app, &requests, |window, cx| {
             region::install_offering(TunnelOffer::Offered, window, cx)
         });
         // Find the button before the question traps Tab, then restore focus so the question has a page opener.
@@ -1983,9 +2299,12 @@ fn an_expiring_tunnel_warning_returns_to_cancel_over_delete(cx: &mut TestAppCont
         assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
         assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         assert!(test_support::is_open(cx, delete));
-        push(&mut helm, &[], &["a"]);
+        // A return to a still-drawn opener on the way out of the warning isn't a keyboard
+        // answer. Even with another Copy ID drawn, the confirmation must get focus back.
+        push(&mut helm, &requests[1..], &["a"]);
         settle(cx);
-        assert!(!drawn(cx));
+        assert_eq!(expanded(cx).as_deref(), next.then_some("b"));
+        assert_eq!(drawn(cx), next);
         assert!(!cx.update(|window, cx| layers::above_approval_region_open(window, cx)));
         assert!(test_support::is_open(cx, delete));
         assert_eq!(focused_id(cx).as_deref(), Some(expected), "prior: {prior}");

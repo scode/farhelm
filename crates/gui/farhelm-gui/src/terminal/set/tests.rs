@@ -911,6 +911,108 @@ fn tabs_opened_and_closed_elsewhere_come_and_go(cx: &mut TestAppContext) {
     assert_eq!(window.strip_labels(), ["Agent", "Terminal 1", "Terminal 2"]);
 }
 
+/// A live program must never see the approval shortcut, even with no card or during composition.
+/// Typing through a change of cards leaves focus in the terminal. After an explicit visit to Copy ID,
+/// a quick double Escape returns to the terminal without interrupting its program.
+#[gpui::test]
+fn approval_shortcut_from_terminal(cx: &mut TestAppContext) {
+    use crate::actions::FOCUS_APPROVAL_CHORD;
+    use crate::approvals::region_tests::{push, stop, waiting};
+    use crate::test_support::{focus_in, terminal_focused};
+
+    let mut state = snapshot(&[]);
+    state.push(waiting(&[]));
+    let mut window = open(cx, state);
+    window.go_live(0, "agent");
+    assert!(terminal_focused(window.cx));
+    test_support::press(window.cx, FOCUS_APPROVAL_CHORD, false);
+    assert!(terminal_focused(window.cx));
+    assert!(!window.typed_into(0));
+
+    push(
+        &mut window.helm,
+        &[stop("first", "box"), stop("next", "box")],
+        &[],
+    );
+    settle(window.cx);
+    assert!(drawn(window.cx, "approval-first-from-copy"));
+    // A card arriving under a held shortcut must wait for a fresh press.
+    test_support::press(window.cx, FOCUS_APPROVAL_CHORD, true);
+    test_support::release(window.cx, FOCUS_APPROVAL_CHORD);
+    assert!(terminal_focused(window.cx));
+    assert!(!window.typed_into(0));
+    keys(window.cx, "x");
+    assert!(window.typed_into(0));
+    push(&mut window.helm, &[stop("next", "box")], &["first"]);
+    settle(window.cx);
+    assert!(drawn(window.cx, "approval-next-from-copy"));
+    assert!(terminal_focused(window.cx));
+
+    let set = window.set();
+    let terminal = window.cx.update(|_, cx| set.read(cx).agent().clone());
+    window.cx.update(|w, cx| {
+        terminal.update(cx, |agent, _| agent.mark_text("日本"));
+        assert!(terminal.read(cx).is_composing(w));
+    });
+    keys(window.cx, FOCUS_APPROVAL_CHORD);
+    assert!(window.cx.update(|w, cx| terminal.read(cx).is_composing(w)));
+    assert!(!window.typed_into(0));
+    window
+        .cx
+        .update(|_, cx| terminal.update(cx, |agent, _| agent.mark_text("")));
+    keys(window.cx, FOCUS_APPROVAL_CHORD);
+    assert!(focus_in(window.cx, "approval-next-from-copy"));
+    keys(window.cx, "escape");
+    assert!(terminal_focused(window.cx));
+    keys(window.cx, "escape");
+    assert!(!window.typed_into(0));
+    keys(window.cx, "x");
+    assert!(
+        window.typed_into(0),
+        "ordinary typing still reaches the program"
+    );
+}
+
+/// A directly integrated agent owns a text editor instead of a terminal. Its draft and composition
+/// survive the refused shortcut, and the committed draft survives a trip to Copy ID and back.
+#[gpui::test]
+fn approval_shortcut_from_prompt_editor(cx: &mut TestAppContext) {
+    use crate::actions::FOCUS_APPROVAL_CHORD;
+    use crate::approvals::region_tests::{stop, waiting};
+
+    let mut state = direct_snapshot(&[]);
+    state.push(waiting(&[stop("r", "box")]));
+    let (mut window, agents) = open_direct_with(cx, state, None);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().unwrap().clone());
+    choose_direct(&mut window, &view);
+    let editor = window
+        .cx
+        .update(|_, cx| view.read(cx).composer_state().unwrap());
+    assert!(drawn(window.cx, "approval-r-from-copy"));
+    window.cx.update(|w, cx| {
+        assert!(editor.focus_handle(cx).is_focused(w));
+        editor.compose_for_test(Some("日本"), w, cx);
+        assert!(editor.is_composing(w, cx));
+    });
+    keys(window.cx, FOCUS_APPROVAL_CHORD);
+    window.cx.update(|w, cx| {
+        assert!(editor.is_composing(w, cx));
+        editor.compose_for_test(None, w, cx);
+        assert_eq!(editor.text(cx).as_ref(), "日本");
+    });
+    keys(window.cx, FOCUS_APPROVAL_CHORD);
+    assert!(test_support::focus_in(window.cx, "approval-r-from-copy"));
+    keys(window.cx, "escape");
+    window.cx.update(|w, cx| {
+        assert!(editor.focus_handle(cx).is_focused(w));
+        assert_eq!(editor.text(cx).as_ref(), "日本");
+    });
+}
+
 /// At dispatch, Delete, Rename and Keyboard shortcuts leave a focused terminal's marked text alone, including when
 /// Delete would send immediately. Clearing the mark lets the same chord open the overview.
 #[gpui::test]
@@ -3432,11 +3534,8 @@ fn the_tabs_share_the_agent_terminals_tunnels(cx: &mut TestAppContext) {
     assert!(shared);
 }
 
-/// The other half of sharing the tunnel list: a remote session's terminals all hear the same pushed change and all find
-/// the list due, and the helm should hear one read, not one per tab (up to 33 for a session at the bound). Specified:
-/// with session a on the pinned host list's SSH host 2 and two tabs, opening it sends exactly one read of a's tunnels.
-#[gpui::test]
-fn a_remote_sessions_terminals_read_their_tunnels_once(cx: &mut TestAppContext) {
+/// Session a on the pinned list's SSH host 2, so the main view reads and displays its tunnels.
+fn remote_with_tabs() -> Vec<CollectionState> {
     let hosts: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../farhelm-helm/http-contract/host-list.json"
     ))
@@ -3461,6 +3560,45 @@ fn a_remote_sessions_terminals_read_their_tunnels_once(cx: &mut TestAppContext) 
         meta: test_support::meta(&keys),
         entries,
     });
+    snapshot
+}
+
+/// The tunnel list holds focus but lets the user leave it. Its close on blur must never undo
+/// the shortcut's move to Copy ID.
+#[gpui::test]
+fn approval_shortcut_from_tunnel_list(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    use crate::terminal::tunnels;
+
+    let mut state = remote_with_tabs();
+    state.push(waiting(&[]));
+    let mut window = open(cx, state);
+    for command in window.helm.commands() {
+        let body = (command.path == "/api/sessions/a/tunnels").then(|| {
+            json!({
+                "available": true, "host_name": "box", "consent": true,
+                "tunnels": [{"id": "one", "local_port": 54321, "remote_port": 5173}]
+            })
+        });
+        window.helm.reply(command.id, 200, body);
+    }
+    settle(window.cx);
+    click(window.cx, tunnels::PILL_ID);
+    push(&mut window.helm, &[stop("r", "box")], &[]);
+    settle(window.cx);
+    assert!(drawn(window.cx, "approval-r-from-copy"));
+    assert!(test_support::focus_in(window.cx, tunnels::CLOSE_ALL_ID));
+    keys(window.cx, crate::actions::FOCUS_APPROVAL_CHORD);
+    assert!(test_support::focus_in(window.cx, "approval-r-from-copy"));
+    assert!(!drawn(window.cx, tunnels::LIST_ID));
+}
+
+/// The other half of sharing the tunnel list: a remote session's terminals all hear the same pushed change and all find
+/// the list due, and the helm should hear one read, not one per tab (up to 33 for a session at the bound). Specified:
+/// with session a on the pinned host list's SSH host 2 and two tabs, opening it sends exactly one read of a's tunnels.
+#[gpui::test]
+fn a_remote_sessions_terminals_read_their_tunnels_once(cx: &mut TestAppContext) {
+    let snapshot = remote_with_tabs();
     let mut window = open(cx, snapshot);
     assert_eq!(
         window.opened.borrow().len(),
@@ -9813,7 +9951,7 @@ fn only_a_fresh_press_arrives(window: &mut Window<'_>, key: &'static str, case: 
 /// R-S0XCJ is for new presses, which count at once.
 ///
 /// Specified, with a's agent terminal as home and nothing open over the page: Enter on Clear of the marked sessions'
-/// bar, on a notice's Dismiss, and on Deny of an agent's approval card (which goes once the helm drops the request)
+/// bar, on a notice's Dismiss, and on Deny of an approval reached from the terminal (R-EN4P4)
 /// takes the control away and moves focus to the terminal. The repeats of that Enter reach nothing, and a fresh Enter
 /// reaches the agent.
 #[gpui::test]
@@ -9849,8 +9987,14 @@ fn enter_held_on_a_control_that_vanishes_reaches_nothing(cx: &mut TestAppContext
     push(&mut window.helm, &[stop("r", "box")], &[]);
     settle(window.cx);
     test_support::advance(window.cx, crate::approvals::answers::ARM_DELAY);
-    focus_sidebar(&mut window);
-    walk_back_to(&mut window, "approval-r-answer-deny");
+    // Enter from the terminal so that it's the control at risk when the request goes away.
+    assert!(test_support::terminal_focused(window.cx));
+    keys(window.cx, crate::actions::FOCUS_APPROVAL_CHORD);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("approval-r-from-copy")
+    );
+    crate::approvals::region_tests::tab_to(window.cx, "approval-r-answer-deny");
     window.helm.commands();
     test_support::press(window.cx, "enter", false);
     assert!(

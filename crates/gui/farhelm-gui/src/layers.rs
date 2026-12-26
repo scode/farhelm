@@ -115,7 +115,8 @@
 //! - **One approval region that is not a layer either** ([`install_approval_region`]): where R-1Q5TH's independent
 //!   agent approval cards stay usable while a dialog is open, so it is drawn over every dialog but a raised one (its
 //!   rung on the z-order ladder below). It takes presses and can hold focus. Each layer remembers its own control
-//!   while focus is on a card, for the return in R-EN4P4. The region itself is installed once per window.
+//!   while focus is on a card, for the return in R-EN4P4. The region stays installed across resets. It supplies
+//!   Tab's boundary (R-EN4P4), the landing control (R-613A0), and its own Escape handler (R-P1QYF).
 //! - **One layer may be raised above the approval region** ([`above_approval_region`]), and every layer opened over it
 //!   goes with it: R-NM54E's tunnel warning, which the old app drew over the approval cards whatever opened it, so a
 //!   card that asks for it cannot cover it. Its box is raised and its veil is not, so the cards beside it stay usable.
@@ -1820,6 +1821,9 @@ pub fn close_all(cx: &mut App) {
         windows.0.values().filter_map(WeakEntity::upgrade).collect();
     for stack in stacks {
         stack.update(cx, |stack, cx| {
+            if let Some(region) = &mut stack.region {
+                region.landing = None;
+            }
             // Eager evaluation empties every slot even if the first also held a pill.
             if stack.pill.take().is_some()
                 | stack.launch_pill.take().is_some()
@@ -2194,6 +2198,26 @@ pub(crate) fn approval_container(window: &Window, cx: &App) -> Option<FocusHandl
     Some(stack.read(cx).region.as_ref()?.container.clone())
 }
 
+/// A trip from a card into Add host can go on into Settings. Keep the page return through the whole
+/// branch, but never through an unrelated dialog that happens to be open at the same time.
+pub(crate) fn in_approval_layer(control: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let Some(stack) = stack(window, cx) else {
+        return false;
+    };
+    // A parent always sits below its children. Follow just this control's chain to its root.
+    let mut layers = stack.read(cx).layers.iter().rev();
+    let Some(mut layer) = layers.find(|layer| layer.container.contains(control, window)) else {
+        return false;
+    };
+    while let Some(parent) = layer.parent {
+        let Some(owner) = layers.find(|layer| layer.id == parent) else {
+            return false;
+        };
+        layer = owner;
+    }
+    layer.opener_on_card
+}
+
 /// What breaks the overlay rules in `window` right now, if anything: a popover anchored to an element that was never
 /// drawn has nowhere to be, and a popover that never takes focus must not hold it. The test harness runs this after
 /// every step.
@@ -2507,6 +2531,34 @@ pub fn pill_shown(id: PillId, window: &Window, cx: &App) -> bool {
 struct Region {
     view: AnyView,
     container: FocusHandle,
+    /// Copy ID on the expanded card. The region can still draw a late-answer notice without one.
+    landing: Option<WeakFocusHandle>,
+}
+
+/// Called as the region draws. This records a property of that frame, so it must never request another one.
+pub(crate) fn set_approval_landing(landing: Option<&FocusHandle>, window: &Window, cx: &mut App) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| {
+            if let Some(region) = &mut stack.region {
+                region.landing = landing.map(FocusHandle::downgrade);
+            }
+        });
+    }
+}
+
+/// The shortcut and recovery share one target. A surviving handle alone doesn't mean it is drawn,
+/// and neither move may put focus behind the raised warning (R-4PRNS).
+pub(crate) fn approval_landing(window: &Window, cx: &App) -> Option<FocusHandle> {
+    if above_approval_region_open(window, cx) {
+        return None;
+    }
+    let stack = stack(window, cx)?;
+    let region = stack.read(cx).region.as_ref()?;
+    let landing = region.landing.as_ref()?.upgrade()?;
+    region
+        .container
+        .contains(&landing, window)
+        .then_some(landing)
 }
 
 /// Install `view` as `window`'s approval region: R-1Q5TH's independent agent approval cards, which stay usable while a
@@ -2538,7 +2590,11 @@ pub fn install_approval_region(view: AnyView, window: &mut Window, cx: &mut App)
             .take()
             .map(|region| region.container)
             .unwrap_or_else(|| cx.focus_handle().tab_stop(false));
-        stack.region = Some(Region { view, container });
+        stack.region = Some(Region {
+            view,
+            container,
+            landing: None,
+        });
         cx.notify();
     });
 }
@@ -3534,11 +3590,13 @@ impl Element for RecordPainted {
 }
 
 /// The element around the approval region's view: a zero-size box (see [`install_approval_region`] for why) that
-/// tracks the region's focus handle, so containment says when focus is on one of its controls, and that takes Escape
-/// there, so it never reaches the root's dismissal of the topmost layer.
+/// tracks the region's focus handle. Handle Escape here (R-P1QYF) before the root can dismiss a dialog
+/// behind the card. The keystroke interceptor has already given capture and active dictation their turn.
 fn region_wrapper(region: &Region) -> gpui::Div {
     focus::track(div().size_0(), &region.container, focus::OnPress::Keep)
-        .on_action(|_: &actions::Dismiss, _, _| {})
+        .on_action(|_: &actions::Dismiss, window, cx| {
+            focus::leave_approval_card(window, cx);
+        })
         .child(region.view.clone())
 }
 

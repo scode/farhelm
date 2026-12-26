@@ -96,8 +96,9 @@ bell, the host rail's notices panel, status sounds).
   their row's button, detail); dialogs and the launch pill are placed against the window.
 - R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
   the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal
-  hook or focus on an approval card prevents it. With no focus-taking layer, active dictation takes plain Escape after
-  the half-second guard; otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT
+  hook prevents it or focus is on an approval card, which returns focus instead (R-P1QYF). With no focus-taking layer,
+  active dictation takes plain Escape after the half-second guard. If dictation is inactive, a focused approval card
+  returns focus (R-P1QYF). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT
   (exceptions in detail).
 - R-DBKX9: The topmost layer's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
@@ -152,10 +153,13 @@ bell, the host rail's notices panel, status sounds).
 - R-0FVHQ: The approvals feature installs the region once per window; it is not a layer.
 - R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
 - R-EN4P4: Approval cards over a dialog keep their presses and any focus already on them. A press on a card leaves focus
-  where it was. Tab goes from a card into the dialog only. A focused card control going away never leaves focus on a
-  destructive control (detail).
-- R-P1QYF: An approval card ignores Escape and prevents dismissal behind it. Without a layer, active dictation can still
-  take Escape (R-X7RG1).
+  where it was. Over a dialog or menu, Tab from a card stays in the approval region or goes into a raised tunnel
+  warning. When Escape leaves the cards or a focused card control goes away without focus moving to another card
+  (R-613A0), focus returns to the topmost open dialog or menu, or with none open to where the user came from or home,
+  never to a destructive control (detail).
+- R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
+  is gone or destructive (R-EN4P4), without answering a card or closing a layer behind it. Without a focus-taking layer,
+  active dictation still takes Escape first (R-X7RG1).
 - R-B9746: A view reading `drawn_bounds` picks its anchor from its own state, not from `None`.
 - R-B0G0D: A card's hitbox covers a link disclosure; the raised refusal may cover the card's top.
 - R-4PRNS: The tunnel warning's box is raised above the approval region however it was asked.
@@ -278,6 +282,9 @@ prompt, stops something, puts a form away or finds its target gone (a stale pres
 such a press neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown that a stop would
 end, goes on (R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
 
+With focus on an approval card, Escape returns focus and closes no layer or popover (R-P1QYF). Armed capture still comes
+first, as does active dictation when no focus-taking layer is open.
+
 A direct agent's form (R-YC4WY) is no layer. With focus in it, Escape is its own once no focus-taking layer is open and
 no dictation is active: out of its text field first, then the form is put away. While an input method composes in that
 field, the form keeps the press and does nothing with it, since the input method reads it first. Over a form that opened
@@ -285,6 +292,8 @@ by itself, the editor's Escape puts the form away and goes no further.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_works_from_the_buttons_beside_a_forms_line,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_on_an_approval_card_cancels_recording_first,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
@@ -640,7 +649,7 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_still_scrolls_
 
 The approvals feature installs the region once per window and never shows or hides it. Its view draws nothing while no
 request waits and no late-answer notice shows. A reset leaves it installed. It opens no layer and is not counted by
-`layers::any_open`, Tab's trap or Escape. Focus recovery from a card follows R-EN4P4.
+`layers::any_open`. While focus is inside it, Tab's trap, focus recovery and Escape follow R-EN4P4, R-613A0 and R-P1QYF.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::an_empty_approval_region_covers_nothing_and_no_region_is_a_layer
@@ -657,16 +666,21 @@ enforced_by: review
 A press on a card is the card's, since it is drawn above the veil and occludes. A press anywhere on it, its buttons and
 scrolling text included, leaves focus where it was on every platform, so a question under it keeps focus on the answer
 that had it. A dialog closing, or its subject going, leaves focus on a card. The dialog's late focus moves refuse while
-focus is on a card. Tab from a card goes back into the dialog, while the dialog's own Tab never reaches the card.
+focus is on a card. If the user chooses a waiting header that already has focus, the header goes away and R-613A0
+applies even for a click.
 
-When a focused card control goes away, or a layer opened from one closes after that card has gone, focus returns to the
-topmost focus-taking layer. Only controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the
-last control that had focus there (never the container itself), then a replacement named for a vanished control
-(R-RW94D), then the layer's safe-return control (Cancel for a question, R-BTVHC), then the closest qualifying control.
-Only if none qualifies does focus go to the container.
+While focus is on a card over a dialog or menu, Tab and Shift+Tab stay inside the approval region. The dialog's own Tab
+never reaches it. With a raised tunnel warning open (R-4PRNS), Tab from a card goes into the warning instead.
 
-With no such layer, focus goes home, except that choosing a waiting request whose header holds focus moves focus to the
-card that opens (R-613A0).
+When Escape leaves the cards (R-P1QYF), a focused card control goes away without focus moving to another card (R-613A0),
+or a layer opened from one closes after that card has gone, focus returns to the topmost focus-taking layer. Only
+controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the last control that had focus there
+(never the container itself), then a replacement named for a vanished control (R-RW94D), then the layer's safe-return
+control (Cancel for a question, R-BTVHC), then the closest qualifying control. Only if none qualifies does focus go to
+the container.
+
+With no such layer, focus returns to the page control the user came from, or home when that control is gone or
+destructive.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
@@ -684,14 +698,27 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_expiring_tunnel_wa
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_clicked_approval_card_leaves_a_machines_deletion_on_cancel,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::add_host_opened_with_a_click_returns_focus_to_where_it_was,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_focused_header_over_a_dialog_takes_focus_to_copy_id,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::keyboard_focus_follows_waiting_cards_until_the_queue_empties,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::clicking_a_header_from_deny_returns_to_the_dialog,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::cancelling_a_tunnel_warning_preserves_the_way_back_to_the_page,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::denying_in_add_host_returns_to_the_page_even_with_another_card_waiting,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_never_returns_to_the_interrupted_sessions_replace_answer,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::cards_beside_a_raised_dialog_stay_usable
 
 ### R-P1QYF: Escape on a card
 
-The card itself ignores Escape and prevents it from closing a dialog behind the card. With no focus-taking layer open,
-active dictation can still take Escape (R-X7RG1).
+Focus returns safely into the topmost focus-taking layer, or to the page control the user came from, or home (R-EN4P4).
+With no focus-taking layer open, leaving the card arms the after-close guard (R-REG31). Over an open one only the held
+key's repeats do nothing (R-RPNXY). With no focus-taking layer open, active dictation takes plain Escape first
+(R-X7RG1).
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::cancelling_a_tunnel_warning_preserves_the_way_back_to_the_page,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_never_returns_to_the_interrupted_sessions_replace_answer,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_on_an_approval_card_cancels_recording_first,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal
 
 ### R-B9746: Reading drawn bounds
 
@@ -717,7 +744,8 @@ One layer's box is drawn above the approval region: the product's tunnel warning
 transcript, Settings' switch, a card's Tunnel and open), so the card that asked cannot cover it.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_them
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_them,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_approval_shortcut_stops_at_the_tunnel_warning
 
 ### R-JTDP4: The raised veil stays under the cards
 

@@ -165,6 +165,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Sessions", "Quick switcher", "Ctrl+Shift+K"),
         ("Sessions", "Delete session", "Ctrl+Shift+Backspace"),
         ("Sessions", "Rename session", "Ctrl+Shift+L"),
+        ("Sessions", "Focus approval dialog", "Ctrl+Shift+A"),
         ("Sessions", "Keyboard shortcuts", "Ctrl+Shift+/"),
         ("Launching", "Templates", "Ctrl+Shift+J"),
         ("Launching", "Quick launch: none marked", "Ctrl+Shift+P"),
@@ -201,6 +202,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Sessions", "Quick switcher", "⌘K"),
         ("Sessions", "Delete session", "⌘W"),
         ("Sessions", "Rename session", "⌘L"),
+        ("Sessions", "Focus approval dialog", "⌘+Shift+A"),
         ("Sessions", "Keyboard shortcuts", "⌘/"),
         ("Launching", "Templates", "⌘J"),
         ("Launching", "Quick launch: none marked", "⌘P"),
@@ -296,6 +298,7 @@ fn runs(platform: Platform, name: &Name) -> Runs {
         Name::Words("Quick switcher") => action(&QuickSwitcher),
         Name::Words("Delete session") => action(&DeleteSession),
         Name::Words("Rename session") => action(&RenameSession),
+        Name::Words("Focus approval dialog") => action(&actions::FocusApprovalCard),
         Name::Words("Keyboard shortcuts") => action(&ShowKeyboardShortcuts),
         Name::Words("Begin launch sequence") => action(&BeginSequence),
         Name::Words("Smaller terminal text") => action(&DecreaseTerminalTextSize),
@@ -500,7 +503,7 @@ fn check_chord(platform: Platform, chord: Chord, runs: Runs, what: &str, cx: &gp
 /// session's Cmd+W). Paste via file upload, which only a focused terminal or directly integrated agent's surface
 /// answers, is checked against the terminal's own row of the terminal key table on both platforms, and this platform's
 /// keymap must run it with a terminal focused. Quick launch is checked as bound to its action alone and inside a
-/// sequence. The menu hints on this platform must spell the same chords as the dialog rows.
+/// sequence. Menu hints and the approval card must spell the same chords as the dialog rows.
 #[gpui::test]
 fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppContext) {
     test_support::install(cx);
@@ -528,6 +531,9 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
                                 Name::Words("Rename session") => {
                                     Some(actions::RENAME_SESSION_SHORTCUT_NAME)
                                 }
+                                Name::Words("Focus approval dialog") => {
+                                    Some(actions::FOCUS_APPROVAL_SHORTCUT_NAME)
+                                }
                                 Name::Words("New terminal tab") => {
                                     Some(actions::NEW_TERMINAL_TAB_SHORTCUT_NAME)
                                 }
@@ -537,7 +543,7 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
                                 _ => None,
                             };
                             if let Some(hint) = hint {
-                                assert_eq!(hint, chord.label(), "{what}'s menu hint");
+                                assert_eq!(hint, chord.label(), "{what}'s shortcut hint");
                             }
                         }
                     }

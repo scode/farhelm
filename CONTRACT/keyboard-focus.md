@@ -26,8 +26,9 @@ the test in R-8E0C9.
 **Who may move focus**
 
 - R-1AA63: Only the user moves focus: results that finish later and things the user did not start wait to be reached,
-  except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, and a
-  direct agent's form, which can open under an idle prompt editor (R-YC4WY).
+  except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, a direct
+  agent's form, which can open under an idle prompt editor (R-YC4WY), and keyboard focus moving from one waiting
+  approval card to the next (R-613A0).
 - R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
   any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
@@ -47,16 +48,19 @@ the test in R-8E0C9.
   from is open when they come back.
 - R-GF2M4: Things the user did not start never take focus and never open over what the user is doing, even while a
   dialog is open (SSH question exceptions in R-2A0B1 and R-AMC9A, a direct agent's form under an idle prompt editor in
-  R-YC4WY).
-- R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
-  announces itself and which shortcuts reach it is not settled).
+  R-YC4WY, and keyboard focus already on an approval card moving on to the next waiting one, R-613A0).
+- R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it. Shift+Cmd+A on a Mac and
+  Ctrl+Shift+A on Linux focus the open approval card's Copy ID from anywhere in the window unless an input method is
+  composing, an armed shortcut capture consumes the key or a raised tunnel warning is open (known gap: how each kind
+  announces itself, and which shortcuts reach the other kinds, is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
-  except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), plain Escape
-  during active dictation, and the repeats of a key first pressed elsewhere (detail). During opening or listening,
-  Escape cancels dictation and arms the half-second guard. A kept recording takes no keys. A waiting item takes none of
-  a directly integrated agent's prompt editor's keys either. Its open slash-command menu and active dictation still take
-  their keys, while its own ask bar takes answer keys only when uncovered (not while an approval card waits, R-N40W8;
-  R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names.
+  except the configured voice shortcut, the approval-card shortcut (R-54J4H), the key that cancels a held recording and
+  its repeats (R-6VHWT), plain Escape during active dictation, and the repeats of a key first pressed elsewhere
+  (detail). During opening or listening, Escape cancels dictation and arms the half-second guard. A kept recording takes
+  no keys. Apart from the approval-card shortcut, a waiting item takes none of a directly integrated agent's prompt
+  editor's keys either. Its open slash-command menu and active dictation still take their keys, while its own ask bar
+  takes answer keys only when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in
+  the editor's place takes the keys R-YC4WY names.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -66,8 +70,8 @@ the test in R-8E0C9.
 **Where focus rests**
 
 - R-S0XCJ: On the main screen with no dialog, menu or popup list open, whenever nothing holds focus it goes to the
-  selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit and
-  accepted gap in detail).
+  selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit, a
+  focused approval card going away (R-613A0) and accepted gap in detail).
 - R-QTNR6: The terminal never takes focus from a control that holds it, such as the session filter or a header button.
 - R-R9CNH: With no terminal on screen and an empty fleet, focus rests on Welcome's Start a session in the main pane;
   while it is disabled the window has no home control.
@@ -78,8 +82,10 @@ the test in R-8E0C9.
 - R-RVVD7: While the selected session's host cannot be reached, focus rests on its Session unavailable card, whose text
   the keys scroll.
 - R-CAC7H: Choosing a session, including the one already selected, focuses its terminal.
-- R-613A0: Choosing another waiting approval request while its header holds focus moves focus to the card that opens, on
-  a control that answers nothing; with a dialog or menu open, focus goes there instead (R-EN4P4).
+- R-613A0: Choosing a waiting request whose header holds focus moves focus to the open card's Copy ID, which answers
+  nothing. So does a focused approval card going away while another request waits and the user's last press was a key.
+  Both work over a dialog or menu but never behind a raised tunnel warning (R-4PRNS). Arriving requests and mouse
+  answers move no focus to a card (R-GF2M4).
 
 **Opening and closing**
 
@@ -97,14 +103,19 @@ the test in R-8E0C9.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
-- R-REG31: After Escape closes the last open dialog or menu or cancels voice dictation, a held Escape or a second tap
-  within half a second goes nowhere. Enter after a close goes to whatever has focus.
-- R-RPNXY: While another dialog or menu is still open, a second Escape closes that one.
+- R-REG31: After Escape closes the last open dialog or menu, cancels voice dictation, or leaves an approval card with no
+  dialog or menu open, a held Escape or a second tap within half a second goes nowhere. Enter after a close goes to
+  whatever has focus.
+- R-RPNXY: While another dialog or menu is still open, one under a focused approval card included (R-P1QYF), a fresh
+  second Escape closes that one.
 - R-M8STH: Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus to the
   terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
 - R-FSJA7: Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls and keyboard scroll regions.
+  While focus is on an approval card over it, they stay in the approval region instead, unless a raised tunnel warning
+  is open (R-EN4P4).
 - R-1Q5TH: The page behind a modal dialog cannot receive focus or clicks; independent agent approval cards stay usable
-  (known gap: under a layer opened over the raised tunnel warning, the UI is behind, R-R42A3).
+  except that the approval-card shortcut reaches none while a raised tunnel warning is open (R-54J4H) (known gap: under
+  a layer opened over the raised tunnel warning, the UI is behind, R-R42A3).
 - R-QSX65: Hidden quick-launch preparation blocks page input without focusing its hidden fields; revealing the launcher
   supplies its normal focus (known gap: the UI is behind, R-R42A3).
 - R-CQBAQ: Once a submitted launch is pending, its hidden launcher releases that isolation until it needs to show an
@@ -257,13 +268,14 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_dropped_stream_sho
 
 Things that finish later, and things the user did not start, do not take focus; they wait to be reached (R-V4P1S,
 R-GF2M4). The exceptions: a result the user sat and waited for (R-DJG9G), the SSH questions R-2A0B1 and R-AMC9A allow to
-open or take focus, and the form a directly integrated agent waits on (R-YC4WY). That form can open in the prompt
-editor's place, but only the first time it is in view, in an active window with nothing over it, while focus is already
-in that editor and the editor is empty and has been left alone for 400 ms (or at once when the user switches to a
-session whose form already waits, R-YC4WY). Even then focus stays with the editor until the user acts on the form, and
-typing puts the form away.
+open or take focus, keyboard focus moving from one waiting approval card to the next (R-613A0), and the form a directly
+integrated agent waits on (R-YC4WY). That form can open in the prompt editor's place, but only the first time it is in
+view, in an active window with nothing over it, while focus is already in that editor and the editor is empty and has
+been left alone for 400 ms (or at once when the user switches to a session whose form already waits, R-YC4WY). Even then
+focus stays with the editor until the user acts on the form, and typing puts the form away.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::keyboard_focus_follows_waiting_cards_until_the_queue_empties,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_focused_button_keeps_focus_through_its_hosts_recheck, review
 
 ### R-8E0C9: The moved-on test
@@ -353,7 +365,9 @@ enforced_by: review
 
 That covers agent approvals, an agent's request to add a host, and anything else an agent, the command line or a host
 begins. They announce themselves and wait: an agent's request to add a host, arriving while the user types in a terminal
-or fills in the launcher, is offered by a notice and opens nothing until the user opens it.
+or fills in the launcher, is offered by a notice and opens nothing until the user opens it. Keyboard focus already on an
+approval card may move on to the next waiting card's Copy ID (R-613A0). A newly arriving request or a card answered with
+the mouse still never takes focus.
 
 A form from a directly integrated agent opens by itself only in place of that session's own prompt editor, and only
 while the user has focus there and is doing nothing with it (R-1AA63, R-YC4WY). It never opens over or takes focus from
@@ -361,20 +375,38 @@ another session, a shell tab, a selection, a control, a dialog or a menu.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_that_would_interrupt_stays_a_strip_until_it_is_opened,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::arrivals_and_mouse_answers_never_focus_a_card,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::keyboard_focus_follows_waiting_cards_until_the_queue_empties,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_agents_host_add_arriving_leaves_a_typed_add_host_draft_alone
 
 ### R-54J4H: Reaching a waiting item
 
-Known gap: this part does not settle how each kind of waiting item announces itself, or which shortcuts reach it.
+The approval shortcut answers nothing, closes no dialog and loses no draft. It works from a focused terminal or prompt
+editor (R-Y35VV). It does nothing when no approval waits, while an input method is composing, or while a raised tunnel
+warning or a layer over it is open (R-4PRNS, R-1Q5TH). An armed shortcut capture (R-ZTWH0) comes first. If one of the
+chord's modifiers is the dictation key and started a recording, the second modifier cancels that recording (R-6VHWT) and
+the shortcut still runs. Escape goes back (R-P1QYF).
 
-enforced_by: review
+Known gap: this part does not settle how each kind of waiting item announces itself, or which shortcuts reach the other
+kinds.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_prompt_editor,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::approval_shortcut_from_dialog,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::approval_shortcut_from_filter,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_tunnel_list,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::voice_capture_rejects_the_approval_shortcut,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_shift_cancels_right_command_before_the_approval_shortcut,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_approval_shortcut_stops_at_the_tunnel_warning, review
 
 ### R-Y35VV: A focused terminal keeps its keys
 
 A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program. If focus
 moves into a terminal or a directly integrated agent's prompt editor while a key is down, by any route but a click, that
 key's repeats never reach it, whatever the key. A fresh press counts at once, and a click ends the guard (R-TJPYT).
+Farhelm takes the approval-card shortcut (R-54J4H) from a focused terminal or prompt editor. The chord never reaches the
+program, whether or not a card waits.
 
 The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
 the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
@@ -395,6 +427,8 @@ editor's keys work as R-ATSYP says for a waiting form.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_prompt_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
@@ -437,7 +471,9 @@ The causes include: the user closed or deleted the focused control; it went away
 dismissed, a shell tab exited); or Farhelm selected the next session after a Delete, including a Delete from the command
 line or by an agent, whose terminal then takes the rest of the user's typing. When a shell tab exits on its own while
 the user types in it, the nearest earlier surviving tab takes focus, or the session's main terminal if there is none. In
-a directly integrated agent's session, its surface is home in place of the terminal (R-Y35VV).
+a directly integrated agent's session, its surface is home in place of the terminal (R-Y35VV). When an approval card
+that holds focus goes away, or a layer opened from a focused card control closes after that card has gone, focus goes
+where R-613A0 and R-EN4P4 say instead.
 
 Accepted gap: because focus returns home on its own, a key the user presses then can occasionally land in a terminal
 unexpectedly. That is accepted in exchange for never having to click back into the terminal. It covers new presses only,
@@ -447,6 +483,8 @@ focus back is a possible later mitigation, not a rule.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::denying_in_add_host_returns_to_the_page_even_with_another_card_waiting,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_never_returns_to_the_interrupted_sessions_replace_answer,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_removal_pushed_from_elsewhere_selects_the_next_session_whose_terminal_takes_focus,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_control_that_vanishes_reaches_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_key_held_on_a_control_an_update_takes_away_reaches_nothing,
@@ -502,16 +540,24 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::choosing_a_session_
 
 ### R-613A0: Choosing a waiting request keeps the keyboard on it
 
-The control is the card's Copy ID button, which every card has, so another Enter answers nothing, and it is in view. A
-request that opens because another one was answered or withdrawn takes no focus (R-GF2M4). Why: the chosen header goes
-away, and focus would otherwise go home to a terminal, which takes the next Tab or Enter (R-S0XCJ, R-Y35VV).
+Every card has Copy ID. It comes into view and another Enter answers nothing. When the focused card goes away, focus
+carries on whether it was answered from the keyboard, expired or was withdrawn, but only if the user's last press was a
+key. Choosing a waiting request moves focus to its card only if its header held focus, with a key or a click alike.
+
+When focus does not move to another card, and on Escape, it returns to where it was before it went to the cards, or to a
+safe control or home when that is gone or destructive, never to a destructive one (R-EN4P4). Without the move to Copy
+ID, focus could go home to a terminal, which takes the next Tab or Enter (R-S0XCJ, R-Y35VV), and the user would have to
+find the next card again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_focused_header_over_a_dialog_takes_focus_to_copy_id,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::keyboard_focus_follows_waiting_cards_until_the_queue_empties,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::clicking_a_header_from_deny_returns_to_the_dialog,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_a_chosen_header_scrolls_to_the_focused_control,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_chosen_header_scrolls_nothing_when_the_focused_control_shows,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_that_opens_by_itself_takes_no_focus,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::arrivals_and_mouse_answers_never_focus_a_card,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_region_that_scrolls_again_starts_at_its_top
 
 ### R-YNKQ8: Confirmations the user asked for start on the confirming button
@@ -575,9 +621,11 @@ review
 Why: so a double tap cannot interrupt an agent in its terminal.
 
 Cancelling voice dictation with Escape arms the same guard as closing the last dialog or menu. This also protects a
-directly integrated agent from an accidental retraction or interrupt.
+directly integrated agent from an accidental retraction or interrupt. Leaving an approval card with Escape while no
+dialog or menu is open arms the same guard (R-P1QYF).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_guard_survives_modifier_release,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
@@ -585,9 +633,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_an
 
 ### R-RPNXY: Escape closes one layer at a time
 
-The half-second guard of R-REG31 applies only once the last one has closed.
+The half-second guard of R-REG31 applies only once no dialog or menu is open. Over an open one, the first Escape leaves
+the card, its held repeats do nothing, and a fresh second one closes the dialog or menu.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_closes_one_list_and_keeps_the_launcher
 
 ### R-M8STH: Escape on a header question returns to the terminal
@@ -601,15 +651,21 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 
 ### R-FSJA7: A modal dialog keeps Tab inside
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::cards_beside_a_raised_dialog_stay_usable
 
 ### R-1Q5TH: The page behind a modal dialog is inert
+
+While the raised tunnel warning is open, cards beside it still take clicks (R-JTDP4), but the shortcut does nothing, so
+it cannot put the keyboard on something behind the warning.
 
 The UI is behind here (R-R42A3): while a layer opened over the raised tunnel warning is up, the approval cards are not
 usable (R-PB8A8).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_approval_shortcut_stops_at_the_tunnel_warning,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_screen_readers_press_on_the_page_behind_a_dialog_does_nothing,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog
 
