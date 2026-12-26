@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [pending] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [in-flight 7a629e] `menu-escape-focus-and-waiting-forms.md` — Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
-- [complete] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
+- [landing b45b95] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
 - [in-flight fc3f9a] `chat-restart-and-helper-cleanup.md` — Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps. (after `keep-typed-messages.md`)
 - [in-flight a3073a] `chat-malformed-requests-and-transcript.md` — Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
