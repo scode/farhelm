@@ -2,6 +2,7 @@
 //! agent's side line by line and checks what the driver sends and what it
 //! shows. The driver does no I/O, so nothing here waits on anything.
 
+use farhelm_proto::direct_agent::queued_prompt_bytes;
 use farhelm_proto::direct_agent::{
     DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PermissionRequest,
     StopReason, ToolBody, ToolLocation, ToolOutcome, diff_common_lines, layout_lines,
@@ -475,7 +476,7 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
         text: "fix the build".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
-        prompt_id: None,
+        prompt_id: Some(agent.driver.initial_id.clone()),
     }));
 }
 
@@ -11468,15 +11469,11 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
     assert!(!sent.contains("app-id"), "an ID reached the agent: {sent}");
 }
 
-/// Why: no app sent a launch's first prompt, and the agent replays a
-/// loaded conversation without the IDs it was never given. An ID made up
-/// for either would only look like some prompt an app is waiting for, so
-/// both stay without one and settle nothing (R-A70GF).
-///
-/// Specified: a launch's initial prompt is echoed with no ID, and so is
-/// every prompt a `session/load` replays.
+/// A launch prompt needs an ID even before an app has attached, so a
+/// later stop can name it. A session/load replay can never supply the
+/// original IDs since they never went to the agent.
 #[test]
-fn launch_and_replayed_prompts_carry_no_id() {
+fn only_replayed_prompts_carry_no_id() {
     let echoes = |agent: &Agent| -> Vec<(String, Option<String>)> {
         agent
             .events
@@ -11494,7 +11491,13 @@ fn launch_and_replayed_prompts_carry_no_id() {
         ..plan()
     });
     launch.open(json!({}), json!({}));
-    assert_eq!(echoes(&launch), [("fix the build".to_string(), None)]);
+    assert_eq!(
+        echoes(&launch),
+        [(
+            "fix the build".to_string(),
+            Some(launch.driver.initial_id.clone())
+        )]
+    );
 
     let mut load = Agent::new(continuing(false));
     load.begin();

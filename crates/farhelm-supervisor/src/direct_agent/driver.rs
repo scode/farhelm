@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 9, so frozen like them: a field is
+/// Part of checkpoint formats 1 to 10, so frozen like them: a field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,6 +182,9 @@ impl OutboundKind {
 pub(crate) struct Outbound {
     pub(crate) bytes: Vec<u8>,
     pub(crate) kind: OutboundKind,
+    /// Pairs the write-ahead intent with the driver's evidence. Kept
+    /// outside the bytes because this ID never goes to the agent.
+    pub(crate) prompt_id: Option<String>,
 }
 
 /// The observation time supplied to one driver step and what it produced, in order.
@@ -219,6 +222,11 @@ pub(crate) struct Effects {
     /// It reaches viewers as the step's live queue update on their existing
     /// attachment (`CONTRACT.md`, R-ZE9PQ).
     pub(crate) queue_removed: bool,
+    /// Prompt dispositions are independent of display events. Several
+    /// older prompts can be proved read by a single reply.
+    pub(crate) read_prompts: Vec<String>,
+    pub(crate) taken_back: Option<String>,
+    pub(crate) dropped_prompts: Vec<String>,
     /// The agent broke the protocol so that nothing more can safely be said
     /// to it, and why, for the run's error. The runtime treats its output
     /// as closed from here on: it writes nothing more, reads nothing more,
@@ -301,6 +309,9 @@ impl Effects {
             rehydrate,
             fresh_transcript,
             queue_removed,
+            read_prompts,
+            taken_back,
+            dropped_prompts,
             protocol_broken,
         } = self;
         outbound.is_empty()
@@ -308,6 +319,9 @@ impl Effects {
             && rehydrate.is_none()
             && !fresh_transcript
             && !queue_removed
+            && read_prompts.is_empty()
+            && taken_back.is_none()
+            && dropped_prompts.is_empty()
             && protocol_broken.is_none()
     }
 
@@ -318,7 +332,11 @@ impl Effects {
     pub(crate) fn send(&mut self, kind: OutboundKind, message: &serde_json::Value) {
         let mut bytes = serde_json::to_vec(message).expect("a JSON value always encodes");
         bytes.push(b'\n');
-        self.outbound.push(Outbound { bytes, kind });
+        self.outbound.push(Outbound {
+            bytes,
+            kind,
+            prompt_id: None,
+        });
     }
 
     pub(crate) fn notice(&mut self, kind: farhelm_proto::direct_agent::NoticeKind, text: String) {
@@ -504,6 +522,30 @@ pub(crate) trait DirectAgentDriver: Send {
     /// reports them, deferred agent output or not, so this step is not
     /// admitted against [`Self::step_bound`] (`CONTRACT.md`, R-PS4ZX).
     fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects);
+
+    /// A fresh run has a random tag supplied at construction. Older
+    /// checkpoints need the host's identity instead.
+    fn prompt_ledger(&self) -> String;
+
+    /// The host confirmed the whole message was written. Output up to
+    /// `ignore_through` may predate the write (e.g. on adoption). While
+    /// output is deferred the boundary stays unknown until replay starts.
+    fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>);
+
+    /// Date any writes acknowledged while output was deferred. The host
+    /// sampled `end` after those writes, before we resumed reading.
+    fn on_replay_start(&mut self, end: u64);
+
+    /// Stop looking for a reply once delivery proved impossible.
+    fn forget_prompt(&mut self, id: &str);
+
+    /// Supply the runtime's identities to a restored driver. An older
+    /// checkpoint had no IDs on the launch or on some queued prompts.
+    /// Refuse conflicting IDs before the driver can send or retract
+    /// somebody else's waiting prompt.
+    fn restore_prompts(&mut self, restored: &mut super::checkpoint::Restored)
+    -> Result<(), String>;
+
     /// The most any one step of this driver adds to the write-ahead record:
     /// [`Self::begin`], [`Self::on_line`], [`Self::on_input`],
     /// [`Self::on_gap`] or [`Self::on_dropped`], whatever state the driver

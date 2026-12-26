@@ -62,9 +62,9 @@ than a grid is R-HJEGZ.
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
-- R-QEZRK: Every prompt an app sends carries an ID the app makes, unique across apps and sends. The supervisor returns
-  it unchanged on the held prompt, the `UserPrompt` and a refusal, never gives it to the agent, and doesn't check it for
-  repeats.
+- R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's,
+  the supervisor. The supervisor returns it unchanged on the held prompt, the `UserPrompt` and a refusal (older
+  prompts and replay in detail), refuses an ID still in its record and never gives the ID to the agent.
 
 **Decoding and bounds**
 
@@ -351,17 +351,18 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_vie
 
 ### R-QEZRK: A prompt's ID
 
-The ID is required on the send input and bounded like every identifier (R-77XBE). It is absent on a launch's first
-prompt, on `session/load` history and on a prompt saved before IDs. A prompt from another agent gets one from the
-supervisor. It counts toward the queue's measure (R-7KWMV). It is not the held prompt's `id`, which the supervisor
-assigns and changes (R-ACCKR) and which a retraction quotes. Nothing is ever resent (R-PXT0D), so a repeated ID is not
-looked for.
+The ID is required on the send input, unique across apps and sends and bounded like every identifier (R-77XBE).
+It counts toward the queue's measure (R-7KWMV). It is absent on `session/load` history and on transcript rows saved
+without one. For a waiting prompt saved without one the supervisor derives an ID (R-AE47K) and includes it in the
+echo, leaving the queue listing and measure unchanged. A retraction quotes the separate queue `id`, which the
+supervisor assigns afresh on a rebuild (R-ACCKR). A duplicate check covers only the prompt record. Nothing is
+resent (R-PXT0D).
 
 enforced_by:
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_held_prompt_is_measured_as_the_checkpoint_encodes_it,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_and_replayed_prompts_carry_no_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::only_replayed_prompts_carry_no_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_keeps_its_id,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,

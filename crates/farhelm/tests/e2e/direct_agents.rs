@@ -614,17 +614,7 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     let text = fresh.text(3);
     assert!(!text.contains("first-answer"), "{text}");
 
-    fresh
-        .input(
-            3,
-            &DirectAgentInput::SendPrompt {
-                text: "text after-clear".to_string(),
-                attachments: Vec::new(),
-                recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
-            },
-        )
-        .await;
+    fresh.input(3, &prompt_input("text after-clear", &[])).await;
     fresh
         .until("the new conversation's answer", |viewer| {
             said(viewer.on(3)).contains("after-clear")
@@ -700,17 +690,7 @@ async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
     fresh.attach(&session.id, 6).await;
     let text = fresh.text(6);
     assert!(!text.contains("first-answer"), "{text}");
-    fresh
-        .input(
-            6,
-            &DirectAgentInput::SendPrompt {
-                text: "text after-clear".to_string(),
-                attachments: Vec::new(),
-                recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
-            },
-        )
-        .await;
+    fresh.input(6, &prompt_input("text after-clear", &[])).await;
     fresh
         .until("the new conversation's answer", |viewer| {
             said(viewer.on(6)).contains("after-clear")
@@ -1144,15 +1124,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
 
     let before = viewer.on(2).len();
     viewer
-        .input(
-            2,
-            &DirectAgentInput::SendPrompt {
-                text: "text after-the-switch".to_string(),
-                attachments: Vec::new(),
-                recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
-            },
-        )
+        .input(2, &prompt_input("text after-the-switch", &[]))
         .await;
     viewer
         .until("the second turn's end", |viewer| {
@@ -1214,12 +1186,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
     viewer
         .input(
             2,
-            &DirectAgentInput::SendPrompt {
-                text: format!("text third-held\nawait {}", gate.display()),
-                attachments: Vec::new(),
-                recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
-            },
+            &prompt_input(&format!("text third-held\nawait {}", gate.display()), &[]),
         )
         .await;
     viewer
@@ -1481,7 +1448,9 @@ fn warnings(events: &[DirectAgentOutput]) -> Vec<&str> {
 }
 
 /// A viewer's prompt of `text` with `attachments` (host paths, as the
-/// desktop app sends them once uploaded).
+/// desktop app sends them once uploaded). Use a distinct first line per
+/// send in a session. The queue tests use it to predict the sender's ID,
+/// so a repeated first line can turn a queue test into a duplicate-ID test (R-QEZRK).
 fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: text.to_string(),

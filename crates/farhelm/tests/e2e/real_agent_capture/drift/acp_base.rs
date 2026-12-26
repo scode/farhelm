@@ -398,6 +398,7 @@ pub(super) async fn attach(
 }
 
 /// Send through the attached viewer so the supervisor owns checkpointing and delivery.
+/// Mint the ID here so repeated probe text still denotes separate sends (R-QEZRK).
 pub(super) async fn prompt(viewer: &mut DirectViewer, text: &str) -> DriftResult {
     viewer
         .try_input(
@@ -406,7 +407,7 @@ pub(super) async fn prompt(viewer: &mut DirectViewer, text: &str) -> DriftResult
                 text: text.into(),
                 attachments: vec![],
                 recordings: Vec::new(),
-                prompt_id: "prompt-1".to_string(),
+                prompt_id: uuid::Uuid::new_v4().to_string(),
             },
             LOOKUP_LIMIT,
         )

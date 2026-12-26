@@ -286,8 +286,8 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         recordings: Vec<PromptRecording>,
         /// The ID the prompt was sent with ([`DirectAgentInput::SendPrompt`]), or the supervisor's own for a prompt
-        /// from another agent. Absent for a launch's first prompt, for history a load replays (the agent never saw
-        /// the ID, so it can't give it back) and for a prompt recorded by a build from before prompts had IDs.
+        /// from another agent or at launch. A replay cannot give the ID back because the agent never saw it.
+        /// Older builds also recorded some prompts without IDs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_id: Option<String>,
     },
@@ -1220,8 +1220,7 @@ pub enum DirectAgentInput {
         recordings: Vec<PromptRecording>,
         /// The sender's name for this prompt, unique across apps and sends: the desktop app makes a random UUID for
         /// each. The supervisor returns it unchanged in every answer about the prompt and never gives it to the
-        /// agent. It doesn't look for repeats, since nothing is ever sent twice (R-PXT0D). Required: a viewer that
-        /// left it out could not tell what became of its prompt.
+        /// agent. It refuses an ID still in the prompt record (R-QEZRK).
         prompt_id: String,
     },
     /// Stop the one thing the viewer was shown. Nothing happens, and nothing is said, when it is already over: what

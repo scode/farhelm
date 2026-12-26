@@ -125,8 +125,8 @@ report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/serv
 - R-ZD519: (Dormant) Delivery to a terminal agent is one bracketed paste then the submit bytes, as two confirmed sends
   without taking over a viewer, and is refused unless the emulator has caught up with its host and records bracketed
   paste on.
-- R-E4NJS: (Dormant) Prompts have no receipt store or idempotency key, and those typed into a terminal no queue; a lost
-  or failed reply may follow partial or complete input, so a retry is a new send.
+- R-E4NJS: (Dormant) Agent-requested prompts have no receipt store or idempotency key, and those typed into a terminal
+  no queue. A lost or failed reply may follow partial or complete input, so a retry is a new send.
 - R-76E2N: The supervisor checks status for agent-requested prompts and never gates attached-client typing on status.
   The desktop app separately checks status before typing a voice prompt (R-D30DP) or an uploaded file's path (R-FSQB0).
 
@@ -476,7 +476,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_promp
 
 A directly integrated agent's runtime does queue a prompt behind a running turn when its agent takes no prompt mid-turn
 or R-S4ME6 holds it, and while its session starts or a conversation clear runs (R-D4659, R-BWGME), but that queue is the
-agent's next turns, not a delivery receipt: a retry is still a new prompt.
+agent's next turns. The runtime records what became of a prompt for viewers (R-ACCKR). Each delivery here gets a new
+ID, so a retry is still a new prompt.
 
 enforced_by: review
 

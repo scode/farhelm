@@ -37,6 +37,7 @@ pub(crate) mod acp;
 pub(crate) mod antigravity;
 pub(crate) mod checkpoint;
 pub(crate) mod driver;
+pub(crate) mod prompts;
 pub(crate) mod runtime;
 pub(crate) mod transcript;
 
@@ -51,7 +52,7 @@ use driver::{DirectAgentDriver, LaunchPlan};
 
 pub(crate) use runtime::{CoreInstall, DirectAgentHandle, DirectEventBatch, DirectStatus};
 
-/// The protocol name checkpoints (formats 1 to 9) record for the ACP
+/// The protocol name checkpoints (formats 1 to 10) record for the ACP
 /// driver.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 

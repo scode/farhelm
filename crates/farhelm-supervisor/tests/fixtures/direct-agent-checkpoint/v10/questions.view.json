@@ -1,0 +1,202 @@
+{
+  "snapshot": {
+    "meta": {
+      "mid_turn_prompts": true
+    },
+    "pending_permissions": [
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "requested_at_ms": 8,
+        "title": "cargo test",
+        "tool_call": "c0123456789abcdef-1"
+      }
+    ],
+    "pending_questions": [
+      {
+        "description": "Used for the reports page.",
+        "fields": [
+          {
+            "description": "About Format",
+            "id": "f1",
+            "kind": {
+              "default": "o1",
+              "options": [
+                {
+                  "description": "Opens in spreadsheets.",
+                  "id": "o1",
+                  "label": "CSV"
+                },
+                {
+                  "id": "o2",
+                  "label": "None"
+                }
+              ],
+              "t": "choice"
+            },
+            "required": true,
+            "title": "Format"
+          },
+          {
+            "description": "About Extras",
+            "id": "f2",
+            "kind": {
+              "default": [
+                "o2"
+              ],
+              "max_items": 2,
+              "min_items": 1,
+              "options": [
+                {
+                  "description": "Opens in spreadsheets.",
+                  "id": "o1",
+                  "label": "CSV"
+                },
+                {
+                  "id": "o2",
+                  "label": "None"
+                }
+              ],
+              "t": "multi_choice"
+            },
+            "required": false,
+            "title": "Extras"
+          },
+          {
+            "description": "About Contact",
+            "id": "f3",
+            "kind": {
+              "default": "a@b.example",
+              "format": "email",
+              "max_length": 40,
+              "min_length": 3,
+              "t": "text"
+            },
+            "required": false,
+            "title": "Contact"
+          },
+          {
+            "description": "About Compress",
+            "id": "f4",
+            "kind": {
+              "default": false,
+              "t": "boolean"
+            },
+            "required": false,
+            "title": "Compress"
+          },
+          {
+            "description": "About Row limit",
+            "id": "f5",
+            "kind": {
+              "default": 0,
+              "maximum": 9007199254740993,
+              "minimum": -1,
+              "t": "integer"
+            },
+            "required": false,
+            "title": "Row limit"
+          },
+          {
+            "description": "About Scale",
+            "id": "f6",
+            "kind": {
+              "default": 1.25,
+              "maximum": 5.0,
+              "minimum": 0.5,
+              "t": "number"
+            },
+            "required": false,
+            "title": "Scale"
+          }
+        ],
+        "message": "How should the export work?",
+        "request_id": "q0123456789abcdef-1",
+        "requested_at_ms": 7,
+        "title": "Export",
+        "tool_call": "c0123456789abcdef-0"
+      },
+      {
+        "fields": [
+          {
+            "id": "f1",
+            "kind": {
+              "t": "text"
+            },
+            "required": false,
+            "title": "more"
+          }
+        ],
+        "message": "Anything else?",
+        "request_id": "q0123456789abcdef-2"
+      }
+    ],
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "prompt-1",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "started_at_ms": 4,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "id": "c0123456789abcdef-0",
+        "kind": "other",
+        "started_at_ms": 5,
+        "t": "tool_call_started",
+        "title": "Ask the user"
+      },
+      {
+        "message": "Start with the tests?",
+        "outcome": {
+          "t": "declined"
+        },
+        "request_id": "q0123456789abcdef-0",
+        "resolved_at_ms": 6,
+        "t": "question_resolved"
+      },
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "requested_at_ms": 8,
+        "t": "permission_requested",
+        "title": "cargo test",
+        "tool_call": "c0123456789abcdef-1"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 4,
+      "turn": 1,
+      "uncertain": false
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 4, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 8, conversation: None, yolo_latched: false, ended_before_opening: false }"
+}
