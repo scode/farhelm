@@ -6044,6 +6044,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let mismatch_service = service(&harness, backend.clone(), root.path());
+        let before = harness.manager.nudge_revision(mismatch_host);
         let error = mismatch_service
             .plan_update(mismatch_host)
             .await
@@ -6054,6 +6055,13 @@ mod tests {
              of the expected \"identity-old\". Choose Adopt or fix this host's destination first."
         );
         assert!(backend.operations.lock().unwrap().is_empty());
+
+        assert_eq!(harness.manager.nudge_revision(mismatch_host), before);
+        harness
+            .manager
+            .adopt(mismatch_host, "identity-new")
+            .await
+            .unwrap();
 
         let shared = || HostScript {
             identity: Some("shared-identity".to_string()),
@@ -7137,10 +7145,9 @@ mod tests {
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
-    /// A registered host frozen on ownership cannot even start the
-    /// provisioning probes behind Setup, Update or uninstall.
-    #[farhelm_testtrace::test]
-    async fn an_owned_elsewhere_host_refuses_setup_update_and_uninstall() {
+    /// The sessions connection learns about the other owner independently
+    /// of the provisioning probe. Only this hello can put Take over in Hosts.
+    fn ownership_refusal_peer() -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>) {
         use farhelm_proto::io::{FrameReader, FrameWriter, read_hello};
 
         let (client, server) = tokio::io::duplex(4096);
@@ -7169,6 +7176,15 @@ mod tests {
                 .await
                 .unwrap();
         });
+        (client, peer)
+    }
+
+    /// A registered host frozen on ownership cannot even start the
+    /// provisioning probes behind Setup, Update or uninstall. The refusals
+    /// must leave the connection alone so Take over stays available.
+    #[farhelm_testtrace::test]
+    async fn an_owned_elsewhere_host_refuses_setup_update_and_uninstall() {
+        let (client, peer) = ownership_refusal_peer();
         let (builder, host) = FleetBuilder::new()
             .await
             .ssh(
@@ -7187,6 +7203,7 @@ mod tests {
             .await;
         assert!(!state.is_connected());
         peer.await.unwrap();
+        let before = harness.manager.nudge_revision(host);
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
@@ -7218,10 +7235,388 @@ mod tests {
         );
         assert_eq!(backend.probes.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(backend.operations.lock().unwrap().is_empty());
+        assert_eq!(harness.manager.nudge_revision(host), before);
+    }
+
+    /// Both the plan and its final check can be the first to discover another owner.
+    /// Count requests at dispatch, since the actor can combine several before it dials.
+    #[farhelm_testtrace::test]
+    async fn setup_and_update_refresh_once_on_finding_another_owner() {
+        for (setup, confirm) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (builder, host) = FleetBuilder::new()
+                .await
+                .ssh("owner.example", HostScript::default())
+                .await;
+            let harness = builder.start().await;
+            harness.await_refreshed(host).await;
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::absent(root.path().into());
+            let service = service(&harness, backend.clone(), root.path());
+            let probe = || known_ssh_probe("owner.example");
+            if confirm {
+                // Hold the final check so any nudge to register the host
+                // belongs to the baseline, never to the refusal.
+                let probe_id = if setup {
+                    let ProbeResponse::Provisionable { probe_id, .. } =
+                        service.probe(probe()).await.unwrap()
+                    else {
+                        panic!("an absent host should offer setup")
+                    };
+                    probe_id
+                } else {
+                    service.plan_update(host).await.unwrap().probe_id
+                };
+                backend
+                    .block_probe
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let run = if setup {
+                    service.start_add(ordinary_add(probe_id)).await.unwrap()
+                } else {
+                    service
+                        .start_update(host, ProvisionRequest { probe_id })
+                        .await
+                        .unwrap()
+                };
+                assert_eq!(run.host_id, host);
+                tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+                    .await
+                    .expect("confirmed run reached its final check");
+            }
+            let before = harness.manager.nudge_revision(host);
+            report_supervisor_owner(&backend, root.path(), Some("owned-installation"));
+            let message = if confirm {
+                backend.release.notify_one();
+                let failed = wait_finished(&service, host).await;
+                assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+                failed.message.unwrap()
+            } else if setup {
+                service.probe(probe()).await.unwrap_err().to_string()
+            } else {
+                refused_update(service.plan_update_for_ui(host).await.unwrap_err())
+            };
+            assert!(message.contains("Take over"), "{message}");
+            assert_eq!(
+                harness.manager.nudge_revision(host),
+                before + 1,
+                "setup={setup}, confirm={confirm}"
+            );
+            assert!(backend.operations.lock().unwrap().is_empty());
+        }
+    }
+
+    /// An ownership refusal can also reveal that this address now reaches another entry's machine.
+    /// Update prompts a new hello. Only an unclaimed replacement can be adopted, so the connection
+    /// must name the other entry when it holds that identity, even though another helm owns the peer.
+    #[farhelm_testtrace::test]
+    async fn an_update_refresh_checks_for_a_duplicate_before_offering_adopt_on_an_owner_refusal() {
+        for claimed in [true, false] {
+            let sibling_identity = if claimed {
+                "owned-installation"
+            } else {
+                "unrelated"
+            };
+            let (builder, host) = FleetBuilder::new()
+                .await
+                .ssh(
+                    "old.example",
+                    HostScript {
+                        identity: Some("original".into()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let (builder, sibling) = builder
+                .ssh(
+                    "sibling.example",
+                    HostScript {
+                        identity: Some(sibling_identity.into()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let harness = builder.start().await;
+            harness.await_refreshed_as(host, "original", 0).await;
+            harness
+                .await_refreshed_as(sibling, sibling_identity, 0)
+                .await;
+
+            // Keep the original connection up. Only Update's refresh should reach this peer.
+            let (client, peer) = ownership_refusal_peer();
+            harness
+                .fleet
+                .edit(host, |script| script.peer = Some(client));
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::supervisor(root.path().into());
+            report_supervisor_owner(&backend, root.path(), Some("owned-installation"));
+            let service = service(&harness, backend, root.path());
+            let refusal = refused_update(service.plan_update_for_ui(host).await.unwrap_err());
+            assert!(refusal.contains("ab12"), "{refusal}");
+            let settled = harness
+                .await_state(host, |state| {
+                    matches!(
+                        state,
+                        HostState::Duplicate { .. }
+                            | HostState::IdentityMismatch { .. }
+                            | HostState::OwnedElsewhere { .. }
+                    )
+                })
+                .await;
+            peer.await.unwrap();
+            let expected = if claimed {
+                HostState::Duplicate {
+                    twin: sibling,
+                    identity: "owned-installation".into(),
+                }
+            } else {
+                HostState::IdentityMismatch {
+                    recorded: "original".into(),
+                    reported: "owned-installation".into(),
+                }
+            };
+            assert_eq!(settled, expected);
+            let rows = harness.store.list_hosts().await.unwrap();
+            let row = rows.iter().find(|row| row.id == host).unwrap();
+            assert_eq!(row.host_identity.as_deref(), Some("original"));
+        }
+    }
+
+    /// The connection can make an offer while Update is still probing.
+    /// Keep it usable even if the probe got a different answer.
+    #[farhelm_testtrace::test]
+    async fn a_late_refusal_keeps_the_connections_offer() {
+        for (owned, probe_found_owner) in
+            [(false, false), (true, true), (false, true), (true, false)]
+        {
+            // An owner refusal from a different installation would offer Adopt first.
+            let identity = if owned { "owned-installation" } else { "old" };
+            let (builder, host) = FleetBuilder::new()
+                .await
+                .ssh(
+                    "race.example",
+                    HostScript {
+                        identity: Some(identity.into()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let harness = builder.start().await;
+            harness.await_refreshed_as(host, identity, 0).await;
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::supervisor(root.path().into());
+            if probe_found_owner {
+                report_supervisor_owner(&backend, root.path(), Some(identity));
+            }
+            backend
+                .block_probe
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let service = service(&harness, backend.clone(), root.path());
+            let checking = tokio::spawn(async move { service.plan_update_for_ui(host).await });
+            tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+                .await
+                .expect("Update reached the live probe");
+            let peer = if owned {
+                let (client, peer) = ownership_refusal_peer();
+                harness
+                    .fleet
+                    .edit(host, |script| script.peer = Some(client));
+                Some(peer)
+            } else {
+                harness.fleet.edit(host, |script| {
+                    script.identity = Some("test-identity".into())
+                });
+                None
+            };
+            harness.fleet.kill_connection(host);
+            let offered = |state: &HostState| {
+                if owned {
+                    matches!(state, HostState::OwnedElsewhere { .. })
+                } else {
+                    matches!(state, HostState::IdentityMismatch { .. })
+                }
+            };
+            harness.await_state(host, offered).await;
+            if let Some(peer) = peer {
+                peer.await.unwrap();
+            }
+            let before = harness.manager.nudge_revision(host);
+            backend.release.notify_one();
+            let message = refused_update(checking.await.unwrap().unwrap_err());
+            assert!(
+                message.contains(if probe_found_owner {
+                    "Take over"
+                } else {
+                    "Adopt"
+                }),
+                "{message}"
+            );
+            assert_eq!(harness.manager.nudge_revision(host), before);
+            assert!(offered(&harness.manager.state(host).unwrap()));
+            if !owned {
+                harness.manager.adopt(host, "test-identity").await.unwrap();
+            }
+        }
+    }
+
+    /// The downgrade refusal must still name both versions when it is a
+    /// replacement machine that runs the newer release. The identity change
+    /// should prompt one refresh whichever check found it.
+    #[farhelm_testtrace::test]
+    async fn a_newer_replacement_still_prompts_a_connection_refresh() {
+        for confirm in [false, true] {
+            let (harness, host, root, backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+            let plan = if confirm {
+                Some(service.plan_update(host).await.unwrap())
+            } else {
+                None
+            };
+            *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::Supervisor {
+                database_schema: None,
+                build_version: "3.0.0".into(),
+                host_identity: Some("replacement".into()),
+                dial_farhelm: root.path().join("lib/farhelm"),
+                dial_state_dir: Some(root.path().join("state")),
+            }));
+            let before = harness.manager.nudge_revision(host);
+            let refusal = if let Some(plan) = plan {
+                service
+                    .start_update(
+                        host,
+                        ProvisionRequest {
+                            probe_id: plan.probe_id,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let failed = wait_finished(&service, host).await;
+                assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+                failed.message.unwrap()
+            } else {
+                refused_update(service.plan_update(host).await.unwrap_err())
+            };
+            assert!(
+                refusal.contains("3.0.0") && refusal.contains("2.0.0"),
+                "{refusal}"
+            );
+            assert_eq!(harness.manager.nudge_revision(host), before + 1);
+            assert!(backend.operations.lock().unwrap().is_empty());
+        }
+    }
+
+    /// A working connection can survive a change at the address. The final
+    /// probe of an automatic Update must leave it up even when that probe is
+    /// the first to discover the replacement or the other owner.
+    #[farhelm_testtrace::test]
+    async fn automatic_confirmation_leaves_the_sessions_connection_alone() {
+        for owned in [false, true] {
+            let (harness, host, root, backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            harness.state._automatic_updates.stop();
+            *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+            let previous = harness.manager.status(host).unwrap().incarnation;
+            harness
+                .fleet
+                .edit(host, |script| script.build = "1.0.0".into());
+            harness.fleet.kill_connection(host);
+            harness.await_refreshed_after(host, previous).await;
+            let connected = harness.manager.status(host).unwrap();
+            let plan = service.plan_update(host).await.unwrap();
+            if owned {
+                report_supervisor_owner(&backend, root.path(), Some(UNINSTALL_IDENTITY));
+            } else {
+                backend
+                    .repeat_probe
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .identity = Some("replacement".into());
+            }
+            let before = harness.manager.nudge_revision(host);
+            service
+                .start_automatic_update(
+                    host,
+                    connected.entry_uuid,
+                    connected.incarnation,
+                    ProvisionRequest {
+                        probe_id: plan.probe_id,
+                    },
+                    AutomaticAdmission::Scan,
+                )
+                .await
+                .unwrap()
+                .expect("the old build was eligible");
+            let failed = wait_finished(&service, host).await;
+            assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+            let message = failed.message.unwrap();
+            assert!(
+                message.contains(if owned { "Take over" } else { "Adopt" }),
+                "{message}"
+            );
+            assert_eq!(harness.manager.nudge_revision(host), before);
+            assert_eq!(
+                harness.manager.status(host).unwrap().incarnation,
+                connected.incarnation
+            );
+        }
+    }
+
+    /// Retired and Sign-in needed both have no connection. A refusal must
+    /// revive a dead actor but leave a saved wait for the user to resolve.
+    #[farhelm_testtrace::test]
+    async fn a_refusal_revives_a_retired_host_but_keeps_a_saved_sign_in_wait() {
+        let (builder, retired) = FleetBuilder::new()
+            .await
+            .ssh(
+                "retired.example",
+                HostScript {
+                    panic_on_dial: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let (builder, waiting) = builder.ssh("waiting.example", HostScript::default()).await;
+        let row = stored_row(builder.store(), waiting).await;
+        assert!(
+            builder
+                .store()
+                .set_sign_in_needed(waiting, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        let harness = builder.start().await;
+        harness
+            .await_state(waiting, |state| matches!(state, HostState::SignInNeeded))
+            .await;
+        harness
+            .await_state(retired, |state| matches!(state, HostState::Retired { .. }))
+            .await;
+        harness
+            .fleet
+            .edit(retired, |script| script.panic_on_dial = false);
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().into());
+        let service = service(&harness, backend.clone(), root.path());
+        let before = harness.manager.nudge_revision(waiting);
+        for host in [waiting, retired] {
+            report_supervisor_owner(&backend, root.path(), None);
+            assert!(
+                refused_update(service.plan_update(host).await.unwrap_err()).contains("Take over")
+            );
+        }
+        harness.await_refreshed(retired).await;
+        assert_eq!(harness.manager.nudge_revision(waiting), before + 1);
+        assert!(stored_row(&harness.store, waiting).await.sign_in_needed);
+        assert!(matches!(
+            harness.manager.state(waiting),
+            Some(HostState::SignInNeeded)
+        ));
     }
 
     /// UPDATE binds the confirmed mutation to the identity observed during
-    /// planning and refuses a different answer in the final preflight.
+    /// planning. A different answer in the final preflight must refuse the
+    /// run and ask the sessions connection to check for the new identity.
     #[farhelm_testtrace::test]
     async fn confirmed_update_rechecks_identity_before_mutation() {
         let harness = harness().await;
@@ -7262,6 +7657,7 @@ mod tests {
             dial_farhelm: root.path().join("lib/farhelm"),
             dial_state_dir: Some(root.path().join("state")),
         }));
+        let before = harness.manager.nudge_revision(host);
         let accepted = service
             .start_update(
                 host,
@@ -7272,6 +7668,7 @@ mod tests {
             .await
             .unwrap();
         let failed = wait_finished(&service, accepted.host_id).await;
+        assert_eq!(harness.manager.nudge_revision(host), before + 1);
         assert_eq!(failed.status, RunStatus::Failed);
         assert_eq!(
             failed.message.as_deref(),
@@ -8353,7 +8750,8 @@ mod tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// Setup reaches Attach while the new host's sessions connection is already asking. Attachment must preserve
+    /// A refusal and then Attach reach the host while the sessions connection is already asking.
+    /// The refusal must preserve the question so that attachment can still use
     /// that dial, wait past its normal 30-second budget and distinguish answering from cancelling the question.
     #[farhelm_testtrace::test]
     async fn attach_waits_for_the_sessions_question_instead_of_retrying_it() {
@@ -8460,11 +8858,8 @@ mod tests {
             .unwrap();
 
             let root = super::ssh_stand_in::control_root();
-            let mut service = service(
-                &harness,
-                FakeBackend::supervisor(root.path().into()),
-                root.path(),
-            );
+            let backend = FakeBackend::supervisor(root.path().into());
+            let mut service = service(&harness, backend.clone(), root.path());
             let sign_in = Arc::new(crate::ssh_sign_in::SignIn::new(
                 root.path().into(),
                 "/bin/true".into(),
@@ -8473,6 +8868,12 @@ mod tests {
             Arc::get_mut(&mut service).unwrap().setup_sign_in = Some(Arc::new(
                 super::setup_sign_in::SetupSignIn::new(sign_in, "/bin/true".into()),
             ));
+            report_supervisor_owner(&backend, root.path(), None);
+            let before = harness.manager.nudge_revision(host);
+            assert!(
+                refused_update(service.plan_update(host).await.unwrap_err()).contains("Take over")
+            );
+            assert_eq!(harness.manager.nudge_revision(host), before + 1);
             let target = ProvisioningTarget::remote(crate::access::RemoteRoute::Ssh {
                 destination: "setup.example".into(),
                 access: crate::ssh::SshAccessKind::UserConfig,
@@ -8878,7 +9279,8 @@ master.touch()
     ///
     /// Why: planning probes the host exactly as the add probe does, so it can
     /// keep the GUI's channel waiting just as long; see the probe route's test
-    /// above for the watchdog it protects.
+    /// above for the watchdog it protects. The late answer must still
+    /// refresh the connection so Take over can appear after the timeout.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn update_planning_answers_a_stalled_host_within_the_bound() {
         let mut harness = harness().await;
@@ -8897,6 +9299,8 @@ master.touch()
             .await
             .unwrap();
         harness.manager.sync_registry().await.unwrap();
+        harness.await_refreshed(host).await;
+        let before = harness.manager.nudge_revision(host);
         backend
             .block_probe
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -8912,13 +9316,26 @@ master.touch()
         )
         .await;
         assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{text}");
-        assert!(text.contains("nothing was changed"), "{text}");
+        assert!(text.contains("Nothing was changed on the host"), "{text}");
         assert_eq!(
             backend.probes.load(std::sync::atomic::Ordering::SeqCst),
             1,
             "premise: the timeout came from the stalled planning probe"
         );
+        assert_eq!(harness.manager.nudge_revision(host), before);
+        let (client, peer) = ownership_refusal_peer();
+        harness
+            .fleet
+            .edit(host, |script| script.peer = Some(client));
+        report_supervisor_owner(&backend, root.path(), Some("owned-installation"));
         backend.release.notify_one();
+        harness
+            .await_state(host, |state| {
+                matches!(state, HostState::OwnedElsewhere { .. })
+            })
+            .await;
+        peer.await.unwrap();
+        assert_eq!(harness.manager.nudge_revision(host), before + 1);
     }
 
     /// Spec: uninstall's plan request (`POST /api/hosts/{id}/uninstall`
@@ -11774,8 +12191,144 @@ if gate.exists():
         wait_forgotten(&harness, host).await;
     }
 
-    /// Automatic updates leave a host alone after a failed Uninstall until the
-    /// user starts something else there.
+    /// The reconnect after Adopt can finish while the pause still holds.
+    /// Removing that pause must wake a second scan, while leaving a failed
+    /// Update in place must publish nothing.
+    #[farhelm_testtrace::test]
+    async fn ending_the_failed_uninstall_pause_wakes_a_scan() {
+        let (harness, host, _root, _backend, service) = uninstall_fixture(Vec::new(), false).await;
+        // Isolate the progress change from any feed bumps by the reconnect itself.
+        harness.state._automatic_updates.stop();
+        harness.manager.shutdown_and_wait().await;
+        let feed = harness.manager.events().subscribe();
+        for operation in [
+            ProvisioningOperation::Update,
+            ProvisioningOperation::Uninstall,
+        ] {
+            service
+                .insert_run_for_test(ProvisioningView {
+                    run_id: Some("previous".into()),
+                    operation: Some(operation),
+                    status: RunStatus::Failed,
+                    ..ProvisioningView::idle(host)
+                })
+                .await;
+            let before = *feed.borrow();
+            service.clear_failed_uninstall_on_adopt(host).await;
+            assert_eq!(
+                *feed.borrow(),
+                before + u64::from(operation == ProvisioningOperation::Uninstall)
+            );
+        }
+    }
+
+    /// The user may still be trying to remove the old installation after a
+    /// discovery, Retry or edit. Only accepting its replacement should end the
+    /// pause. Adopt must leave unrelated failures visible for diagnosis.
+    #[farhelm_testtrace::test]
+    async fn adopt_ends_only_the_failed_uninstall_pause() {
+        for operation in [
+            ProvisioningOperation::Uninstall,
+            ProvisioningOperation::Update,
+            ProvisioningOperation::Add,
+        ] {
+            let (harness, host, root, backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            harness.state._automatic_updates.stop();
+            let state = Arc::new(AppState::with_provisioning(
+                Arc::clone(&harness.manager),
+                harness.store.clone(),
+                Arc::clone(&service),
+            ));
+            state._automatic_updates.stop();
+            service
+                .insert_run_for_test(ProvisioningView {
+                    run_id: Some("previous".into()),
+                    operation: Some(operation),
+                    status: RunStatus::Failed,
+                    ..ProvisioningView::idle(host)
+                })
+                .await;
+            if operation == ProvisioningOperation::Uninstall {
+                let incarnation = || harness.manager.status(host).unwrap().incarnation;
+                let before = incarnation();
+                let result = service
+                    .probe(known_ssh_probe("uninstall.example"))
+                    .await
+                    .unwrap();
+                assert!(matches!(result, ProbeResponse::Discovered{host_id,..} if host_id == host));
+                harness.await_refreshed_after(host, before).await;
+                assert!(service.memory.lock().await.yields_to_user(host));
+
+                let before = incarnation();
+                assert!(harness.manager.retry_now(host).await.unwrap());
+                harness.await_refreshed_after(host, before).await;
+                assert!(service.memory.lock().await.yields_to_user(host));
+
+                let before = incarnation();
+                let response = crate::hosts::set_destination(
+                    State(Arc::clone(&state)),
+                    AxPath(host),
+                    axum::Json(
+                        serde_json::from_value(serde_json::json!({"ssh":"edited.example"}))
+                            .unwrap(),
+                    ),
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::OK);
+                harness.await_refreshed_after(host, before).await;
+                assert!(service.memory.lock().await.yields_to_user(host));
+            }
+            assert_eq!(
+                service.view(host).await.unwrap().run_id.as_deref(),
+                Some("previous")
+            );
+            harness.fleet.edit(host, |script| {
+                script.identity = Some("replacement".into());
+                script.build = "1.0.0".into();
+            });
+            harness.fleet.kill_connection(host);
+            harness
+                .await_state(host, |state| {
+                    matches!(state, HostState::IdentityMismatch { .. })
+                })
+                .await;
+            let response = crate::hosts::adopt_host(
+                State(state),
+                AxPath(host),
+                axum::Json(crate::hosts::AdoptReq {
+                    reported: "replacement".into(),
+                }),
+            )
+            .await
+            .into_response();
+            assert_eq!(response.status(), StatusCode::OK);
+            harness.await_refreshed_as(host, "replacement", 0).await;
+            let retained = service.view(host).await.unwrap();
+            if operation == ProvisioningOperation::Uninstall {
+                assert!(retained.run_id.is_none());
+                // Stop the scan at planning so admission is visible without
+                // installing anything or changing the connection a second time.
+                *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+                report_supervisor_owner(&backend, root.path(), None);
+                service
+                    .scan_automatic_updates(&mut HashMap::new())
+                    .await
+                    .unwrap();
+                assert!(
+                    !probe_unused(&backend),
+                    "the replacement is eligible for automatic Update"
+                );
+            } else {
+                assert_eq!(retained.run_id.as_deref(), Some("previous"));
+                assert_eq!(retained.operation, Some(operation));
+                assert_eq!(retained.status, RunStatus::Failed);
+            }
+        }
+    }
+
+    /// On the same installation, automatic updates leave a host alone after
+    /// a failed Uninstall until the user starts something else there.
     ///
     /// Why it matters: a failed Uninstall has often removed part of the
     /// installation already. The host still answers with its old build, so the
@@ -15819,7 +16372,19 @@ if gate.exists():
             crate::store::FirstContactOutcome::Recorded,
             "the fixture must store its original identity before planning"
         );
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("recorded-identity".into())
+        });
         harness.manager.sync_registry().await.unwrap();
+        harness
+            .await_refreshed_as(host, "recorded-identity", 0)
+            .await;
+        // Only the next hello sees the change. The refusal must prompt
+        // that hello without a manual Retry or a broken connection.
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("reported-identity".into())
+        });
+        let before = harness.manager.nudge_revision(host);
         let backend = FakeBackend::supervisor(root.path().to_path_buf());
         *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::Supervisor {
             database_schema: None,
@@ -15839,6 +16404,12 @@ if gate.exists():
              instead of the expected \"recorded-identity\". Choose Adopt or fix this host's \
              destination first."
         );
+        assert_eq!(harness.manager.nudge_revision(host), before + 1);
+        harness
+            .await_state(host, |state| {
+                matches!(state, HostState::IdentityMismatch { .. })
+            })
+            .await;
     }
 
     /// UPDATE on the local row is refused for EVERY local row, before any

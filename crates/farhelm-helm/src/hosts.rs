@@ -2216,7 +2216,8 @@ pub(crate) struct AdoptReq {
 }
 
 /// `POST /api/hosts/{id}/adopt` — accept the identity a mismatched host is
-/// reporting, purging the superseded identity's cached sessions.
+/// reporting, purging the superseded identity's cached sessions and ending
+/// any automatic-update pause left by its failed uninstall.
 ///
 /// The user-decision half of R-NEN0F's never-silently-merge rule: the helm
 /// refuses to merge two installs on its own, and this is the explicit
@@ -2250,7 +2251,14 @@ pub(crate) async fn adopt_host(
     // nudges its actor; the HTTP router owns both so a dropped request cannot
     // stop between them and leave the host stuck on a mismatch it already adopted.
     match state.manager.adopt(host, &req.reported).await {
-        Ok(()) => axum::Json(serde_json::json!({})).into_response(),
+        Ok(()) => {
+            // The router owns this last step too, even if the caller left during adoption.
+            state
+                .provisioning
+                .clear_failed_uninstall_on_adopt(host)
+                .await;
+            axum::Json(serde_json::json!({})).into_response()
+        }
         Err(e) => http_error(e),
     }
 }

@@ -82,7 +82,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds, hosts running a development
   build, hosts on another protocol version that this helm hasn't connected to with the entry's current connection
   settings, that report another identity than the entry records, or that this helm knows another helm manages and, until
-  Farhelm restarts, hosts whose latest run is a failed Uninstall; busy hosts are reconsidered when their work finishes.
+  Farhelm restarts or a new identity is adopted, hosts whose latest run is a failed Uninstall; busy hosts are
+  reconsidered when their work finishes.
 - R-6WP69: Automatic update progress and failure are the ordinary Update progress and failure in Hosts; there is no
   separate automatic failure surface.
 - R-ZXJSR: A failed automatic attempt or planning refusal is not retried until the host's connection incarnation changes
@@ -375,8 +376,9 @@ test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_wake_for_a_newly
 ### R-39HEM: What automatic updates skip
 
 A busy host is reconsidered even if it became busy during planning. A host whose Uninstall failed is skipped until the
-user starts another setup, Update or Uninstall there, so that an automatic update doesn't undo the removal. Retrying the
-connection or editing the host doesn't end the skip.
+user starts another setup, Update or Uninstall there, or adopts a new identity for the host (R-NQMYN), so that an
+automatic update doesn't undo the removal. Retrying the connection, editing the host, or discovering that the old
+installation is still running doesn't end the skip.
 
 On another protocol version, a host says who manages it only if its supervisor has the release that added this, or a
 later one (R-FS03P). So this helm must have connected to the host before, and not have learned since that another helm
@@ -396,6 +398,8 @@ release back. An automatic update of a host that another helm manages can lock t
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals,
 test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_leave_a_host_alone_after_a_failed_uninstall,
+test:crates/farhelm-helm/src/provisioning.rs::adopt_ends_only_the_failed_uninstall_pause,
+test:crates/farhelm-helm/src/provisioning.rs::ending_the_failed_uninstall_pause_wakes_a_scan,
 test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading,
 test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_failed_uninstall_after_a_shared_answer_keeps_automatic_updates_away,
 test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it,

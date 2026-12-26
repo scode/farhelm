@@ -6557,19 +6557,16 @@ impl HostActor {
             Err(error) => {
                 if let Some(refusal) = error.downcast_ref::<crate::client::HelmOwnershipRefused>() {
                     match (&row.host_identity, &refusal.host_identity) {
-                        (Some(recorded), Some(reported)) if reported != recorded => {
-                            return AttemptOutcome::Mismatch {
-                                recorded: recorded.clone(),
-                                reported: reported.clone(),
-                            };
-                        }
                         (Some(recorded), None) => {
                             return AttemptOutcome::Unverified {
                                 recorded: recorded.clone(),
                             };
                         }
-                        (_, Some(host_identity)) => {
-                            if row.host_identity.is_none() {
+                        (recorded, Some(host_identity)) => {
+                            // A refused hello cannot record first contact, but the same duplicate
+                            // check comes before either Adopt or Take over (R-K156Q). Otherwise
+                            // we'd offer to adopt an identity the other entry already holds.
+                            if recorded.as_ref() != Some(host_identity) {
                                 match self
                                     .store
                                     .host_identity_claimant(self.id, host_identity)
@@ -6583,6 +6580,12 @@ impl HostActor {
                                     }
                                     Ok(None) => {}
                                     Err(error) => return failure(row, error),
+                                }
+                                if let Some(recorded) = recorded {
+                                    return AttemptOutcome::Mismatch {
+                                        recorded: recorded.clone(),
+                                        reported: host_identity.clone(),
+                                    };
                                 }
                             }
                             return AttemptOutcome::OwnedElsewhere {
