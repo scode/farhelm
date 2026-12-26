@@ -79808,3 +79808,82 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kqlqvuyvosxv`, bookmark
   `plan/tests-direct-agent/03-table-panning`,
   [#6622](https://github.com/scode/farhelm/pull/6622/changes).
+
+## catch-up-shape-breaches-untested.md
+
+- Outcome: `fix code`
+- Assessment: When you open a session, Farhelm checks that the history arrives in the expected order and shows an error
+  if it does not. Two of those checks could be broken by a later change without anyone noticing. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/view.rs:3114
+  (`snapshot != self.awaiting_snapshot`, so a second snapshot) and view.rs:3604 (end marker while still awaiting the
+  snapshot). tests.rs:5512 covers only an event before the snapshot, and no test expects these errors. Correction: a
+  quiet catch-up ended by the idle bound is not a fault under R-48NJ4. Not verified: No mutation was run. Bucket:
+  `other`. other is right: the shipped code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Two short tests modeled on the existing one: a second snapshot, and an end marker before any
+  snapshot. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `uuoknrlloyop`, bookmark
+  `plan/tests-direct-agent/04-view-tests`,
+  [#6623](https://github.com/scode/farhelm/pull/6623/changes).
+
+## late-paste-test-leaves-read-unanswered.md
+
+- Outcome: `fix code`
+- Assessment: If you paste and then move to another field before the clipboard answers, the paste must not land in the
+  wrong place. The test for this ends one step early, so a mistake that leaves a clipboard read pending could go
+  unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/tests.rs:13298: the last step answers one clipboard read, asserts the text and
+  remounts without asserting that no read is left. The guarded code is `paste_via_kit` at components/text_input.rs:507
+  (focus check and blur revision, 529). Not verified: No mutation was run. Bucket: `other`. other is right: the shipped
+  code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert that no clipboard read is outstanding before the remount. About 5 lines, tests included.
+- Execution: Fixed as decided. Change `uuoknrlloyop`, bookmark
+  `plan/tests-direct-agent/04-view-tests`,
+  [#6623](https://github.com/scode/farhelm/pull/6623/changes).
+
+## recording-clock-test-misses-second-clock.md
+
+- Outcome: `fix code`
+- Assessment: While you record a voice message, the session view and the recording display should share one timer. If a
+  later change made each run its own, the seconds could drift apart and the test meant to catch it would still pass.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/tests.rs:30948 asserts only this view's `clock_handles() == (1, 0)`.
+  ticker.rs:664 `clock_holders` counts one view's holders, while voice/overlay.rs:123-125 takes its own clock in
+  separate keyed state when none is lent (lending is at view.rs about 9987). Not verified: No mutation was run. Bucket:
+  `other`. other is right: the shipped code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Also assert that the total number of one-second clock holders across all views is one, with a
+  small test-only count. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `uuoknrlloyop`, bookmark
+  `plan/tests-direct-agent/04-view-tests`,
+  [#6623](https://github.com/scode/farhelm/pull/6623/changes).
+
+## narrow-heading-test-skips-unfinished-count.md
+
+- Outcome: `fix code`
+- Assessment: When the window is narrow, the heading over an agent's work drops parts in a set order. The test ignores
+  the part that counts unfinished steps, so that part could disappear too early or overlap without the test failing.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/tests/work.rs:854: the third case (881) expects the same states as the second,
+  and text starting with a middle dot is skipped (933). The part is drawn by view.rs `work_title` (6881) with a
+  `-trail-` selector (about 6953) that no test uses. Not verified: No mutation was run. Bucket: `other`. other is right:
+  the shipped code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Record in the existing loop whether the trailing count is visible and assert where it goes. About
+  15 lines, tests included.
+- Execution: Fixed as decided. Change `uuoknrlloyop`, bookmark
+  `plan/tests-direct-agent/04-view-tests`,
+  [#6623](https://github.com/scode/farhelm/pull/6623/changes).

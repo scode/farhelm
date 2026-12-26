@@ -1553,14 +1553,6 @@ consequences.
   permission warning appears or goes, the focused permission choice loses focus, and a template shortcut then sends
   focus to the search box (`launcher/view/escalation.rs:291`; `R-ESBSE`).
 
-- [`catch-up-shape-breaches-untested.md`](catch-up-shape-breaches-untested.md) — Test gap: `R-48NJ4` makes a second
-  snapshot and a replay marker before the snapshot faults (`direct_agent/view.rs:2954`, `:3427`), but tests cover only
-  an event before the snapshot.
-
-- [`late-paste-test-leaves-read-unanswered.md`](late-paste-test-leaves-read-unanswered.md) — Test gap:
-  `a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept` (`direct_agent/tests.rs:12979`) never
-  counts the second clipboard read, so its 'left the editor' step cannot fail.
-
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
   still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).
@@ -1569,17 +1561,9 @@ consequences.
   (`direct_agent/view.rs:4879`) uses the last drawn frame, so in a window below the minimum size Enter can run `/clear`
   with no menu shown, or send the fragment with the menu shown.
 
-- [`recording-clock-test-misses-second-clock.md`](recording-clock-test-misses-second-clock.md) — Test gap:
-  `a_recording_beside_reply_ages_shares_the_one_second_clock` (`direct_agent/tests.rs:30114`) counts only the view's
-  clock handles, not a second one held by the recording.
-
 - [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A prompt sent during a turn
   ends that turn as finished (`send_prompt`), so the work done for the first prompt is headed `Worked for 12s` although
   the agent hasn't answered it.
-
-- [`narrow-heading-test-skips-unfinished-count.md`](narrow-heading-test-skips-unfinished-count.md) — Test gap:
-  `a_narrow_heading_keeps_its_failures_and_copies_everything` (`direct_agent/tests/work.rs:836`) skips the trailing
-  text, so dropping `N unfinished` first would pass (`R-F20D9`).
 
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective

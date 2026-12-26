@@ -333,6 +333,8 @@ stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Once the 
 quiet for 5 s before its end marker is not a fault either: the surface goes live without the marker.
 
 enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream,
+test:tests.rs::a_second_snapshot_restarts_the_stream,
+test:tests.rs::an_end_marker_before_the_snapshot_restarts_the_stream,
 test:tests.rs::undecodable_messages_on_live_attachments_end_in_the_red_band,
 test:tests.rs::undecodable_first_messages_end_in_the_red_band,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_snapshot_that_takes_long_to_arrive_still_attaches,
