@@ -41,9 +41,9 @@ part.
 - R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
   that began working after an unconfirmed click is refused, not stopped.
 - R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
-  tab, and its status is not lost for good (R-CR7XB); the marked bar's Restart/Replace asks once when a session it would
-  replace shows an open terminal tab or has its status lost for good, and otherwise replaces unasked only sessions that
-  show nothing that may still be running, or any other when confirmations are skipped.
+  tab, and its status is not lost for good (R-CR7XB). The marked bar's Restart/Replace asks once before any replacement
+  unless confirmations are skipped. A replacement with open terminal tabs or permanently lost status always asks. Keep
+  the exclusions in R-HEN3Y.
 
 **The terminal across Restart**
 
@@ -280,7 +280,8 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_sessi
 
 ### R-9H18Q: Replace and the marked bar
 
-The marked bar is in the session-list part.
+The marked bar's question names the replacements and explains that each starts fresh and loses the prior session and
+output. R-4B1FS governs the batch, including the exceptions to Skip session confirmations.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,

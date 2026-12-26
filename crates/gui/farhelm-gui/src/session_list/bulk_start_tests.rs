@@ -145,7 +145,8 @@ fn assert_asks(cx: &mut VisualTestContext, title: &str) {
 pub(super) const START_HELP: &str = "Restart when possible, Replace when not\n\n\
                                      Restart can stop background jobs the agent started, even if the agent is idle or \
                                      has exited. It leaves separate terminal tabs running. \
-                                     Replace can also stop background jobs and closes those tabs.";
+                                     Replace can also stop background jobs and closes those tabs. It discards the old \
+                                     session and its output.";
 
 /// The words a Replace row starts with when it closes one tab.
 const CLOSES_ONE_TAB: &str =
@@ -188,6 +189,10 @@ fn cursor_batch(cx: &mut TestAppContext, skip: bool) {
     assert_eq!(hover_help(cx, START_ID).as_deref(), Some(START_HELP));
     test_support::click(cx, START_ID);
     test_support::settle(cx);
+    if !skip {
+        assert_eq!(listed(cx), ["c"]);
+        confirm(cx);
+    }
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/c/replace"]);
     assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
@@ -418,8 +423,9 @@ fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut
 /// confirmations on, a Replace that would end a running agent belongs to its session's own question, and a guard can't
 /// stand in for it: the helm makes the replacement before it removes the source, so a refused removal would leave two
 /// sessions (R-HEN3Y). Specified: with a exited and resumable, b exited and not resumable, and c not resumable with its
-/// terminal gone while its agent reads as running, all on one host and listing no tabs, a press asks nothing,
-/// moves focus to the marked count, and sends a's Restart; c's row says [`REPLACE_WOULD_END`]'s line and nothing
+/// terminal gone while its agent reads as running, all on one host and listing no tabs, Cancel keeps all three
+/// marks and sends nothing. Confirm on a second press covers a and b, moves focus to the marked count, and sends
+/// a's Restart. Session c's row says [`REPLACE_WOULD_END`]'s line and nothing
 /// goes to c; once a's Restart is answered, b's Replace goes with the nothing-alive guard and no YOLO consent; once
 /// that is refused, b's row says so, and the batch has cleared a's and b's marks while c stays marked. Both the
 /// first and the queued request must ask the host to check eligibility even when the listing hasn't changed.
@@ -442,7 +448,19 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "no tab would close, so nothing asks");
+    assert_asks(cx, "Restart 1 session and replace 1?");
+    assert_eq!(listed(cx), ["a", "b"]);
+    assert_eq!(consequence(cx, "a"), "Restarting resumes the conversation.");
+    let warning = consequence(cx, "b");
+    assert!(warning.contains("A fresh session with the same settings replaces this one."));
+    assert!(warning.contains("You lose the old session and its output."));
+    assert!(settle_queries(&mut fake).is_empty());
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert_eq!(markers(cx), ["a", "b", "c"]);
+    press(cx);
+    confirm(cx);
     assert_eq!(focused_id(cx).as_deref(), Some(COUNT_ID));
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
@@ -725,7 +743,8 @@ fn a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended(cx: &mut TestA
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "no tab would close, so nothing asks");
+    assert_eq!(listed(cx), ["b"]);
+    confirm(cx);
     let sent = settle_queries(&mut fake);
     assert_eq!(paths(&sent), ["/api/sessions/b/replace"]);
     assert_eq!(field(&sent[0], "bulk"), json!(true));
@@ -816,13 +835,29 @@ fn with_confirmations_skipped_a_press_that_would_close_tabs_still_asks(cx: &mut 
     asks_once_about_every_session(cx, true);
 }
 
-/// Restart leaves a session's tabs open, so they are no reason to ask, and the added question must stay rare (the
-/// maintainer's condition of 2026-12-24). With `skip` as the confirmations setting, a resumable session listing two
-/// tabs and an unresumable one listing none go at once.
-fn a_restart_beside_a_tabless_replace_asks_nothing(cx: &mut TestAppContext, skip: bool) {
+/// A Restart keeps the tabs, so an all-resume batch still runs immediately (R-4B1FS, R-CH7N8).
+#[gpui::test]
+fn a_restarted_sessions_tabs_do_not_make_the_press_ask(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
-        snapshot(&[(ended("a"), 2), (unresumable("b").host(3), 0)], skip),
+        snapshot(&[(ended("a"), 2), (ended("b").host(3), 0)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/restart", "/api/sessions/b/restart"]
+    );
+}
+
+/// With Skip on, a Restart's tabs must not trigger the exception for tabs a Replace would close.
+#[gpui::test]
+fn with_confirmations_skipped_a_restarted_sessions_tabs_do_not_ask(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 2), (unresumable("b").host(3), 0)], true),
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
@@ -834,20 +869,8 @@ fn a_restart_beside_a_tabless_replace_asks_nothing(cx: &mut TestAppContext, skip
     );
 }
 
-/// With confirmations on, tabs a Restart keeps do not make the press ask (R-4B1FS, R-CH7N8).
-#[gpui::test]
-fn a_restarted_sessions_tabs_do_not_make_the_press_ask(cx: &mut TestAppContext) {
-    a_restart_beside_a_tabless_replace_asks_nothing(cx, false);
-}
-
-/// Nor with confirmations skipped, where an added question would undo what the setting is for (R-CR7XB).
-#[gpui::test]
-fn with_confirmations_skipped_a_restarted_sessions_tabs_do_not_ask(cx: &mut TestAppContext) {
-    a_restart_beside_a_tabless_replace_asks_nothing(cx, true);
-}
-
-/// Why this matters: with confirmations on, the question is about tabs. Letting it also cover an agent that may still
-/// run would end that agent through a list of several sessions, where R-HEN3Y keeps it for the session's own Replace.
+/// A question about replacing ended sessions cannot authorize ending an agent that might still run.
+/// R-HEN3Y reserves that decision for the session's own Replace.
 /// Specified: with a not resumable, its terminal gone while its agent reads as running, and listing a tab, and b ended
 /// with a tab, the press asks about b alone and a's row says [`REPLACE_WOULD_END`]'s line; Confirm sends only b's
 /// Replace, and a stays marked.
@@ -1519,9 +1542,9 @@ fn a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting(cx: &mu
 /// Why this matters: a row waits for its host's turn after the press, and what it would get is frozen from the bar the
 /// user saw; if the session changes meanwhile (a tab opened, so its Replace would now close something), sending the
 /// frozen request would act on a state the user never saw, and a Replace's guard refusal would leave two sessions.
-/// Specified: with a exited and resumable and b exited and not resumable, both on one host and marked, a press sends
+/// Specified: with a exited and resumable and b exited and not resumable, both on one host and marked, confirmation sends
 /// a's Restart; b then lists a terminal tab; once a's Restart is answered, b sends nothing and its row says
-/// [`CHANGED_WHILE_WAITING`]'s line. Only b stays marked for another try, even though the press never asked.
+/// [`CHANGED_WHILE_WAITING`]'s line. Only b stays marked for another try.
 #[gpui::test]
 fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -1531,8 +1554,8 @@ fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
     assert_eq!(markers(cx), ["a", "b"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    confirm(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
     fake.push(change(
@@ -1666,8 +1689,8 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
         &["session-row-a", ROW, "session-row-c", "session-row-d"],
     );
     assert_eq!(count(cx).as_deref(), Some("4 marked"));
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    confirm(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
 
@@ -1738,7 +1761,7 @@ fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAp
     );
 }
 
-/// Why this matters: the action seldom asks, so a double click is likely, and a second batch over rows the first holds
+/// A restart-only batch runs immediately. A second click that started another batch over rows the first holds
 /// would leave each a false "another operation was in progress" line and clear the marks while the first still runs.
 /// Specified: with a and b exited on one host and marked, two presses send a's Restart once; b's row has no line while
 /// it waits; once a's is answered b's Restart goes, and nothing else.
@@ -1772,7 +1795,7 @@ fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext
 
 /// Why this matters: a successful Replace removes its source, and the batch must still go on and finish; R-WPQ75: a
 /// completed Replace "opens its replacement only if the source is still selected". Specified: with a open, exited and
-/// not resumable, and b exited and not resumable, both on one host and marked, a press sends a's Replace; once the helm
+/// not resumable, and b exited and not resumable, both on one host and marked, confirmation sends a's Replace; once the helm
 /// lists n in a's place and answers with n's session, n is the open session and b's Replace goes; once that is refused,
 /// no mark is left.
 #[gpui::test]
@@ -1784,8 +1807,8 @@ fn a_replace_that_succeeds_opens_its_replacement_and_the_batch_goes_on(cx: &mut 
     requests(&mut fake);
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
     mark(cx, &["session-row-a", "session-row-b"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    confirm(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/replace"]);
 
@@ -1823,7 +1846,7 @@ fn a_replace_that_succeeds_opens_its_replacement_and_the_batch_goes_on(cx: &mut 
 /// Why this matters: a host that asks before YOLO launches refuses a YOLO launch's Replace with its marker, and the
 /// row's own Replace then asks the YOLO question on its row (R-QK6P5); in a batch the question must ask on that row
 /// too, and the host's queue must still move on. Specified: with a and b exited and not resumable on one host and
-/// marked, a press sends a's Replace; once the helm refuses it for YOLO, the YOLO question's Confirm is drawn in a's
+/// marked, confirmation sends a's Replace; once the helm refuses it for YOLO, the YOLO question's Confirm is drawn in a's
 /// row and b's Replace goes. The one-off answer must still request the batch's eligibility check after b settles.
 #[gpui::test]
 fn a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on(cx: &mut TestAppContext) {
@@ -1833,8 +1856,8 @@ fn a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on(cx: &mut TestAppContext
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    confirm(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/replace"]);
     assert_eq!(field(&first[0], "bulk"), json!(true));
@@ -1862,8 +1885,8 @@ fn retry_bulk_replace(cx: &mut TestAppContext, answer: &'static str) -> FakeComm
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(unresumable("a"), 0)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
+    confirm(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/replace"]);
     refuse_for_yolo(&mut fake, cx, first[0].id);

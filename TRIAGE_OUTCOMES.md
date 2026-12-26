@@ -226,20 +226,6 @@
   subsequent typing and the terminating Enter or Escape out of the underlying terminal.
 - Execution: planned in `plans/queue/invalid-template-keys.md`
 
-## restart-replace-discards-sessions-unasked.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. The button names Replace but lists no replacements when no
-  guard applies. Old output and attachments disappear even for a session with no known conversation. No live
-  reproduction during triage.
-- Decision: On 2026-12-26, “When should Farhelm ask before stopping, deleting or starting over?” settled 5 items. The
-  maintainer chose “Ask about work at risk — Explain conversation loss in Replace with. Ask once for any batch
-  replacements, interrupted deletions, or stopping busy agents and live shells, including Stop and suspend. Medium
-  change.” Make batch replacements explicit. Update R-4B1FS, R-CH7N8, R-9H18Q, R-AR0S4.
-- Completion criteria: Before Restart/Replace replaces any sessions, ask once and identify which start fresh and lose
-  the prior session and output. Respect Skip session confirmations.
-- Execution: planned in `plans/queue/confirm-batch-replace.md`
-
 ## repeated-restart-replace-deletes-refused-session.md
 
 - Outcome: `fix spec+code`
