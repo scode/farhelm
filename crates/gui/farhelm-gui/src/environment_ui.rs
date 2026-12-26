@@ -385,7 +385,8 @@ impl CreationSummary {
                     CreationOwnership::Session => (
                         "Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection.",
                         "Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots, \
-                         except any snapshot that a recipe uses as its base. If the sandbox has no sessions, delete it in Hosts.",
+                         except any snapshot that a recipe on this helm \
+                         uses as its base. If the sandbox has no sessions, delete it in Hosts.",
                     ),
                     CreationOwnership::Standalone => (
                         "On Usage Credits, Tensorlake suspends the idle sandbox after 24 hours without a Farhelm connection.",
@@ -766,7 +767,8 @@ impl ProviderUi {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and \
-                 snapshot in it will be permanently removed, except any snapshot that a recipe uses as its base. \
+                 snapshot in it will be permanently removed, except any snapshot that a recipe on this helm \
+                 uses as its base. \
                  This cannot be undone."
             }
             ProviderKind::Podman => {
@@ -791,6 +793,18 @@ impl ProviderUi {
         match self.0 {
             ProviderKind::Tensorlake => "Tensorlake",
             ProviderKind::Podman => "the container host",
+        }
+    }
+
+    /// Waking a host can't finish its setup. Give the remedy for the selected provider (R-6J06Y, R-45WQF, R-ESEV3).
+    pub(crate) fn unfinished_wake_refusal(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => {
+                "This sandbox's setup hasn't finished. Open Hosts to resume it and run setup again."
+            }
+            ProviderKind::Podman => {
+                "This container's setup hasn't finished. Open Hosts to delete it, then start a new one."
+            }
         }
     }
 
@@ -1601,7 +1615,7 @@ impl ProviderUi {
                 "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
                  unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
                  the last session in the sandbox, the entire sandbox, its files, and its snapshots will be \
-                 permanently deleted, except any snapshot that a recipe uses as its base."
+                 permanently deleted, except any snapshot that a recipe on this helm uses as its base."
             }
             ProviderKind::Podman => {
                 "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
@@ -1641,7 +1655,8 @@ impl ProviderUi {
             ProviderKind::Tensorlake => {
                 "Farhelm can't reach this sandbox to delete just this session, so deleting now will permanently \
                  remove the entire sandbox — all sessions (including any started while disconnected), processes, \
-                 files, unpushed changes, and snapshots, except any snapshot that a recipe uses as its base. Resume \
+                 files, unpushed changes, and snapshots, except any snapshot that a recipe on this helm \
+                 uses as its base. Resume \
                  or update the sandbox first if you only want to delete this session."
             }
             ProviderKind::Podman => {

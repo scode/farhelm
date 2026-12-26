@@ -418,7 +418,7 @@ test:crates/farhelm-helm/src/manager.rs::an_unfinished_container_is_neither_chec
 ### R-HMJBJ: Destruction evidence
 
 Beyond R-KWVGX: the evidence is the row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also
-removes the sandbox's snapshots, except any that a recipe uses as its base (R-ZSN74).
+removes the sandbox's snapshots, except any that a recipe on this helm uses as its base (R-ZSN74).
 
 enforced_by: test:podman/tests.rs::status_and_deletion_preserve_stopped_paused_and_confirmed_absence,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,

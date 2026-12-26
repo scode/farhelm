@@ -3448,8 +3448,8 @@ pub(crate) fn unverified_checkout_hosts() -> farhelm_proto::ui_channel::Collecti
 /// R-6J06Y, R-Q2JT9: on a suspended sandbox whose setup never finished, a press must start no charges, and Folder must
 /// still say why no checkout can be created there.
 ///
-/// Specified: with a repository chosen, Folder says that the host was never verified. Launch is refused with the words
-/// for a host that isn't connected, and sends no Resume, preview or create.
+/// With a repository chosen, Folder says that the host was never verified. Launch points to Hosts to finish setup
+/// and sends no Resume, preview or create.
 #[gpui::test]
 fn an_unfinished_suspended_sandbox_is_refused_without_a_resume(cx: &mut TestAppContext) {
     let mut hosts = unverified_checkout_hosts();
@@ -3462,7 +3462,7 @@ fn an_unfinished_suspended_sandbox_is_refused_without_a_resume(cx: &mut TestAppC
     test_support::click(cx, "launcher-launch");
     assert_eq!(
         shown_refusal(cx).unwrap(),
-        "Not launched. Choose a connected host before launching"
+        "Not launched. This sandbox's setup hasn't finished. Open Hosts to resume it and run setup again."
     );
     assert!(sent(&mut helm, cx).iter().all(|command| {
         !matches!(

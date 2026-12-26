@@ -242,8 +242,8 @@ linux/divider-focus--dark.png f24e5373661792471066c1a12b7ac3c05fb19115
 linux/divider-focus--light.png f31292ffdae1b30c05a28da0d1f46ab81ed8ff5c
 linux/ended-download-notices--dark.png 5010ba2f4c80e760bc62dd02c8b6d0fad02f2d42
 linux/ended-download-notices--light.png 9186326d8566f79e57b655f953e90150f415a309
-linux/environment-delete-confirmation--dark.png 98bdc09920a36fa928b6775f74a5f2153f15970c
-linux/environment-delete-confirmation--light.png 496176ff0899aac47210429ee781b34ef0be1766
+linux/environment-delete-confirmation--dark.png 6e89de6eb2c064179b8f3dfeb9819a8f5f2a23fc
+linux/environment-delete-confirmation--light.png 4b1064ee2ee9fb4850cd2fdb2434009db8fbf121
 linux/environment-tab-only-stop-confirmation--dark.png 189348f386dd1f64ca2a901d9e43509af5766351
 linux/environment-tab-only-stop-confirmation--light.png ef87e7fd3c803d3bcac63d90aa230ac24cf6aced
 linux/feedback-dialog--dark.png 5b0204273459fde3a2f711250990a9bc7248de5e

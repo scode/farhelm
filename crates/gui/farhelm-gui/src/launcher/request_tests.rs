@@ -12,7 +12,7 @@ use farhelm_proto::{
     SessionLaunch,
 };
 
-use super::draft::{LaunchDraft, Tab};
+use super::draft::{LaunchDraft, Mode, Tab};
 use super::request::{Account, Preview, Recipes, Target};
 
 /// The recipe catalog these tests check against: none read yet, which only a new environment's launch looks at.
@@ -158,8 +158,8 @@ fn a_resumable_environment_allows_the_press_before_it_can_create() {
 /// R-6J06Y: a suspended sandbox whose setup never finished can be resumed in Hosts, but not by a launch. The Resume would
 /// start charges, and the connection the launch then waits for could not come before setup is run again.
 ///
-/// Specified: such a host is refused in the words for a host that isn't connected. With a repository chosen, the
-/// draft can still wake it as far as Folder is concerned, which then says that the host was never verified.
+/// New, Clone and Replace with must all explain how to finish setup. Folder still distinguishes a host that
+/// offers Resume from one that can't be reached.
 #[test]
 fn an_unfinished_sandbox_is_not_woken_by_a_launch() {
     let mut view = crate::hosts::tests::made_from(2, "gpubox", "rust-dev", false);
@@ -181,11 +181,63 @@ fn an_unfinished_sandbox_is_not_woken_by_a_launch() {
     );
     view.environment.as_mut().unwrap().setup_unfinished = true;
     let hosts = [view];
+    assert!(draft.can_wake(&hosts[0]));
+    for mode in [
+        Mode::New,
+        Mode::Clone {
+            source: "s1".into(),
+        },
+        Mode::ReplaceWith {
+            source: "s1".into(),
+        },
+    ] {
+        draft.mode = mode;
+        assert_eq!(
+            draft.refusal(target(&hosts, None), None).as_deref(),
+            Some(
+                "This sandbox's setup hasn't finished. Open Hosts to resume it and run setup again."
+            )
+        );
+    }
+}
+
+/// A stopped container normally starts on launch. If setup failed, the refusal must point to deletion
+/// in Hosts (R-45WQF, R-ESEV3).
+#[test]
+fn an_unfinished_stopped_container_is_refused_with_the_delete_remedy() {
+    let mut view = super::wake_tests::stopped_container(None);
+    view.is_session_owned = true;
+    let environment = view.environment.as_mut().unwrap();
+    environment.target = super::environment_tests::container("rust-dev", 1);
+    environment.setup_unfinished = true;
+    let mut draft = draft();
+    draft.host = Some(view.id);
+    assert!(draft.can_wake(&view));
     assert_eq!(
-        draft.refusal(target(&hosts, None), None).as_deref(),
+        draft.refusal(target(&[view], None), None).as_deref(),
+        Some(
+            "This container's setup hasn't finished. Open Hosts to delete it, then start a new one."
+        )
+    );
+}
+
+/// A failed setup alone doesn't mean the sandbox is suspended. When it is unreachable, sending the user to
+/// Resume would point to a control Hosts doesn't offer.
+#[test]
+fn an_unfinished_unreachable_sandbox_keeps_the_connection_refusal() {
+    let mut view = crate::hosts::tests::made_from(2, "gpubox", "rust-dev", false);
+    view.state = HostStateView::Unreachable {
+        cause: "transport-failure".into(),
+        last_error: "down".into(),
+    };
+    view.environment.as_mut().unwrap().setup_unfinished = true;
+    let mut draft = draft();
+    draft.host = Some(view.id);
+    assert!(!draft.can_wake(&view));
+    assert_eq!(
+        draft.refusal(target(&[view], None), None).as_deref(),
         Some("Choose a connected host before launching")
     );
-    assert!(draft.can_wake(&hosts[0]));
 }
 
 /// A folder that is still New's default for an installation the host row no longer names waits, as a pending default

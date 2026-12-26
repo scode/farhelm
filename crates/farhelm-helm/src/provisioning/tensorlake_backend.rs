@@ -130,10 +130,7 @@ impl SystemBackend {
                     // SSH got through and the command failed, so this must not
                     // say that the sandbox was out of reach.
                     _ => {
-                        return Err(BackendFailure::new(
-                            "reaching the Tensorlake sandbox",
-                            output.stderr,
-                        ));
+                        return Err(output.into_failure("The initial setup check failed"));
                     }
                 },
                 Err(failure) if failure.is_timeout() => {
@@ -168,12 +165,7 @@ impl SystemBackend {
                 ));
             }
             Some(0) => {}
-            _ => {
-                return Err(BackendFailure::new(
-                    "preparing the sandbox's user manager",
-                    output.stderr,
-                ));
-            }
+            _ => return Err(output.into_failure("Could not prepare the user manager")),
         }
         let home = PathBuf::from(
             String::from_utf8(output.stdout)
@@ -595,7 +587,16 @@ stat() {
     /// capture and preparation's status classification in production code.
     /// The scripts run behind the ssh stand-in, so a sandbox command gets the
     /// pipe behavior of whatever connection its argv asks for.
-    struct Scripts(Mutex<VecDeque<&'static str>>);
+    /// `None` models a local client killed after the remote
+    /// command reported success, on an unshared connection.
+    struct Scripts(Mutex<VecDeque<Option<&'static str>>>);
+
+    impl Scripts {
+        fn new(scripts: Vec<&'static str>) -> Self {
+            Self(Mutex::new(scripts.into_iter().map(Some).collect()))
+        }
+    }
+
     impl CommandLauncher for Scripts {
         fn spawn(
             &self,
@@ -608,11 +609,23 @@ stat() {
                 .pop_front()
                 .expect("expected command");
             let mut child = tokio::process::Command::new("sh");
-            child
-                .arg("-c")
-                .arg(crate::provisioning::ssh_stand_in::replacement_script(
-                    command, script,
-                ));
+            let wrapped = crate::provisioning::ssh_stand_in::replacement_script(
+                command,
+                script.unwrap_or("exit 0"),
+            );
+            if script.is_some() {
+                child.args(["-c", &wrapped]);
+            } else {
+                // Killing the inner script would give the wrapper an exit
+                // code. Kill the client itself after the wrapper has exited
+                // so the signal takes precedence over a valid record.
+                child.args([
+                    "-c",
+                    "sh -c \"$1\"; kill -TERM $$",
+                    "interrupted-ssh",
+                    &wrapped,
+                ]);
+            }
             crate::provisioning::ssh_stand_in::spawn_remote(command, child)
         }
     }
@@ -633,7 +646,7 @@ stat() {
             (vec!["exit 0", "exit 3"], NO_SYSTEMD),
             (vec!["exit 0", "exit 4"], "passwordless sudo"),
         ] {
-            let scripts = Arc::new(Scripts(Mutex::new(scripts.into())));
+            let scripts = Arc::new(Scripts::new(scripts));
             let mut backend = SystemBackend::new(root.path().to_path_buf());
             backend.launcher = scripts.clone();
             let failure = backend.prepare_sandbox(&target).await.unwrap_err();
@@ -652,7 +665,7 @@ stat() {
     #[farhelm_testtrace::test]
     async fn clone_readiness_retries_transport_without_preparing_the_user_manager() {
         let root = tempfile::tempdir().unwrap();
-        let scripts = Arc::new(Scripts(Mutex::new(vec!["exit 255", "exit 0"].into())));
+        let scripts = Arc::new(Scripts::new(vec!["exit 255", "exit 0"]));
         let mut backend = SystemBackend::new(root.path().to_path_buf());
         backend.launcher = scripts.clone();
         backend
@@ -678,7 +691,7 @@ stat() {
         // A control socket path this long cannot be bound.
         let state = root.path().join("s".repeat(120));
         std::fs::create_dir(&state).unwrap();
-        let scripts = Arc::new(Scripts(Mutex::new(scripts.into())));
+        let scripts = Arc::new(Scripts::new(scripts));
         let mut backend = SystemBackend::new(state);
         backend.launcher = scripts.clone();
         (backend, scripts)
@@ -688,6 +701,50 @@ stat() {
         ProvisioningTarget::remote(crate::tensorlake::ssh::route(
             "sandbox@sandbox.sandbox.tensorlake.ai",
         ))
+    }
+
+    /// A sandbox command can fail without saying a word. Both the initial
+    /// check and preparation must identify the failing step and report how
+    /// it ended, keeping any host diagnostic beside that status.
+    #[farhelm_testtrace::test]
+    async fn sandbox_setup_reports_command_status_and_stderr() {
+        for preparing in [false, true] {
+            for (script, reason) in [
+                (Some("exit 23"), "(exit status 23)"),
+                (
+                    Some("printf 'no space' >&2; exit 42"),
+                    "(exit status 42): host stderr \"no space\"",
+                ),
+                (None, "(terminated by signal 15)"),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let checks = if preparing { vec!["exit 0"] } else { vec![] };
+                let (backend, scripts) = unshared_backend(&root, checks);
+                scripts.0.lock().unwrap().push_back(script);
+                let target = sandbox_target();
+                let (failure, context) = if preparing {
+                    (
+                        backend.prepare_sandbox(&target).await.unwrap_err(),
+                        "Could not prepare the user manager",
+                    )
+                } else {
+                    // A signal goes through the transport retry arm. Only
+                    // that case needs to spend the wait in one attempt.
+                    let (wait, context) = if script.is_none() {
+                        (SSH_READY_PAUSE, "Could not reach the Tensorlake sandbox")
+                    } else {
+                        (SSH_READY_WAIT, "The initial setup check failed")
+                    };
+                    let failure = backend
+                        .wait_sandbox_ssh_within(&target, wait, SSH_READY_ATTEMPT)
+                        .await
+                        .unwrap_err();
+                    (failure, context)
+                };
+                assert_eq!(failure.rendered(), format!("{context} {reason}"));
+                assert!(scripts.0.lock().unwrap().is_empty());
+            }
+        }
     }
 
     /// A gateway that is not ready can accept a connection and say nothing.
