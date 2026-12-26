@@ -1025,3 +1025,61 @@ rule, the maintainer's decision of 2026-12-24 and the triage outcome. NEW stands
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-26 (claim a32038).
+
+### What is done
+
+This plan fixes twelve review findings about the session launcher: its search, its Model field, and launching from the
+keyboard. Before, for example, searching for "farhelm" and pressing Enter chose an agent instead of the folder,
+switching to another app threw away a half-typed model, a search said that nothing matched while the history was still
+loading, and Enter on Grok Build 2.x or Antigravity didn't launch. Everything is built, tested and reviewed, in eight
+draft pull requests, [#6649](https://github.com/scode/farhelm/pull/6649/changes),
+[#6650](https://github.com/scode/farhelm/pull/6650/changes),
+[#6682](https://github.com/scode/farhelm/pull/6682/changes),
+[#6704](https://github.com/scode/farhelm/pull/6704/changes),
+[#6705](https://github.com/scode/farhelm/pull/6705/changes),
+[#6707](https://github.com/scode/farhelm/pull/6707/changes), [#6710](https://github.com/scode/farhelm/pull/6710/changes)
+and [#6711](https://github.com/scode/farhelm/pull/6711/changes). The delivery report is drafted too, and saved with the
+plan's working notes (record `plan/launcher-finds-agents-and-models`). You don't need it to answer this.
+
+One step is left that this run can't do itself: the review of the wording.
+
+### Question: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+These are the texts that are new. All are in the session launcher.
+
+- **Search, an effort word such as "high" before the model list has loaded:** "Loading efforts…", or after a failure
+  "Couldn't load efforts. Use Retry in the form, then try again."
+- **Search, a word that matches no model, when the form shows no Model field (with Bash or Zsh, Grok Build 2.x or an
+  agent that Farhelm no longer offers chosen, or on the Command tab):** "No model matches."
+- **Search with `folder:`:** "Loading recent folders…", "Couldn't load recent folders. Type a path instead.", or "This
+  host isn't connected, so its recent folders can't be searched."
+- **Search with `recent:`:** "Loading recent setups…", "Couldn't load all recent setups. Close this dialog and open it
+  again to try again.", or "This host isn't connected, so its recent setups can't be searched."
+- **Under the Model field**, when the model list arrives while you are still typing there, so that what you typed isn't
+  applied yet: "The model list is loaded. Press Enter or leave the field to apply this text."
+- **After "Launch without"**, the answer that starts an agent without setting up Restart, when it can't launch:
+  - "The setup changed after this question was shown. Check it and launch again."
+  - "The list of custom agents changed. Check it and launch again."
+  - "Farhelm was still saving the host's YOLO setting. Launch again once it is saved." This one can't show today; it
+    guards against a later change.
+- **After Enter or a click on Launch, if Farhelm was still checking whether to offer Restart setup and something changed
+  meanwhile:** "The setup changed after you pressed Launch. Check it and launch again."
+
+1. **The agent that lands the plans runs the review on its machine, if Antigravity is signed in there** (recommended).
+   It gives the findings to take in the answer to this question, and the next agent on this plan applies them and
+   delivers. You do nothing if that machine is signed in, and sign in to Antigravity there once otherwise. Earlier plans
+   that stopped for this reason were settled this way. The eight pull requests wait until then. The commits to review
+   are `a87670ef5e2bbee989fcdc70863aff8522f522af..320d4838cd58f4df599f65770fd3831c4279b91c`.
+2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
+   so. This is a one-time exception to the rule. An awkward or unclear message could ship and would need a later fix.
+   The risk is small: the texts are short, and none of them warns about losing data or about security.
+
+If no machine is signed in and that can't change soon, take the second.
