@@ -173,8 +173,9 @@ inside a sandbox or container in agent-cli-environments.
 - R-8C1PK: On a host that asks before YOLO launches, the helm refuses without asking an agent's create, clone or spawn
   that is YOLO or is any command launch.
 - R-KMZV5: The YOLO rule is applied again when the user approves, judging the host's setting as it is then.
-- R-KWDGS: The YOLO refusal names the host and says that turning on "Start YOLO sessions without asking" for it lets
-  agents do this.
+- R-KWDGS: The YOLO refusal names the host and says why the launch was refused. It suggests a safer launch first where
+  one exists, then says that turning on "Start YOLO sessions without asking" for the whole host lets agents start this
+  launch unchanged (exception in detail).
 - R-8TVE4: Plain restart, non-YOLO agent launches (as R-6HYAQ counts them) and Bash or Zsh launches pass the YOLO rule
   and get the ordinary card unless a command permission waives it; an agent-chosen wrapper prefix can still need its own
   Allow (R-H87KX).
@@ -801,7 +802,13 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_yolo_rule_is_ap
 
 ### R-KWDGS: The YOLO refusal's words
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_agent_yolo_rule_refuses_without_a_card, review
+A safer launch is a permission mode the agent offers that is not YOLO, a different agent that offers one, or a fresh
+launch in place of a copy Farhelm cannot verify. For a session with no saved launch choices the refusal says that the
+setting does not help, because an agent cannot copy it either way.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_agent_yolo_rule_refuses_without_a_card,
+test:crates/farhelm-helm/src/yolo_guard.rs::yolo_advice_names_the_agents_usable_modes,
+test:crates/farhelm-helm/src/yolo_guard.rs::yolo_only_and_legacy_launches_need_different_remedies, review
 
 ### R-8TVE4: What passes the YOLO rule
 

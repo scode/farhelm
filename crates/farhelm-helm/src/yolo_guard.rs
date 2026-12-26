@@ -142,21 +142,111 @@ pub(crate) async fn check_agent_wrapper(
     match row {
         Some(row) if row.yolo_without_asking => Ok(AgentVerdict::Vouched),
         Some(_) if wrapper_needs_approval => Ok(AgentVerdict::ApprovalRequired),
-        Some(row) => {
-            let host_name = row.display_name();
-            Err(anyhow::Error::new(crate::SupervisorError::helm(
-                farhelm_proto::ErrorKind::Unauthorized,
-                format!(
-                    "{host_name} asks before YOLO launches, so an agent may not start a YOLO \
-                     launch, a command launch, or an agent launch whose command line Farhelm \
-                     did not compose itself (such as a copy of a session an older Farhelm \
-                     started) there: nothing was started. To let agents do this, turn on \
-                     \"Start YOLO sessions without asking\" in {host_name}'s settings"
-                ),
-            )))
-        }
+        Some(row) => Err(anyhow::Error::new(crate::SupervisorError::helm(
+            farhelm_proto::ErrorKind::Unauthorized,
+            agent_refusal(launch, &row.display_name()),
+        ))),
         None => Err(crate::sessions::no_such_host(host)),
     }
+}
+
+/// Explain a refusal already decided by [`check_agent_wrapper`]. For a non-YOLO
+/// selection we know recomposition failed, but an older composition and a
+/// forged command look alike. Never quote the source supervisor's commands.
+///
+/// Put the variable-length host name last so the CLI's error cap can't cut
+/// off the remedy.
+fn agent_refusal(launch: &farhelm_proto::SessionLaunch, host: &str) -> String {
+    use farhelm_proto::SessionLaunch;
+
+    let advice = match launch {
+        SessionLaunch::Command(_) => {
+            "Agents cannot start command launches here, even with --no-yolo. \
+             If a built-in agent fits, use farhelm agent create with --agent and a non-YOLO mode \
+             instead of a command."
+                .to_owned()
+        }
+        SessionLaunch::Legacy { .. } => {
+            // Clone and inherited spawn also refuse legacy sources independently of this guard.
+            return format!(
+                "Nothing was started. This session has no saved launch choices, so Farhelm \
+                 cannot verify its command. Use Clone in \
+                 the app or start fresh with farhelm agent create. This host asks before YOLO \
+                 launches. Both farhelm agent clone and farhelm spawn --inherit-agent fail \
+                 even if the user turns on \"Start YOLO sessions without asking\" for {host}."
+            );
+        }
+        SessionLaunch::Agent { .. } if launch.yolo() == Some(false) => {
+            "Farhelm cannot verify the start or resume command against the saved choices. \
+             Start fresh with farhelm agent create using the same supported choices, or use \
+             Clone in the app. Both farhelm agent clone and farhelm spawn --inherit-agent \
+             copy the saved command."
+                .to_owned()
+        }
+        SessionLaunch::Agent { selection, .. } => permission_advice(selection),
+    };
+    format!(
+        "Nothing was started. {advice} This host asks before YOLO launches. To allow agents to \
+         start this launch unchanged, the user must turn on the host-wide setting \
+         \"Start YOLO sessions without asking\" for {host}."
+    )
+}
+
+/// The guard sees the resolved mode. An explicit choice, a template, a
+/// default and an inherited launch can all have the same value. Explain
+/// how to change it without attributing it to any one of those sources.
+fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
+    use farhelm_proto::LaunchPermission;
+
+    let harness = selection.harness;
+    let name = if harness.uses_custom_catalog() {
+        "This custom agent"
+    } else {
+        harness.display_name()
+    };
+    if harness.is_retired() || !harness.offers_non_yolo_mode() {
+        let reason = if harness.is_retired() {
+            "is no longer available for new launches"
+        } else if harness.offers_only_yolo() {
+            "only supports YOLO in Farhelm"
+        } else {
+            "has no non-YOLO mode for new launches"
+        };
+        return format!(
+            "{name} {reason}. If a different agent fits, use \
+             farhelm agent create with an agent that offers a non-YOLO mode."
+        );
+    }
+    let reason = match selection.permissions {
+        None => "This launch has no saved permission mode, so Farhelm treats it as YOLO.",
+        Some(mode) if !harness.offers_permission(mode) => {
+            "The saved permission mode is unsupported, so Farhelm treats this launch as YOLO."
+        }
+        Some(LaunchPermission::Custom) => "Custom permission flags count as YOLO.",
+        Some(_) if harness.omitted_permission() == Some(LaunchPermission::Yolo) => {
+            "This launch uses YOLO, the default for this agent. Replace --permissions yolo if set."
+        }
+        Some(_) => "This launch uses YOLO. Replace --permissions yolo if set.",
+    };
+    let options = LaunchPermission::ALL
+        .into_iter()
+        .filter(|&mode| {
+            harness.offers_permission(mode)
+                && !matches!(mode, LaunchPermission::Yolo | LaunchPermission::Custom)
+        })
+        .map(|mode| format!("--permissions {}", mode.wire_word()))
+        .collect::<Vec<_>>();
+    let options = match options.as_slice() {
+        [prefix @ .., last] if prefix.len() > 1 => {
+            format!("{}, or {last}", prefix.join(", "))
+        }
+        _ => options.join(" or "),
+    };
+    format!(
+        "{reason} For {name}, use {options}. If copying with farhelm agent clone or \
+         farhelm spawn --inherit-agent, start fresh with farhelm agent create and \
+         specify the new permission mode."
+    )
 }
 
 /// Repeat the host check after a wait and at dispatch. Only the exact forced
@@ -227,7 +317,8 @@ mod tests {
     }
 
     /// A copy of an agent launch without a recorded mode still needs YOLO
-    /// confirmation. Reusing its saved argv cannot establish Guarded.
+    /// confirmation. Reusing its saved argv cannot establish Guarded, but a
+    /// fresh launch can, so the refusal should name that option.
     #[farhelm_testtrace::test]
     async fn old_no_flag_launches_and_their_copies_require_confirmation() {
         let harness = crate::rest_harness::idle_helm().await;
@@ -259,13 +350,16 @@ mod tests {
                     .unwrap_err()
                     .is::<YoloNeedsConfirmation>()
             );
-            assert!(check_agent(&harness.state, host, &copied).await.is_err());
+            let advice = refusal(&harness.state, host, &copied).await;
+            assert!(advice.contains("no saved permission mode"), "{advice}");
+            assert!(advice.contains("--permissions guarded"), "{advice}");
         }
     }
 
     /// Custom words can name a guarded vendor mode without proving one. The
     /// user's YOLO consent is therefore required, and an agent cannot borrow
     /// the exact-rebuild guarded exemption merely because the words look safe.
+    /// Offer Guarded without echoing the flags.
     #[farhelm_testtrace::test]
     async fn custom_flags_require_the_yolo_gate_and_cannot_be_agent_preapproved() {
         let harness = crate::rest_harness::idle_helm().await;
@@ -305,7 +399,131 @@ mod tests {
                 .await
                 .is_ok()
         );
-        assert!(check_agent(&harness.state, host, &launch).await.is_err());
+        let advice = refusal(&harness.state, host, &launch).await;
+        assert!(advice.contains("Custom permission flags count as YOLO"));
+        assert!(advice.contains("--permissions guarded"), "{advice}");
+        assert!(!advice.contains("--permission-mode"), "{advice}");
+    }
+
+    /// Check the gate itself so an unrelated failure can't supply the
+    /// expected words. Only advice before the host-wide setting counts.
+    async fn refusal(
+        state: &AppState,
+        host: HostId,
+        launch: &farhelm_proto::SessionLaunch,
+    ) -> String {
+        let error = check_agent(state, host, launch).await.unwrap_err();
+        let error = error.downcast_ref::<crate::SupervisorError>().unwrap();
+        assert_eq!(error.kind(), farhelm_proto::ErrorKind::Unauthorized);
+        let message = error.message();
+        let (advice, _) = message
+            .split_once("Start YOLO sessions without asking")
+            .unwrap_or_else(|| panic!("missing host setting: {message}"));
+        advice.to_owned()
+    }
+
+    /// Goose defaults to YOLO but offers alternatives. An explicit choice
+    /// and the default resolve identically and should both point to modes
+    /// that actually pass the guard. A copied launch needs a fresh request,
+    /// even when the source records a mode this agent doesn't offer.
+    #[farhelm_testtrace::test]
+    async fn yolo_advice_names_the_agents_usable_modes() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection};
+
+        let harness = crate::rest_harness::idle_helm().await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        let goose = LaunchSelection {
+            harness: LaunchHarness::Goose,
+            permissions: None,
+            custom_agent: None,
+            permission_flags: None,
+            model: None,
+            effort: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        };
+        let launch = crate::launches::compile(goose.clone()).unwrap();
+        assert_eq!(launch.yolo(), Some(true));
+        assert_eq!(
+            launch,
+            crate::launches::compile(LaunchSelection {
+                permissions: Some(LaunchPermission::Yolo),
+                ..goose.clone()
+            })
+            .unwrap()
+        );
+        let advice = refusal(&harness.state, host, &launch).await;
+        assert!(advice.contains("YOLO, the default"), "{advice}");
+        assert!(advice.contains("--inherit-agent") && advice.contains("farhelm agent create"));
+        assert!(!advice.contains("guarded"), "{advice}");
+        for mode in [
+            LaunchPermission::Approve,
+            LaunchPermission::SmartApprove,
+            LaunchPermission::Chat,
+        ] {
+            assert!(advice.contains(&format!("--permissions {}", mode.wire_word())));
+            let alternative = crate::launches::compile(LaunchSelection {
+                permissions: Some(mode),
+                ..goose.clone()
+            })
+            .unwrap();
+            assert_eq!(
+                check_agent(&harness.state, host, &alternative)
+                    .await
+                    .unwrap(),
+                AgentVerdict::Vouched
+            );
+        }
+
+        let unsupported = crate::launches::test_agent_launch(LaunchSelection {
+            permissions: Some(LaunchPermission::Guarded),
+            ..goose
+        });
+        assert_eq!(unsupported.yolo(), Some(true));
+        let advice = refusal(&harness.state, host, &unsupported).await;
+        assert!(advice.contains("saved permission mode is unsupported"));
+        assert!(advice.contains("--permissions approve"), "{advice}");
+    }
+
+    /// An agent with only YOLO cannot be made Guarded by adding a flag.
+    /// Nor can a host permission restore missing launch choices for a
+    /// legacy copy. Both need a different launch to avoid this guard.
+    #[farhelm_testtrace::test]
+    async fn yolo_only_and_legacy_launches_need_different_remedies() {
+        use farhelm_proto::{AgentKind, LaunchHarness, LaunchSelection, SessionLaunch};
+
+        let harness = crate::rest_harness::idle_helm().await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        let pi = crate::launches::compile(LaunchSelection {
+            harness: LaunchHarness::Pi,
+            permissions: None,
+            custom_agent: None,
+            permission_flags: None,
+            model: None,
+            effort: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        })
+        .unwrap();
+        assert_eq!(pi.yolo(), Some(true));
+        let advice = refusal(&harness.state, host, &pi).await;
+        assert!(advice.contains("Pi only supports YOLO"), "{advice}");
+        assert!(advice.contains("different agent") && !advice.contains("--permissions"));
+
+        let legacy = SessionLaunch::Legacy {
+            invocation: "private-command".into(),
+            agent_kind: AgentKind::Generic,
+            resume_template: None,
+        };
+        let advice = refusal(&harness.state, host, &legacy).await;
+        assert!(advice.contains("no saved launch choices") && advice.contains("Clone in the app"));
+        assert!(
+            advice.contains("fail even if the user turns on"),
+            "{advice}"
+        );
+        assert!(!advice.contains("private-command"));
     }
 
     /// Spec: a YOLO launch checked against a host id the registry has no row for is refused
@@ -393,15 +611,14 @@ mod tests {
             Some(false),
             "premise: only the command line gives the forged launch away"
         );
-        let refused = check_agent(&harness.state, local, &forged)
-            .await
-            .expect_err("forged command lines are not vouched for");
-        assert!(format!("{refused:#}").contains("may not start a YOLO launch"));
+        let advice = refusal(&harness.state, local, &forged).await;
+        assert!(advice.contains("cannot verify the start or resume command"));
+        assert!(!advice.contains("--dangerously-skip-permissions"));
     }
 
     /// Why: sessions stored before wrappers had size limits must stay
-    /// copyable, and the guard would otherwise blame a command line Farhelm
-    /// "did not compose itself" (R-NQHRB, R-P3M2C).
+    /// copyable. Applying today's limits would wrongly reject a command
+    /// Farhelm can still verify (R-NQHRB, R-P3M2C).
     /// Specifies: on a host that asks before YOLO, the guard vouches for a
     /// Guarded launch whose wrapper is over the word limit, while composing
     /// that same choice anew is refused.
@@ -441,6 +658,7 @@ mod tests {
     /// ones. On a host that asks before YOLO, an agent's copy must match
     /// both current commands (R-6HYAQ). The plain Restart exemption
     /// (R-T8V44) makes a mismatch in the resume command alone significant.
+    /// Either mismatch calls for fresh composition, not a permission change.
     ///
     /// The older commands here are the Guarded flags helms used before
     /// `--approve-for-me` (protocol 106): `-a on-request -s workspace-write
@@ -501,14 +719,10 @@ mod tests {
                 }
             }
             assert_eq!(copy.yolo(), Some(false));
-            let refused = check_agent(&harness.state, host, &copy).await.unwrap_err();
-            assert_eq!(
-                refused
-                    .downcast_ref::<crate::SupervisorError>()
-                    .unwrap()
-                    .kind(),
-                farhelm_proto::ErrorKind::Unauthorized
-            );
+            let advice = refusal(&harness.state, host, &copy).await;
+            assert!(advice.contains("cannot verify the start or resume command"));
+            assert!(advice.contains("farhelm agent create") && advice.contains("Clone in the app"));
+            assert!(!advice.contains("--permissions"), "{advice}");
         }
     }
 

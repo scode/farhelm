@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`agent-yolo-refusal-only-offers-loosening.md`](agent-yolo-refusal-only-offers-loosening.md) — An agent's launch
-  refused as YOLO, even plain `--agent goose` or a copy of an older Guarded session, gets one text for all causes, whose
-  only advice is to let every agent there start YOLO sessions.
-
 - [`host-option-silently-drops-template-sandbox.md`](host-option-silently-drops-template-sandbox.md) — An agent that
   follows the manual (always a retry key, and with it `--host`) turns the user's sandbox or container template into an
   ordinary session on that machine, and nothing says that the sandbox was dropped.

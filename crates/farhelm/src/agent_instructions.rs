@@ -309,12 +309,25 @@ fn render(agent: &Command) -> String {
          session still waits is refused within about half a minute; wait for the first. Nothing\n\
          was done after any approval refusal.\n\
          \n\
-         On a host that asks before YOLO launches, an agent may not start a launch treated as YOLO or any command\n\
-         launch. This includes saved agent launches with no recorded permission and launches using custom flags.\n\
-         Nothing you pass changes that: there is no override. If such a launch is refused, tell the user which host\n\
-         refused; they can allow it by turning on \"Start YOLO sessions without asking\" for that\n\
-         host. Neither command permission waives this rule for create, clone or spawn.\n\
+         On a host that asks before YOLO launches, Farhelm refuses agent requests for\n\
+         YOLO launches and all command launches, even with --no-yolo. Custom permission\n\
+         flags and missing or unsupported saved permission modes count as YOLO. Tell the user which\n\
+         host refused and why. You cannot confirm for the user and there is no override.\n\
+         Neither command permission waives this rule for create, clone or spawn.\n\
          A plain restart is never refused this way, even for a YOLO session.\n\
+         \n\
+         Suggest --permissions guarded instead of --permissions yolo where supported.\n\
+         Goose defaults to YOLO but offers --permissions approve, smart_approve or chat.\n\
+         Clone and spawn --inherit-agent copy the saved permissions. Even a non-YOLO copy\n\
+         can fail if Farhelm cannot reproduce the saved start and resume commands exactly.\n\
+         If the agent offers a non-YOLO mode, suggest a fresh farhelm agent create or,\n\
+         on your own host, farhelm spawn without --inherit-agent. Specify the agent,\n\
+         the model if applicable and the non-YOLO mode.\n\
+         \n\
+         To have an agent start the refused launch unchanged, the user must turn on\n\
+         \"Start YOLO sessions without asking\" for that host. This applies to the whole\n\
+         host. Command launches and agents that only run in YOLO mode (Pi, OpenCode\n\
+         and custom agents) have no permission choice that avoids this requirement.\n\
          \n\
          In a sandbox or container session, you can act only within that sandbox or container:\n\
          hosts and sessions list only it, spawn and create (with no --host, or its own name)\n\
@@ -817,6 +830,58 @@ mod tests {
         }
         assert!(!text.contains("--confirm-yolo"), "{text}");
         assert!(!text.contains("allow-yolo-on-sensitive-host"), "{text}");
+    }
+
+    /// A different launch can keep the host's protection in place. Teach
+    /// both remedies before mentioning the switch, including the case where
+    /// even a Guarded copy fails because the saved commands cannot be verified.
+    #[farhelm_testtrace::test]
+    fn the_manual_offers_safer_launches_before_changing_the_whole_host() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission};
+
+        // The examples in the manual must stay true when an agent gains
+        // or loses a permission mode, even if nobody edits the prose.
+        assert_eq!(
+            LaunchHarness::Goose.omitted_permission(),
+            Some(LaunchPermission::Yolo)
+        );
+        assert_eq!(
+            LaunchPermission::ALL
+                .into_iter()
+                .filter(|&mode| LaunchHarness::Goose.offers_permission(mode))
+                .map(LaunchPermission::wire_word)
+                .collect::<Vec<_>>(),
+            ["yolo", "approve", "smart_approve", "chat"]
+        );
+        assert_eq!(
+            LaunchHarness::ALL
+                .iter()
+                .copied()
+                .filter(|agent| agent.offers_only_yolo())
+                .collect::<Vec<_>>(),
+            [
+                LaunchHarness::Pi,
+                LaunchHarness::OpenCode,
+                LaunchHarness::Custom
+            ]
+        );
+        let flowing = text().split_whitespace().collect::<Vec<_>>().join(" ");
+        let (advice, scope) = flowing
+            .split_once("Start YOLO sessions without asking")
+            .expect("the manual must still name the host setting");
+        for needed in [
+            "all command launches, even with --no-yolo",
+            "--permissions guarded",
+            "Goose defaults to YOLO but offers --permissions approve, smart_approve or chat",
+            "Clone and spawn --inherit-agent copy the saved permissions",
+            "cannot reproduce the saved start and resume commands exactly",
+            "a fresh farhelm agent create",
+            "farhelm spawn without --inherit-agent",
+        ] {
+            assert!(advice.contains(needed), "missing {needed:?} in:\n{advice}");
+        }
+        assert!(scope.contains("applies to the whole host"), "{scope}");
+        assert!(scope.contains("have no permission choice"), "{scope}");
     }
 
     /// Spec: while the helm refuses agent prompts, the `prompt` verb is

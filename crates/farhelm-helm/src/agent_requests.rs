@@ -11152,6 +11152,8 @@ mod tests {
     /// launch. The original guard refuses before even destination discovery;
     /// otherwise this source would reach the trust-boundary edit and fail as
     /// a different error, or a full recompilation would hide its forged argv.
+    /// The refusal must direct the caller to a fresh launch without repeating
+    /// the untrusted command.
     #[farhelm_testtrace::test]
     async fn agent_clone_checks_forged_source_before_trust_normalization() {
         use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
@@ -11224,8 +11226,10 @@ mod tests {
                 outcome,
                 AgentOutcome::Err {
                     kind: ErrorKind::Unauthorized,
-                    ..
-                }
+                    ref message
+                } if message.contains("cannot verify the start or resume command")
+                    && message.contains("farhelm agent create")
+                    && !message.contains("--dangerously-bypass")
             ),
             "original source must fail the host guard: {outcome:?}"
         );
@@ -14364,7 +14368,8 @@ mod tests {
     /// launch is refused at once whatever its YOLO assertion says, and so is
     /// a YOLO agent launch, with no card and nothing sent, even when the
     /// request carries the old `confirm_yolo` override; an agent launch that
-    /// is not YOLO gets the ordinary card.
+    /// is not YOLO gets the ordinary card. Only the agent launch can be
+    /// changed to Guarded by passing a permission flag.
     ///
     /// Why: Farhelm cannot check a command's assertion, and R-8C1PK lets an
     /// agent start on such a host only what runs the way the user approved.
@@ -14407,16 +14412,25 @@ mod tests {
         if let AgentVerb::Create { confirm_yolo, .. } = &mut overridden {
             *confirm_yolo = true;
         }
-        for refused in [
-            command_create("user@builder", "/srv/w", "sh", None, None),
-            overridden,
-            agent_launch(Some(farhelm_proto::LaunchPermission::Yolo)),
+        for (refused, remedy) in [
+            (
+                command_create("user@builder", "/srv/w", "sh", None, None),
+                "even with --no-yolo",
+            ),
+            (overridden, "even with --no-yolo"),
+            (
+                agent_launch(Some(farhelm_proto::LaunchPermission::Yolo)),
+                "--permissions guarded",
+            ),
         ] {
             match handler.handle(origin, "asker", refused).await {
                 AgentOutcome::Err { kind, message } => {
                     assert_eq!(kind, ErrorKind::Unauthorized);
-                    assert!(message.contains("may not start a YOLO launch"), "{message}");
-                    assert!(message.contains("user@builder"), "{message}");
+                    let (advice, target) = message
+                        .split_once("Start YOLO sessions without asking")
+                        .unwrap_or_else(|| panic!("missing host setting: {message}"));
+                    assert!(advice.contains(remedy), "{message}");
+                    assert!(target.contains("user@builder"), "{message}");
                 }
                 other => panic!("refused, got {other:?}"),
             }
@@ -15107,7 +15121,7 @@ mod tests {
         match task.await.unwrap() {
             AgentOutcome::Err { kind, message } => {
                 assert_eq!(kind, ErrorKind::Unauthorized);
-                assert!(message.contains("may not start a YOLO launch"), "{message}");
+                assert!(message.contains("even with --no-yolo"), "{message}");
             }
             other => panic!("refused, got {other:?}"),
         }
@@ -21999,7 +22013,8 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("YOLO refusal did not finish: {label}"));
             assert!(
-                matches!(outcome, AgentOutcome::Err { kind: ErrorKind::Unauthorized, ref message } if message.contains("may not start a YOLO launch") && message.contains("user@builder")),
+                matches!(outcome, AgentOutcome::Err { kind: ErrorKind::Unauthorized, ref message }
+                    if message.contains("asks before YOLO launches") && message.contains("user@builder")),
                 "{label}: {outcome:?}"
             );
             assert!(

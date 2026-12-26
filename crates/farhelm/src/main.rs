@@ -927,14 +927,16 @@ fn refuse_restart_mode(_value: &str) -> Result<String, String> {
 ///
 /// The flag let an agent assert the user's YOLO approval itself. The host's
 /// YOLO setting decides what an agent may launch (R-8C1PK). The helm ignores
-/// the field even if a modified CLI sends it.
+/// the field even if a modified CLI sends it. At parse time neither the
+/// resolved launch nor the host's policy is known, so keep the advice
+/// conditional.
 fn refuse_confirm_yolo(_value: &str) -> Result<String, String> {
     Err(
         "--confirm-yolo is no longer accepted: an agent cannot confirm a YOLO launch for the \
-         user. On a host that asks before YOLO launches, an agent may not start a YOLO or \
-         command launch at all. The user can \
-         allow that by turning on \"Start YOLO sessions without asking\" in the host's \
-         settings"
+         user. Drop the flag. On a host that asks before YOLO launches, consider a fresh \
+         farhelm agent create with a supported non-YOLO mode (see farhelm agent instructions). \
+         For an agent to start a YOLO or command launch there, the user must turn on \
+         \"Start YOLO sessions without asking\" for the whole host"
             .to_string(),
     )
 }
@@ -3855,8 +3857,8 @@ mod tests {
 
     /// Spec: `--confirm-yolo`, and its older name
     /// `--allow-yolo-on-sensitive-host`, are refused on every creating verb
-    /// with a message saying an agent cannot confirm a YOLO launch, and
-    /// neither appears in help.
+    /// with a message saying an agent cannot confirm a YOLO launch. Offer a
+    /// safer launch before a host-wide change. Neither spelling appears in help.
     ///
     /// Why: the flag let an agent assert the user's approval itself, which is
     /// the honour system R-6QGPK's permission prompts replace. Scripts and
@@ -3901,6 +3903,14 @@ mod tests {
                     "{argv:?}: {error}"
                 );
                 assert!(words.contains("On a host that asks before YOLO launches"));
+                let (advice, _) = words
+                    .split_once("Start YOLO sessions without asking")
+                    .expect("name the setting required for YOLO and command launches");
+                assert!(advice.contains("Drop the flag"), "{argv:?}: {error}");
+                assert!(
+                    advice.contains("farhelm agent create with a supported non-YOLO mode"),
+                    "{argv:?}: {error}"
+                );
                 assert!(!words.contains("before any agent launch"));
             }
         }
