@@ -1,8 +1,8 @@
 +++
 summary = "The Tensorlake provider: write-only account and API client, Farhelm's own SSH key, adding Tensorlake hosts (row before billed work, pending-create settle window), per-attempt status, Suspend/Resume, unowned sandbox listing and deletion; and recipe snapshot builds and prepared snapshots (billed-resource bookkeeping, build steps, lineage and staleness)."
-depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["tensorlake-hosts","environments-recipes","security","environments-sandbox-sessions","host-operation-waits","environments-credentials","harness-cursor","harness-grok","environments-containers","hosts-connection"]
-implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE","R-MSEN9","R-VC2HW","R-003Z9","R-J2P84","R-K8ZS0","R-ADE27"]
+implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE","R-MSEN9","R-VC2HW","R-003Z9","R-J2P84","R-K8ZS0","R-ADE27","R-6Y7V6","R-W070H"]
 mixed = ["crates/farhelm-helm/src/tensorlake"]
 
 [[owns]]

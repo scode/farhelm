@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Session notification bell and app/host notices: lost conversation tracking, Podman cleanup warnings, trash failures, announcement notices, fleet-cap and PATH notices"
+scope = "Session notification bell and app/host notices: lost conversation tracking, Podman cleanup warnings, trash failures, announcement notices, fleet-cap and PATH notices, failed agent launches"
 +++
 
 # Notifications and notices
@@ -138,6 +138,12 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   feedback**. It does not claim to know why the lookup failed.
 - R-R41H3: The next desktop startup with a successful lookup resolves any old PATH notice and marks it read. Its ID
   stays the same until cleared. A helm started without a desktop result leaves it alone.
+
+**Failed agent launches**
+
+- R-W070H: The notice about an agent's sandbox or container launch that failed with nobody waiting names the recipe,
+  where it was being launched, why it failed and that the environment was removed. It belongs to no host, and reading it
+  resolves it.
 
 ## Rules
 
@@ -537,3 +543,12 @@ test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::desktop_login_path_notice
 ### R-R41H3: Resolution of a historical PATH notice
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::desktop_login_path_notice_tracks_startup_and_resolution
+
+### R-W070H: The failed agent launch notice
+
+R-6Y7V6 says when it is posted. The environment's host is gone by then, so removing a host never removes this notice.
+Once read, it can be cleared from the history. Saving it is best effort.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::failed_agent_launch_notices_name_the_destination_and_removal,
+test:crates/farhelm-helm/src/notices.rs::failed_agent_launches_resolve_and_clear_by_run, review

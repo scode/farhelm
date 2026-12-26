@@ -86,10 +86,9 @@ const MAX_CONCURRENT_PLANS: usize = 4;
 pub(super) const MAX_CONCURRENT_AUTOMATIC_RUNS: usize = 1;
 const MAX_CONCURRENT_PROGRESS_READS: usize = 8;
 /// How many failed session launches whose environment is gone the helm keeps
-/// listing ([`ProvisioningMemory::ended_launches`]). Each is the only record
-/// of why its launch failed, and a client waiting on it reads it as soon as it
-/// is pushed, so a few suffice; the bound keeps a helm that fails launch after
-/// launch over a long uptime from keeping every one.
+/// listing ([`ProvisioningMemory::ended_launches`]). The session launcher
+/// reads the reason as soon as the failure is pushed, so a few suffice.
+/// The bound keeps a long-running helm from accumulating every failure.
 const MAX_ENDED_LAUNCHES: usize = 16;
 
 /// Bounded process-local state behind plan confirmation and progress reads.
@@ -111,8 +110,8 @@ pub(super) struct ProvisioningMemory {
     /// environment, oldest first, at most [`MAX_ENDED_LAUNCHES`].
     ///
     /// Removing the host forgets its entry in `runs` with it, yet the run is
-    /// where an accepted environment create's outcome lands (R-JC44E), and the
-    /// "Not launched." reason is nowhere else. So the launch keeps a copy
+    /// where an accepted environment create's outcome lands (R-JC44E). The launcher
+    /// has nowhere else to read the reason. So the launch keeps a copy
     /// here, taken before its cleanup starts so that the listing never goes
     /// without the run, and publishes the failure on it
     /// ([`Self::launch_run_to_end`] finds it). Kept apart from `runs` so that

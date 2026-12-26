@@ -35,3 +35,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   preference, which the store's schema 101 step shows is `check_announcements`; source: I0488.1.
 - undated (R-87XKZ): the 104 to 105 step created `session_blocked` and deleted the `agent_blocked` notices the mark
   replaced, without rebuilding `notices`; source: I0563.12.
+- 2026-12-26 (R-PWMJ4): helm schema 120 admitted app-wide failed agent launch notices. The environment's host is gone
+  before the notice is written. See the TODO on failed background sandbox and container launches with no waiting
+  requester, plan `delete-trash-and-bell-notices`.
