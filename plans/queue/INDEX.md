@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `file-transfer-errors-and-banners.md` — File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [pending] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
 - [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
-- [in-flight bfbebd] `template-validation-and-stacking.md` — Unified template save-time validation, resume-only YOLO answers, and stacking safety.
+- [complete] `template-validation-and-stacking.md` — Unified template save-time validation, resume-only YOLO answers, and stacking safety.
 - [complete] `atomic-template-rename.md` — Make template renames a single atomic operation on the helm.
 - [in-flight b60a73] `launcher-and-template-form-polish.md` — Launcher name escaping, Save as template guards, permission-reset banner, and template form notices.
 - [in-flight 882b3e] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
