@@ -1769,29 +1769,30 @@ pub async fn checkout_config_cli(
     };
     // An explicit host id must name a registered host: validate against
     // the registry so a typo cannot be mistaken for a global write or
-    // silently resolve as "no override".
-    if let Some(host) = host {
-        let rows: Vec<HostRow> = store.list_hosts().await?;
-        if !rows.iter().any(|row| row.id == host) {
-            let ids = rows
-                .iter()
-                .map(|row| row.id.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            anyhow::bail!(
-                "no host with id {host} is registered in this helm (registered host ids: {})",
-                if ids.is_empty() { "none" } else { &ids }
-            );
+    // silently resolve as "no override". The refusal is also where somebody
+    // finds the right id, since the app shows hosts by name.
+    let label = match host {
+        Some(host) => {
+            let rows: Vec<HostRow> = store.list_hosts().await?;
+            let Some(row) = rows.iter().find(|row| row.id == host) else {
+                let known = rows.iter().map(host_label).collect::<Vec<_>>().join(", ");
+                anyhow::bail!(
+                    "no host with id {host} is registered in this helm. Registered hosts: {}",
+                    if known.is_empty() { "none" } else { &known }
+                );
+            };
+            Some(host_label(row))
         }
-    }
-    let scope = match host {
-        Some(host) => format!("host {host}"),
+        None => None,
+    };
+    let scope = match &label {
+        Some(label) => format!("host {label}"),
         None => "global".to_string(),
     };
     match action {
         CheckoutConfigAction::Show => Ok(render_show(
             &store.checkout_config_snapshot(host).await?,
-            host,
+            label.as_deref(),
         )),
         CheckoutConfigAction::SetRoot { path } => {
             validate_root_path(&path)?;
@@ -1824,6 +1825,21 @@ pub async fn checkout_config_cli(
     }
 }
 
+/// A host as this command prints it: the id `--host` takes, then its registry name, as in `3 (builder)` (R-BBSA6). That
+/// is the alias, else the name Farhelm derives. For a sandbox or container that belongs to a session, the derived name
+/// is the resource's own, where the app shows a friendlier one (R-3YMM2).
+///
+/// The id alone does not tell the operator which machine they are changing. The name alone would not do either: names
+/// can repeat, so the id stays what selects. A host without a name is shown by its id only.
+fn host_label(row: &HostRow) -> String {
+    let name = row.display_name();
+    if name.is_empty() {
+        row.id.to_string()
+    } else {
+        format!("{} ({})", row.id, farhelm_proto::text::escaped(&name))
+    }
+}
+
 /// The confirmation line for a completed write, with the post-write
 /// revision so an operator (and a test) can see the change landed.
 async fn after_write(
@@ -1837,14 +1853,15 @@ async fn after_write(
 }
 
 /// Render `show`: the stored values plus the effective inheritance for the
-/// selected scope, and the revision. The post-clone command is printed
-/// verbatim — it is the operator's own config, read back from their own
-/// database by their own CLI.
-fn render_show(snapshot: &CheckoutConfigSnapshot, host: Option<HostId>) -> String {
+/// selected scope, and the revision. `host` is the selected host's
+/// [`host_label`]; without one the scope is global. The post-clone command
+/// is printed verbatim — it is the operator's own config, read back from
+/// their own database by their own CLI.
+fn render_show(snapshot: &CheckoutConfigSnapshot, host: Option<&str>) -> String {
     let mut out = String::new();
     match host {
-        Some(id) => {
-            out.push_str(&format!("scope: host {id}\n"));
+        Some(host) => {
+            out.push_str(&format!("scope: host {host}\n"));
             out.push_str(&format!(
                 "root: {}\n",
                 root_line(&snapshot.host_override, snapshot)
@@ -4093,7 +4110,13 @@ mod tests {
     /// Spec: the CLI layer refuses an absent helm.db with the
     /// start-or-update remedy (creating nothing), and `show` renders the
     /// stored values, the effective inheritance, and the revision for both
-    /// scopes.
+    /// scopes. A host scope names the host beside its id, and an id that is
+    /// not registered is refused with every registered host's id and name
+    /// (R-BBSA6). The name is the alias once there is one, and a direction
+    /// override in it is spelled out.
+    ///
+    /// Why the names: the app shows hosts by name, so a number alone leaves
+    /// the operator to guess which machine it means.
     #[tokio::test]
     async fn checkout_cli_reports_absent_database_and_renders_show() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4140,8 +4163,36 @@ mod tests {
             assert_eq!(
                 host_view,
                 format!(
-                    "scope: host {host}\nroot: /global/root (inherited from global)\n\
+                    "scope: host {host} (render.example)\nroot: /global/root (inherited from global)\n\
                      post-clone: disabled by host override\nrevision: 2\n"
+                )
+            );
+
+            let local = store
+                .list_hosts()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id != host)
+                .expect("premise: the helm's own machine is registered too")
+                .id;
+            store
+                .update_alias(host, Some("build\u{202e}er"))
+                .await
+                .expect("an alias may hold a direction override");
+            let missing = host + local;
+            let refusal = checkout_config_cli(
+                Some(state_dir.clone()),
+                Some(missing),
+                CheckoutConfigAction::Show,
+            )
+            .await
+            .expect_err("an unregistered id must be refused");
+            assert_eq!(
+                refusal.to_string(),
+                format!(
+                    "no host with id {missing} is registered in this helm. \
+                     Registered hosts: {local} (this machine), {host} (build<U+202E>er)"
                 )
             );
         }
@@ -4164,7 +4215,7 @@ mod tests {
                 Some(host),
                 "",
                 format!(
-                    "host {host}: set post-clone override to empty (disables the hook for this host)\n"
+                    "host {host} (render.example): set post-clone override to empty (disables the hook for this host)\n"
                 ),
             ),
             (
@@ -4181,7 +4232,7 @@ mod tests {
             (
                 Some(host),
                 "make setup",
-                format!("host {host}: set post-clone command: make setup\n"),
+                format!("host {host} (render.example): set post-clone command: make setup\n"),
             ),
         ] {
             let printed = checkout_config_cli(

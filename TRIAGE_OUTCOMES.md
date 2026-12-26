@@ -457,27 +457,6 @@
   lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## checkout-config-host-number-not-shown.md
-
-- Outcome: `fix code`
-- Assessment: You want a different setup command for new checkouts on one machine, which can only be set from the
-  command line. The command wants a number for the machine, and when you get it wrong it lists only numbers, so you must
-  guess which machine each one is and could change the wrong one. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. crates/farhelm/src/main.rs (~1341-1410) takes a numeric "Registered host id". The refusal in
-  checkout_config.rs (~1740-1850) lists only numbers, and confirmations say "host N". docs/github-checkouts.md uses
-  `--host <id>` without saying where to find it. R-CNYS2 keeps per-host post-clone commands "command-line only", so
-  there is no way around it for that setting; the checkout folder can be set in the app. Not verified: Whether another
-  place in the app shows the number; I found none. Bucket: `other`. `other` is right: an advanced setting, and a mistake
-  can be undone.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Smallest: show each machine's name beside its number in the refusal, the confirmations and the
-  settings output. Larger: accept the machine's name too, about 100 lines and a rule change. About 30 lines, tests
-  included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## suspended-card-golden-readiness-check-inert.md
 
 - Outcome: `fix code`

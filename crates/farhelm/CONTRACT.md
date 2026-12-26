@@ -43,7 +43,7 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
 - R-HC5E9: Internal commands live under a help-hidden `farhelm internal` namespace; `farhelm internal stdio` is the
   ssh-exec stdio proxy.
 - R-BBSA6: `farhelm helm checkout-config` inspects and edits existing helm checkout settings, globally or per registered
-  host with `--host` (verbs in detail).
+  host with `--host`, and shows a host's name beside its id wherever it prints the id (verbs in detail).
 - R-AT403: `farhelm internal build-info` exits 0 and writes exactly two `key=value` lines with no spaces
   (`version=<version>` matching `farhelm --version`, then `release-build=yes` for a build carrying the release mark
   (R-DT3KE), else `release-build=no`), compared byte for byte by release validation before signing (R-Q0D7T).
@@ -82,13 +82,15 @@ enforced_by: review
 ### R-BBSA6: helm checkout-config
 
 The verbs are `show`, `set-root <path>`, `clear-root`, `set-post-clone <command>` and `clear-post-clone`. Each accepts
-`--state-dir`; `--host <id>` selects a registered host's override instead of the global value. A positional value that
-starts with `-` goes after `--` (R-T5BK9). What the command never does (initialize or migrate state, create directories,
-run the hook) is R-YBCRR.
+`--state-dir`; `--host <id>` selects a registered host's override instead of the global value. Output about one host
+gives its name beside the id, and the refusal of an unregistered id lists every registered host that way. A positional
+value that starts with `-` goes after `--` (R-T5BK9). What the command never does (initialize or migrate state, create
+directories, run the hook) is R-YBCRR.
 
 enforced_by:
 test:crates/farhelm/tests/checkout_config_cli.rs::checkout_config_set_show_clear_round_trip_through_the_binary,
-test:crates/farhelm/src/main.rs::checkout_config_cli_parses_all_verbs_with_hyphen_leading_values
+test:crates/farhelm/src/main.rs::checkout_config_cli_parses_all_verbs_with_hyphen_leading_values,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_cli_reports_absent_database_and_renders_show
 
 ### R-AT403: The build-info output
 
