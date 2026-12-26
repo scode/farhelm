@@ -2134,10 +2134,6 @@ consequences.
   (`SHARED/agent-relay.md:145`) allows only agent requests and the change hint unprompted, contradicting `R-37Z8X`'s
   `TcpTunnelAccepted`; `farhelm-proto/src/lib.rs:291` omits `SessionsChanged`.
 
-- [`environment-launch-wait-untested-for-create.md`](environment-launch-wait-untested-for-create.md) — Test gap:
-  `create_environment_has_its_own_tag_and_the_launch_wait` (`farhelm-proto/src/lib.rs:7299`) never checks
-  `AgentVerb::Create`, and no test covers the relay adding the wait (`agent_relay.rs:725`).
-
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.

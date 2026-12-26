@@ -7517,6 +7517,20 @@ mod tests {
             assert!(verb.may_wait_for_user(), "{verb:?}");
             assert!(verb.may_launch_environment(), "{verb:?}");
         }
+        // An ordinary create names no recipe, but a template it names can still
+        // make it build an environment, so it gets the long wait too (R-VG710).
+        assert!(
+            AgentVerb::Create {
+                host: None,
+                templates: vec!["base".into()],
+                edits: crate::launcher::TemplateFields::default(),
+                conversation: None,
+                intent_key: None,
+                confirm_yolo: false,
+                spawn: None,
+            }
+            .may_launch_environment()
+        );
         assert!(
             AgentVerb::Clone {
                 source_session_id: None,
