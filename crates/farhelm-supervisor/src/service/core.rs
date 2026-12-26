@@ -15343,7 +15343,7 @@ impl Supervisor {
                             self.timeouts.delete_host_end,
                         )
                         .await
-                        .context("settling this session's recorded hosts")?;
+                        .context("checking this session's recorded processes")?;
                     if let Some(unreadable) = hosts.unreadable_agent_host() {
                         return Ok((Some(unreadable), None));
                     }
@@ -15427,7 +15427,7 @@ impl Supervisor {
                 self.timeouts.delete_host_end,
             )
             .await
-            .context("settling this session's recorded hosts")?;
+            .context("checking this session's recorded processes")?;
         let unread_tabs = UnreadTabs::under(guard);
         if let Some(untold) = hosts.untold(unread_tabs) {
             return Ok((Some(untold), None));
@@ -15919,7 +15919,7 @@ impl Supervisor {
                     crate::direct_agent::runtime::Link::Connected => {}
                     crate::direct_agent::runtime::Link::Connecting => {
                         return Err(unreadable(
-                            "agent host",
+                            "agent process",
                             &"Farhelm is still connecting to it; try again shortly",
                         ));
                     }
@@ -15928,7 +15928,7 @@ impl Supervisor {
                         return Err(restart_first());
                     }
                     crate::direct_agent::runtime::Link::Unavailable { reason, .. } => {
-                        return Err(unreadable("agent host", &reason));
+                        return Err(unreadable("agent process", &reason));
                     }
                 }
                 None

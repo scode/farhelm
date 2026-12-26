@@ -1461,10 +1461,7 @@ pub(crate) fn listen(socket: &Path) -> Result<(OwnedFd, SocketFile), String> {
     // SAFETY: sockaddr_un is plain data.
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     if bytes.len() >= address.sun_path.len() {
-        return Err(format!(
-            "{} is too long for a socket path",
-            socket.display()
-        ));
+        return Err("the agent socket path is too long".into());
     }
     address.sun_family = libc::AF_UNIX as libc::sa_family_t;
     for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
@@ -1501,20 +1498,18 @@ pub(crate) fn listen(socket: &Path) -> Result<(OwnedFd, SocketFile), String> {
     };
     if bound != 0 {
         return Err(format!(
-            "binding {}: {}",
-            socket.display(),
+            "binding the agent socket: {}",
             io::Error::last_os_error()
         ));
     }
     // Right after the bind, which is the only moment the file there is
     // known to be this socket's.
-    let file = SocketFile::at(socket)
-        .ok_or_else(|| format!("{} vanished as it was bound", socket.display()))?;
+    let file = SocketFile::at(socket).ok_or("the agent socket vanished as it was bound")?;
     // SAFETY: listen on a bound socket.
     if unsafe { libc::listen(fd.as_raw_fd(), 64) } != 0 {
         let error = io::Error::last_os_error();
         remove_socket(socket, file);
-        return Err(format!("listening on {}: {error}", socket.display()));
+        return Err(format!("listening on the agent socket: {error}"));
     }
     Ok((fd, file))
 }

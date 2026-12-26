@@ -1,6 +1,7 @@
 +++
 summary = "A tiny long-lived process that keeps one program on plain pipes alive and journals its output for one client; the terminal host's sibling for programs that speak a protocol over stdio. Holds the permanent wire, journal and process contract and its change policy."
 implements = ["direct-agents","durability-and-upgrades","hosts-provisioning"]
+implements_rules = ["R-6GBV1"]
 
 [[owns]]
 path = "crates/farhelm/tests/agent_host_entry.rs"

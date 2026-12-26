@@ -149,14 +149,6 @@ impl Flavor {
             Flavor::Agent => SocketDir::Agents,
         }
     }
-
-    /// The host's name in a message.
-    fn what(self) -> &'static str {
-        match self {
-            Flavor::Terminal => "terminal host",
-            Flavor::Agent => "agent host",
-        }
-    }
 }
 
 /// Everything about the program an agent host runs: the agent host's child
@@ -496,11 +488,16 @@ fn start_host_within(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(SpawnError::Name(error)),
         Ok(_) => {
-            return Err(SpawnError::Name(io::Error::other(format!(
-                "the {} socket {} is taken",
-                flavor.what(),
-                socket.display()
-            ))));
+            let message = match flavor {
+                Flavor::Terminal => {
+                    format!("the terminal host socket {} is taken", socket.display())
+                }
+                Flavor::Agent => {
+                    tracing::warn!(socket = %socket.display(), "agent host socket is taken");
+                    "the agent process socket is taken".to_string()
+                }
+            };
+            return Err(SpawnError::Name(io::Error::other(message)));
         }
     }
     let mut first = tokio::process::Command::new(program)

@@ -237,6 +237,10 @@ cited rule; nothing here is a current rule.
   no accepted checkpoint holds still ends with its host. An ambiguous failure can leave even the runtime gone. The
   session keeps the observation across such failures because claiming a new generation says nothing about which
   conversation the agent opened. A supervisor restart loses the evidence.
+- 2026-12-26 (R-BQ832): calling the agent process a host in Restart refusals suggested a problem with the machine
+  connection. A refusal still says "earlier" only when the process cannot be the current launch's. Source: TODO
+  `Replace "agent host" wording in Antigravity (Farhelm) refusals and warnings`, queue item
+  `agent-host-wording-blames-machine.md`, plan `session-activity-and-status-follow-ups`, PR 04.
 
 ## Startup reclaim
 

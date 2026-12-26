@@ -263,8 +263,8 @@ impl DirectSender {
                 }
                 Next::Event(Err(broadcast::error::RecvError::Closed)) => {
                     return ForwarderEnd::StreamFailed(
-                        "the agent's runtime re-adopted its host, replaced its transcript \
-                         or was closed. Attach again."
+                        "Farhelm reconnected to the agent process, replaced the transcript \
+                         or closed the session's connection. Attach again."
                             .to_string(),
                     );
                 }
@@ -757,7 +757,7 @@ mod tests {
                 .send(&input.encode().expect("valid input"))
                 .expect("a refusal is not an error of the attachment");
         };
-        let reason = "the agent's host is not adopted yet";
+        let reason = "The agent process isn't ready yet. Try again shortly.";
         for id in ["prompt-1", "prompt-2"] {
             send(
                 &harness,
@@ -892,7 +892,7 @@ mod tests {
                 [DirectAgentOutput::QuestionResponseRefused {
                     request_id: "q-1".to_string(),
                     submission_id: submission.to_string(),
-                    text: "the agent's host is not adopted yet".to_string(),
+                    text: "The agent process isn't ready yet. Try again shortly.".to_string(),
                 }]
             );
         }

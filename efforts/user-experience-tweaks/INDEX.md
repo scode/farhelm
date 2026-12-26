@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (16)
 - [Checkouts and trash](#checkouts-and-trash) (14)
 - [Containers and sandboxes](#containers-and-sandboxes) (36)
-- [Conversations and agent activity](#conversations-and-agent-activity) (43)
+- [Conversations and agent activity](#conversations-and-agent-activity) (42)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (9)
@@ -428,10 +428,6 @@
 - [`closed-chat-line-lacks-next-step.md`](closed-chat-line-lacks-next-step.md) — When a chat agent failed to start or
   its session was lost, the line in the editor's place names no next step, and 'Lost connection to the agent' reads like
   a network drop that will mend itself although it is final.
-
-- [`agent-host-wording-blames-machine.md`](agent-host-wording-blames-machine.md) — Warnings and refusals in Antigravity
-  (Farhelm) sessions say 'the agent's host' for a hidden helper process, while a host is a machine everywhere else in
-  Farhelm, so users look for a network problem that does not exist.
 
 - [`terminal-host-start-error-unreadable.md`](terminal-host-start-error-unreadable.md) — On an overloaded machine,
   launching or restarting a chat agent fails with 'the terminal host did not start: it did not report readiness within

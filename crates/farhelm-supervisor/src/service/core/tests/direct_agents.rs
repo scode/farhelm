@@ -936,7 +936,8 @@ fn an_agent_launch_record_round_trips_and_refuses_other_formats() {
 /// `<state>/agents/<name>` path (nothing can listen there, so the caller's
 /// connection finds it gone); a 0700 directory gives the same path; at mode
 /// 0755 and as a symlink to a 0700 directory it fails, naming the refused
-/// directory.
+/// directory. Only the folder needs fixing, so the socket name stays out
+/// of the refusal.
 #[farhelm_testtrace::test]
 fn a_recorded_agent_socket_is_found_only_in_a_private_directory() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -956,7 +957,10 @@ fn a_recorded_agent_socket_is_found_only_in_a_private_directory() {
     std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755)).unwrap();
     let refused = format!("{:#}", record.socket_in(state.path()).unwrap_err());
     assert!(
-        refused.contains("refusing to contact") && refused.contains("mode 0755"),
+        refused.contains("refusing to contact")
+            && refused.contains("mode 0755")
+            && refused.contains(&agents.display().to_string())
+            && !refused.contains(&expected.display().to_string()),
         "{refused}"
     );
 
@@ -1277,7 +1281,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
 
     let refused = status(
         Link::Unavailable {
-            reason: "the host belongs to another session".into(),
+            reason: "it belongs to another session".into(),
             stopped: Some(Stopped::Foreign),
             run_id: None,
         },
@@ -1298,7 +1302,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         .expect_err("a foreign host refuses Restart");
     assert_eq!(error.kind, ErrorKind::Conflict);
     assert!(
-        error.message.contains("leaves that host running"),
+        error.message.contains("leaves that process running"),
         "{}",
         error.message
     );
@@ -1461,7 +1465,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
     let short = Duration::from_millis(300);
     for link in [
         Link::Unavailable {
-            reason: "the host cannot be used".into(),
+            reason: "the agent process cannot be used".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
         },
@@ -1646,7 +1650,7 @@ fn link_only(link: crate::direct_agent::runtime::Link) -> crate::direct_agent::D
 /// not be read, which the tab gate refuses (R-HHQBD).
 ///
 /// Specified: with the wait bounded short, an open on a runtime that stays
-/// connecting is refused as a conflict naming the agent host as unreadable
+/// connecting is refused as a conflict naming the agent process as unreadable
 /// because its runtime is still connecting, and only once the bound has
 /// passed.
 #[farhelm_testtrace::test]
@@ -1669,7 +1673,7 @@ async fn opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable() 
     );
     assert_eq!(error.kind, ErrorKind::Conflict);
     assert!(
-        error.message.contains("agent host cannot be read")
+        error.message.contains("agent process cannot be read")
             && error.message.contains("still connecting"),
         "{}",
         error.message
@@ -2471,8 +2475,8 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             "s2",
             1,
             Stopped::Foreign,
-            "leaves that host running",
-            "leaves that host running",
+            "leaves that process running",
+            "leaves that process running",
         ),
         (
             "s1",
@@ -2670,7 +2674,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let unusable = DirectStatus {
         link: Link::Unavailable {
-            reason: "the host holds no checkpoint".into(),
+            reason: "it holds no checkpoint".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
         },
@@ -2682,7 +2686,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
     assert_eq!(unusable.run_id(), None);
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
-        refused.message.contains("the host holds no checkpoint")
+        refused.message.contains("it holds no checkpoint")
             && refused.message.contains("delete the session"),
         "{}",
         refused.message
@@ -2972,7 +2976,7 @@ async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_di
         assert_eq!(refused.kind, ErrorKind::Conflict);
         let message = &refused.message;
         assert!(
-            message.starts_with("The original session's agent host")
+            message.starts_with("The original session's agent process")
                 && message.contains("socket folder is unsafe")
                 && message.contains("has mode 0755")
                 && message.ends_with("make that folder private again and retry.")
@@ -3076,8 +3080,8 @@ async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_di
 /// problem (R-0GZCQ). A directory that passes leaves the ordinary transient
 /// state, where waiting does help.
 ///
-/// Specified: with the check passing, the refusal says the host cannot be
-/// read right now and to try again shortly; with an I/O error it says the
+/// Specified: with the check passing, the refusal says the agent process cannot be
+/// checked right now and to try again shortly; with an I/O error it says the
 /// socket folder cannot be checked, quoting the error, and neither calls it
 /// unsafe nor asks for it to be made private; with each refused shape (not a
 /// directory, another owner, a mode other than 0700, a socket outside any
@@ -3091,13 +3095,13 @@ fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
     let path = || PathBuf::from("state/agents");
     let passing = retrying_host_refusal_for(Ok(()), "this session's", "nothing was stopped");
     assert!(
-        passing.contains("cannot be read right now, so nothing was stopped")
+        passing.contains("cannot be checked right now, so nothing was stopped")
             && passing.ends_with("try again shortly"),
         "{passing}"
     );
     let unreadable = retrying_host_refusal_for(
         Err(HostsDirError::Io {
-            what: "agent host",
+            what: "agent process",
             path: path(),
             source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         }),
@@ -3115,14 +3119,14 @@ fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
     for (refused, finding) in [
         (
             HostsDirError::NotADirectory {
-                what: "agent host",
+                what: "agent process",
                 path: path(),
             },
             "is not a directory",
         ),
         (
             HostsDirError::WrongOwner {
-                what: "agent host",
+                what: "agent process",
                 path: path(),
                 owner: 2,
                 expected: 1,
@@ -3131,7 +3135,7 @@ fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
         ),
         (
             HostsDirError::WrongMode {
-                what: "agent host",
+                what: "agent process",
                 path: path(),
                 mode: 0o755,
             },
@@ -3139,11 +3143,11 @@ fn a_retrying_runtimes_refusal_follows_the_live_directory_check() {
         ),
         (
             HostsDirError::NotInSocketDir {
-                what: "agent host",
+                what: "agent process",
                 path: PathBuf::from("state/host"),
                 dir: "agents",
             },
-            "is not in a state directory's agents directory",
+            "socket folder state is not the agents folder inside a Farhelm state folder",
         ),
     ] {
         let message =
@@ -3265,30 +3269,28 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
             && newer.contains("delete the session"),
         "{newer}"
     );
-    let newer_tag = refusal(
-        "its tag cannot be read: the host's tag has version 2, unknown to this build",
-        Stopped::NewerTag,
-    );
+    let newer_tag = refusal("this build cannot read tag version 2", Stopped::NewerTag);
     assert!(
-        newer_tag
-            .contains("the agent host at this session's socket was started by a newer Farhelm")
-            && newer_tag.contains("update Farhelm on this host"),
+        newer_tag.contains(
+            "the agent process that answered for this session was started by a newer Farhelm"
+        ) && newer_tag.contains("update Farhelm on this host"),
         "{newer_tag}"
     );
     assert!(!newer_tag.contains("delete"), "{newer_tag}");
-    let foreign = refusal("the host belongs to another session", Stopped::Foreign);
+    let foreign = refusal("it belongs to another session", Stopped::Foreign);
     assert!(
-        foreign.contains("the host belongs to another session")
-            && foreign.contains("Farhelm leaves that host running"),
+        foreign.contains("the agent process that answered for this session")
+            && foreign.contains("it belongs to another session")
+            && foreign.contains("Farhelm leaves that process running"),
         "{foreign}"
     );
     assert!(!foreign.contains("delete the session"), "{foreign}");
     let unusable = refusal(
-        "the host is a later launch of this session",
+        "it belongs to a later launch of this session",
         Stopped::Unusable,
     );
     assert!(
-        unusable.contains("the host is a later launch of this session")
+        unusable.contains("it belongs to a later launch of this session")
             && unusable.contains("delete the session"),
         "{unusable}"
     );
@@ -3334,7 +3336,9 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
 /// causes (no checkpoint, a failed restore, the checkpoint bug), which the
 /// runtime classifies as `Unusable` after the tag is adopted, so the test
 /// gives them that cause itself. This session's own tag, and an earlier
-/// launch's, are adopted rather than refused.
+/// launch's, are adopted rather than refused. The app quotes tag errors
+/// verbatim. Calling the process "the host" even inside the reason would
+/// send the user looking for a problem with the machine.
 #[farhelm_testtrace::test]
 fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     use crate::direct_agent::DirectStatus;
@@ -3398,6 +3402,10 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     ] {
         let (reason, stopped) =
             tag_refusal(&bytes, &wanted).unwrap_or_else(|| panic!("{what} is refused"));
+        assert!(!reason.contains("the host"), "{what}: {reason}");
+        if let Some(why) = agent_host_tag_refusal(&bytes, session) {
+            assert!(!why.contains("the host"), "Delete, {what}: {why}");
+        }
         causes.push((what.to_string(), reason, stopped, bytes));
     }
     // The checkpoint decides these; the host carries this session's tag.
@@ -3419,7 +3427,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // only after the tag was adopted, where the runtime reports them as
     // `Unusable`; that cause is given here, not derived.
     for reason in [
-        "the host holds no checkpoint",
+        "it holds no checkpoint",
         "restoring its checkpoint failed: a panic",
         "Farhelm could not checkpoint the agent (a bug: too large)",
     ] {
@@ -3867,7 +3875,7 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
         .expect_err("the new host cannot start");
     let chain = format!("{error:#}");
     assert!(
-        chain.contains("starting the session's agent host"),
+        chain.contains("starting the session's agent process"),
         "premise: the start failed after its spec was prepared: {chain}"
     );
     assert!(
@@ -4189,7 +4197,7 @@ async fn check_ambiguous_restart(replace_launch: bool) {
         .expect_err("the new host cannot start");
     let chain = format!("{error:#}");
     assert!(
-        chain.contains("starting the session's agent host"),
+        chain.contains("starting the session's agent process"),
         "premise: the start failed after its spec was prepared: {chain}"
     );
     assert!(
@@ -4314,14 +4322,20 @@ async fn check_restart_without_a_root(mode: ChildCheck) {
         helper_ready(&mut helper, b"pin\n").await;
     }
     let error = format!("{:#}", failed.expect_err("the first stage died"));
-    assert!(error.contains("something may be left"), "{error}");
+    // Rollback must have been told that a host may remain. A start that
+    // was confirmed to have left nothing gives the same reason after "did
+    // not start", and rollback would then not look for a host.
+    assert!(
+        error.contains("first stage was killed by signal 9") && !error.contains("did not start"),
+        "{error}"
+    );
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     assert_eq!(row.generation, 2, "{error}");
     assert_eq!(entry.generation, row.generation);
     assert_eq!(*entry.run.outcome.lock().unwrap(), row.outcome);
     assert_eq!(
-        error.contains("stopped answering before its child was read"),
+        error.contains("couldn't tell whether the agent is still running"),
         matches!(mode, ChildCheck::Vanish | ChildCheck::Freeze),
         "{error}"
     );
@@ -4331,7 +4345,7 @@ async fn check_restart_without_a_root(mode: ChildCheck) {
         "{error}"
     );
     assert_eq!(
-        error.contains("may still be running"),
+        error.contains("may still be starting or running"),
         mode == ChildCheck::Freeze,
         "{error}"
     );
@@ -4399,7 +4413,8 @@ enum NewHost {
 ///
 /// Specified: the new host stops answering as it is asked to shut down. Its
 /// agent, unmarked and ignoring the hangup, and that agent's child have
-/// ended when the Restart fails. The session stays on the new launch, and
+/// ended when the Restart fails. The error offers another Restart or Delete
+/// because the new host may still run. The session stays on the new launch, and
 /// its runtime there, which never adopted the host, starts with that agent
 /// as its pin and with nothing of the previous run: neither its host's
 /// process nor its choice (R-RXD4A).
@@ -4536,12 +4551,18 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
     let published = entry.direct.clone().expect("a runtime is published");
     assert_eq!(row.generation, 2);
     assert_eq!(
-        chain.contains("may still be running"),
+        chain.contains("may still be starting or running"),
         outcome == NewHost::Hangs,
         "{chain}"
     );
     match outcome {
         NewHost::Hangs => {
+            assert!(
+                chain.contains(
+                    "Try restarting the session, or delete it to end the agent. Original error:"
+                ) && !chain.contains("launch record"),
+                "{chain}"
+            );
             assert_eq!(row.outcome, LastOutcome::Launching);
             assert_eq!(published.socket(), socket, "on the new host");
             assert!(
@@ -4597,9 +4618,9 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
 ///
 /// Specified: with an earlier launch's record whose socket is served by a
 /// host tagged for another session, Restart fails with a `Conflict` that
-/// names an earlier agent host and its cause (served by another host), ends
-/// with "; try again" and does not name deleting the session; the runtime
-/// published before the Restart is still published, not closed, and still
+/// says the process belongs to another session without naming it,
+/// ends with "Try again." and does not suggest Delete.
+/// The runtime published before Restart is still published, open and
 /// connected; a viewer attached before the Restart is still attached and its
 /// input still reaches the runtime; no scope is signalled; the row keeps its
 /// generation; and the other session's host still answers.
@@ -4649,8 +4670,9 @@ async fn a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothin
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
-        refused.message.contains("an earlier agent host")
-            && refused.message.contains("is served by another host"),
+        refused.message.contains("an earlier agent process")
+            && refused.message.contains("belongs to another session")
+            && !refused.message.contains("another-session"),
         "the settle's refusal, with its cause: {}",
         refused.message
     );
@@ -4660,7 +4682,7 @@ async fn a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothin
         refused.message
     );
     assert!(
-        refused.message.ends_with("; try again"),
+        refused.message.ends_with("Try again."),
         "the refusal still names a way out: {}",
         refused.message
     );
@@ -4706,7 +4728,7 @@ async fn a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothin
 ///
 /// Specified: with an earlier launch's record whose socket is served by a
 /// host tagged for a different launch of the same session, Restart fails
-/// with a `Conflict` naming an earlier agent host of this session and
+/// with a `Conflict` naming an earlier agent process of this session and
 /// deleting the session; that host still answers; and Delete's end of it
 /// (`end_agent_host` for this session) succeeds.
 #[cfg(target_os = "linux")]
@@ -4757,7 +4779,7 @@ async fn a_restart_refused_by_an_earlier_host_of_this_session_names_delete() {
     assert!(
         refused
             .message
-            .contains("an earlier agent host of this session")
+            .contains("an earlier agent process of this session")
             && refused.message.contains("delete the session"),
         "{}",
         refused.message
@@ -4790,8 +4812,8 @@ async fn a_restart_refused_by_an_earlier_host_of_this_session_names_delete() {
 /// Specified: with an earlier launch's record whose socket is served by a
 /// host tagged for exactly that launch, and a shutdown of it that is not
 /// confirmed, Restart fails with a `Conflict` that says the agent's
-/// processes were stopped, names an earlier agent host and the unconfirmed shutdown, ends
-/// with "; try again" and does not name deleting the session; that host
+/// processes were stopped, names an earlier agent process and the unconfirmed shutdown, ends
+/// with "Try again." and does not name deleting the session; that host
 /// still answers; the agent's tree was swept; the row keeps its
 /// generation; and the record is kept.
 #[cfg(target_os = "linux")]
@@ -4871,8 +4893,8 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
     assert!(
         refused
             .message
-            .contains("the agent's processes were stopped")
-            && refused.message.contains("an earlier agent host")
+            .contains("Farhelm stopped the agent's processes")
+            && refused.message.contains("an earlier agent process")
             && refused.message.contains("did not confirm its shutdown"),
         "the post-sweep end's refusal, with its cause: {}",
         refused.message
@@ -4883,7 +4905,9 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
         refused.message
     );
     assert!(
-        refused.message.ends_with("; try again"),
+        refused
+            .message
+            .ends_with("Nothing was restarted. Try again."),
         "{}",
         refused.message
     );
@@ -4924,7 +4948,7 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
 /// Specified: with two earlier launches' records, the first (launch 0)
 /// served by a host tagged for exactly that launch and the second (launch
 /// 2) by a host tagged for another session, Restart fails with a
-/// `Conflict` naming the second; the first launch's host still answers and
+/// `Conflict` explaining the mismatch without naming the file. The first launch's host still answers and
 /// its record is kept; nothing was swept; and the row keeps its generation.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -4960,8 +4984,8 @@ async fn a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_ru
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
-        refused.message.contains("is served by another host")
-            && refused
+        refused.message.contains("belongs to another session")
+            && !refused
                 .message
                 .contains(&foreign_record.display().to_string()),
         "the second record's refusal: {}",
@@ -5696,7 +5720,7 @@ async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_wi
         "the runtime Restart found is still published"
     );
     assert!(!runtime.is_closed(), "and it was never closed");
-    assert_still_attached(&mut viewer, "not connected right now").await;
+    assert_still_attached(&mut viewer, "isn't connected right now").await;
     drop(viewer);
     assert!(!any_kill(&stored.scope_ops), "nothing was swept");
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
@@ -5944,7 +5968,7 @@ async fn an_exited_session_in_front_of_a_hung_host_is_not_called_ended() {
     .await;
     assert!(
         matches!(&refused, ControlMsg::Error { message, .. }
-            if message.contains("agent host cannot be read right now, so this session was not restarted")),
+            if message.contains("agent process cannot be checked right now, so this session was not restarted")),
         "{refused:?}"
     );
 
@@ -8717,8 +8741,8 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
 /// preflight has checked them (at the live-tab count, which follows it),
 /// the Delete deletes the session and the earlier host is found ended.
 /// When instead every shutdown is reported unconfirmed and the earlier host
-/// keeps running, the Delete fails as an internal error naming the earlier
-/// host's unconfirmed shutdown, the row stays and the earlier host still
+/// keeps running, Delete reports an unconfirmed agent process shutdown
+/// without exposing the socket path. The row stays and the earlier host still
 /// answers.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -8803,7 +8827,10 @@ async fn a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended() {
             };
             assert_eq!(*kind, ErrorKind::Internal, "{message}");
             assert!(
-                message.contains(&earlier_host.display().to_string())
+                !message.contains(&earlier_host.display().to_string())
+                    && !message.contains("terminal host")
+                    && message
+                        .contains("could not confirm that this session's agent process ended")
                     && message.contains("did not confirm its shutdown"),
                 "{message}"
             );
@@ -8964,7 +8991,8 @@ impl Drop for HeldStopped {
 /// and then held stopped with SIGSTOP. A Delete guarded on the agent having
 /// ended, one guarded on no open tabs, and one guarded on the failed run
 /// shown with and without the tabs condition, are each refused with a
-/// message naming the earlier host's socket as one that cannot be read; the
+/// message explaining the uncertainty without naming the socket or
+/// attributing the connection failure to a terminal host. The
 /// row, both records and the runtime stay, and the stopped host still runs.
 /// An unconditional Delete then deletes the session: the stopped host's
 /// process is gone, the current host ended and both records removed.
@@ -9009,9 +9037,10 @@ async fn a_stopped_earlier_agent_host_is_guarded_and_then_signalled() {
             panic!("a guarded Delete is refused ({guard:?}): {refused:?}");
         };
         assert!(
-            message.contains(&earlier_host.display().to_string())
-                && message.contains("cannot be read"),
-            "the refusal names the unreadable earlier host ({guard:?}): {message}"
+            !message.contains(&earlier_host.display().to_string())
+                && !message.contains("terminal host")
+                && message.contains("cannot tell whether this session's agent is still running"),
+            "the refusal explains the uncertainty ({guard:?}): {message}"
         );
         assert_untouched(&stored, &runtime, &[&current, &earlier]).await;
         assert!(
@@ -9342,7 +9371,7 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
             assert_eq!(*kind, ErrorKind::Conflict, "{message}");
             assert!(
                 message.contains("nothing was deleted")
-                    && message.contains("Farhelm leaves that host running"),
+                    && message.contains("Farhelm leaves that process running"),
                 "{message}"
             );
             assert!(sup.store.session("s1").await.unwrap().is_some());
@@ -9405,7 +9434,7 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
         (
             tag("s2"),
             Stopped::Foreign,
-            "Farhelm leaves that host running",
+            "Farhelm leaves that process running",
         ),
         (
             newer,
@@ -10327,7 +10356,7 @@ async fn a_restart_with_no_runtime_settles_the_rows_own_launch_first() {
         .expect_err("the new host cannot start in a unit-test supervisor");
     let chain = format!("{error:#}");
     assert!(
-        chain.contains("starting the session's agent host"),
+        chain.contains("starting the session's agent process"),
         "premise: the Restart got past its settle and sweep to its new host's start: {chain}"
     );
     assert!(
@@ -10351,16 +10380,16 @@ async fn a_restart_with_no_runtime_settles_the_rows_own_launch_first() {
 
 /// Why: with no runtime, the host that refuses a Restart's settle may be the
 /// row's own launch's rather than an earlier one's, and a refusal calling it
-/// "an earlier agent host" would describe a different run than the one in
+/// "an earlier agent process" would describe a different run than the one in
 /// the way (R-0GZCQ). And the refusal must leave everything as it was: the
 /// record kept for the next Restart or Delete, nothing swept and no launch
 /// generation claimed (R-RZ3CE).
 ///
 /// Specified: an unconfirmed launch 0 with no runtime whose record names a
 /// socket served by another session's host. A Restart fails with a
-/// `Conflict` that says an agent host this session recorded may still be
-/// running, gives the cause (served by another host), ends with "; try
-/// again", and calls the host neither earlier nor one Delete would end; no
+/// `Conflict` that says an agent process recorded for this session may still be
+/// running and belongs to another session, ends with "Try again.",
+/// and calls the process neither earlier nor one Delete would end. No
 /// scope is signalled; the session keeps no runtime and an addressless
 /// launching row at launch 0; the record is kept; and the other session's
 /// host still answers.
@@ -10393,8 +10422,8 @@ async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
     assert!(
         refused
             .message
-            .starts_with("an agent host this session recorded may still be running")
-            && refused.message.contains("is served by another host"),
+            .starts_with("Nothing was restarted because an agent process recorded for this session may still be running")
+            && refused.message.contains("belongs to another session"),
         "the settle's refusal, with its cause: {}",
         refused.message
     );
@@ -10409,7 +10438,7 @@ async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
         refused.message
     );
     assert!(
-        refused.message.ends_with("; try again"),
+        refused.message.ends_with("Try again."),
         "{}",
         refused.message
     );
@@ -10697,7 +10726,9 @@ async fn the_agent_host_reclaim_ends_at_its_deadline_and_survives_a_panic() {
 /// one this build does not read and says to update Farhelm if a newer one
 /// wrote it (retrying alone can never succeed), before anything stops: the runtime is
 /// still published and not closed, no scope is signalled, the row keeps
-/// its generation, and the record is kept.
+/// its generation, and the record is kept. A damaged record with a known
+/// header must also identify the file. Here the file itself needs attention,
+/// unlike a valid record whose process no longer answers.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
@@ -10734,9 +10765,23 @@ async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
         refused.message.contains(&record.display().to_string())
             && refused
                 .message
-                .contains("is not an agent host's record this build reads")
+                .contains("is not an agent launch record this build reads")
             && refused.message.contains("update Farhelm on this machine"),
         "the refusal names the record it cannot read: {}",
+        refused.message
+    );
+    std::fs::write(&record, "farhelm launch agent-host 1\nsocket abcdefgh\n").unwrap();
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("a damaged launch record refuses Restart");
+    let refused = error.downcast_ref::<RequestError>().unwrap();
+    assert_eq!(refused.kind, ErrorKind::Conflict, "{}", refused.message);
+    assert!(
+        refused.message.contains(&record.display().to_string())
+            && refused.message.contains("it names no starter"),
+        "the refusal names the damaged record and the problem: {}",
         refused.message
     );
     assert_eq!(
@@ -12256,7 +12301,7 @@ async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
         .and_then(|rest| rest.split_once(") and couldn't save that the restart was undone ("))
         .unwrap_or_else(|| panic!("{after:?}: one sentence names both failures: {shown}"));
     assert!(
-        start.contains("starting the session's agent host"),
+        start.contains("starting the session's agent process"),
         "{after:?}: the start's reason comes first: {shown}"
     );
     assert!(

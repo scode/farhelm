@@ -194,7 +194,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::core::{
     AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, Supervisor,
@@ -202,6 +202,7 @@ use super::core::{
     read_agent_launch_record, read_launch_record,
 };
 use crate::direct_agent::DirectAgentHandle;
+use crate::direct_agent::runtime::agent_client_problem;
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits, shut_down, signal};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
@@ -558,10 +559,12 @@ impl Supervisor {
         for ((path, _), settled) in agent_records.iter().zip(agent_settled) {
             match settled {
                 Some(host) => agent_hosts.push(host?),
-                None => anyhow::bail!(
-                    "the agent host recorded in {} could not be checked within {budget:?}",
-                    path.display()
-                ),
+                None => {
+                    warn!(record = %path.display(), "agent check timed out");
+                    anyhow::bail!(
+                        "the recorded agent process could not be checked within {budget:?}"
+                    )
+                }
             }
         }
         let mut settled = settled.into_iter();
@@ -652,24 +655,22 @@ impl Supervisor {
                 None => {
                     // The connection started no stream and sent no input,
                     // so no record can come before a reply.
-                    let (child, info) = pin_child(&mut *connection).await.with_context(|| {
-                        format!(
-                            "a run of this session's agent could not be checked, so it may \
-                             still be running: the agent host at {} stopped answering before \
-                             its child was read",
-                            socket.display()
-                        )
+                    let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
+                        warn!(socket = %socket.display(), %error, "agent host stopped answering");
+                        anyhow::Error::msg(agent_client_problem(&error))
+                            .context("Farhelm couldn't tell whether the agent is still running")
                     })?;
                     let child = match child {
                         Child::Running(root) => Some(root),
                         Child::Reaped => None,
-                        Child::Unpinned => anyhow::bail!(
-                            "the agent host at {} says its child {} runs, but the child could \
-                             not be read, so its process tree could not be confirmed cleaned \
-                             up; nothing was touched",
-                            socket.display(),
-                            info.child_pid
-                        ),
+                        Child::Unpinned => {
+                            warn!(socket = %socket.display(), pid = info.child_pid, "unreadable agent child");
+                            anyhow::bail!(
+                                "Farhelm could not check the agent (process {}) or confirm that \
+                                 its process tree was cleaned up. Farhelm left the agent alone",
+                                info.child_pid
+                            )
+                        }
                     };
                     Ok(RecordedAgentHost::Ours {
                         socket,
@@ -677,12 +678,12 @@ impl Supervisor {
                         child,
                     })
                 }
-                Some(why) => Err(anyhow::anyhow!(
-                    "this session's launch record {} names the agent host at {}, which {why}; \
-                     nothing was touched",
-                    path.display(),
-                    socket.display()
-                )),
+                Some(why) => {
+                    warn!(record = %path.display(), socket = %socket.display(), %why, "agent tag refused");
+                    Err(anyhow::anyhow!(
+                        "the recorded agent process {why}. Farhelm left that process alone"
+                    ))
+                }
             },
             AtAgentRecord::NoAnswer {
                 socket,
@@ -988,11 +989,14 @@ impl SessionHosts {
             match child.recheck() {
                 Ok(Some(root)) => roots.agents.push(root),
                 Ok(None) => {}
-                Err(why) => anyhow::bail!(
-                    "could not read the child of the agent host at {} before deleting ({why}); \
-                     refusing to report its process tree cleaned up",
-                    socket.display()
-                ),
+                Err(why) => {
+                    warn!(socket = %socket.display(), %why, "agent recheck failed");
+                    anyhow::bail!(
+                        "could not check the agent (process {}) before deleting ({why}). \
+                         Farhelm cannot confirm that its process tree was cleaned up",
+                        child.pid
+                    )
+                }
             }
         }
         Ok(roots)
@@ -1113,11 +1117,12 @@ impl SessionHosts {
     /// ends it like a leftover background job (R-QNMRT).
     pub(crate) fn unreadable_agent_host(&self) -> Option<String> {
         self.agent_hosts.iter().find_map(|host| match host {
-            RecordedAgentHost::Unreadable { socket, why, .. } => Some(format!(
-                "this session's agent host at {} cannot be read ({why}), so Farhelm cannot tell \
-                 whether a run of the session's agent is still running there",
-                socket.display()
-            )),
+            RecordedAgentHost::Unreadable { socket, why, .. } => {
+                warn!(socket = %socket.display(), %why, "unreadable recorded agent host");
+                Some(format!(
+                    "Farhelm cannot tell whether this session's agent is still running ({why})"
+                ))
+            }
             RecordedAgentHost::Ours { .. }
             | RecordedAgentHost::Held { .. }
             | RecordedAgentHost::Gone { .. } => None,
@@ -1384,10 +1389,12 @@ impl SessionAgentHosts {
             .filter_map(|(socket, outcome)| match outcome {
                 Some(Ok(())) => None,
                 Some(Err(why)) => Some(why),
-                None => Some(format!(
-                    "the agent host at {} was not confirmed ended within {budget:?}",
-                    socket.display()
-                )),
+                None => {
+                    warn!(socket = %socket.display(), "agent shutdown timed out");
+                    Some(format!(
+                        "the agent process was not confirmed ended within {budget:?}"
+                    ))
+                }
             })
             .collect();
         if unconfirmed.is_empty() {

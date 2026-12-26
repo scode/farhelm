@@ -104,6 +104,9 @@ pub(crate) enum TeardownError {
     /// the sweep, or not within the budget for ending them: it may still
     /// run, so the session is kept.
     HostShutdown(String),
+    /// A direct agent's process may still run. Keep this separate from a
+    /// failed tab shutdown, which can happen in the same kind of session.
+    AgentShutdown(String),
     FailClosed(String),
 }
 
@@ -486,8 +489,8 @@ impl Supervisor {
         if let Some(direct) = &entry.direct {
             let root = direct.pinned_child_root().map_err(|why| {
                 TeardownError::Sweep(anyhow::anyhow!(
-                    "could not read whether the agent host's child still runs before deleting \
-                     ({why}); refusing to report its process tree cleaned up"
+                    "Farhelm couldn't check whether the agent is still running before deletion \
+                     ({why}), so it can't confirm that all the agent's processes stopped"
                 ))
             })?;
             host_roots.agents.extend(root);
@@ -738,7 +741,7 @@ impl Supervisor {
         agent_hosts
             .end(self, self.timeouts.delete_host_end, unguarded)
             .await
-            .map_err(TeardownError::HostShutdown)?;
+            .map_err(TeardownError::AgentShutdown)?;
         // Another user's process that outlived even its terminal fails the
         // Delete with the words the sweep had for it. The row and its launch
         // records stay for a retry, as after any failure.

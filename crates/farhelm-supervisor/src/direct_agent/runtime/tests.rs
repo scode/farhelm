@@ -4085,14 +4085,14 @@ fn an_attach_is_served_only_while_connected() {
             .expect_err("refused while not connected")
             .0
     };
-    assert!(refused(Link::Connecting).contains("attach again shortly"));
+    assert!(refused(Link::Connecting).contains("Try reconnecting shortly."));
     let lost = refused(Link::Unavailable {
         reason: "connection reset".to_string(),
         stopped: None,
         run_id: None,
     });
     assert!(
-        lost.contains("connection reset") && lost.contains("attach again shortly"),
+        lost.contains("connection reset") && lost.contains("Try reconnecting shortly."),
         "{lost}"
     );
     let stopped = refused(Link::Unavailable {
@@ -4101,7 +4101,9 @@ fn an_attach_is_served_only_while_connected() {
         run_id: None,
     });
     assert!(
-        stopped.contains("a newer Farhelm wrote its checkpoint") && !stopped.contains("again"),
+        stopped.contains("a newer Farhelm wrote its checkpoint")
+            && !stopped.contains("again")
+            && !stopped.contains("reconnecting"),
         "{stopped}"
     );
 }
@@ -7467,7 +7469,7 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     assert!(carried.transcript.is_empty());
     let refusal = gone.attach().expect_err("the host is gone");
     assert!(
-        refusal.0.contains("host is gone") && !refusal.0.contains("shortly"),
+        refusal.0.contains("agent process is gone") && !refusal.0.contains("shortly"),
         "{}",
         refusal.0
     );
@@ -12474,7 +12476,7 @@ fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() 
     use crate::hosts::HostsDirError;
     let path = || std::path::PathBuf::from("state/agents");
     let unreadable = socket_dir_reason(&HostsDirError::Io {
-        what: "agent host",
+        what: "agent process",
         path: path(),
         source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
     });
@@ -12486,22 +12488,22 @@ fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() 
     );
     for refused in [
         HostsDirError::NotADirectory {
-            what: "agent host",
+            what: "agent process",
             path: path(),
         },
         HostsDirError::WrongOwner {
-            what: "agent host",
+            what: "agent process",
             path: path(),
             owner: 2,
             expected: 1,
         },
         HostsDirError::WrongMode {
-            what: "agent host",
+            what: "agent process",
             path: path(),
             mode: 0o755,
         },
         HostsDirError::NotInSocketDir {
-            what: "agent host",
+            what: "agent process",
             path: std::path::PathBuf::from("state/host"),
             dir: "agents",
         },
@@ -12854,8 +12856,8 @@ impl StandInAgentHost {
 /// Specified: against a stand-in agent host whose `Info` carries this
 /// session's tag and a checkpoint, and says its child (pid 1, which is
 /// never pinned) runs, the runtime's link becomes unavailable and still
-/// retrying, with a reason saying the child could not be read to pin it;
-/// it restores no core and holds no pinned child.
+/// retrying, with a reason naming the process it could not check (pid 1).
+/// It restores no core and holds no pinned child.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
     let dir = farhelm_teststate::tempdir().expect("state directory");
@@ -12876,7 +12878,7 @@ async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
             matches!(
                 &status.link,
                 Link::Unavailable { reason, stopped: None, .. }
-                    if reason.contains("could not be read to pin it")
+                    if reason.contains("could not check whether the agent (process 1) is still running")
             )
         },
     )

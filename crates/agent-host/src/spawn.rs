@@ -46,7 +46,10 @@ pub fn main_entry(args: impl IntoIterator<Item = OsString>) -> i32 {
     match start(&socket) {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("agent-host: {error}");
+            // The client shows the first line to the user. Keep the socket
+            // path out of it even on bind errors. A newline in the path
+            // would cut off the reason.
+            eprintln!("{error}");
             1
         }
     }
@@ -76,7 +79,7 @@ fn start(socket: &Path) -> Result<(), String> {
     // several times over, and the child's environment for no reason).
     drop(input);
     if std::fs::symlink_metadata(socket).is_ok() {
-        return Err(format!("{} already exists", socket.display()));
+        return Err("the agent socket already exists".into());
     }
     let prepared = Prepared::new(&spawn)?;
     // Both ends above the standard descriptors: a starter that closed its
@@ -88,7 +91,10 @@ fn start(socket: &Path) -> Result<(), String> {
     // SAFETY: fork has no preconditions here: this process is single-threaded
     // (the caller's contract), so the child is a complete copy.
     match unsafe { libc::fork() } {
-        -1 => Err(format!("forking the host: {}", io::Error::last_os_error())),
+        -1 => Err(format!(
+            "starting the agent process: {}",
+            io::Error::last_os_error()
+        )),
         0 => {
             drop(ready_read);
             let ready_write = std::fs::File::from(ready_write);
@@ -120,7 +126,7 @@ fn start(socket: &Path) -> Result<(), String> {
                 .read_to_end(&mut report);
             match report.as_slice() {
                 b"ok" => Ok(()),
-                b"" => Err("the host ended before it was ready".into()),
+                b"" => Err("the agent process ended before it was ready".into()),
                 error => Err(String::from_utf8_lossy(error).into_owned()),
             }
         }
