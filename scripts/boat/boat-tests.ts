@@ -1,10 +1,10 @@
 #!/usr/bin/env -S deno run -A
 /**
  * Runs work on a pool of boat sandboxes (https://docs.boat.dev): explicit leases for whatever an agent's bottleneck is
- * (an edit-build-test loop on a warm tree, a clippy run, a narrow test selection, a disposable experiment), and three
- * fixed workloads that predate leases: hash partitions of a locally built Rust nextest archive, the GPUI app's
- * end-to-end suites against locally built binaries, and the docs website's screenshots. `.agents/boat.md` says when to
- * use which, and how; `pool.ts` holds the pool, its locks and its records.
+ * (an edit-build-test loop on a warm tree, a clippy run, a narrow test selection, a disposable experiment, the GPUI
+ * app's screenshot goldens), and three fixed workloads that predate leases: hash partitions of a locally built Rust
+ * nextest archive, the GPUI app's end-to-end suites against locally built binaries, and the docs website's screenshots.
+ * `.agents/boat.md` says when to use which, and how; `pool.ts` holds the pool, its locks and its records.
  *
  * Why a pool rather than a sandbox per run: boat charges per sandbox start (the $20 plan includes 12 a minute, 60 an
  * hour and 200 a day; past that each costs 3-7 cents or is refused), while running time is cheap, and boat has no
@@ -20,6 +20,9 @@
  *   release --lease <id> [--delete]     end a lease; members keep their warm trees unless --delete (or disposable)
  *   exec --lease <id> --out <dir> [--member <name>] [--reset] [--untracked] -- <command...>
  *                                       sync the working copy into the member's tree and run the command there
+ *   goldens --lease <id> --out <dir> [--member <name>] [--update] [--scene <pattern>]...
+ *                                       the GPUI app's screenshot goldens in the member's tree, as `exec` would run
+ *                                       them, with the reference pictures sent along and the pictures brought back
  *   up --count <n>                      make sure n members exist and are bootstrapped
  *   rust --shards <n> --out <dir> (--archive <file> | --reuse-stage) [-- <nextest filter>]
  *                                       hash partitions of a nextest archive over n members
@@ -740,10 +743,16 @@ function execTarget(
   return { lease, member };
 }
 
+/** Extra steps for a command that needs more than the working copy: `before` runs once the tree matches the working copy,
+ * `after` once the command has exited and its logs are back. Both run while the member is still locked, so nothing else
+ * can touch the tree meanwhile. */
+type ExecSteps = { before?: (m: Member) => Promise<void>; after?: (m: Member) => Promise<void> };
+
 /** `exec`: syncs the working copy into a leased member's tree and runs one command there, bringing back its summary,
  * console log and, when it failed, the recorder's retained runs. The tree and its `target/` stay for the next `exec`
- * from this checkout, so builds there are incremental. Exits with the command's status. */
-async function runExec(a: Record<string, string>, cmd: string[]) {
+ * from this checkout, so builds there are incremental. Exits with the command's status. `steps` is how `goldens` adds
+ * its pictures to an otherwise ordinary exec. */
+async function runExec(a: Record<string, string>, cmd: string[], steps: ExecSteps = {}) {
   if (!cmd.length) throw new Error("exec needs a command after --");
   if (!a.lease) throw new Error("--lease <id> is required");
   const out = a.out;
@@ -794,6 +803,7 @@ async function runExec(a: Record<string, string>, cmd: string[]) {
       REPO,
       packed.source,
     ]);
+    await steps.before?.(m);
     const r = await bexec(m.id, ["bash", `${H}/bin/in-scope.sh`, unit, "bash", `${H}/bin/run-exec.sh`, REPO, ...cmd]);
     await $`mkdir -p ${out}`;
     await Deno.writeTextFile(`${out}/exec.log`, r.out.slice(-20000));
@@ -814,10 +824,139 @@ async function runExec(a: Record<string, string>, cmd: string[]) {
     if (missing.length) console.log(`could not copy back ${missing.join(", ")}; see ${out}/exec.log`);
     console.log(`${m.name}: exit ${r.code}; evidence in ${out}`);
     Deno.exitCode = r.code;
+    // Last, so that a step that throws hides neither the command's output nor where its evidence is.
+    if (r.sawExit) await steps.after?.(m);
   } finally {
     releaseMemberLock(lock);
     if (pack) await $`rm -rf ${pack}`;
   }
+}
+
+// --- the GPUI app's goldens
+
+const GOLDENS_MANIFEST = "crates/gui/farhelm-gui/tests/goldens.txt";
+/** Where a member keeps the reference pictures (`refs/`) and the manifest they belong to (`goldens.txt`). In the stage,
+ * not in the tree's `target/`: a warm reset keeps the stage, so a rerun against the same manifest sends nothing, and the
+ * disk guard, which clears `target/` between the upload and the run when space is short, never looks there. */
+const GOLDENS_STAGE = `${H}/stage/goldens`;
+
+/** The command that renders the goldens on a member: the ordinary runner through the recorder, comparing with the
+ * pictures in `references` instead of fetching them, which a sandbox has no credentials for. Asks for one renderer per
+ * CPU of the largest size (the runner caps it at what the member has), since a member runs nothing else meanwhile. */
+export function goldensCommand(references: string, update: boolean, scenes: string[]): string[] {
+  return [
+    "env",
+    `FARHELM_GOLDENS_DIR=${references}`,
+    ..."python3 scripts/record-test-run.py --kind development --selection".split(" "),
+    scenes.length ? `GPUI app goldens: ${scenes.join(" ")}` : "GPUI app goldens",
+    "--concurrency",
+    "one renderer process per CPU",
+    ..."--keep-farhelm-env FARHELM_GOLDENS_DIR -- python3 scripts/check-gui-goldens.py --jobs 16".split(" "),
+    ...(update ? ["--update"] : []),
+    ...scenes.flatMap((scene) => ["--scene", scene]),
+  ];
+}
+
+/** Makes sure the member holds the pictures that the manifest in its tree names, fetching them here (a sandbox has no
+ * credentials for that) and sending them only when the manifest is not the one the member's pictures belong to. Works
+ * from the manifest that was synced, not the local file, which may have been edited since. The member's copy of the
+ * manifest is written last, so an interrupted upload is never taken for a complete one. */
+async function sendGoldens(m: Member) {
+  const manifest = `${REPO}/${GOLDENS_MANIFEST}`;
+  const same = await bexec(m.id, ["cmp", "-s", manifest, `${GOLDENS_STAGE}/goldens.txt`]);
+  if (!same.sawExit) {
+    await markDirty(m);
+    throw new Error(`${m.name}: lost the connection before the reference pictures were sent; lease again`);
+  }
+  if (same.code === 0) return;
+  const dir = `${config.scratch}/goldens-${crypto.randomUUID()}`;
+  await $`mkdir -p ${dir}`;
+  try {
+    await get(m, manifest, `${dir}/goldens.txt`);
+    await $`python3 scripts/gui-goldens.py fetch --manifest ${dir}/goldens.txt --dir ${dir}/refs`.cwd(REPO);
+    await $`tar -cf ${dir}/refs.tar -C ${dir} refs`;
+    console.log(`${m.name}: sending the reference pictures`);
+    await bexecOk(m, ["sh", "-c", `rm -rf ${GOLDENS_STAGE} && mkdir -p ${GOLDENS_STAGE}`]);
+    await put(m, `${dir}/refs.tar`, `${GOLDENS_STAGE}/refs.tar`);
+    const unpack = `cd ${GOLDENS_STAGE} && tar -xf refs.tar && rm refs.tar && cp ${manifest} goldens.txt`;
+    await bexecOk(m, ["sh", "-c", unpack]);
+  } finally {
+    await $`rm -rf ${dir}`;
+  }
+}
+
+/** Brings back what the run left under the tree's `target/gui-goldens/` (the changes page and the differing captures of a
+ * comparison, or an update's captures) to `<out>/gui-goldens`. Throws when any step fails: a command whose pictures are
+ * missing must not look complete, whatever the comparison said. */
+async function fetchGoldens(m: Member, out: string) {
+  const tar = `${H}/out/exec/gui-goldens.tar`;
+  const pack = `mkdir -p ${REPO}/target/gui-goldens && tar -cf ${tar} -C ${REPO}/target gui-goldens`;
+  await bexecOk(m, ["sh", "-c", pack]);
+  await get(m, tar, `${out}/gui-goldens.tar`);
+  const unpacked = await $`tar -xf ${out}/gui-goldens.tar -C ${out}`.noThrow().quiet();
+  await $`rm -f ${out}/gui-goldens.tar`;
+  if (unpacked.code !== 0) throw new Error(`could not copy the golden pictures back from ${m.name}; run it again`);
+}
+
+/** The note about a member's software renderer when it is not known to be this machine's version, or null when the two
+ * are equal. Pixels are only comparable between equal rasterizers, so a boat image that moved ahead shows up as
+ * differences no change explains, and publishing from it would replace every reference with another rasterizer's. A
+ * machine with no Mesa package (a Mac) cannot tell, and says that rather than staying silent. It is no reason to refuse:
+ * the comparison itself says whether the versions draw alike. */
+export function rendererNote(here: string, there: string): string | null {
+  const [local, boat] = [here.trim(), there.trim()];
+  if (!local) {
+    return `NOTE: Mesa is ${boat} on the boat, and this machine has none to compare it with. Before publishing captures ` +
+      "from there, check that a full comparison shows no differences in scenes the change does not touch";
+  }
+  if (local === boat) return null;
+  return `NOTE: Mesa is ${boat} on the boat and ${local} here; unexplained differences in scenes the change does not ` +
+    "touch may come from that. Do not publish captures from this run";
+}
+
+/** What to tell the caller about the pictures in `pictures` (absolute). The runner on the boat ends by naming its own
+ * paths and a bare `gui-goldens.py publish`. The boat's tree is at this checkout's path, so here those name an older
+ * local run's pictures, which publish would accept if the manifest has not changed since: say what to use instead.
+ * `publishable` is for a full update that passed and was not drawn by a renderer known to differ. */
+export function picturesAdvice(pictures: string, page: boolean, publishable: boolean): string[] {
+  return [
+    `golden pictures: ${pictures}`,
+    "Paths and the publish command printed above are the boat's. Here they would name an older local run's pictures.",
+    ...(page ? [`golden changes page here: ${pictures}/changes/index.html`] : []),
+    ...(publishable
+      ? [`publish these captures with: python3 scripts/gui-goldens.py publish --captures ${pictures}/captures`]
+      : []),
+  ];
+}
+
+/** `goldens`: the GPUI app's goldens on a leased member. Built on `exec`, so the renderer comes out of the same
+ * `target/` as the member's other `farhelm-gui` builds, and the sandbox gets pictures but never the credentials that
+ * fetch them. */
+async function runGoldens(a: Record<string, string>, scenes: string[]) {
+  const mesa = ["dpkg-query", "-W", "-f=${Version}", "mesa-vulkan-drivers"];
+  const command = goldensCommand(`${GOLDENS_STAGE}/refs`, Boolean(a.update), scenes);
+  let here = "";
+  let there = "";
+  await runExec(a, command, {
+    before: async (m) => {
+      await sendGoldens(m);
+      // Only this run's pictures may come back, and the warm tree still holds the last run's.
+      await bexecOk(m, ["rm", "-rf", `${REPO}/target/gui-goldens`]);
+      const local = await $`${mesa}`.noThrow().stdout("piped").stderr("null");
+      if (local.code === 0) here = local.stdout.trim();
+      there = (await bexecOk(m, mesa)).trim();
+    },
+    after: async (m) => {
+      // Before the copy, which can throw: the note may be what explains the differences just printed.
+      const note = rendererNote(here, there);
+      if (note) console.log(note);
+      await fetchGoldens(m, a.out);
+      const pictures = `${await Deno.realPath(a.out)}/gui-goldens`;
+      const page = await $.path(`${pictures}/changes/index.html`).exists();
+      const publishable = Boolean(a.update) && !scenes.length && Deno.exitCode === 0 && (!here || here === there);
+      console.log(picturesAdvice(pictures, page, publishable).join("\n"));
+    },
+  });
 }
 
 // --- the command line
@@ -841,8 +980,18 @@ if (import.meta.main) {
       "lease",
       "member",
     ],
-    collect: ["only"],
-    boolean: ["reuse-stage", "no-build", "build-there", "disposable", "delete", "force", "reset", "untracked"],
+    collect: ["only", "scene"],
+    boolean: [
+      "reuse-stage",
+      "no-build",
+      "build-there",
+      "disposable",
+      "delete",
+      "force",
+      "reset",
+      "untracked",
+      "update",
+    ],
     "--": true,
   });
   const [cmd, ...rest] = args._.map(String);
@@ -854,7 +1003,7 @@ if (import.meta.main) {
   if (a.budget !== undefined) config.budget = positiveInt(a.budget, config.budget, "--budget");
   await $`mkdir -p ${config.scratch}`;
   const tail = (args["--"] ?? []).map(String);
-  if (["rust", "gui", "docs", "exec"].includes(cmd) && !a.out) throw new Error("--out <dir> is required");
+  if (["rust", "gui", "docs", "exec", "goldens"].includes(cmd) && !a.out) throw new Error("--out <dir> is required");
   if (cmd === "rust" || cmd === "gui" || cmd === "docs") {
     // Refuse a checkout or target path the sandbox could not safely replace before anything is built or packed.
     const problem = treePathProblem(REPO);
@@ -870,6 +1019,7 @@ if (import.meta.main) {
   else if (cmd === "renew") await runRenew(a);
   else if (cmd === "release") await runRelease(a);
   else if (cmd === "exec") await runExec(a, tail);
+  else if (cmd === "goldens") await runGoldens(a, (args.scene ?? []).map(String));
   else if (cmd === "rust") await runRust(a, tail);
   else if (cmd === "gui") await runGui(a, rest);
   else if (cmd === "docs") await runDocs(a, (args.only ?? []).map(String));
@@ -883,7 +1033,7 @@ if (import.meta.main) {
   } else if (cmd === "down") await down(Boolean(a.force));
   else {
     throw new Error(
-      "usage: boat-tests.ts lease|renew|release|exec|up|rust|gui|docs|status|extend|down --scratch <dir> ... (see the header)",
+      "usage: boat-tests.ts lease|renew|release|exec|goldens|up|rust|gui|docs|status|extend|down --scratch <dir> ... (see the header)",
     );
   }
 }
@@ -1021,6 +1171,36 @@ Deno.test("exec only targets a live lease of its own checkout, and renew refuses
     await Deno.remove(config.scratch, { recursive: true });
     config.scratch = saved;
   }
+});
+
+/** The sandbox cannot fetch the references, so a run that lost the variable naming them, or let the recorder scrub it,
+ * would fail on every boat. Pins both, and that update mode and each scene pattern reach the runner. */
+Deno.test("a goldens run compares with the sent references and passes its selection to the runner", () => {
+  const full = goldensCommand("/refs", false, []);
+  assertEquals(full.slice(0, 2), ["env", "FARHELM_GOLDENS_DIR=/refs"]);
+  assertStringIncludes(
+    full.join(" "),
+    "--keep-farhelm-env FARHELM_GOLDENS_DIR -- python3 scripts/check-gui-goldens.py",
+  );
+  assertEquals(full.includes("--update"), false);
+  assertEquals(goldensCommand("/refs", true, ["a-*", "b"]).slice(-5), ["--update", "--scene", "a-*", "--scene", "b"]);
+});
+
+/** Publishing pictures drawn by another Mesa would replace every reference with that rasterizer's. Pins that only equal
+ * versions are silent: a machine without the package (a Mac) must hear that nothing was compared, not infer a match. */
+Deno.test("a goldens run is silent about Mesa only when the boat's version is this machine's", () => {
+  assertEquals(rendererNote("25.2.8-1\n", "25.2.8-1"), null);
+  assertStringIncludes(rendererNote("25.2.8-1", "26.0.1-1") ?? "", "Do not publish");
+  assertStringIncludes(rendererNote("", "25.2.8-1") ?? "", "none to compare it with");
+});
+
+/** The runner's own closing lines name the boat's paths, which exist here too and may hold an older run's pictures that
+ * publish would accept. Pins that a publishable run names its own captures and any other run offers no publish. */
+Deno.test("a goldens run names the pictures it brought back, and a publish command only when they may be published", () => {
+  const update = picturesAdvice("/out/gui-goldens", true, true).join("\n");
+  assertStringIncludes(update, "publish --captures /out/gui-goldens/captures");
+  assertStringIncludes(update, "/out/gui-goldens/changes/index.html");
+  assertEquals(picturesAdvice("/out/gui-goldens", false, false).join("\n").includes("--captures"), false);
 });
 
 Deno.test("a docs run's pages spread round-robin over the members it got, in page order within each", () => {

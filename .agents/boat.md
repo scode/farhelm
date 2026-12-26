@@ -13,6 +13,7 @@ builds included, not only for running tests:
 - a lease (`lease`, then any number of `exec` commands) holds one or more boats for a time you choose and runs arbitrary
   commands in a copy of your working copy there, keeping the tree and its Cargo `target/` between commands, so an
   edit-build-test loop, a clippy, a narrow test selection or a workspace test run builds on the boat, incrementally;
+- `goldens` runs the GPUI app's screenshot goldens in a leased boat's tree, building the renderer there;
 - `rust` runs hash partitions of a nextest archive built locally, one partition per boat, for spreading one test run
   over several boats;
 - `gui` runs the GPUI app's end-to-end suites (`scripts/gui-e2e-smoke.py` and `scripts/gui-lifecycle.py`) against
@@ -20,12 +21,13 @@ builds included, not only for running tests:
 - `docs` runs the docs website's screenshot captures (`scripts/docs-screenshots.sh`), spread over the pool
   (`website/.agents/refreshing.md`, "With N boats").
 
-What stays local: the GPUI goldens, which compare pixels with references fetched through the maintainer's GitHub access,
-which a sandbox never gets (`scode-ssh-delegate`'s trust rules: no GitHub, cloud or registry credentials on a worker),
-and the macro compile-contract test, which resolves crates offline from the local cargo cache and always fails on a
-sandbox. The local builds that `rust` and `gui` ship are not on this list: when boats are there to take load off the
-development machine, prefer building on the boat with `exec`, and use `rust` only when spreading the tests saves more
-than its local archive build costs.
+What stays local: the macro compile-contract test, which resolves crates offline from the local cargo cache and always
+fails on a sandbox, and anything that needs the maintainer's GitHub access, which a sandbox never gets
+(`scode-ssh-delegate`'s trust rules: no GitHub, cloud or registry credentials on a worker). For the GPUI goldens that is
+only fetching the reference pictures, which `goldens` does locally before sending them, and publishing new ones. The
+local builds that `rust` and `gui` ship are not on this list: when boats are there to take load off the development
+machine, prefer building on the boat with `exec`, and use `rust` only when spreading the tests saves more than its local
+archive build costs.
 
 ## Choosing by bottleneck
 
@@ -148,6 +150,32 @@ Some recipes, each after `lease`:
 
 The `rust`, `gui` and `docs` workloads never take a leased member, but they do take a free member holding a warm tree,
 which they replace; a lease is the way to keep one.
+
+## GPUI goldens on a boat
+
+`scripts/boat/boat-tests.ts goldens --scratch <dir> --lease <id> --out <dir> [--member <name>] [--update] [--scene <pattern>]...`
+is an `exec` of the goldens (`.agents/validation.md` describes what they check and when to run them), so everything
+under "Leases and exec" applies: it ships the working copy, builds in the member's warm `target/`, goes through the
+recorder there, and exits with the runner's status. On top of that:
+
+- It fetches the reference pictures that the shipped manifest names, with this machine's GitHub access, and sends them
+  (172 MB in December 2026, about half a minute). A member that already has that manifest's pictures gets nothing.
+- `<out>/gui-goldens/` is what the run left in the tree's `target/gui-goldens/`: the changes page (`changes/`) and the
+  differing pictures of a comparison, or an update's captures. The runner's own lines name paths on the boat, and since
+  the tree there sits at this checkout's path, the same paths here hold an older local run's pictures, if anything. Use
+  the paths `goldens` prints last, and give a visual reviewer that `changes/` directory.
+- Publishing stays local. After an intended visual change, run a full `--update` (no `--scene`) there, inspect its
+  changes page, then run the command it prints last in the checkout:
+  `python3 scripts/gui-goldens.py publish --captures <out>/gui-goldens/captures`. NOTE: never leave out `--captures`
+  after a boat run. Without it, publish takes the local captures, and accepts old ones if the manifest has not changed
+  since. It refuses captures of an incomplete run or of another manifest.
+- Pixels are only comparable between equal renderers. When the boat's Mesa differs from this machine's, the command says
+  so near the end. Then do not publish its captures, and check differences in scenes the change does not touch with a
+  local run before calling them a regression. When this machine has no Mesa package to compare with, it says that
+  instead, and what to check before publishing.
+
+On a `large` boat in December 2026 all 820 captures were byte for byte the published pictures. The cold build and full
+comparison took five and a half minutes; with a warm tree, a full update took 40 s.
 
 ## The fixed workloads
 

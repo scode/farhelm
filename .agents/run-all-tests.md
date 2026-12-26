@@ -170,11 +170,11 @@ second clippy run on floating stable is needed.
 - `deno check scripts/boat/boat-tests.ts`, `deno test -A scripts/boat/boat-tests.ts` and
   `shellcheck scripts/boat/sandbox/*.sh` (the boat harness's own checks, including `scripts/boat/pool.ts`'s through the
   import: lease, renew, release and `down` decisions and what they report, reading `boat new`'s output, member locks,
-  the warm-tree sync, the shard configuration preserving the scoped Podman payload setup while removing the local
-  fixture build, grouping docs shot selectors by page, rejecting malformed counts (docs member limits, `--budget`,
-  `--count`, `--shards`), clearing only the selected docs outputs, linking a target directory outside the checkout to
-  the sandbox tree's `target/`, and reusing only a stage its own checkout made). Run the harness only on the
-  maintainer's request, per `.agents/boat.md`.
+  the goldens command, its renderer version note and its publish advice, the warm-tree sync, the shard configuration
+  preserving the scoped Podman payload setup while removing the local fixture build, grouping docs shot selectors by
+  page, rejecting malformed counts (docs member limits, `--budget`, `--count`, `--shards`), clearing only the selected
+  docs outputs, linking a target directory outside the checkout to the sandbox tree's `target/`, and reusing only a
+  stage its own checkout made). Run the harness only on the maintainer's request, per `.agents/boat.md`.
 - `shellcheck -x scripts/test-worker/test-worker.sh scripts/test-worker/remote/*.sh` and
   `python3 -m py_compile scripts/test-worker/lock-output.py scripts/test-worker/remote/prune.py scripts/test-worker/remote/run-workload.py scripts/test-worker/test-test-worker.py`
   (the SSH test worker harness's checks, including the evidence-copy driver). On Linux, run
@@ -199,8 +199,9 @@ second clippy run on floating stable is needed.
   workspace batteries because they need the software renderer the script selects, and needing read access to the storage
   repository that holds their references (or a fetched copy in `FARHELM_GOLDENS_DIR`). The development profile optimizes
   their PNG, rendering and UI dependencies, so the first build with that profile can take longer. This sweep uses the
-  full comparison and the runner's default of four processes (capped at available CPUs). While iterating on a particular
-  view, use `--scene PATTERN` (repeatable). `--jobs 1` runs only one renderer process.
+  full comparison and the runner's default of four processes (capped at available CPUs). When the maintainer gave the
+  sweep boats, run them there (`.agents/boat.md`, "GPUI goldens on a boat"). While iterating on a particular view, use
+  `--scene PATTERN` (repeatable). `--jobs 1` runs only one renderer process.
 - `python3 -B scripts/test-check-gui-goldens.py` (private comparison outputs, the update lock, focused update isolation,
   render completeness and cancellation against a stand-in, the render deadline and the partial output of a timed-out or
   stopped render, missing and failed appearances on the changes page with or without differences, and the page's native

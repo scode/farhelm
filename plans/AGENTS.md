@@ -64,9 +64,10 @@ Examples that belong in the PRs: adding a new test category or script to `.agent
 `.agents/run-all-tests.md`, wiring a missing `enforced_by` test reference or rule citation in a spec or guide the plan
 touches, correcting a stale inline comment next to changed code, fixing a one-line glitch in a new test helper or probe
 (such as a missing socket-reuse flag), updating GUI test goldens (`crates/gui/farhelm-gui/tests/goldens.txt` via a full
-`scripts/check-gui-goldens.py --update` and `scripts/gui-goldens.py publish`) after inspecting an intended change to
-rendered golden scenes, or folding in an obvious, unambiguous cleanup a reviewer flagged as optional or `record only`.
-Writing a paragraph for the maintainer to triage later on something that belongs in the PR is worse than fixing it.
+`scripts/check-gui-goldens.py --update`, on a boat when the slot has them, and `scripts/gui-goldens.py publish`, with
+the `--captures` a boat run prints) after inspecting an intended change to rendered golden scenes, or folding in an
+obvious, unambiguous cleanup a reviewer flagged as optional or `record only`. Writing a paragraph for the maintainer to
+triage later on something that belongs in the PR is worse than fixing it.
 
 This is not license to widen scope or cross fences. Keep these out of the fix:
 

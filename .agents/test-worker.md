@@ -111,8 +111,9 @@ finding like any other, not a reason to switch.
 
 ## What it does not cover
 
-- The GPUI goldens stay local: they compare pixels with references fetched through the maintainer's GitHub access, which
-  the worker never gets, and the references were rendered on x86_64.
+- The GPUI goldens do not run on the worker: they compare pixels with references fetched through the maintainer's GitHub
+  access, which the worker never gets, and the references were rendered on x86_64. Run them on a boat when you have
+  boats (`.agents/boat.md`, "GPUI goldens on a boat"), and locally otherwise.
 - A worker on another architecture than the release's x86_64 Linux gate tests that architecture only. x86_64-only
   breakage then shows first at the release gate; say so when it matters to the change.
 - The macro compile-contract test resolves crates from the worker's own cargo cache, so it can run there.
