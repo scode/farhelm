@@ -81305,3 +81305,48 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rtzqwnosnmyo`, bookmark
   `plan/rules-sessions-and-launching/10-cut-list-words`,
   [#6647](https://github.com/scode/farhelm/pull/6647/changes).
+
+## trash-help-names-one-freeing-host.md
+
+- Outcome: `fix code`
+- Assessment: You choose Delete all in Trash with checkouts on several hosts. Hovering the Trash button says that space
+  is being freed on one host only, until each of the others has answered, which can take up to 20 seconds on a slow one.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. trash.rs:419-428 keeps a single
+  `deleting` host and overwrites it for each host with a delete in flight, so the last one in order wins. listing.rs
+  HostSnapshot::freeing counts only that one or a host already reporting removal. delete_batches starts one request per
+  host together. The dialog's card rule (dialog.rs shows_host_section) uses the same single value. Not verified: Not
+  run. Bucket: `other`. other is right: incomplete status text for seconds. What settles it: R-E07VN
+  (session_list/CONTRACT.md): the icon bobs "while requests are pending or a connected host's last listing reports
+  removal" and "Its tooltip names the hosts freeing space". The code itself counts a host with a delete in flight as
+  freeing space, but can hold only one.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Keep whether a delete is in flight on each host's own snapshot instead of one host id, with a
+  two-host test. About 45 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
+  not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
+  back to the maintainer.
+- Execution: Fixed as decided. Change `kpuppvuo`, bookmark
+  `plan/trash-counts-and-warnings/01-help-names-hosts-and-failure`,
+  [#6671](https://github.com/scode/farhelm/pull/6671/changes).
+
+## trash-help-cuts-off-failure-sentence.md
+
+- Outcome: `fix code`
+- Assessment: Several hosts are freeing space at once and one checkout could not be deleted. The hover text of the Trash
+  button lists the busy hosts first and is cut after eight lines, so the last sentence, that something could not be
+  deleted, may be missing. Trash itself still shows it. Partly correct. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. listing.rs `help` puts the hosts first and the failure last, in one sentence. It is short help,
+  drawn at most 280 px wide and cut at eight lines (layers/tooltip.rs:1019-1022, theme.rs:638-644). The order and the
+  cut are confirmed. How many hosts it takes (the finding estimates 3 to 8, by name length) is not. Not verified: The
+  text widths in the real font, so the number of hosts needed. Bucket: `other`. other is right.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Put the failure sentence first, or name at most two or three hosts and count the rest. About 12
+  lines, tests included.
+- Execution: Fixed as decided. Change `kpuppvuo`, bookmark
+  `plan/trash-counts-and-warnings/01-help-names-hosts-and-failure`,
+  [#6671](https://github.com/scode/farhelm/pull/6671/changes).

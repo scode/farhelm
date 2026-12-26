@@ -1552,10 +1552,6 @@ consequences.
   succeeds, the Trash button and dialog keep saying checkouts could not be deleted until the app restarts
   (`trash.rs:701`); no control clears it, nor a refusal for a checkout later cleaned.
 
-- [`trash-help-names-one-freeing-host.md`](trash-help-names-one-freeing-host.md) — While Delete all runs on several
-  hosts, the Trash button's help names only the last one whose request is in flight (`trash.rs:428`), because `snapshot`
-  keeps a single host (`R-E07VN`).
-
 - [`trash-reading-shown-as-failed-check.md`](trash-reading-shown-as-failed-check.md) — The Trash button's help says some
   hosts 'couldn't be checked' during every read (`trash/listing.rs:556`), so it flips on and off about every 3 seconds
   while a host frees space.
@@ -1563,10 +1559,6 @@ consequences.
 - [`delete-all-repeats-running-trash-removals.md`](delete-all-repeats-running-trash-removals.md) — Trash's Delete all
   counts and resends checkouts already being removed (`trash/listing.rs:457`); one that finishes before the user
   confirms is then reported as 'could not be deleted', and the message stays (`R-3N7MJ`).
-
-- [`trash-help-cuts-off-failure-sentence.md`](trash-help-cuts-off-failure-sentence.md) — With several hosts freeing
-  space, the Trash button's help is cut at 8 lines before its last sentence, that some checkouts could not be deleted
-  (`trash/listing.rs:623`; widths estimated).
 
 - [`held-interaction-signal-drop-untested.md`](held-interaction-signal-drop-untested.md) — Test gap:
   `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session

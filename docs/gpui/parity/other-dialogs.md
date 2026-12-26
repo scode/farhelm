@@ -550,6 +550,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   keeps the host's last removal report (the can stays over) and the three-second rechecks go on, as R-HHXP7 asks; the
   extra half-second retry is not ported, since the next recheck is the retry. (From 2026-11-15 until the spec tree's
   decisions of 2026-12-08, a failed read paused the rechecks until the host's trash epoch moved instead.)
+- **The button's help says first that some checkouts could not be deleted.** The old tooltip said it last. Short help
+  stops after eight lines here (R-AVV1M), so a long list of hosts freeing space in front of that sentence would hide it.
 - **The question's band is the old band with the prompt's plain text.** The band is the old strip, red-tinted under a
   red rule with 10 by 12 pixels of padding, drawn only while the question is open. The words inside are the prompt's
   plain look, 13-pixel text at a line height of 19.5, where the old band had the dialog's 12-pixel text at 1.6: the

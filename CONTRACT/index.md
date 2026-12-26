@@ -185,6 +185,11 @@ kind = "size"
 reason = "what the dropped-conversation notification says for each kind of session, with its accepted gap kept whole, takes the part past 25.0 KB"
 
 [[allowance]]
+file = "CONTRACT/checkouts-trash.md"
+kind = "size"
+reason = "archiving, the Trash button and dialog and permanent cleanup in one part, with the tests that pin their rules, take the part just past 25.0 KB"
+
+[[allowance]]
 file = "CONTRACT/voice-dictation.md"
 kind = "size"
 reason = "every way a recording can end, with the test that keeps the speech for each, takes the part just past 25.0 KB"

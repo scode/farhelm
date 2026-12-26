@@ -418,15 +418,11 @@ impl TrashButton {
                 .any_in_flight(|work| work == Work::TrashDelete)
         });
         let kept = self.current.current(cx);
-        let mut deleting = None;
         let hosts = collections
             .ordered::<HostView>()
             .into_iter()
             .map(|view| {
                 let key = HostView::key(view.id);
-                if in_flight(&OpKey::trash(&key)).is_some() {
-                    deleting = Some(view.id);
-                }
                 let connected = listing::connected(view);
                 let state = kept
                     .hosts
@@ -440,6 +436,7 @@ impl TrashButton {
                     listing: state.and_then(|state| state.listing.clone()),
                     pending: state.is_none_or(|state| state.loading || state.listing.is_none()),
                     removing: state.is_some_and(|state| state.removing),
+                    deleting: in_flight(&OpKey::trash(&key)).is_some(),
                     notice_error: state.and_then(|state| state.notice_error.clone()),
                     notices: kept.notices.get(&view.id).cloned().unwrap_or_default(),
                     busy: in_flight(&OpKey::host(&key)).is_some(),
@@ -451,7 +448,6 @@ impl TrashButton {
             hosts_error,
             hosts,
             delete_in_flight,
-            deleting,
         }
     }
 
