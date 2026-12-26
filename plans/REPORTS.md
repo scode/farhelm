@@ -82,3 +82,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`mac-uninstall-list`](reports/mac-uninstall-list.report.md) landed 2026-12-26 in #6882: Explain which processes block uninstall.
 - [`fresh-template-base`](reports/fresh-template-base.report.md) landed 2026-12-26 in #6884: Start direct template launches from built-in defaults.
 - [`grant-reach`](reports/grant-reach.report.md) landed 2026-12-26 in #6893: Explain where Always allow applies.
+- [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
