@@ -10,7 +10,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
 - [complete] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
 - [in-flight 47c85e] `launcher-finds-agents-and-models.md` — Make launcher search find the agent, model or folder you typed, keep typed model text, and never drop a launch without a word. (after `launch-answers-tell-the-truth.md`)
-- [landing 5011c5] `trash-counts-and-warnings.md` — Keep Trash usable while a host frees space, and make its count, help and warnings say what is really going on.
 - [complete] `rules-reach-their-code.md` — Show everyone who changes Farhelm all the written rules for the code they touch, with no change to the app.
 - [pending] `stop-first-then-clear.md` — Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages. (after `chat-answers-match-the-screen.md`)
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
