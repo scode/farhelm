@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`questions-need-a-fresh-click`](reports/questions-need-a-fresh-click.report.md) landed 2026-12-25 in #6120, #6121, #6122, #6123, #6124, #6125: Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
 - [`direct-agent-viewport-rendering`](reports/direct-agent-viewport-rendering.report.md) landed 2026-12-25 in #6118, #6119, #6130, #6134: Limit Farhelm-interface transcript and table rendering to rows in reach while preserving offscreen accessibility, keyboard access, selection, copying, and scroll position.
 - [`paste-flags-and-proxy-secrets`](reports/paste-flags-and-proxy-secrets.report.md) landed 2026-12-25 in #6141, #6142, #6143: Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
 - [`approvals-show-hidden-text`](reports/approvals-show-hidden-text.report.md) landed 2026-12-25 in #6150, #6151, #6152, #6153: Make approvals say how much text is out of view, name a first message, and show invisible characters and right-to-left text.
