@@ -468,7 +468,10 @@ reads the host's state and its live connection from that single borrow.
 Why: two separate reads straddling a transition would let a caller refuse an operation against a host that is up, or
 route one onto a connection that is already gone (a fresh connected state paired with a dead connection).
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::the_status_pair_is_coherent_across_a_transition
+Coverage: the test samples on one thread, so it catches a wrong pair only when the pair is left published while the
+actor waits. That the pair is published in one update and read in one borrow is held by review.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::the_status_pair_is_coherent_across_a_transition, review
 
 ### R-NH767: The remote start command
 

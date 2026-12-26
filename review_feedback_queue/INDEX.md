@@ -2094,18 +2094,6 @@ consequences.
   only Retry respawns a retired actor, but `sync_registry` (`manager.rs:2246`) does too, and `R-VW8VG` says Retry writes
   nothing, but it clears the saved sign-in freeze (`:3874`).
 
-- [`status-pair-test-single-threaded.md`](status-pair-test-single-threaded.md) — Test gap:
-  `the_status_pair_is_coherent_across_a_transition` (`manager.rs:16720`) runs on a paused single-threaded clock, so the
-  split read or publish it names (`R-VDBMV`) can never be sampled.
-
-- [`no-further-dial-tests-look-too-early.md`](no-further-dial-tests-look-too-early.md) — Test gap: seven dial-count
-  checks (such as `manager.rs:12441`) yield once after advancing the clock, and one automatic-start check looks at once,
-  before a store read on another thread lets a wrong attempt show.
-
-- [`stale-sign-in-freeze-repair-untested.md`](stale-sign-in-freeze-repair-untested.md) — Test gap:
-  `a_stale_persisted_freeze_is_cleared_on_the_next_pass` (`manager.rs:11889`) uses `retry_now`, which clears the column
-  first, so deleting `lift_stale_sign_in_freeze` (`:4986`) would pass.
-
 - [`flicker-alert-test-uses-quiet-baseline.md`](flicker-alert-test-uses-quiet-baseline.md) — Test gap: in
   `ntfy_tests.rs:1397` the first wait is the quiet baseline, which never alerts, so the flicker check cannot fail.
 
