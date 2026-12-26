@@ -63,9 +63,10 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-BHGWH: Existing recipe bases keep their stored spellings `tensorlake_ubuntu`, `image` and `snapshot`.
 - R-9C2HG: Recipes are stored one row per name in `tensorlake_recipes`, the definition in `spec_json` and build
   bookkeeping in `state_json`.
-- R-7Y3AQ: Outside sandbox cleanup and leftover discovery, recipe reads decode only the columns the caller uses. Updates
-  through the shared recipe writer also require a readable definition. A failed fingerprint write leaves the key check's
-  answer intact.
+- R-7Y3AQ: Recipe reads decode only the columns the caller uses. Updates through the shared recipe writer also require a
+  readable definition. A failed fingerprint write leaves the key check's answer intact.
+- R-0EC3Q: `RecipeBuilds` owns the in-memory snapshot deletion claims. A save's check and a deletion's claim each happen
+  inside one store call, never across a network call, and a claim dropped unsettled counts as unconfirmed.
 - R-ZQ3JT: A recipe save writes only `spec_json` and builds write only `state_json`, so an edit racing a build cannot
   drop a billed resource's record.
 - R-99W16: Changing a recipe's base or packages keeps the current snapshot and its ownership record; only a successful
@@ -384,6 +385,18 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_host_template_rep
 test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection,
 test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_includes_snapshots_of_an_unreadable_recipe,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::an_unreadable_row_fails_the_listing_with_its_decode_diagnostic,
+review
+
+### R-0EC3Q: Snapshot deletion claims
+
+The store's single connection puts saves and claims in order, so neither needs a lock of its own across the database
+write. Settled claims are capped so they cannot grow without limit. Active claims are never evicted. The claims stay out
+of `HelmStore` because it holds storage only.
+
+enforced_by: test:crates/farhelm-helm/src/environment/build.rs::snapshot_claims_remember_unconfirmed_deletions,
+test:crates/farhelm-helm/src/environment/build.rs::overlapping_snapshot_claims_keep_the_strongest_evidence,
+test:crates/farhelm-helm/src/environment/build.rs::snapshot_claim_limit_never_evicts_active_deletions,
+test:crates/farhelm-helm/src/tensorlake/snapshot_cleanup_tests.rs::each_snapshot_takes_its_turn_with_recipe_saves,
 review
 
 ### R-ZQ3JT: Separate writers

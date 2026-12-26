@@ -20,6 +20,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-PEHDG, R-BY75T, R-6982A, R-D6B9J, R-CBBM5) The plan `deletes-spare-what-you-use` accepted that a recipe
+  saved after cleanup read the recipes could lose its base. In `tensorlake-snapshot-and-setup-follow-ups`, the
+  maintainer chose to close that gap for recipe creation and edits and to spare recipe bases during builder and preparer
+  cleanup too. A configuration import during a leftover's cleanup remains outside that guarantee.
+
 - 2026-12-24 (R-A9HEB, R-VT9RJ, R-V61JM, R-YY269, R-BXWM2, R-HEJ53, R-301NF, R-689P5, R-TBEXT, R-3C4T1, R-1XNN0,
   R-1R701, R-PEHDG, R-2665F, R-ATE0W, R-MRC22, R-7KD19, R-W601X, R-Z8CBT): the maintainer decided that Farhelm remembers
   which key each sandbox, build and snapshot belongs to, and that "not found" ends a record only under such a key.

@@ -21,14 +21,14 @@ use super::api::{
 use super::reach::{Settled, Unconfirmed, Unsettled, find_recorded, may_still_appear, settle};
 use crate::environment::{
     AskAgain, ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider,
-    EnvironmentStatus, ProviderHandle, StatusUnanswered, tensorlake_creation,
+    EnvironmentStatus, ProviderHandle, StatusUnanswered,
+    build::{SnapshotClaim, SnapshotProtection},
+    tensorlake_creation,
 };
 use crate::store::{HostId, HostRow};
 use anyhow::Context as _;
 use farhelm_proto::ErrorKind;
-use farhelm_proto::recipes::RecipeBase;
 use farhelm_proto::text::sentence_gap;
-use std::collections::HashSet;
 use std::time::Duration;
 
 /// Only the provider can select this source under its publication lock.
@@ -45,9 +45,8 @@ pub(crate) struct PreparedSandbox {
 const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The bound on each API call a removal makes, and on each read of
-/// [`wait_until_terminated`]. A removal answers its request directly (R-09A25
-/// asks removal to answer promptly), so each call gets a bound of its own and
-/// the whole removal stays around a minute at worst.
+/// [`wait_until_terminated`]. A sandbox can have many snapshots, so the
+/// cleanup as a whole can outlast the reply to the user.
 const REMOVAL_CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long [`wait_until_terminated`] waits for Tensorlake to report the
@@ -898,7 +897,7 @@ impl Tensorlake {
     }
 
     /// Terminate a Tensorlake host's sandbox and delete the snapshots taken
-    /// from it, except a recipe's base ([`Self::snapshots_to_delete`]),
+    /// from it, except a recipe's base ([`Self::sweep_sandbox_snapshots`]),
     /// returning the proof the store needs to forget the row
     /// ([`crate::store::HelmStore::remove_host_row`]).
     ///
@@ -1054,73 +1053,67 @@ impl Tensorlake {
         let snapshots = bounded(api.list_snapshots(&key))
             .await
             .map_err(|error| api_failure("list the snapshots of", sandbox, error))?;
-        let doomed = self
-            .snapshots_to_delete(&id, snapshots)
+        self.sweep_sandbox_snapshots(&key, &id, snapshots)
             .await
-            .map_err(|error| {
-                refusal(
+            .map_err(|failure| match failure {
+                SnapshotSweepFailure::Recipes(reason) => refusal(
                     ErrorKind::Unavailable,
                     format!(
-                        "Farhelm terminated sandbox {sandbox} but didn't delete any of its \
-                         snapshots because it couldn't check whether a recipe uses one as its base \
-                         ({error}). Once Farhelm can read its recipes, use Delete sandbox in Hosts to finish."
+                        "Farhelm terminated sandbox {sandbox} but {reason}. Once Farhelm can read \
+                         its recipes, use Delete sandbox in Hosts to finish."
                     ),
-                )
-            })?;
-        for snapshot in doomed {
-            match bounded(api.delete_snapshot(&key, &snapshot)).await {
-                Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
-                Err(error) => {
-                    return Err(snapshot_left(sandbox, &snapshot, &error));
+                ),
+                SnapshotSweepFailure::Delete(snapshot, error) => {
+                    snapshot_left(sandbox, &snapshot, &error)
                 }
-            }
-        }
+            })?;
         Ok(Destroyed::Tensorlake(SandboxDeleted::attest(host)))
     }
 
-    /// Which of the account's `listed` snapshots go with sandbox `sandbox_id`,
-    /// by ID: every one taken from it, except those a stored recipe names as
-    /// its base (R-ZSN74). Without its base a recipe can't be built again, and
-    /// nobody deleting a sandbox asked for that.
+    /// Finish deleting a host or leftover, stopping at the first failure so
+    /// the caller keeps its entry for a retry (R-PEHDG, R-BY75T).
     ///
-    /// Both deletes of a sandbox, a host's and a leftover's, get their list
-    /// here, so that neither can lose the exception. Taking the listing as an
-    /// argument makes the recipes the later read, which leaves a recipe saved
-    /// in the meantime the smallest gap to fall into. One saved after this
-    /// read is not protected.
-    ///
-    /// An error means that the recipes could not be read, so any snapshot
-    /// might be a base. The caller then deletes none and keeps its entry for a
-    /// retry.
-    ///
-    /// The match over kinds of base is exhaustive for the same reason: a kind
-    /// that a wildcard swallowed would be deleted without anyone noticing.
-    #[warn(clippy::wildcard_enum_match_arm)]
-    pub(super) async fn snapshots_to_delete(
+    /// A recipe saved while Tensorlake deletes one snapshot can still
+    /// protect the next. Claim only the snapshot about to go, which also
+    /// means a sandbox with no snapshots needs no readable recipe settings.
+    pub(super) async fn sweep_sandbox_snapshots(
         &self,
+        key: &ApiKey,
         sandbox_id: &str,
         listed: SnapshotList,
-    ) -> anyhow::Result<Vec<String>> {
-        let bases: HashSet<String> = self
-            .0
-            .store
-            .tensorlake_recipe_rows()
-            .await?
-            .into_iter()
-            .filter_map(|(_, recipe, _)| match recipe.base {
-                RecipeBase::TensorlakeSnapshot { snapshot_id } => Some(snapshot_id),
-                RecipeBase::ManagedUbuntu
-                | RecipeBase::TensorlakeImage { .. }
-                | RecipeBase::ContainerImage { .. } => None,
-            })
-            .collect();
-        Ok(listed
+    ) -> Result<(), SnapshotSweepFailure> {
+        for snapshot in listed
             .snapshots
             .into_iter()
             .filter(|snapshot| snapshot.sandbox_id.as_deref() == Some(sandbox_id))
-            .map(|snapshot| snapshot.id)
-            .filter(|id| !bases.contains(id))
-            .collect())
+        {
+            let claim = self
+                .0
+                .store
+                .claim_tensorlake_snapshot_for_delete(
+                    &self.builds().snapshot_claims,
+                    &snapshot.id,
+                    SnapshotProtection::Bases,
+                )
+                .await
+                .map_err(|error| {
+                    SnapshotSweepFailure::Recipes(format!(
+                        "left the remaining snapshots alone because it couldn't check whether a recipe on this helm \
+                         uses one as its base ({error})"
+                    ))
+                })?;
+            let SnapshotClaim::Claimed(guard) = claim else {
+                continue;
+            };
+            let result = bounded(self.api().delete_snapshot(key, &snapshot.id)).await;
+            guard.settle(&result);
+            match result {
+                // The same key just listed this snapshot, so absence is conclusive.
+                Ok(()) | Err(TensorlakeError::NotFound { .. }) => (),
+                Err(error) => return Err(SnapshotSweepFailure::Delete(snapshot.id, error)),
+            }
+        }
+        Ok(())
     }
 
     /// The saved API key, or a sentence saying why there is none.
@@ -1135,6 +1128,13 @@ impl Tensorlake {
             .api_key()
             .ok_or_else(|| tensorlake_creation::API_KEY_MISSING.to_string())
     }
+}
+
+/// Hosts can name the failed snapshot and offer Delete sandbox again.
+/// Settings has only the leftover's Retry cleanup and no host to point to.
+pub(super) enum SnapshotSweepFailure {
+    Recipes(String),
+    Delete(String, TensorlakeError),
 }
 
 /// Why [`wait_until_terminated`] ended without an answer that the sandbox is

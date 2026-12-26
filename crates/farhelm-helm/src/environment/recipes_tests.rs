@@ -1392,6 +1392,56 @@ async fn in_use(response: Response) -> RecipeInUse {
     serde_json::from_slice(&body).unwrap()
 }
 
+/// A builder sweep can claim a retired layer. While the owner still
+/// records it, both save transactions must say which recipe owns it
+/// (R-REK0H), even though the deletion alone would also refuse the save.
+#[farhelm_testtrace::test]
+async fn a_claimed_retired_snapshot_still_names_its_owner() {
+    let (_dir, store) = store().await;
+    tests_support::create(&store, "owner").await;
+    tests_support::create(&store, "other").await;
+    store
+        .update_tensorlake_recipe_state("owner", |_, state| {
+            state.retired_snapshots.push("retired".into());
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let claims = SnapshotDeletionClaims::default();
+    let SnapshotClaim::Claimed(guard) = store
+        .claim_tensorlake_snapshot_for_delete(
+            &claims,
+            "retired",
+            SnapshotProtection::BasesAndCurrent,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a retired layer must be eligible for cleanup");
+    };
+    assert!(claims.refusal("retired").is_some());
+    let recipe = RecipeSave {
+        base: RecipeBase::TensorlakeSnapshot {
+            snapshot_id: "retired".into(),
+        },
+        ..save()
+    };
+    for result in [
+        store
+            .create_tensorlake_recipe_with_claims("new".into(), recipe.clone(), &claims)
+            .await,
+        store
+            .update_tensorlake_recipe_with_claims("other".into(), recipe, &claims)
+            .await,
+    ] {
+        let Err(Refusal::Invalid(reason)) = result.unwrap() else {
+            panic!("expected the ownership refusal");
+        };
+        assert!(reason.contains("recipe owner"), "{reason}");
+    }
+    guard.settle(&Ok(()));
+}
+
 /// Spec: each refusal maps to its status. A delete refused because hosts use
 /// the recipe answers 409 with the recipe-in-use marker and every host in the
 /// body, 200 of them included; no other refusal carries the marker.
@@ -1405,6 +1455,7 @@ async fn refusals_map_to_statuses() {
         (Refusal::Exists, StatusCode::CONFLICT),
         (Refusal::Missing, StatusCode::NOT_FOUND),
         (Refusal::Invalid("x".into()), StatusCode::BAD_REQUEST),
+        (Refusal::SnapshotDeleting("x"), StatusCode::CONFLICT),
         (Refusal::Cleanup(Vec::new()), StatusCode::CONFLICT),
     ] {
         let response = refusal_response("rust-dev", refusal);

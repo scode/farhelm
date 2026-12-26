@@ -8,19 +8,24 @@
 //! never spans provider I/O. Separate async locks protect each source through
 //! a clone's first Running observation, so publication cannot retire it early.
 //! Publish progress before waking the helm's UI channel.
+//!
+//! Snapshot deletion claims coordinate cleanup with recipe saves even
+//! for sandboxes with no recipe job. They share the registry's lifetime
+//! and have a lock of their own.
 
 use super::recipes::{RecipeState, now_secs};
 use crate::{
     feed::FleetEvents,
     store::HelmStore,
     tensorlake::{
+        api::TensorlakeError,
         build::{ActiveBuild, ActivePreparation, SnapshotBuilder},
         prepared::PreparedSnapshot,
     },
 };
 use farhelm_proto::recipes::{BuildView, PrepareView, SnapshotView};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     sync::{Arc, Mutex},
 };
@@ -170,12 +175,146 @@ pub(crate) enum DeleteAdmissionRefusal {
     ConfigImport,
 }
 
+/// Every sandbox cleanup spares recipe bases. A builder or preparer can
+/// also have produced a snapshot that Farhelm still needs (R-D6B9J).
+pub(crate) enum SnapshotProtection {
+    Bases,
+    BasesAndCurrent,
+}
+
+/// A sweep must have a live guard for the snapshot it asks Tensorlake to delete.
+pub(crate) enum SnapshotClaim {
+    Spared,
+    Claimed(SnapshotDeletion),
+}
+
+/// The store connection orders a recipe save against a claim. This separate
+/// lock lets a deletion settle without the connection or the build registry.
+/// Only the guard travels across the network wait.
+#[derive(Clone, Default)]
+pub(crate) struct SnapshotDeletionClaims(Arc<Mutex<Claims>>);
+
+const SETTLED_CLAIM_LIMIT: usize = 4096;
+
+#[derive(Default)]
+struct Claims {
+    by_id: HashMap<String, Deletions>,
+    /// Exactly the IDs with no active attempts, oldest settlement first.
+    settled: VecDeque<String>,
+}
+
+/// A retry may overlap another attempt. One refused request says nothing
+/// about the others, and no failure can undo a confirmed deletion.
+#[derive(Default)]
+struct Deletions {
+    active: usize,
+    fate: Option<SnapshotFate>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotFate {
+    Uncertain,
+    Deleted,
+}
+
+impl SnapshotDeletionClaims {
+    /// Call inside the store read that established this snapshot is expendable.
+    /// A retry takes the snapshot out of the eviction queue until it settles.
+    pub(super) fn claim(&self, id: String) -> SnapshotDeletion {
+        let mut claims = self.0.lock().expect("snapshot claims poisoned");
+        let attempts = claims.by_id.entry(id.clone()).or_default();
+        attempts.active += 1;
+        if attempts.active == 1 && attempts.fate.is_some() {
+            claims.settled.retain(|old| old != &id);
+        }
+        SnapshotDeletion {
+            claims: self.clone(),
+            id,
+            outcome: Some(SnapshotFate::Uncertain),
+        }
+    }
+
+    /// Call from the save transaction so no cleanup can claim the base
+    /// between a clear answer and the write.
+    pub(super) fn refusal(&self, id: &str) -> Option<&'static str> {
+        let claims = self.0.lock().expect("snapshot claims poisoned");
+        let attempts = claims.by_id.get(id)?;
+        if attempts.active != 0 {
+            return Some(
+                "Farhelm is deleting this snapshot along with its sandbox. Choose a different base.",
+            );
+        }
+        Some(match attempts.fate? {
+            SnapshotFate::Deleted => {
+                "Farhelm deleted this snapshot along with its sandbox. Choose a different base."
+            }
+            SnapshotFate::Uncertain => {
+                "Farhelm started deleting this snapshot and couldn't confirm whether it's gone. Choose a different base."
+            }
+        })
+    }
+}
+
+/// One attempt. Drop records its outcome even if the task timed out or was
+/// cancelled before it received the guard from the store.
+pub(crate) struct SnapshotDeletion {
+    claims: SnapshotDeletionClaims,
+    id: String,
+    outcome: Option<SnapshotFate>,
+}
+
+impl SnapshotDeletion {
+    /// Consume the guard as soon as the request answers. Cleanup still
+    /// handles the original result according to its own retry rules.
+    pub(crate) fn settle(mut self, result: &Result<(), TensorlakeError>) {
+        self.outcome = match result {
+            // The same key just listed the snapshot, so absence is conclusive.
+            Ok(()) | Err(TensorlakeError::NotFound { .. }) => Some(SnapshotFate::Deleted),
+            // Tensorlake rejected the key or the request itself before acting.
+            Err(TensorlakeError::Auth { .. } | TensorlakeError::Refused { .. }) => None,
+            // A conflict can mean another deletion is already underway.
+            Err(TensorlakeError::Conflict { .. }) => Some(SnapshotFate::Uncertain),
+            // None of these answers rules out the deletion taking effect.
+            Err(
+                TensorlakeError::Transport(_)
+                | TensorlakeError::Decode
+                | TensorlakeError::Status { .. },
+            ) => Some(SnapshotFate::Uncertain),
+        };
+    }
+}
+
+impl Drop for SnapshotDeletion {
+    fn drop(&mut self) {
+        let mut claims = self.claims.0.lock().expect("snapshot claims poisoned");
+        let attempts = claims.by_id.get_mut(&self.id).expect("active claim");
+        attempts.active -= 1;
+        // Only proof the snapshot is gone can resolve an earlier uncertainty.
+        if attempts.fate.is_none() || self.outcome == Some(SnapshotFate::Deleted) {
+            attempts.fate = self.outcome;
+        }
+        if attempts.active != 0 {
+            return;
+        }
+        if attempts.fate.is_none() {
+            claims.by_id.remove(&self.id);
+            return;
+        }
+        claims.settled.push_back(std::mem::take(&mut self.id));
+        if claims.settled.len() > SETTLED_CLAIM_LIMIT {
+            let oldest = claims.settled.pop_front().expect("over the limit");
+            claims.by_id.remove(&oldest);
+        }
+    }
+}
+
 /// All providers, the catalog routes and configuration import share this
 /// instance. The snapshot engine carries the account's private I/O handles.
 pub(crate) struct RecipeBuilds {
     pub(crate) store: HelmStore,
     pub(crate) helm_version: String,
     pub(crate) snapshots: SnapshotBuilder,
+    pub(crate) snapshot_claims: SnapshotDeletionClaims,
     registry: Mutex<Registry>,
 }
 
@@ -190,6 +329,7 @@ impl RecipeBuilds {
             store,
             helm_version,
             snapshots,
+            snapshot_claims: SnapshotDeletionClaims::default(),
             registry: Mutex::new(Registry::default()),
         }
     }
@@ -1148,4 +1288,99 @@ async fn creation_proposals_separate_permission_from_freshness() {
             )
         );
     }
+}
+
+/// A cleanup task can be cancelled at any await. Once the store has
+/// issued a guard, losing it must leave the same refusal as a lost reply.
+/// A later rejected request cannot prove what the earlier one did.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+fn snapshot_claims_remember_unconfirmed_deletions() {
+    let claims = SnapshotDeletionClaims::default();
+    let id = "snap";
+    let status = |code| TensorlakeError::from_status(code, String::new());
+    for error in [status(401), status(422)] {
+        claims.claim(id.into()).settle(&Err(error));
+        assert_eq!(claims.refusal(id), None);
+    }
+    for (i, error) in [
+        None,
+        Some(status(409)),
+        Some(status(500)),
+        Some(TensorlakeError::Transport("lost".into())),
+        Some(TensorlakeError::Decode),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = i.to_string();
+        let guard = claims.claim(id.clone());
+        assert!(claims.refusal(&id).unwrap().contains("is deleting"));
+        match error {
+            Some(error) => guard.settle(&Err(error)),
+            None => drop(guard),
+        }
+        let uncertain = claims.refusal(&id).unwrap();
+        assert!(uncertain.contains("couldn't confirm"));
+        for code in [403, 400] {
+            claims.claim(id.clone()).settle(&Err(status(code)));
+            assert_eq!(claims.refusal(&id), Some(uncertain));
+        }
+    }
+}
+
+/// An answer to one request must leave the others active. Once the last
+/// one settles, a confirmed deletion wins in either order, even if the
+/// other request disappeared without an answer.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+fn overlapping_snapshot_claims_keep_the_strongest_evidence() {
+    let claims = SnapshotDeletionClaims::default();
+    let first = claims.claim("gone".into());
+    let second = claims.claim("gone".into());
+    first.settle(&Ok(()));
+    assert!(claims.refusal("gone").unwrap().contains("is deleting"));
+    drop(second);
+
+    let first = claims.claim("missing".into());
+    let second = claims.claim("missing".into());
+    drop(first);
+    assert!(claims.refusal("missing").unwrap().contains("is deleting"));
+    second.settle(&Err(TensorlakeError::from_status(404, String::new())));
+    for id in ["gone", "missing"] {
+        assert!(claims.refusal(id).unwrap().contains("deleted"));
+    }
+}
+
+/// Only the oldest settled claims may be forgotten. A retry moves a
+/// formerly settled ID out of that queue, and takes a fresh slot when
+/// the last attempt ends.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+fn snapshot_claim_limit_never_evicts_active_deletions() {
+    let claims = SnapshotDeletionClaims::default();
+    drop(claims.claim("retry".into()));
+    let retry = claims.claim("retry".into());
+    let active = claims.claim("active".into());
+    for i in 0..4096 {
+        claims.claim(i.to_string()).settle(&Ok(()));
+    }
+    assert!(claims.refusal("0").is_some());
+    drop(claims.claim("new".into()));
+    assert_eq!(claims.refusal("0"), None);
+    assert!(claims.refusal("1").is_some());
+    for id in ["retry", "active"] {
+        assert!(claims.refusal(id).unwrap().contains("is deleting"));
+    }
+    retry.settle(&Err(TensorlakeError::from_status(401, String::new())));
+    assert_eq!(claims.refusal("1"), None);
+    assert!(
+        claims
+            .refusal("retry")
+            .unwrap()
+            .contains("couldn't confirm")
+    );
+    drop(active);
+    assert_eq!(claims.refusal("2"), None);
+    assert!(claims.refusal("3").is_some());
 }

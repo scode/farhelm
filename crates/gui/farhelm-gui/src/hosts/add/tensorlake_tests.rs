@@ -629,6 +629,42 @@ fn a_done_save_chooses_the_new_recipe_and_returns_focus_to_recipe(cx: &mut TestA
     assert!(drawn(cx, SANDBOX_TAB), "the kind choice is back");
 }
 
+/// When deletion claims a snapshot, Add host must leave the user in the embedded editor to correct the base.
+/// A second press of Save should send the same draft, including the refused snapshot ID.
+#[gpui::test]
+fn a_snapshot_deletion_refusal_keeps_the_new_recipe_in_add_host(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_new_recipe(cx, &[]);
+    type_text(cx, "newbox");
+    // The snapshot card and its field can be below the fold in Add host.
+    let tab_to = |cx: &mut VisualTestContext, id: &str| {
+        for _ in 0..60 {
+            if focus_in(cx, id) {
+                return;
+            }
+            keys(cx, "tab");
+        }
+        panic!("Tab never reached {id}");
+    };
+    tab_to(cx, "recipe-base-Your snapshot");
+    keys(cx, "space");
+    tab_to(cx, "recipe-snapshot-id");
+    type_text(cx, "snapshot1");
+    click(cx, "recipe-save");
+    let (save, body) = one_command(&mut helm, Method::Post, "/api/tensorlake/recipes");
+    assert_eq!(body["name"], "newbox");
+    assert_eq!(body["recipe"]["base"]["snapshot_id"], "snapshot1");
+    let reason =
+        "Farhelm is deleting this snapshot along with its sandbox. Choose a different base.";
+    helm.reply(save, 409, Some(json!(reason)));
+    settle(cx);
+
+    assert_eq!(label(cx, "recipe-editor-error").as_deref(), Some(reason));
+    assert!(helm.commands().is_empty());
+    click(cx, "recipe-save");
+    let (_, retry) = one_command(&mut helm, Method::Post, "/api/tensorlake/recipes");
+    assert_eq!(retry, body);
+}
+
 /// Why this matters: closing Add host must not silently drop a recipe being written, and the editor's own Cancel must
 /// return to the form rather than close Add host.
 ///

@@ -3209,8 +3209,12 @@ fn delete_host(
         Some(kind @ (HostKind::Tensorlake | HostKind::Podman)) if !permit.covers(kind) => {
             Err(anyhow::Error::new(HostStoreError::SandboxNotDeleted(host)))
         }
-        Some(HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman) => {
-            podman::refuse_referenced_place(&tx, host)?;
+        Some(kind @ (HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman)) => {
+            // Environments can't host containers (R-KKFCJ). Checking them as
+            // places would let an unreadable recipe build record block cleanup.
+            if kind.can_host_environments() {
+                podman::refuse_referenced_place(&tx, host)?;
+            }
             tx.execute("DELETE FROM hosts WHERE id = ?1", [host])?;
             session_groups::prune_empty(&tx)?;
             tx.commit().context("committing host removal")?;

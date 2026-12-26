@@ -10,6 +10,7 @@ use super::{
     api::{SandboxStatus, TensorlakeError, list_all_sandboxes_by},
     build::{BUILDER_PREFIX, PREPARER_PREFIX, builder_name, preparer_name},
     config::helm_tag,
+    hosts::SnapshotSweepFailure,
 };
 use crate::AppState;
 use anyhow::Context as _;
@@ -94,10 +95,10 @@ fn reserved(name: &str) -> bool {
 }
 
 impl Tensorlake {
-    /// Current host names and deterministic builders/preparers for every recipe,
-    /// not just a build whose create has already returned its ID. A host
-    /// reserves its name even with schema 72's create marker still pending
-    /// and no sandbox ID or admitted install coordinates yet.
+    /// Reserve host names and every recipe's builder and preparer names
+    /// even before a create returns an ID. This check needs only recipe
+    /// names. Unreadable settings matter later, if the sandbox has
+    /// snapshots (R-BY75T).
     async fn known_sandboxes(&self) -> anyhow::Result<(String, HashSet<String>)> {
         let tag = helm_tag(&self.0.store.registry_namespace().await?);
         let mut known: HashSet<_> = self
@@ -108,7 +109,7 @@ impl Tensorlake {
             .into_iter()
             .filter_map(|row| row.tensorlake.map(|binding| binding.sandbox))
             .collect();
-        for (name, _, _) in self.0.store.tensorlake_recipe_rows().await? {
+        for name in self.0.store.tensorlake_recipe_names().await? {
             known.insert(builder_name(&tag, &name));
             known.insert(preparer_name(&tag, &name));
         }
@@ -194,7 +195,10 @@ impl Tensorlake {
     /// shows how it ended, which is only true once it is recorded. So the
     /// lookup gets [`ADMISSION_LOOKUP_TIMEOUT`], and a Tensorlake that does
     /// not answer it ends the request with its own failure first.
-    async fn delete_orphan(&self, id: &str) -> anyhow::Result<()> {
+    ///
+    /// Run this on the helm-owned task. Cancelling it after admission
+    /// would leave the cleanup listed as running until the helm exits.
+    pub(super) async fn delete_orphan(&self, id: &str) -> anyhow::Result<()> {
         let key = self.api_key().await.map_err(anyhow::Error::msg)?;
         let key_digest = key.cleanup_digest();
         let previous = self
@@ -300,25 +304,16 @@ impl Tensorlake {
         }
         super::hosts::wait_until_terminated(self.api(), key, &row.name, id).await?;
         let snapshots = super::hosts::bounded(self.api().list_snapshots(key)).await?;
-        let doomed = self
-            .snapshots_to_delete(id, snapshots)
+        self.sweep_sandbox_snapshots(key, id, snapshots)
             .await
-            .map_err(|error| {
-                // One line, not a context on top of the cause: Settings shows
-                // only an error's outermost line, and the cause names the
-                // recipe to repair.
-                anyhow::anyhow!(
-                    "Farhelm terminated this sandbox but didn't delete any of its snapshots because \
-                     it couldn't check whether a recipe uses one as its base ({error})"
-                )
-            })?;
-        for snapshot in doomed {
-            match super::hosts::bounded(self.api().delete_snapshot(key, &snapshot)).await {
-                Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
+            .map_err(|failure| match failure {
+                // Settings shows only the outermost line. Keep the name
+                // of the recipe to repair in that line.
+                SnapshotSweepFailure::Recipes(reason) => {
+                    anyhow::anyhow!("Farhelm terminated this sandbox but {reason}")
+                }
+                SnapshotSweepFailure::Delete(_, error) => error.into(),
+            })
     }
 }
 
@@ -630,10 +625,10 @@ mod tests {
 
     /// A leftover can be the sandbox a recipe's base snapshot was taken from,
     /// and deleting it must not make that recipe impossible to build again.
-    /// While the recipes can't be read, any snapshot might be such a base: the
-    /// delete is then refused before the sandbox is touched, and a cleanup
-    /// that finds out later deletes no snapshot and names the recipe. Once
-    /// they can be read again, a retry finishes, leaving only the base.
+    /// An unreadable name prevents ruling out a local owner, so deletion
+    /// stops before termination. Unreadable settings prevent ruling out a
+    /// base, so the sandbox goes but cleanup stays listed until a retry
+    /// can tell which snapshot to keep.
     #[farhelm_testtrace::test]
     async fn deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read() {
         let (_dir, store, service, fake) = fixture().await;
@@ -653,28 +648,57 @@ mod tests {
         };
         assert_eq!(snapshots().await.len(), 2, "premise: two snapshots");
         tests_support::create_on_snapshot(&store, "from-leftover", &base).await;
-        let readable = tests_support::replace_spec(&store, "from-leftover", "{}").await;
-
-        let refused = service.delete_orphan(&id).await.unwrap_err().to_string();
-        assert!(refused.contains("from-leftover"), "{refused}");
+        // SQLite accepts invalid UTF-8 in a TEXT column. The recipe's
+        // settings remain readable throughout this ownership check.
+        store
+            .conn()
+            .call("make the recipe name unreadable", |conn| {
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE tensorlake_recipes SET name = CAST(x'FF' AS TEXT)",
+                        []
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(store.tensorlake_recipe_names().await.is_err());
+        service.delete_orphan(&id).await.unwrap_err();
+        assert!(service.orphan_sandboxes().await.cleanups.is_empty());
         assert_eq!(
             fake.get_sandbox(&key, &id).await.unwrap().status,
             SandboxStatus::Running
         );
 
-        // The cleanup itself, as if the recipe had become unreadable after
-        // the ownership check above it.
-        let row = OrphanSandbox {
-            id: id.clone(),
-            name: "farhelm-host-k7q2-orphan-abcd".into(),
-            from_another_helm: true,
-            created_at: None,
-            state: "running".into(),
-            cleanup: None,
-        };
-        let failed = service.sweep_orphan(&key, &row).await.unwrap_err();
-        let failed = failed.to_string();
-        for part in ["didn't delete any of its snapshots", "from-leftover"] {
+        store
+            .conn()
+            .call("restore the recipe name", |conn| {
+                assert_eq!(
+                    conn.execute("UPDATE tensorlake_recipes SET name = 'from-leftover'", [])?,
+                    1
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let readable = tests_support::replace_spec(&store, "from-leftover", "{}").await;
+        let failed = service.delete_orphan(&id).await.unwrap_err().to_string();
+        assert_eq!(
+            fake.get_sandbox(&key, &id).await.unwrap().status,
+            SandboxStatus::Terminated
+        );
+        let listed = service.orphan_sandboxes().await;
+        assert_eq!(listed.cleanups.len(), 1);
+        assert_eq!(listed.cleanups[0].id, id);
+        assert_eq!(
+            listed.cleanups[0].cleanup,
+            Some(OrphanCleanup::Failed {
+                reason: failed.clone()
+            })
+        );
+        for part in ["left the remaining snapshots alone", "from-leftover"] {
             assert!(failed.contains(part), "{part:?} missing from {failed}");
         }
         assert_eq!(snapshots().await.len(), 2, "nothing was deleted");
