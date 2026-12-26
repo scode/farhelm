@@ -17,18 +17,17 @@ reason = "The field summaries together exceed the 2.5 KB summary cap for a modul
 
 # Shared preferences
 
-What clients and the rest of the helm may rely on from the shared preferences row and its routes
-(`crates/farhelm-helm/src/preferences.rs`; the row itself is stored by the helm store). Each preference's product
-meaning is in the part of the feature it belongs to; this file holds how the row is shared, written and read, and each
-field's stored semantics. A field's default, validation or migration that changes a feature's behavior concerns that
-feature's part too.
+The helm store keeps the shared row. This contract covers how `preferences.rs` reads and writes it and what each stored
+field means. Each feature's product part covers how it uses the preference, including any default, validation or
+migration that changes the feature's behavior.
 
 ## Summary
 
 **The row and its writes**
 
 - R-0SDB4: Shared GUI preferences are one singleton `preferences` row in `helm.db` behind device-authenticated
-  `GET`/`PUT /api/preferences`; nothing is kept per client.
+  `GET`/`PUT /api/preferences`; nothing is kept per client. The live reply also carries a read-only, process-local reset
+  when the helm forgets a container host's setups.
 - R-ZV6NH: A preferences write is a sparse per-field patch: an absent field is untouched and an explicit `null` clears
   it, so concurrent writers of different fields do not clobber each other.
 - R-183AG: The helm writes the remembered permission field and the wrapper-prefix map for built-in agents after a
@@ -86,11 +85,11 @@ feature's part too.
 
 ### R-0SDB4: One shared row
 
-Beyond R-6R5W6 (no client keeps its own copy of shared preferences): the `Preferences` type in
-`farhelm_proto::ui_channel` lists the row's fields. The routes are device-authenticated like every other route, and one
-answer is shared by every client.
+All clients see the same `farhelm_proto::ui_channel::Preferences` (R-6R5W6). The live reply adds a read-only,
+process-local `environment_history_reset` to the row when the helm forgets a container host's setups.
 
-enforced_by: test:crates/farhelm-helm/src/preferences.rs::the_preference_routes_read_and_merge_one_shared_row
+enforced_by: test:crates/farhelm-helm/src/preferences.rs::the_preference_routes_read_and_merge_one_shared_row,
+test:crates/farhelm-helm/src/store.rs::adoption_keeps_another_default_and_passes_an_unreadable_template
 
 ### R-ZV6NH: Sparse per-field writes
 

@@ -1630,7 +1630,8 @@ impl PodmanPlaces {
         self.manager.get()?.upgrade()?.state_for_registry_row(row)
     }
 
-    /// Read the incumbent only on a collision. Its duplicate hello can
+    /// A refusal on the probing entry rules out taking ownership. Otherwise
+    /// read the incumbent only on a collision. Its duplicate hello can
     /// identify the ordinary owner even when that owner's supervisor is
     /// unreachable. Any other refusal needs the challenger's own live hello
     /// before the store rechecks both rows and can transfer an unused claim.
@@ -1641,8 +1642,27 @@ impl PodmanPlaces {
         store: &HelmStore,
         row: &HostRow,
         identity: &PodmanPlaceIdentity,
-        verified_supervisor: Option<String>,
+        ordinary_state: Option<HostState>,
     ) -> anyhow::Result<Option<PlaceClaim>> {
+        // A duplicate hello can leave this entry without a recorded
+        // identity. Waiting for Retry could let first contact record the
+        // new installation before another check can revoke the old choices.
+        if ordinary_state
+            .as_ref()
+            .and_then(ordinary_identity_refusal)
+            .is_some()
+        {
+            if row.host_identity.is_none() {
+                return store
+                    .release_refused_podman_place(row, identity.clone())
+                    .await;
+            }
+            return Ok(Some(PlaceClaim::Refused));
+        }
+        let verified_supervisor = match ordinary_state {
+            Some(HostState::Connected { identity, .. }) => identity,
+            _ => None,
+        };
         let claim = store
             .try_claim_podman_place(row, identity.clone(), verified_supervisor.clone())
             .await?;
@@ -2118,14 +2138,9 @@ impl PodmanPlaces {
             if ordinary_state.is_none() && service.manager.get().is_some() {
                 return;
             }
-            let ordinary_refusal = ordinary_state.as_ref().and_then(ordinary_identity_refusal);
-            let verified_supervisor = match ordinary_state {
-                Some(HostState::Connected { identity, .. }) => identity,
-                _ => None,
-            };
-            let (admission_refusal, displaced) = match (&result, ordinary_refusal) {
-                (Ok(_), Some(_)) => (Some(CLAIM_NEEDS_REFRESH.into()), None),
-                (Ok(ReadyPlace { identity: Ok(identity), .. }), None) => match service.settle_claim(&store, &row, identity, verified_supervisor).await {
+            let (admission_refusal, displaced) = match &result {
+                Ok(ReadyPlace { identity: Ok(identity), .. }) => match service.settle_claim(&store, &row, identity, ordinary_state).await {
+                    Ok(Some(PlaceClaim::Refused)) => (Some(CLAIM_NEEDS_REFRESH.into()), None),
                     Ok(Some(PlaceClaim::Owned { displaced })) => (None, displaced),
                     Ok(Some(PlaceClaim::Twin { name, .. })) => (Some(twin_refusal(&name)), None),
                     Ok(Some(PlaceClaim::Changed)) => (Some(CHANGED_PLACE.into()), None),
@@ -2135,8 +2150,9 @@ impl PodmanPlaces {
                         None,
                     ),
                 },
-                (Ok(ReadyPlace { identity: Err(reason), .. }), None) => (Some(reason.clone()), None),
-                (Err(_), _) => (None, None),
+                Ok(_) if ordinary_state.as_ref().and_then(ordinary_identity_refusal).is_some() => (Some(CLAIM_NEEDS_REFRESH.into()), None),
+                Ok(ReadyPlace { identity: Err(reason), .. }) => (Some(reason.clone()), None),
+                Err(_) => (None, None),
             };
             // Publication is route-bound too. A host edited during the command
             // chain receives no stale success for its new endpoint.
@@ -2174,6 +2190,10 @@ impl PodmanPlaces {
                     },
                 );
             }
+            // A moved claim can disable templates. Announce the stored
+            // result while publication still excludes invalidation, or it
+            // could revoke our permit and suppress the only completion bump.
+            drop(refreshing);
         });
         Ok(())
     }
@@ -4129,6 +4149,74 @@ mod tests {
         assert_eq!(probes(), 4);
     }
 
+    /// A check that moves an unused claim can also disable templates. Its
+    /// single completion bump must expose the new result and the cleared
+    /// refreshing flag before an invalidation can withdraw the permit.
+    #[farhelm_testtrace::test]
+    async fn a_moved_claim_is_announced_before_publication_unlocks() {
+        use crate::rest_harness::{FleetBuilder, HostScript, local_id};
+
+        let builder = FleetBuilder::new()
+            .await
+            .local(HostScript {
+                identity: Some("local".into()),
+                ..Default::default()
+            })
+            .await
+            .place_commands(scripted_places(&[TEST_PLACE_IDENTITY]));
+        let (builder, host) = builder.ssh("place.example", HostScript::default()).await;
+        let harness = builder.start().await;
+        harness
+            .await_refreshed(local_id(&harness.store).await)
+            .await;
+        harness.await_refreshed(host).await;
+        let row = current_row(&harness.store, host).await.unwrap();
+        assert!(row.host_identity.is_none());
+        let expected = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        let mut previous = expected.clone();
+        previous.uid += 1;
+        assert_eq!(
+            harness
+                .store
+                .claim_podman_place(&row, previous, None, None)
+                .await
+                .unwrap(),
+            Some(PlaceClaim::Owned { displaced: None })
+        );
+        let places = &harness.state.podman_places;
+        let observations = Arc::new(Mutex::new(Vec::new()));
+        // A subscriber can wake after the publisher has released the lock.
+        // Sample inside the bump so either drop order is distinguishable.
+        harness.manager.events().observe_bumps({
+            let places = Arc::clone(places);
+            let observations = Arc::clone(&observations);
+            move || {
+                let locked = places.claim_publication.try_lock().is_err();
+                let cache = places.cache.lock().unwrap();
+                let identity = cache
+                    .probes
+                    .get(&host)
+                    .and_then(|probe| probe.result.as_ref().ok())
+                    .and_then(|ready| ready.identity.as_ref().ok())
+                    .cloned();
+                observations.lock().unwrap().push((
+                    cache.refreshing.contains_key(&host),
+                    identity,
+                    locked,
+                ));
+            }
+        });
+        places.fresh(&harness.store, host).await.unwrap();
+        assert_eq!(
+            harness.store.podman_place_identity(host).await.unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            *observations.lock().unwrap(),
+            [(true, None, false), (false, Some(expected), true)]
+        );
+    }
+
     /// An ordinary supervisor can refuse its registered identity even when
     /// the Podman endpoint is otherwise usable and has no competing claim.
     #[farhelm_testtrace::test]
@@ -4391,6 +4479,67 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A duplicate hello refuses new containers without recording first
+    /// contact. A check that finds another machine must still clear the old
+    /// choices. Leave the new place unclaimed so an accidental attempt at
+    /// ownership would succeed.
+    #[farhelm_testtrace::test]
+    async fn duplicate_hello_releases_a_moved_claim_without_taking_the_new_place() {
+        use crate::rest_harness::{FleetBuilder, HostScript};
+        use crate::store::{assert_container_choices, claimed_container_host};
+
+        let builder = FleetBuilder::new()
+            .await
+            .place_commands(scripted_places(&[TEST_PLACE_IDENTITY]));
+        let (builder, host) = builder
+            .ssh(
+                "duplicate.test",
+                HostScript {
+                    identity: Some("origin".into()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        // The entry that supplied the create history owns this installation.
+        let (_, old) = claimed_container_host(builder.store(), host).await;
+        let owner = builder
+            .store()
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.host_identity.as_deref() == Some("origin"))
+            .unwrap()
+            .id;
+        let observed = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        assert_ne!(old, observed);
+        let harness = builder.start().await;
+        harness
+            .await_state(
+                host,
+                |state| matches!(state, HostState::Duplicate { twin, .. } if *twin == owner),
+            )
+            .await;
+        let store = &harness.store;
+        let row = current_row(store, host).await.unwrap();
+        assert!(row.host_identity.is_none());
+        assert_eq!(store.podman_place_identity(host).await.unwrap(), Some(old));
+        assert_container_choices(store, Some(host)).await;
+
+        let places = &harness.state.podman_places;
+        assert!(places.fresh(store, host).await.is_err());
+        let (_, ready) = places.runtime(store, host, None).await.unwrap();
+        assert_eq!(ready.identity.unwrap(), observed);
+        assert_eq!(
+            places.cache.lock().unwrap().probes[&host]
+                .admission_refusal
+                .as_deref(),
+            Some(CLAIM_NEEDS_REFRESH)
+        );
+        assert_eq!(store.podman_place_identity(host).await.unwrap(), None);
+        assert_container_choices(store, None).await;
     }
 
     /// A duplicate hello can identify the ordinary owner even when that

@@ -5,13 +5,15 @@
 //!
 //! Ported from the old `e2e/tests/podman-environments.spec.ts` at reference commit `24bc0580`: "environment recents
 //! hold focused intent until deliberate promotion" (its search half; the rest, re-reading on every activity-feed notice
-//! while a focused row keeps its setup, is superseded: the launcher reads the history once as it opens) and
+//! while a focused row keeps its setup, is superseded by reading on open and on a reset) and
 //! "environment recents stay independent of a held ordinary folder default".
 
 use std::cell::Cell;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, Preferences,
+};
 use farhelm_proto::{LaunchHarness, LaunchTarget, Place, ProviderKind};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -24,12 +26,13 @@ use super::environment_launch_tests::{
 use super::environment_tests::recipe_json;
 use super::folder_default_tests::edit_draft;
 use super::recents_view_tests::{chosen, history, launched};
-use super::search_view_tests::type_in;
+use super::search_view_tests::{assert_stale_choice, type_in};
 use super::view_tests::{
     click_recent, draft, fixture_hosts, launcher_with_hosts, name_of, option_name, recent_name,
     recent_row, recent_selected, retarget_history_host, search_focused, search_option, search_text,
     selected_state,
 };
+use crate::session_list::tests::preferences_state;
 use crate::test_support::{self, keys, meta, settle};
 
 /// Replace with's refusal of any recent setup, a new environment's included: the setup sets the destination the mode
@@ -80,6 +83,149 @@ fn value_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
 fn row_naming(cx: &mut VisualTestContext, words: &str) -> Option<usize> {
     (0..super::recents::STRIP_ROWS)
         .find(|&index| recent_name(cx, index).is_some_and(|name| name.contains(words)))
+}
+
+/// Change just the shared preferences. A container check can complete without
+/// changing the last-used place or anything else the launcher observes.
+fn preferences_change(preferences: Preferences) -> CollectionChanges {
+    let state = preferences_state(preferences);
+    CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    }
+}
+
+/// Wait for the launcher to draw with the new preferences.
+fn push_preferences(helm: &mut FakeHelm, cx: &mut VisualTestContext, preferences: Preferences) {
+    helm.push(preferences_change(preferences));
+    settle(cx);
+}
+
+/// A reset reaches the store before the next draw clears the cached history.
+/// A click on the row still on screen must refuse the setup in that interval.
+#[gpui::test]
+fn a_click_after_a_history_reset_refuses_the_setup_before_redraw(cx: &mut TestAppContext) {
+    use farhelm_helm_client::collections::decode_changes;
+    use farhelm_proto::ui_channel::PREFERENCES_KEY;
+
+    let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+    assert!(answer(&mut helm, cx, &[environment("web", None, 1)]).is_empty());
+    assert_eq!(row_naming(cx, "web container"), Some(0));
+    let before = draft(cx);
+    let row = recent_row(cx, 0);
+    let at = test_support::center(cx, row);
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let mut prefs = plain_preferences();
+        prefs.environment_history_reset = Some(1);
+        let changes = decode_changes(preferences_change(prefs.clone())).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        assert_eq!(
+            store
+                .read(cx)
+                .collections()
+                .get::<Preferences>(PREFERENCES_KEY),
+            Some(&prefs)
+        );
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert_stale_choice(cx, "");
+    assert_eq!(draft(cx), before);
+    assert!(answer(&mut helm, cx, &[]).is_empty(), "no create");
+}
+
+/// A setup highlighted before the background check finished must not let
+/// Enter launch on the replacement machine. A setup already taken into the
+/// draft keeps its placement, just like one the user filled in by hand.
+#[gpui::test]
+fn forgetting_a_container_setup_withdraws_the_choice_but_keeps_a_filled_draft(
+    cx: &mut TestAppContext,
+) {
+    for filled in [false, true] {
+        let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+        assert!(answer(&mut helm, cx, &[environment("web", None, 1)]).is_empty());
+        assert_eq!(row_naming(cx, "web container"), Some(0));
+        if filled {
+            click_recent(cx, 0);
+            assert_eq!(draft(cx).target, Some(container("web")));
+        } else {
+            assert!(search_focused(cx));
+            keys(cx, "down");
+            assert_eq!(recent_selected(cx, 0), Some(true));
+        }
+        let before = draft(cx);
+        let mut prefs = plain_preferences();
+        prefs.environment_history_reset = Some(1);
+        push_preferences(&mut helm, cx, prefs);
+        assert_eq!(
+            row_naming(cx, "web container"),
+            None,
+            "withdrawn before the fresh read answers"
+        );
+        if !filled {
+            assert!(search_focused(cx));
+            keys(cx, "enter");
+            assert_stale_choice(cx, "");
+        }
+        assert!(answer(&mut helm, cx, &[]).is_empty(), "no create");
+        assert_eq!(draft(cx), before);
+    }
+}
+
+/// A second reset can arrive before the first read answers. The old answer
+/// must never put the withdrawn setup back, even for a frame. An unrelated
+/// preference change must not start a third read. If the preferences read
+/// fails, the last value retained by the channel cannot vouch for a setup.
+#[gpui::test]
+fn a_late_environment_history_reply_cannot_restore_a_forgotten_setup(cx: &mut TestAppContext) {
+    let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+    assert!(answer(&mut helm, cx, &[]).is_empty());
+    let mut prefs = plain_preferences();
+    let mut refresh = |reset| {
+        prefs.environment_history_reset = Some(reset);
+        push_preferences(&mut helm, cx, prefs.clone());
+        let commands = helm.commands();
+        let [read] = commands.as_slice() else {
+            panic!("expected one refresh after reset {reset}, got {commands:?}");
+        };
+        assert_eq!(read.path, "/api/environment-launch-history");
+        read.id
+    };
+    let earlier = refresh(1);
+    let latest = refresh(2);
+    prefs.compact = Some(true);
+    push_preferences(&mut helm, cx, prefs);
+    assert!(
+        helm.commands()
+            .iter()
+            .all(|command| command.path != "/api/environment-launch-history")
+    );
+    helm.reply(earlier, 200, Some(json!([environment("api", None, 1)])));
+    settle(cx);
+    assert_eq!(row_naming(cx, "api container"), None);
+    helm.reply(latest, 200, Some(json!([environment("web", None, 2)])));
+    settle(cx);
+    assert_eq!(row_naming(cx, "web container"), Some(0));
+    assert_eq!(row_naming(cx, "api container"), None);
+
+    let mut meta = preferences_state(plain_preferences()).meta;
+    meta.availability = Availability::Unavailable {
+        error: "read failed".into(),
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::Preferences,
+        meta,
+        upsert: Vec::new(),
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(row_naming(cx, "web container"), None);
 }
 
 /// R-RHA5A: recent setups carry "the recipe and place together", and the environments' history is the helm's

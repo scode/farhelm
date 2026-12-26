@@ -97,8 +97,9 @@ what it holds, and how durable a write is once it returns.
 - R-YQD2C: An import replaces portable configuration, including validated ordinary SSH host outbound tunnels, in one
   transaction, keeping this installation's identity, own host and its grants, and per-install state except tunnel
   consent, which it resets; an imported SSH host matching this machine's identity arrives unpinned with its permission
-  grants, credential choices and outbound tunnels cleared; environment hosts, recipe artifacts, live work, or this
-  machine's own identity not being recorded or being known to differ from what its supervisor reports block it (detail).
+  grants, credential choices and outbound tunnels cleared and container templates pointing at it disabled; environment
+  hosts, recipe artifacts, live work, or this machine's own identity not being recorded or being known to differ from
+  what its supervisor reports block it (detail).
 
 ## Rules
 
@@ -125,18 +126,21 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 ### R-7D4YH: Trust revocations are written at FULL
 
 The writes are host removal, forgetting a gone container host with everything recorded there (R-S6JK2), identity
-adoption, every save of an ordinary SSH host's credential choices or outbound tunnels (`save_host_tunnels`, including
-clearing them), all five host permission setters (host commands, managing sessions on the agent's own host, YOLO and
-both browser-link permissions), preference patches that set or clear tunnel consent, saving an agent's hook-setup
-consent (`set_agent_hook_setup`) or its automatic folder trust (`set_agent_trust`), the transaction that replaces the
-configuration from a bundle (`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every
-credential and tunnel consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal
-(`remember_environment_seal`).
+adoption, a container host check that finds another machine or user account than the one recorded, at the saved address
+of an SSH host without a recorded Farhelm identity, and so replaces or releases its unused Podman place claim (which
+disables its container templates and clears its recent container setups, R-43XN2, R-9E7MH), every save of an ordinary
+SSH host's credential choices or outbound tunnels (`save_host_tunnels`, including clearing them), all five host
+permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link permissions),
+preference patches that set or clear tunnel consent, saving an agent's hook-setup consent (`set_agent_hook_setup`) or
+its automatic folder trust (`set_agent_trust`), the transaction that replaces the configuration from a bundle
+(`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every credential and tunnel
+consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal (`remember_environment_seal`).
 
 Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
 restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync,
+test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_commits_at_full_sync, review
 
 ### R-0MBZD: The macOS durability limit
@@ -337,10 +341,12 @@ retired (R-C17C9). Imported SSH hosts get new entry UUIDs and keep their identit
 this machine's, which arrives without its identity and with all five permission grants, its saved credential choices
 (NULL, R-KYHFQ), and its outbound tunnels (NULL, R-GRY51) cleared. Host references move to the destination's IDs:
 checkout overrides follow their host, templates bound to the exporting machine's own host are bound to this machine's
-identity, and a container place whose host did not travel points at host 0, which no registry row ever has, so it stays
-inapplicable (R-RHA5A). Credentials get new incarnations at revision 1; a bundle without credentials clears the
-destination's. Recipe state starts empty, the checkout revision moves past the destination's, tunnel consent is reset,
-and the waiting-alert cache is updated in the same database call.
+identity, and a container place whose host did not travel, or whose SSH host had its identity stripped for matching this
+machine's, points at host 0, which no registry row ever has, so it stays inapplicable (R-RHA5A, R-43XN2). Every other
+imported host's container templates follow it, including a host that never had a recorded identity. Credentials get new
+incarnations at revision 1; a bundle without credentials clears the destination's. Recipe state starts empty, the
+checkout revision moves past the destination's, tunnel consent is reset, and the waiting-alert cache is updated in the
+same database call.
 
 Imported SSH hosts arrive with no persisted setup or Update warning, even if a bundle carried one (R-3Y1Y9).
 
@@ -366,6 +372,7 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::import_moves_host_reference
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_waits_until_this_machine_has_an_identity,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_identity,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_trust,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_parks_only_the_colliding_hosts_container_templates,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_neither_announces_nor_keeps_tunnels_on_a_host_that_is_this_machine,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_without_credentials_clears_them_on_the_destination,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_with_credentials_mints_fresh_incarnations,

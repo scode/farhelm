@@ -365,7 +365,7 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     // ([`scrub_hosts`]) and the import keeps the destination's (R-SFYZQ,
     // R-NQMYN; adoption resets them for the same reason). An import that
     // strips an SSH row's identity clears its grants, credential choices and
-    // tunnels too ([`BundleSshHost::collides_with`]).
+    // tunnels and disables its container templates ([`BundleSshHost::collides_with`]).
     ("yolo_without_asking", Special),
     ("commands_without_asking", Special),
     ("links_without_asking", Special),
@@ -3384,6 +3384,7 @@ fn apply_contents(
         tx.execute("DELETE FROM hosts WHERE id = ?1", [host])?;
     }
     let mut host_map: HashMap<HostId, HostId> = HashMap::from([(*local_source, local_id)]);
+    let mut stripped = BTreeSet::new();
     for host in &contents.ssh_hosts {
         let BundleSshHost {
             source_id,
@@ -3406,6 +3407,11 @@ fn apply_contents(
         // answers first, so what the user granted the stripped one goes too:
         // the permissions, the credential choices and the tunnels (R-YQD2C).
         let collides = host.collides_with(Some(&local_identity));
+        if collides {
+            // Checkout overrides still belong to the imported entry. Only
+            // container templates must lose the route to that entry.
+            stripped.insert(*source_id);
+        }
         let host_identity = host_identity.as_ref().filter(|_| !collides);
         let permissions = if collides {
             HostPermissions::default()
@@ -3568,7 +3574,7 @@ fn apply_contents(
             fields.clone(),
             local_templates.contains(name.as_str()),
             &local_identity,
-            map_host,
+            |source| map_host(source).filter(|_| !stripped.contains(&source)),
         );
         tx.execute(
             TEMPLATE_INSERT,
@@ -3606,9 +3612,10 @@ fn apply_contents(
 ///
 /// A template that ran on the exporting machine's own host runs on this
 /// machine's own host, bound by its identity. A container place follows its
-/// host to the destination's ID, or parks on host 0 when that host did not
-/// travel, so it stays unavailable rather than pointing at whatever this
-/// machine has under the old number (R-RHA5A, R-43XN2, R-82KPV).
+/// host to the destination's ID unless that host did not travel or lost
+/// its identity for matching this machine's. In either case host 0 keeps
+/// the place unavailable until the user chooses a host (R-RHA5A, R-43XN2,
+/// R-82KPV).
 fn imported_template(
     mut fields: TemplateFields,
     ran_locally: bool,
@@ -3629,6 +3636,8 @@ fn imported_template(
 /// compile until it is classified here (and in [`PREFERENCE_COLUMNS`]).
 fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(), ApplyError> {
     let Preferences {
+        // Only the live reply carries the running helm's history reset.
+        environment_history_reset: _,
         // Per install: this machine keeps its own.
         last_places: _,
         last_selected: _,
@@ -5467,6 +5476,67 @@ mod tests {
                 trust(&destination.store, "other.example"),
                 (5, true, other_has_tunnels.then(|| TUNNELS.to_string()))
             );
+        }
+    }
+
+    /// Only an SSH host stripped of its identity loses its container
+    /// templates on import. A never-connected host also arrives unpinned,
+    /// but its templates must follow it. The stripped host still keeps
+    /// its checkout override.
+    #[farhelm_testtrace::test]
+    async fn import_parks_only_the_colliding_hosts_container_templates() {
+        let (_dir, source) = store().await;
+        let ids = populate_source(&source);
+        assert_eq!(
+            place(&template(&source, "container")),
+            Place::PodmanHost(ids.ssh)
+        );
+        for (name, identity) in [("known", Some("other-install")), ("unknown", None)] {
+            let host = source
+                .add_ssh_host(&format!("{name}.example"), None, None)
+                .await
+                .unwrap();
+            let db = source.conn();
+            let conn = db.lock();
+            conn.execute(
+                "UPDATE hosts SET host_identity = ?1 WHERE id = ?2",
+                params![identity, host],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO launch_templates (name, fields_json, updated_at)
+                 SELECT ?1, json_set(fields_json, '$.target.place.host', ?2), 1
+                 FROM launch_templates WHERE name = 'container'",
+                params![name, host],
+            )
+            .unwrap();
+            drop(conn);
+            assert_eq!(place(&template(&source, name)), Place::PodmanHost(host));
+        }
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .unwrap();
+        let destination = destination(Some("remote-identity-1")).await;
+        let store = &destination.store;
+        import(store, &bundle.bytes).await;
+        assert_eq!(place(&template(store, "container")), Place::PodmanHost(0));
+        assert_eq!(
+            one::<String>(
+                store,
+                "SELECT root FROM checkout_config_host JOIN hosts ON hosts.id = host_id
+                 WHERE destination = 'dev@build.example'"
+            ),
+            "~/remote"
+        );
+        let rows = store.list_hosts().await.unwrap();
+        for name in ["known", "unknown"] {
+            let address = format!("{name}.example");
+            let row = rows
+                .iter()
+                .find(|row| row.destination.as_deref() == Some(address.as_str()))
+                .unwrap();
+            assert_eq!(place(&template(store, name)), Place::PodmanHost(row.id));
         }
     }
 

@@ -1,9 +1,9 @@
 +++
 summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipe catalog, build registry and prepared artifacts, outbound tunnels shared with ordinary SSH hosts; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
-depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J","R-QSAZ4","R-4MQ7F","R-X1JQC","R-C5RDQ"]
+implements_rules = ["R-6R5W6","R-A39SS","R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J","R-QSAZ4","R-4MQ7F","R-X1JQC","R-C5RDQ"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -1199,7 +1199,8 @@ feed bumps bring a check's start and end to a connected GUI through the hosts co
 `check_id` distinguishes checks that finish in the same second.
 
 enforced_by:
-test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::a_moved_claim_is_announced_before_publication_unlocks
 
 ### R-1PB86: Keep sessions running applies to the account shown
 

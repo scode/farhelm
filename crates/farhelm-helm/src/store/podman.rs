@@ -50,9 +50,25 @@ impl std::fmt::Debug for PodmanPlaceIdentity {
 /// still need a usable command route when the place claim refuses new work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceClaim {
-    Owned { displaced: Option<HostId> },
-    Twin { owner: HostId, name: String },
+    Owned {
+        displaced: Option<HostId>,
+    },
+    Twin {
+        owner: HostId,
+        name: String,
+    },
     Changed,
+    /// The helm refused this entry's supervisor connection. Even an
+    /// unclaimed place is off limits for new work.
+    Refused,
+}
+
+/// A provisional Podman collision can still turn into ownership. A refusal
+/// on the entry's own supervisor connection has ruled out that possibility.
+enum ClaimMode {
+    Provisional,
+    SettleTwin,
+    ReleaseOnly,
 }
 
 /// Read the endpoint currently owned by this registry entry, when it has
@@ -549,7 +565,7 @@ impl HelmStore {
             identity,
             verified_supervisor,
             refused_incumbent,
-            true,
+            ClaimMode::SettleTwin,
         )
         .await
     }
@@ -562,87 +578,149 @@ impl HelmStore {
         identity: PodmanPlaceIdentity,
         verified_supervisor: Option<String>,
     ) -> anyhow::Result<Option<PlaceClaim>> {
-        self.claim_podman_place_with_twin(row, identity, verified_supervisor, None, false)
+        self.claim_podman_place_with_twin(
+            row,
+            identity,
+            verified_supervisor,
+            None,
+            ClaimMode::Provisional,
+        )
+        .await
+    }
+
+    /// A duplicate hello leaves first contact unrecorded. A successful
+    /// Podman check can still show that this entry moved, but it cannot
+    /// make the entry the owner of the place it found.
+    pub(crate) async fn release_refused_podman_place(
+        &self,
+        row: &HostRow,
+        identity: PodmanPlaceIdentity,
+    ) -> anyhow::Result<Option<PlaceClaim>> {
+        self.claim_podman_place_with_twin(row, identity, None, None, ClaimMode::ReleaseOnly)
             .await
     }
 
-    /// Only a final Twin may commit release of the old unreferenced claim.
+    /// A settled refusal can release the old unreferenced claim.
+    /// Without a recorded Farhelm identity, a move at the saved SSH address
+    /// is the only signal that container choices belong to another machine
+    /// or account. An explicit address edit already released the old claim.
     async fn claim_podman_place_with_twin(
         &self,
         row: &HostRow,
         identity: PodmanPlaceIdentity,
         verified_supervisor: Option<String>,
         refused_incumbent: Option<&HostRow>,
-        settle_twin: bool,
+        mode: ClaimMode,
     ) -> anyhow::Result<Option<PlaceClaim>> {
         let host = row.id;
         let entry = row.entry_uuid.clone();
         let dialed_as = DialedAs::of(row);
         let refused_incumbent = refused_incumbent.cloned();
+        let reset = self.environment_history_reset.clone();
+        let ssh_place = row.kind.can_host_environments() && row.kind.is_remote();
         self.conn.call("container place claim task panicked", move |conn| {
-            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let owns_supervisor: Option<bool> = tx.query_row(
-                "SELECT host_identity IS NOT NULL AND host_identity IS ?4 FROM hosts
-                 WHERE id = ?1 AND entry_uuid = ?2 AND destination IS ?3
-                   AND remote_farhelm IS ?5 AND remote_state_dir IS ?6
-                   AND tailscale IS ?7 AND tensorlake_sandbox IS NULL AND environment_provider IS NULL",
-                rusqlite::params![host, entry, dialed_as.destination, verified_supervisor,
-                    dialed_as.remote_farhelm, dialed_as.remote_state_dir, dialed_as.tailscale],
-                |row| row.get(0),
-            ).optional()?;
-            let Some(owns_supervisor) = owns_supervisor else {
-                return Ok(None);
-            };
-            let previous_moved = read_place_identity(&tx, host)?
+            // SQLite requires choosing the sync level before BEGIN. The
+            // connection mutex excludes other claim and identity writers
+            // through commit, including first contact after the probe began.
+            let previous_moved = read_place_identity(conn, host)?
                 .is_some_and(|previous| previous != identity);
-            if previous_moved && referenced_place_reason(&tx, host)?.is_some() {
-                return Ok(Some(PlaceClaim::Changed));
-            }
-            let twin = tx.query_row(
-                "SELECT host.id, host.kind, host.destination, host.alias,
-                        host.entry_uuid, host.remote_farhelm, host.remote_state_dir, host.host_identity, host.tailscale
-                 FROM podman_place_claims AS claim JOIN hosts AS host ON host.id = claim.host_id
-                 WHERE claim.machine_id = ?1 AND claim.uid = ?2 AND claim.host_id != ?3",
-                rusqlite::params![identity.machine_id, identity.uid, host],
-                |row| Ok((row.get::<_, HostId>(0)?, row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, String>(4)?, DialedAs {
-                        destination: row.get(2)?,
-                        remote_farhelm: row.get(5)?,
-                        remote_state_dir: row.get(6)?,
-                        tailscale: row.get(8)?,
-                    }, row.get::<_, Option<String>>(7)?)),
-            ).optional()?;
-            let displaced = if let Some((owner, kind, alias, entry, dialed_as, supervisor)) = twin {
-                let refused = refused_incumbent.as_ref().is_some_and(|row| {
-                    row.id == owner && row.entry_uuid == entry && row.host_identity == supervisor
-                        && DialedAs::of(row) == dialed_as
-                });
-                if !owns_supervisor || (supervisor.is_some() && !refused)
-                    || referenced_place_reason(&tx, owner)?.is_some()
-                {
-                    let kind = HostKind::from_columns(&kind, None, None)?;
-                    let name = host_display_name(kind, dialed_as.destination.as_deref(), alias.as_deref(), None);
-                    // Once the check finds this entry on a different place,
-                    // its old unused claim should no longer exclude that place.
-                    if settle_twin && previous_moved {
-                        tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [host])?;
-                        tx.commit()?;
-                    }
-                    return Ok(Some(PlaceClaim::Twin { owner, name }));
-                }
-                tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [owner])?;
-                Some(owner)
-            } else {
-                None
-            };
-            tx.execute(
-                "INSERT INTO podman_place_claims (host_id, machine_id, uid) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(host_id) DO UPDATE SET machine_id = excluded.machine_id, uid = excluded.uid",
-                rusqlite::params![host, identity.machine_id, identity.uid],
+            let revoke = previous_moved && ssh_place && conn.query_row(
+                "SELECT host_identity IS NULL FROM hosts WHERE id = ?1", [host],
+                |row| row.get::<_, bool>(0),
             )?;
-            tx.commit()?;
-            Ok(Some(PlaceClaim::Owned { displaced }))
+            let claim = |conn: &mut Connection| -> anyhow::Result<_> {
+                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let owns_supervisor: Option<bool> = tx.query_row(
+                    "SELECT host_identity IS NOT NULL AND host_identity IS ?4 FROM hosts
+                     WHERE id = ?1 AND entry_uuid = ?2 AND destination IS ?3
+                       AND remote_farhelm IS ?5 AND remote_state_dir IS ?6
+                       AND tailscale IS ?7 AND tensorlake_sandbox IS NULL AND environment_provider IS NULL",
+                    rusqlite::params![host, entry, dialed_as.destination, verified_supervisor,
+                        dialed_as.remote_farhelm, dialed_as.remote_state_dir, dialed_as.tailscale],
+                    |row| row.get(0),
+                ).optional()?;
+                let Some(owns_supervisor) = owns_supervisor else {
+                    return Ok(None);
+                };
+                let referenced = previous_moved && referenced_place_reason(&tx, host)?.is_some();
+                // Only a committed replacement or release revokes anything.
+                // A provisional twin keeps the old claim and all its choices.
+                let commit = |tx: rusqlite::Transaction<'_>| -> anyhow::Result<()> {
+                    if revoke {
+                        park_container_templates(&tx, host)?;
+                        environment_history::forget_container_host(&tx, host)?;
+                    }
+                    tx.commit()?;
+                    if revoke {
+                        reset.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(())
+                };
+                let release = |tx: rusqlite::Transaction<'_>| -> anyhow::Result<()> {
+                    tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [host])?;
+                    commit(tx)
+                };
+                if let ClaimMode::ReleaseOnly = mode {
+                    // First contact can win the race with this check. Only
+                    // release if the entry still has no recorded identity.
+                    if revoke && !referenced {
+                        release(tx)?;
+                    }
+                    return Ok(Some(PlaceClaim::Refused));
+                }
+                if referenced {
+                    return Ok(Some(PlaceClaim::Changed));
+                }
+                let twin = tx.query_row(
+                    "SELECT host.id, host.kind, host.destination, host.alias,
+                            host.entry_uuid, host.remote_farhelm, host.remote_state_dir, host.host_identity, host.tailscale
+                     FROM podman_place_claims AS claim JOIN hosts AS host ON host.id = claim.host_id
+                     WHERE claim.machine_id = ?1 AND claim.uid = ?2 AND claim.host_id != ?3",
+                    rusqlite::params![identity.machine_id, identity.uid, host],
+                    |row| Ok((row.get::<_, HostId>(0)?, row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?, DialedAs {
+                            destination: row.get(2)?,
+                            remote_farhelm: row.get(5)?,
+                            remote_state_dir: row.get(6)?,
+                            tailscale: row.get(8)?,
+                        }, row.get::<_, Option<String>>(7)?)),
+                ).optional()?;
+                let displaced = if let Some((owner, kind, alias, entry, dialed_as, supervisor)) = twin {
+                    let refused = refused_incumbent.as_ref().is_some_and(|row| {
+                        row.id == owner && row.entry_uuid == entry && row.host_identity == supervisor
+                            && DialedAs::of(row) == dialed_as
+                    });
+                    if !owns_supervisor || (supervisor.is_some() && !refused)
+                        || referenced_place_reason(&tx, owner)?.is_some()
+                    {
+                        let kind = HostKind::from_columns(&kind, None, None)?;
+                        let name = host_display_name(kind, dialed_as.destination.as_deref(), alias.as_deref(), None);
+                        // Once the check finds this entry on a different place,
+                        // its old unused claim should no longer exclude that place.
+                        if matches!(mode, ClaimMode::SettleTwin) && previous_moved {
+                            release(tx)?;
+                        }
+                        return Ok(Some(PlaceClaim::Twin { owner, name }));
+                    }
+                    tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [owner])?;
+                    Some(owner)
+                } else {
+                    None
+                };
+                tx.execute(
+                    "INSERT INTO podman_place_claims (host_id, machine_id, uid) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(host_id) DO UPDATE SET machine_id = excluded.machine_id, uid = excluded.uid",
+                    rusqlite::params![host, identity.machine_id, identity.uid],
+                )?;
+                commit(tx)?;
+                Ok(Some(PlaceClaim::Owned { displaced }))
+            };
+            if revoke {
+                farhelm_common::db::with_full_sync(conn, claim)
+            } else {
+                claim(conn)
+            }
         }).await
     }
 

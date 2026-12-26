@@ -107,8 +107,11 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 **Templates, Clone, Restart and Replace**
 
 - R-43XN2: Templates store an immutable recipe name and place apart from host identity; missing recipes or non-home
-  Folder recipes are inapplicable, and so are a container host's templates once a new identity is adopted for it (a
-  reinstall included), until the user picks a container host again.
+  Folder recipes are inapplicable. So are a container host's templates after a new identity is adopted for it (a
+  reinstall included), after a configuration import strips its identity for matching this computer's (R-CC2S1), or after
+  a check finds another machine or user account than the one recorded, at the saved address of an unused SSH container
+  host with no recorded Farhelm identity. That lasts until the user picks a container host again, or an editor opened
+  earlier saves the old one back (R-TSDZ2).
 - R-SM6K2: Recent setups for a sandbox restore the recipe and place and obtain a fresh environment, never the old host.
 - R-QFTN1: Clone of a sandbox session targets the recipe for a fresh sandbox with the source's launch and repository
   intent, never a disk copy.
@@ -581,11 +584,24 @@ Recipe templates, Clone, quick launch and recent setups carry the recipe and its
 container host) separately from an installed-host identity, never both. Missing recipes and missing place hosts are
 inapplicable, and so is a recipe with a non-home Folder.
 
-When the user adopts a new identity for a container host, that host's container templates lose their place in the same
-step: they name no host, stay listed and are refused when applied until the user picks a container host for them. A
-container host without a Farhelm installation has no identity to adopt, so its templates keep naming its entry.
+A container host's templates lose their place in the cases below. They then name no host, stay listed and are refused
+when applied until the user picks a container host for them.
+
+- The user adopts a new identity for that host. The templates change in the same step.
+- A configuration import strips an SSH host's recorded identity because it matched this computer's (R-CC2S1). Every
+  other imported host keeps its templates, including one that never had a recorded identity.
+- A check finds a different Linux machine or user account than the one recorded, at the saved address of an SSH
+  container host with no recorded Farhelm identity, while no containers, images or helpers remain there. Changing the
+  address or the Tailscale setting in Farhelm is the user's own choice and disables nothing (R-T9NMW).
+
+Accepted gaps: a host with a recorded Farhelm identity keeps its templates until a new identity is adopted for it, even
+if another machine answers for Podman there in the meantime. A host with no recorded machine and account has nothing to
+compare, so its templates stay enabled.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_parks_only_the_colliding_hosts_container_templates,
+test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
+test:crates/farhelm-helm/src/store.rs::container_choices_survive_protected_claims_and_route_edits,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_legacy_recipe_template_becomes_a_sandbox_target,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_clone_whose_recipe_is_gone_keeps_it_unavailable, review
