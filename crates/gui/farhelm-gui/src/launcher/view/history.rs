@@ -15,9 +15,7 @@
 //!   drops the old answer at once, so the list never shows a moment of another host's folders, and a late answer for an
 //!   earlier key never replaces a newer one. Reads are not held one at a time, as the folder check's are: the helm
 //!   answers this one from its own store, never asking the host, so overlapping reads cost nothing worth queuing for.
-//! - **Read when asked, not followed.** The old browser app also re-read on every activity-feed notice and on a timer;
-//!   the desktop app has no feed; while the launcher is open its history changes only by an agent's or the command
-//!   line's launch, which it does not follow, so it is read on the changes above only. A failed read offers no history:
+//! - **No polling.** The launcher doesn't follow other launches while open. A failed read offers no history:
 //!   the folder list says it has no recent folders, which is what it says for a host with none. The command field's
 //!   search tells the two apart ([`Launcher::host_history_state`]).
 //! - **New's folder default** (`LaunchDraft::folder_default`): New without the open session's folder starts in `~` and
@@ -30,12 +28,10 @@
 //!   ([`Launcher::observe_checkout_config_revision`]), which asks for a new preview when it rises.
 //! - **Launches into new environments** are the helm's own history, not a host's (`GET
 //!   /api/environment-launch-history`): helm-wide, kept after the disposable host is gone, and answered with no host
-//!   connected. The launcher reads it once, when it is first drawn, and merges it into the host's for the recent
-//!   setups alone ([`Launcher::recent_history`]); the folder list, New's folder default and the saved folders read the
-//!   host's history only, so an environment's home never becomes a host's folder. A failed read offers none of them,
-//!   and a `recent:` search says that it failed ([`Launcher::environment_history_state`]).
-//!   The old launcher also re-read it on every activity-feed notice, which the desktop app has not (the same deviation
-//!   as above).
+//!   connected. The launcher reads it at first draw and again when the helm forgets a container host's setups.
+//!   Only recent setups merge the two histories ([`Launcher::recent_history`]). The folder list, New's folder default
+//!   and the saved folders read the host's history only, so an environment's home never becomes a host's folder.
+//!   A failed read offers none of them, and a `recent:` search says that it failed ([`Launcher::environment_history_state`]).
 //! - **A staged run's hosts** (agent builds with a pins file only): the answer's launches and folders are replaced by
 //!   the scenario's as it arrives, before anything here reads it ([`crate::agent_startup::staged_launch_history`]), so
 //!   every view of the history, the folder default included, sees only the staged one.
@@ -43,7 +39,9 @@
 use farhelm_helm_client::ApiPath;
 use farhelm_proto::LifecycleDirection;
 use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
-use farhelm_proto::ui_channel::HostStateView;
+use farhelm_proto::ui_channel::{
+    Availability, Collection, HostStateView, PREFERENCES_KEY, Preferences,
+};
 use gpui::{App, Context};
 
 use super::super::draft::Install;
@@ -87,8 +85,8 @@ pub(super) struct LaunchHistory {
     root_refresh: RootRefresh,
     /// Distinguish two sends for the same connection, including a save during an older pending read.
     generation: u64,
-    /// Whether the helm's history of launches into new environments has been asked for: once per launcher.
-    environment_asked: bool,
+    /// The helm's reset at the last environment read, independent of the chosen host's connection.
+    environment_asked: Option<u64>,
     /// That history's answer, newest first; `None` until it arrives, and after a failed read.
     environment: Option<Vec<LaunchHistoryEntry>>,
     /// Whether that read failed, which only the search says: the recent setups just leave these launches out.
@@ -232,14 +230,36 @@ impl Launcher {
         }
     }
 
-    /// Read the helm's history of launches into new environments, the first time the launcher is drawn (module docs).
+    /// A background check can withdraw a container setup while New is open, even with the same last-used host.
+    /// The preferences push carries the reset separately so unrelated pushes cost no history reads.
+    fn environment_history_reset(&self, cx: &App) -> u64 {
+        self.store
+            .read(cx)
+            .collections()
+            .get::<Preferences>(PREFERENCES_KEY)
+            .and_then(|prefs| prefs.environment_history_reset)
+            .unwrap_or_default()
+    }
+
+    /// Check at use too. A press can reach the last drawn row after the push and before the next draw.
+    fn environment_history(&self, cx: &App) -> Option<&[LaunchHistoryEntry]> {
+        if !matches!(self.environment_history_state(cx), HistoryState::Read) {
+            return None;
+        }
+        self.history.environment.as_deref()
+    }
+
+    /// Read at first draw and after each observed reset. Leave an already filled draft alone.
     /// A launcher prepared out of sight for a quick launch is never drawn, and offers no recent setups, so it never
     /// asks.
     pub(super) fn follow_environment_history(&mut self, cx: &mut Context<Self>) {
-        if self.history.environment_asked {
+        let reset = self.environment_history_reset(cx);
+        if self.history.environment_asked == Some(reset) {
             return;
         }
-        self.history.environment_asked = true;
+        self.history.environment_asked = Some(reset);
+        self.history.environment = None;
+        self.history.environment_failed = false;
         let Ok(path) = ApiPath::api(&["environment-launch-history"]) else {
             return;
         };
@@ -250,6 +270,11 @@ impl Launcher {
             cx,
             move |answer, cx| {
                 let _ = launcher.update(cx, |launcher, cx| {
+                    if launcher.history.environment_asked != Some(reset)
+                        || launcher.environment_history_reset(cx) != reset
+                    {
+                        return;
+                    }
                     match answer {
                         Ok(entries) => launcher.history.environment = Some(entries),
                         Err(_) => launcher.history.environment_failed = true,
@@ -265,7 +290,7 @@ impl Launcher {
     pub(super) fn recent_history(&self, cx: &App) -> Option<LaunchHistoryReply> {
         merged(
             self.launch_history(cx),
-            self.history.environment.as_deref().unwrap_or_default(),
+            self.environment_history(cx).unwrap_or_default(),
         )
     }
 
@@ -275,8 +300,9 @@ impl Launcher {
         &self,
         harness: farhelm_proto::LaunchHarness,
         id: &str,
+        cx: &App,
     ) -> bool {
-        self.history.environment.as_ref().is_some_and(|entries| {
+        self.environment_history(cx).is_some_and(|entries| {
             entries.iter().any(|entry| {
                 entry.selection.harness == harness && entry.selection.model.as_deref() == Some(id)
             })
@@ -319,7 +345,7 @@ impl Launcher {
         };
         let mut reply = merged(
             Some(history),
-            self.history.environment.as_deref().unwrap_or_default(),
+            self.environment_history(cx).unwrap_or_default(),
         )?;
         reply
             .launches
@@ -338,9 +364,7 @@ impl Launcher {
     ) -> bool {
         match &entry.target {
             Some(_) => self
-                .history
-                .environment
-                .as_ref()
+                .environment_history(cx)
                 .is_some_and(|entries| entries.contains(entry)),
             None => {
                 self.launch_history(cx)
@@ -446,8 +470,19 @@ impl Launcher {
 
     /// What a search of the launches into new environments can answer from. The history is the helm's own, so no host's
     /// connection bears on it (R-SM6K2).
-    pub(super) fn environment_history_state(&self) -> HistoryState {
-        if self.history.environment.is_some() {
+    pub(super) fn environment_history_state(&self, cx: &App) -> HistoryState {
+        // A failed preferences push keeps the last value. It can't tell us whether a reset happened.
+        if self
+            .store
+            .read(cx)
+            .collections()
+            .meta(Collection::Preferences)
+            .is_some_and(|meta| matches!(meta.availability, Availability::Unavailable { .. }))
+        {
+            HistoryState::Failed
+        } else if self.history.environment_asked != Some(self.environment_history_reset(cx)) {
+            HistoryState::Loading
+        } else if self.history.environment.is_some() {
             HistoryState::Read
         } else if self.history.environment_failed {
             HistoryState::Failed

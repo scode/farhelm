@@ -114,8 +114,9 @@ template commands are in the agent CLI parts.
 
 - R-RDBA3: Template edits are last-write-wins with no optimistic-concurrency check, except an agent's own template
   write, refused if the template changed while its card waited.
-- R-TSDZ2: GUI saves of launch templates and number-key bindings are last-write-wins against agent and CLI edits; the
-  resulting overwrites are accepted (cases in detail).
+- R-TSDZ2: GUI saves of launch templates and number-key bindings are last-write-wins against agent and CLI edits, and a
+  template save or Undo also against the helm disabling a container host's templates meanwhile (R-43XN2); the resulting
+  overwrites are accepted (cases in detail).
 
 ## Rules
 
@@ -561,10 +562,11 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_approved_template_write_lands
 This is an exception to the rule that a GUI write does not undo an agent's change (the settings-and-preferences part).
 The Templates editor saves its whole draft of a template, so saving any field can put back a template field an agent
 changed while that editor was open. A rename saves that draft under the new name and then deletes the old one. Undo of a
-delete restores the copy the Templates dialog had loaded rather than the one deleted. A number-key change re-reads the
-bindings before it saves and then writes the whole map, so an agent's or the command line's binding change that lands
-between that read and the write can be undone. That overwriting is accepted, and the GUI's template and binding writes
-keep this last-write-wins behavior.
+delete restores the copy the Templates dialog had loaded rather than the one deleted. A template opened in the editor,
+or deleted, before the helm disabled its container host's templates (R-43XN2) can get that host back the same way, from
+a save or from Undo. A number-key change re-reads the bindings before it saves and then writes the whole map, so an
+agent's or the command line's binding change that lands between that read and the write can be undone. That overwriting
+is accepted, and the GUI's template and binding writes keep this last-write-wins behavior.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::delete_takes_effect_at_once_and_undo_restores_the_loaded_copy,

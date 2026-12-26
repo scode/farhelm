@@ -102,7 +102,8 @@ credentials in the environments-credentials part.
 - R-S1AE1: Failed cleanup and interrupted container launches stay discoverable for explicit deletion; nothing resumes an
   interrupted launch at helm startup.
 - R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete,
-  until a new identity is adopted for that host (R-505C2); applying one creates a fresh environment.
+  until a new identity is adopted for that host (R-505C2) or a check finds another machine or user account at its saved
+  address, in the case R-43XN2 describes; applying one creates a fresh environment.
 
 **Clone, Restart and Replace**
 
@@ -538,10 +539,15 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::lost_session_create_re
 Recent setups retain the recipe, the container host when applicable, the explicit agent selection and the
 repository-or-home intent after Delete removes the environment. Applying one creates a fresh environment. A missing
 recipe or container host stays unavailable until the user changes that choice. Adopting a new identity for a container
-host removes its recent container setups and forgets it as the last container host used (R-505C2). It can still be the
-default as the first usable host (R-2D97P).
+host removes its recent container setups and forgets it as the last container host used (R-505C2). So does a check that
+disables its templates because the machine or user account changed (R-43XN2). It can still be the default as the first
+usable host (R-2D97P). An open New session dialog stops offering the forgotten setups when it gets the update. A setup
+already applied stays in the draft (R-505C2).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
+test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
+test:crates/farhelm-helm/src/store.rs::container_choices_survive_protected_claims_and_route_edits,
+test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::forgetting_a_container_setup_withdraws_the_choice_but_keeps_a_filled_draft,
 review
 
 ### R-AZ03K: Clone of a container session

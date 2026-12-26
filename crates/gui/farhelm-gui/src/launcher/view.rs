@@ -2990,9 +2990,9 @@ impl Render for Launcher {
         self.follow_folder_check(cx);
         self.follow_browse(cx);
         self.follow_checkout(window, cx);
-        // The helm's history of new environments is read on the first draw, and the chosen host's launch history
-        // follows its connection the same way (`history`); the folder list forgets a list the layer manager closed on
-        // its own, with its highlight (`folder_list`).
+        // Read environment history on the first draw and again when the helm forgets a container host's setups.
+        // The chosen host's launch history follows its connection (`history`). The folder list forgets a list the
+        // layer manager closed on its own, with its highlight (`folder_list`).
         self.follow_environment_history(cx);
         self.follow_history(cx);
         if self.settle_folder_default(cx) {

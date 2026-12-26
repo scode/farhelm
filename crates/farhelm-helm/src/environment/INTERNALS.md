@@ -115,11 +115,15 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   check.
 - R-A6CS7: A successful identity observation claims the machine and account pair in one transaction, fenced to the
   observed host entry and its connection coordinates.
-- R-96VWX: A host entry with no containers, image records or helpers can replace its own claim.
+- R-96VWX: A host entry with no containers, image records or helpers can replace its own claim. On an SSH host with no
+  recorded Farhelm identity, a check that finds another machine or account at the saved address replaces the unused
+  claim or releases it on a settled refusal, including a duplicate hello. In the same transaction at FULL sync it
+  disables the host's container templates, clears its recent container setups and forgets it as the last container host
+  used, then bumps the feed (R-7D4YH, R-3FF5Q).
 - R-7X33P: An unused twin's claim yields to the verified ordinary owner when the twin's ordinary identity is absent or
   refused; a duplicate hello can verify ownership while the owner is down.
-- R-B42MP: A settled Podman twin refusal releases the entry's prior unused claim if machine or account changed; a
-  provisional collision keeps the old claim while ownership is checked.
+- R-B42MP: A settled Podman twin refusal releases the entry's prior unused claim if machine or account changed, with the
+  same effects as replacing it (R-96VWX); a provisional collision keeps the old claim while ownership is checked.
 - R-A7PQ3: A managed place check discards its result if the ordinary host actor does not match the saved connection
   settings; a matching actor may be unreachable.
 - R-6ZS6K: Fresh preparation needs a current place claim and respects the ordinary host's duplicate, mismatch and
@@ -556,9 +560,24 @@ test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_rejects_a_probe
 ### R-96VWX: An unused claim can move
 
 Beyond R-H69T6 (a claim that still holds containers, images or helpers stays in place for cleanup): for example, after
-the entry's destination moved.
+the user's SSH configuration sends the same destination to another machine. The claim, the templates, the recent setups
+and the last-used container host change in one transaction, and the feed is bumped (R-3FF5Q).
 
-enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused
+An SSH entry can reach a duplicate installation before recording its first identity. If the check finds that its machine
+or account changed, it releases the unused claim and clears the same choices. The duplicate still cannot claim the new
+place or start containers there (R-EC0HD).
+
+Editing the entry's address or its Tailscale setting deletes the unused claim, so the next check records a new one and
+leaves templates and recent setups alone (R-T9NMW).
+
+Accepted gap: an entry with no recorded claim, such as one whose claim the verified owner took (R-7X33P), has nothing to
+compare, so reaching another machine later disables nothing.
+
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused,
+test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
+test:crates/farhelm-helm/src/store.rs::container_choices_survive_protected_claims_and_route_edits,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::a_moved_claim_is_announced_before_publication_unlocks,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::duplicate_hello_releases_a_moved_claim_without_taking_the_new_place
 
 ### R-7X33P: The verified owner takes an unused claim
 
@@ -574,7 +593,7 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::duplicate_hello_settle
 Beyond R-31EF2: keeping the old claim during a provisional collision means a new reference made between the two
 transactions still protects the place.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync
 
 ### R-A7PQ3: A check against the wrong actor
 

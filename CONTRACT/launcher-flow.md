@@ -84,7 +84,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 - R-8X97J: The launcher's host defaults to the open session's install (by recorded identity), else the helm's own host.
 - R-DVF7R: A host that never identified itself is compared by row id alone, so its replacement by another identity-less
-  install goes unnoticed (accepted gap).
+  install goes unnoticed (accepted gap), except for the container templates and recent container setups of an unused
+  container host (R-43XN2, R-9E7MH).
 - R-WF938: When the open session owns an environment, New preselects its recipe and place for a new environment with
   that environment's home Folder default.
 
@@ -439,11 +440,13 @@ test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_does_not_follow_a_r
 
 ### R-DVF7R: Hosts without an identity
 
-R-8X97J's comparison protects exactly the installs that have a recorded identity.
+R-8X97J's comparison protects exactly the installs that have a recorded identity. The separate check of a container
+host's machine and account (R-31EF2) covers only that host's container templates, recent container setups and place as
+the last container host used.
 
 Why: absent identities carry no continuity evidence in either direction.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync, review
 
 ### R-WF938: New beside an environment session
 

@@ -100,8 +100,9 @@ pub(super) fn record(
     Ok(true)
 }
 
-/// Forget what new containers on `host` were last made with, because the user
-/// accepted another installation there. Runs in the adoption's transaction.
+/// Forget what new containers on `host` were last made with, in the transaction
+/// that adopts another installation or moves an unidentified SSH host's
+/// claim (R-9E7MH).
 ///
 /// Its recent setups stop being offered, and it is no longer the container
 /// host New starts on by memory, as an ordinary host's recent setups and

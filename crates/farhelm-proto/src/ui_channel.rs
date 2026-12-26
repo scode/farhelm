@@ -820,8 +820,8 @@ pub struct SessionList {
 
 /// The client preference this helm remembers for every client at once
 /// (R-0D2WF, R-QSAZ4): the chosen list order, session the user last
-/// selected, compact-row choice, and structured-launch defaults. One row, one shape — the stored row and
-/// the `GET` reply.
+/// selected, compact-row choice, and structured-launch defaults. The live
+/// reply adds a read-only history reset to the stored row.
 ///
 /// Choice fields are `Option` because "never set" is a real state: the
 /// client's default applies. `list_sort` is the bare `?sort=` word
@@ -862,9 +862,14 @@ pub struct Preferences {
     /// Maintained from the captured launch intent of admitted creates,
     /// including raw commands. A place whose host is gone stays listed until
     /// another launch replaces it, so a reader checks it against the places it
-    /// offers. Adopting a new identity for a place's host removes it (R-505C2).
+    /// offers. Forgetting that host's recent setups removes it (R-505C2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_places: Vec<crate::Place>,
+    /// Changes when the helm forgets a container host's setups, even when
+    /// another host is last used. Compare only within one running helm
+    /// (R-28N2Z).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_history_reset: Option<u64>,
     /// Only a saved `false` prevents the helm from updating eligible remote hosts without a window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update_remote_hosts: Option<bool>,

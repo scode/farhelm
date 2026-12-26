@@ -35,6 +35,13 @@ rule.
 
 ## Decisions
 
+- 2026-12-26 (R-YQD2C) The maintainer approved disabling container templates on an imported SSH host whose identity
+  matches this computer's. Hosts that never had a recorded identity keep their templates. Source: plan
+  `container-host-and-lifecycle-follow-ups`.
+- 2026-12-26 (R-7D4YH) The maintainer approved FULL sync when a check moves an unused SSH host's claim and revokes its
+  container choices. An address edit still releases an unused claim at ordinary sync because it keeps those choices.
+  Source: plan `container-host-and-lifecycle-follow-ups`.
+
 - 2026-12-24 (R-SQ5AE, R-7D4YH): the maintainer approved a second way for an environment row to leave the store, for a
   container host whose machine is gone (R-S6JK2). It is one transaction that rechecks what the user was shown; source:
   the `containers-leave-nothing-behind` plan.

@@ -11,6 +11,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-Q0BDK): the maintainer approved showing a short excerpt of shell startup output when it prevents a
   container host check, so the user can identify what printed it. Only the app gets that excerpt. Both streams from
   user-manager environment reads stay private. Source: plan `ignore-remote-shell-startup-banners`.
+- 2026-12-26 (R-96VWX, R-B42MP) The maintainer approved disabling container templates and clearing recent setups on both
+  replacement and settled release of an unused claim for an SSH host without a recorded Farhelm identity. An entry that
+  has lost its claim to another host has nothing to compare on its next check. The maintainer accepted that gap in plan
+  `container-host-and-lifecycle-follow-ups`.
+
 - 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
   until the container host's own Farhelm was connected, although the start never went through it. No reason for that
   wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome

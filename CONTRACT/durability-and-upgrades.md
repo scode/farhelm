@@ -100,9 +100,11 @@ container and sandbox specifics are in the environments parts.
   microphone stay on this machine. Only same-version imports of the self-contained bundle are guaranteed. Other versions
   warn bluntly of possible undefined behavior and allow forward migration on a temporary copy. Newer schemas are refused
   untouched. Confirmed import replaces the portable configuration, keeping this machine's own host identity, sessions,
-  permission grants and any saved automatic remote-host update choice the file leaves unset (detail). Import is refused
-  until this machine's own host has connected to this Farhelm once, which takes Take over first when another Farhelm
-  manages it, and while Farhelm knows that this host's identity no longer matches the recorded one.
+  permission grants and any saved automatic remote-host update choice the file leaves unset (detail). An imported SSH
+  host matching this machine's identity loses that identity, its grants, credential choices and tunnels, and its
+  container templates are disabled (R-43XN2). Import is refused until this machine's own host has connected to this
+  Farhelm once, which takes Take over first when another Farhelm manages it, and while Farhelm knows that this host's
+  identity no longer matches the recorded one.
 
 **The upgrade floor**
 
@@ -473,9 +475,9 @@ preferences. The pinned microphone stays on this machine, and import keeps the r
 Ordinary SSH host outbound tunnels travel only if the user opts in separately in **Settings → Export & import**, which
 explains what those hosts can reach once connected (R-GTD84). A confirmed import takes the file's validated mappings
 with non-colliding SSH hosts (an imported SSH host whose identity matches this machine's loses its outbound tunnels
-along with its identity, grants and saved credential choices, R-YQD2C). Importing a file that installs no SSH host
-outbound tunnels, including an older file without the setting or one whose only tunnels belonged to a colliding host,
-clears any ordinary SSH host outbound tunnels on this helm.
+along with its identity, grants, saved credential choices and container templates' place, R-YQD2C, R-43XN2). Importing a
+file that installs no SSH host outbound tunnels, including an older file without the setting or one whose only tunnels
+belonged to a colliding host, clears any ordinary SSH host outbound tunnels on this helm.
 
 Only an import into the same Farhelm version that exported the file is guaranteed to work. A file from another version
 is refused unless the user accepts a blunt warning that importing it may result in undefined behavior; an accepted older
@@ -486,20 +488,23 @@ A confirmed import replaces the active helm configuration completely rather than
 its identity, its sessions and its permission grants (a grant judged the installation that made it, R-SFYZQ), an
 automatic remote-host update choice the file leaves unset keeps this machine's saved one (R-4VKET), and every other
 ordinary SSH host is replaced by the file's (an imported SSH host whose identity matches this machine's arrives without
-its identity, permission grants, saved credential choices or outbound tunnels, R-YQD2C). While this machine holds an
-environment host or a recipe with built images or unfinished work, the import is refused and names what must go first.
-It is also refused, and says so, until this machine's own host has connected to this Farhelm once, and while Farhelm
-knows that this host's supervisor reports a different identity than the recorded one. This machine's entry in Hosts says
-what it needs; when another Farhelm still manages this machine, that is Take over (R-T95MM). Until then this Farhelm
-can't tell whether an SSH host in the file is this same machine, and that host would keep its permission grants, saved
-credential choices and outbound tunnels. An imported SSH host's supervisor still belongs to the machine that exported
-the file, so its row offers Take over (R-QPEP8) before its sessions can be used here.
+its identity, permission grants, saved credential choices or outbound tunnels, and container templates pointing at it
+are disabled; every other imported host's templates follow it, including those of a host that never had a recorded
+identity, R-YQD2C, R-43XN2). While this machine holds an environment host or a recipe with built images or unfinished
+work, the import is refused and names what must go first. It is also refused, and says so, until this machine's own host
+has connected to this Farhelm once, and while Farhelm knows that this host's supervisor reports a different identity
+than the recorded one. This machine's entry in Hosts says what it needs; when another Farhelm still manages this
+machine, that is Take over (R-T95MM). Until then this Farhelm can't tell whether an SSH host in the file is this same
+machine, and that host would keep its permission grants, saved credential choices, outbound tunnels and enabled
+container templates. An imported SSH host's supervisor still belongs to the machine that exported the file, so its row
+offers Take over (R-QPEP8) before its sessions can be used here.
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
 test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_trust,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_parks_only_the_colliding_hosts_container_templates,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to,
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,

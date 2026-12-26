@@ -159,7 +159,7 @@ impl SearchChoice {
     fn new(row: &Row, launcher: &Launcher, cx: &App) -> Self {
         let host_history = match row {
             Row::Folder(_) => true,
-            Row::HistoryModel { id, harness } => !launcher.has_environment_model(*harness, id),
+            Row::HistoryModel { id, harness } => !launcher.has_environment_model(*harness, id, cx),
             Row::Recent { entry, .. } => entry.target.is_none(),
             _ => false,
         };
@@ -262,7 +262,7 @@ impl Launcher {
             templates: templates.as_deref(),
             history: history.as_ref(),
             host_history: self.host_history_state(cx),
-            environment_history: self.environment_history_state(),
+            environment_history: self.environment_history_state(cx),
             host: host.as_ref(),
             repositories: &repositories,
             repository_history: self.repository_read(),

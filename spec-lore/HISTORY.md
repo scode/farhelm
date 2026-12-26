@@ -29,6 +29,16 @@ where a later entry describes one of those decisions at more length, it repeats 
   maintainer accepted two gaps. A configuration import can race a leftover's deletion. A build that records its snapshot
   after a recipe has chosen it as a base can leave that base subject to later deletion.
 
+- 2026-12-26 (R-43XN2, R-9E7MH, R-505C2, R-DVF7R, R-TSDZ2) The maintainer approved extending the 2026-10-10 decision
+  about recent setups to unused SSH container hosts with no recorded Farhelm identity. Previously such a host "has no
+  identity to adopt, so its templates keep naming its entry". When a check finds a different machine or account at the
+  saved address, the templates are now disabled and the recent setups and last-used host forgotten. The 2026-10-21
+  acceptance of overwrites of agent and command-line edits extends to an earlier draft's Save or Undo restoring that
+  host. Source: plan `container-host-and-lifecycle-follow-ups`.
+- 2026-12-26 (R-CC2S1) The maintainer approved extending the 2026-12-22 import decision to container templates. An SSH
+  host stripped of its identity for matching this computer could otherwise send a template's launch to the next machine
+  answering at that address. Source: plan `container-host-and-lifecycle-follow-ups`.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

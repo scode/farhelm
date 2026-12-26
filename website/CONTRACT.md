@@ -130,7 +130,7 @@ parts = ["templates","templates-quick-launch","launcher-flow","agent-cli-launch"
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
-parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials","environments-sandbox-sessions","harness-claude"]
+parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials","environments-sandbox-sessions","environments-containers","harness-claude"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"

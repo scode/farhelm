@@ -102,7 +102,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-T9NMW: A destination change that does not adopt a new identity keeps the host's settings, even on a host never
   contacted.
 - R-505C2: The New session dialog's default host and recent setups stay tied to the install the user saw; they do not
-  follow the entry to a new identity, except that New, once open, keeps its host entry (accepted, in detail).
+  follow the entry to a new identity, except that New, once open, keeps its host entry (accepted, in detail). An unused
+  SSH container host with no recorded Farhelm identity also loses its recent container setups, and its place as the last
+  container host used, when a check finds another machine or account than the one recorded at its saved address.
 - R-HG9BC: Setup, Update and Uninstall of a Tailscale host with an unchanged destination verify at confirmation that
   Tailscale still identifies the same peer, and use that peer for every step except the sessions connection that ends a
   Setup or Update, which is checked afterwards.
@@ -600,12 +602,18 @@ enforced_by: review
 Beyond R-5QZ93 (recent setups are kept per target install): the New session dialog's default host is tied to the install
 the user saw too, and, unlike approvals and settings, neither follows the entry to a new identity.
 
+An SSH container host with no recorded Farhelm identity has its recorded machine and account to go by instead. When a
+check finds a different Linux machine or user account at its saved address, while no containers, recipe images or
+helpers remain there, Farhelm clears its recent container setups and forgets it as the last container host used.
+Changing the address or the Tailscale setting in Farhelm clears neither (R-T9NMW). R-43XN2 lists the accepted gaps.
+
 Accepted: the default host is chosen when New opens. After that, and also when a refused launch is pressed again, New
 keeps its host entry. If the entry has a new identity by then, Launch goes to the new machine, unless R-EJQPF refuses
 the folder. New's own folder, while untouched, is first decided again for that machine (R-EJQPF).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
-review
+test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
+test:crates/farhelm-helm/src/store.rs::container_choices_survive_protected_claims_and_route_edits, review
 
 ### R-HG9BC: Confirmed work on a Tailscale host checks its peer
 

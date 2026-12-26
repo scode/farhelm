@@ -3591,6 +3591,12 @@ pub struct HelmStore {
     /// save's database call (`save_ntfy_config_noting_switch_on`). It exists so a host's refresh can ask without awaiting the
     /// database: R-9HCZM keeps database and network waits off that path.
     ntfy_waiting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The preferences push must change even when the host losing its setups
+    /// was not the last one used. Advance after each such commit, even if the
+    /// setups an open launcher still offers have aged out of the database.
+    /// The connection lock orders reads and writes. The counter only has to
+    /// last for this run of the helm (R-0SDB4).
+    environment_history_reset: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The sessions `session_blocked` may hold a mark for, seeded when the store opens and changed only inside
     /// connection calls. It lets terminal input and host refreshes ask whether a session is blocked without a database
     /// call; see `session_blocked`'s module docs for why it may hold extra keys but never miss one, and what an
@@ -6921,11 +6927,10 @@ fn template_row_is(
     })
 }
 
-/// Take the place away from every template that starts containers on `host`,
-/// because the user accepted another installation there. Runs in the
-/// adoption's transaction.
+/// Disable container templates in the transaction that adopts another
+/// installation or moves an unidentified SSH host's claim (R-43XN2).
 ///
-/// A template names its container host by registry ID, which adoption keeps, so
+/// A template names its container host by registry ID, which both changes keep, so
 /// the template would otherwise start containers on the new machine unasked and
 /// hand it the recipe's credentials. Pointing it at host 0, as an import does
 /// for a host it does not know, makes it say that its container host is
@@ -6933,7 +6938,7 @@ fn template_row_is(
 /// user wrote stays.
 ///
 /// A template that no longer decodes is left alone: it cannot be applied, and
-/// refusing the adoption over it would strand the host.
+/// refusing the change over it would strand the host.
 fn park_container_templates(tx: &rusqlite::Transaction<'_>, host: HostId) -> anyhow::Result<()> {
     let mut statement = tx.prepare("SELECT name, fields_json FROM launch_templates")?;
     let rows = statement
@@ -6947,7 +6952,7 @@ fn park_container_templates(tx: &rusqlite::Transaction<'_>, host: HostId) -> any
         else {
             tracing::warn!(
                 template = name.as_str(),
-                "a launch template that could not be read was left as it is by a host adoption"
+                "left an unreadable launch template unchanged while disabling container templates"
             );
             continue;
         };
@@ -7137,6 +7142,7 @@ impl HelmStore {
             conn: farhelm_common::db::Db::new(conn, "helm db"),
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
+            environment_history_reset: Default::default(),
             blocked,
             path: std::sync::Arc::new(opened),
         })
@@ -7198,6 +7204,7 @@ impl HelmStore {
             conn: farhelm_common::db::Db::new(conn, "helm db"),
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
+            environment_history_reset: Default::default(),
             blocked,
             path: std::sync::Arc::new(opened),
         })
@@ -7480,11 +7487,17 @@ impl HelmStore {
     /// Each invalid voice choice reads as unset independently so a stale
     /// shortcut, for example, cannot silently unpin a microphone.
     pub async fn preferences(&self) -> anyhow::Result<Preferences> {
+        let reset = self.environment_history_reset.clone();
         let mut prefs = self
             .conn
             .call(
                 "preference read task panicked",
-                move |conn: &mut Connection| read_preferences(conn),
+                move |conn: &mut Connection| -> anyhow::Result<_> {
+                    let mut prefs = read_preferences(conn)?;
+                    let reset = reset.load(std::sync::atomic::Ordering::Relaxed);
+                    prefs.environment_history_reset = (reset != 0).then_some(reset);
+                    Ok(prefs)
+                },
             )
             .await?;
         unset_invalid_voice_preferences(&mut prefs);
@@ -7549,6 +7562,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             sound_turn_finished: row.get(29)?,
                             sound_ssh_sign_in: row.get(31)?,
                             terminal_text_size: in_range(30, farhelm_proto::ui_channel::TERMINAL_TEXT_SIZE_RANGE)?,
+                            environment_history_reset: None,
                             // The column is the storage of the one provider
                             // whose environments can go to several places. A
                             // provider with a single place has no last one to
@@ -11045,6 +11059,7 @@ impl HelmStore {
         let expected_old = expected_old.to_string();
         let new = new.to_string();
         let dialed = dialed.clone();
+        let reset = self.environment_history_reset.clone();
         self.conn
             .call_full_sync_if(
                 true,
@@ -11137,6 +11152,7 @@ impl HelmStore {
                     podman::release_unused_place_claim(&tx, host)
                         .context("releasing the superseded installation's unused container host claim")?;
                     tx.commit().context("committing identity adoption")?;
+                    reset.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     Ok(())
                 },
             )
@@ -12697,6 +12713,9 @@ impl HelmStore {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{assert_container_choices, claimed_container_host};
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -14037,6 +14056,284 @@ mod tests {
         template
     }
 
+    /// Give a host with no Farhelm identity a claim and all three
+    /// reusable launch choices. The container's own entry supplies the
+    /// create history, as it would for a real container. Its recorded
+    /// identity ("origin") also lets a probe test arrange a duplicate hello.
+    pub(crate) async fn claimed_container_host(
+        store: &HelmStore,
+        host: HostId,
+    ) -> (HostRow, PodmanPlaceIdentity) {
+        let row = store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        assert!(row.host_identity.is_none());
+        let identity = PodmanPlaceIdentity {
+            machine_id: "1".repeat(32),
+            uid: 1000,
+        };
+        assert_eq!(
+            store
+                .claim_podman_place(&row, identity.clone(), None, None)
+                .await
+                .unwrap(),
+            Some(PlaceClaim::Owned { displaced: None })
+        );
+        let origin = host_with_identity(store, "origin.example", "origin").await;
+        let target = container_target(host);
+        put_target_template(store, "mine", Some(target.clone())).await;
+        assert!(
+            record_environment_home(store, origin, "origin", &session("mine", 100), &target).await
+        );
+        assert_container_choices(store, Some(host)).await;
+        (row, identity)
+    }
+
+    /// Disabled templates must remain listed, while the recent setup and
+    /// last-used host must disappear together.
+    pub(crate) async fn assert_container_choices(store: &HelmStore, host: Option<HostId>) {
+        let templates = store.launch_templates().await.unwrap();
+        assert_eq!(templates.len(), 1);
+        assert_eq!(
+            templates[0].fields.target,
+            Some(container_target(host.unwrap_or(0)))
+        );
+        let history = store.environment_launch_history().await.unwrap();
+        assert_eq!(
+            history
+                .into_iter()
+                .map(|entry| entry.target.unwrap())
+                .collect::<Vec<_>>(),
+            host.map(container_target).as_slice()
+        );
+        let prefs = store.preferences().await.unwrap();
+        assert_eq!(
+            prefs.last_places,
+            host.map(farhelm_proto::Place::PodmanHost).as_slice()
+        );
+        assert_eq!(
+            prefs.environment_history_reset,
+            host.is_none().then_some(1),
+            "only a committed move invalidates an open launcher's choices"
+        );
+    }
+
+    /// A changed account that wins its claim and a changed machine that
+    /// loses to a twin both revoke the same choices. Observe sync inside
+    /// the claim writes because a power loss must not restore either set
+    /// of choices, and the connection returns to NORMAL after each commit.
+    #[farhelm_testtrace::test]
+    async fn moved_container_claims_disable_choices_at_full_sync() {
+        for twin in [false, true] {
+            let (_dir, store) = fresh_store().await;
+            let host = store
+                .add_ssh_host("place.example", None, None)
+                .await
+                .unwrap();
+            let (row, old) = claimed_container_host(&store, host).await;
+            let mut new = old.clone();
+            if twin {
+                new.machine_id = "2".repeat(32);
+                let owner = store
+                    .list_hosts()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.destination.as_deref() == Some("origin.example"))
+                    .unwrap();
+                assert_eq!(
+                    store
+                        .claim_podman_place(&owner, new.clone(), None, None)
+                        .await
+                        .unwrap(),
+                    Some(PlaceClaim::Owned { displaced: None })
+                );
+                assert!(
+                    matches!(store.try_claim_podman_place(&row, new.clone(), None).await.unwrap(),
+                    Some(PlaceClaim::Twin { owner: id, .. }) if id == owner.id)
+                );
+                assert_eq!(
+                    store.podman_place_identity(row.id).await.unwrap(),
+                    Some(old.clone())
+                );
+                assert_container_choices(&store, Some(row.id)).await;
+            } else {
+                new.uid += 1;
+            }
+            store
+                .conn
+                .lock()
+                .execute_batch(
+                    "CREATE TEMP TABLE levels (level INTEGER);
+                     CREATE TEMP TRIGGER replacement AFTER UPDATE ON main.podman_place_claims
+                     BEGIN INSERT INTO levels SELECT synchronous FROM pragma_synchronous; END;
+                     CREATE TEMP TRIGGER release_claim AFTER DELETE ON main.podman_place_claims
+                     BEGIN INSERT INTO levels SELECT synchronous FROM pragma_synchronous; END;",
+                )
+                .unwrap();
+            assert_eq!(
+                store
+                    .claim_podman_place(&row, old, None, None)
+                    .await
+                    .unwrap(),
+                Some(PlaceClaim::Owned { displaced: None })
+            );
+            assert_container_choices(&store, Some(row.id)).await;
+            let claim = store
+                .claim_podman_place(&row, new.clone(), None, None)
+                .await
+                .unwrap();
+            if twin {
+                assert!(matches!(claim, Some(PlaceClaim::Twin { .. })));
+            } else {
+                assert_eq!(claim, Some(PlaceClaim::Owned { displaced: None }));
+            }
+            assert_eq!(
+                store.podman_place_identity(row.id).await.unwrap(),
+                (!twin).then_some(new)
+            );
+            assert_container_choices(&store, None).await;
+            let levels: String = store.conn.lock().query_row(
+                "SELECT group_concat(level ORDER BY rowid) || ',' || (SELECT synchronous FROM pragma_synchronous) FROM levels",
+                [], |row| row.get(0)).unwrap();
+            assert_eq!(levels, "1,2,1", "unchanged, moved, restored");
+        }
+    }
+
+    /// A reference still needs the old claim for cleanup. A recorded
+    /// installation leaves the decision to Adopt, even if first contact
+    /// occurred while the check was running. An explicit route edit starts
+    /// with no claim to compare. This computer has no SSH address that can
+    /// move, even before first contact. Each case keeps the user's choices.
+    #[farhelm_testtrace::test]
+    async fn container_choices_survive_protected_claims_and_route_edits() {
+        enum Case {
+            Local,
+            Referenced,
+            Identified,
+            Address,
+            Tailscale,
+        }
+        for case in [
+            Case::Local,
+            Case::Referenced,
+            Case::Identified,
+            Case::Address,
+            Case::Tailscale,
+        ] {
+            let (_dir, store) = fresh_store().await;
+            let host = if let Case::Local = case {
+                store
+                    .list_hosts()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.kind.is_reserved_local())
+                    .unwrap()
+                    .id
+            } else {
+                store
+                    .add_ssh_host("place.example", None, None)
+                    .await
+                    .unwrap()
+            };
+            let (mut row, old) = claimed_container_host(&store, host).await;
+            let mut new = old.clone();
+            new.uid += 1;
+            match case {
+                Case::Local => {}
+                Case::Referenced => {
+                    crate::environment::recipes::tests_support::create(&store, "agent").await;
+                    store
+                        .register_pending_session_container(
+                            "farhelm-sess-pending".into(),
+                            "agent".into(),
+                            row.id,
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        store
+                            .release_refused_podman_place(&row, new.clone())
+                            .await
+                            .unwrap(),
+                        Some(PlaceClaim::Refused)
+                    );
+                    assert_eq!(
+                        store
+                            .claim_podman_place(&row, new, None, None)
+                            .await
+                            .unwrap(),
+                        Some(PlaceClaim::Changed)
+                    );
+                    assert_eq!(
+                        store.podman_place_identity(row.id).await.unwrap(),
+                        Some(old)
+                    );
+                    assert_container_choices(&store, Some(row.id)).await;
+                    continue;
+                }
+                Case::Identified => {
+                    assert_eq!(
+                        store
+                            .record_first_contact(row.id, &DialedAs::of(&row), "installed")
+                            .await
+                            .unwrap(),
+                        FirstContactOutcome::Recorded
+                    );
+                    // A duplicate check can still have the pre-contact row.
+                    // Its release must use the identity in storage.
+                    assert_eq!(
+                        store
+                            .release_refused_podman_place(&row, new.clone())
+                            .await
+                            .unwrap(),
+                        Some(PlaceClaim::Refused)
+                    );
+                    assert_eq!(
+                        store.podman_place_identity(row.id).await.unwrap(),
+                        Some(old)
+                    );
+                }
+                Case::Address | Case::Tailscale => {
+                    if let Case::Address = case {
+                        store
+                            .update_ssh_destination(row.id, "moved.example")
+                            .await
+                            .unwrap();
+                    } else {
+                        assert!(store.set_ssh_tailscale(&row, true).await.unwrap());
+                    }
+                    assert_eq!(store.podman_place_identity(row.id).await.unwrap(), None);
+                    row = store
+                        .list_hosts()
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .find(|current| current.id == row.id)
+                        .unwrap();
+                }
+            }
+            assert_eq!(
+                store
+                    .claim_podman_place(&row, new.clone(), None, None)
+                    .await
+                    .unwrap(),
+                Some(PlaceClaim::Owned { displaced: None })
+            );
+            assert_eq!(
+                store.podman_place_identity(row.id).await.unwrap(),
+                Some(new)
+            );
+            assert_container_choices(&store, Some(row.id)).await;
+        }
+    }
+
     /// Spec (R-43XN2, R-9E7MH, R-505C2): accepting a new identity for a
     /// container host points that host's templates at no host, stops offering
     /// its recent setups and forgets it as the last container host used.
@@ -14139,8 +14436,9 @@ mod tests {
     }
 
     /// Spec: adoption clears the last container host used only when it is the
-    /// adopted one, and a template this build cannot read neither blocks the
-    /// adoption nor is changed by it.
+    /// adopted one. Open launchers must hear about the reset even with the
+    /// same last-used host. A template this build cannot read neither blocks
+    /// the adoption nor is changed by it.
     ///
     /// Why: another host's memory is still the user's own, and an adoption
     /// refused over an unrelated broken row would leave the host unusable
@@ -14174,6 +14472,9 @@ mod tests {
             store.launch_templates().await.is_err(),
             "premise: this build cannot read the template"
         );
+        let reader = store.clone();
+        let before = reader.preferences().await.unwrap();
+        assert_eq!(before.environment_history_reset, None);
 
         store
             .adopt_identity(
@@ -14185,9 +14486,12 @@ mod tests {
             .await
             .expect("an unreadable template does not block the adoption");
 
+        let after = reader.preferences().await.unwrap();
+        assert_eq!(after.last_places, [farhelm_proto::Place::PodmanHost(other)]);
+        assert_eq!(read_preferences(&reader.conn.lock()).unwrap(), before);
         assert_eq!(
-            store.preferences().await.unwrap().last_places,
-            [farhelm_proto::Place::PodmanHost(other)]
+            serde_json::to_value(after).unwrap()["environment_history_reset"],
+            1
         );
         let stored = |name: &str| {
             store
@@ -18044,6 +18348,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -18100,6 +18405,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -18155,6 +18461,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -18259,6 +18566,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -24492,6 +24800,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -24598,6 +24907,7 @@ mod tests {
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
                 last_places: Vec::new(),
+                environment_history_reset: None,
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
