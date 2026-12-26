@@ -2625,6 +2625,10 @@ impl TerminalSet {
                         HostSentence::new("new-terminal-exit").text(
                             "Exiting the new tab's shell can stop even detached jobs started in it.",
                         ),
+                        HostSentence::new("new-terminal-tmux").text(
+                            "If a tmux server first starts in the new tab, closing the tab or exiting its shell \
+                             can end the server and work you started in it from another login.",
+                        ),
                     ])
                 }
                 .below(),

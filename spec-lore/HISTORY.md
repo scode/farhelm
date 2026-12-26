@@ -13,6 +13,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.
 
+- 2026-12-26 (R-XEDC6, R-WYGMZ, R-XV11R, R-T55JR) The maintainer chose to explain in existing help that ending a shared
+  tmux server can cost work from another login. Keep cleanup and confirmation behavior unchanged. Source was the
+  decision on `tab-end-kills-users-tmux-server.md` in #6855.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

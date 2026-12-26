@@ -101,10 +101,6 @@ consequences.
   Farhelm to the front also acts on what is under the pointer: it can stop a working agent without a question, open a
   web link, or replace the clipboard with the session's command.
 
-- [`tab-end-kills-users-tmux-server.md`](tab-end-kills-users-tmux-server.md) — If the user's tmux server was first
-  started in a Farhelm tab or session, ending that tab or session ends all their tmux windows, also ones opened over
-  SSH, with no warning.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

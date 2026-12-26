@@ -429,6 +429,12 @@ fn restart_help_warns_about_jobs_even_for_idle_and_exited_agents(cx: &mut TestAp
     }
 }
 
+/// Even a session with no open tabs can own the server another login uses.
+const STOP_HELP: &str = "Stop the agent and close its terminal tabs\n\n\
+    This action can stop background jobs even after the agent or shell exits.\n\n\
+    If a tmux server first started in a session or one of its tabs, stopping that session \
+    can end the server and work you started in it from another login.";
+
 /// The header's tooltips tell a mouse user what each control does, and which jobs Stop, Restart, Replace and Delete can
 /// end, before the click; Delete's names the platform's shortcut and drops "asks to confirm" when Skip session confirmations is
 /// on, so the help never promises a question that will not come. Specified: Stop's, Restart's (for a resumable
@@ -438,15 +444,7 @@ fn restart_help_warns_about_jobs_even_for_idle_and_exited_agents(cx: &mut TestAp
 fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
     pending(&mut fake);
-    assert_eq!(
-        hover(cx, "session-header-stop").as_deref(),
-        Some(
-            crate::session_list::menu_tests::with_cleanup_warning(
-                "Stop the agent and close its terminal tabs"
-            )
-            .as_str()
-        )
-    );
+    assert_eq!(hover(cx, "session-header-stop").as_deref(), Some(STOP_HELP));
     assert_eq!(
         hover(cx, "session-header-restart"),
         Some(format!(
@@ -1557,15 +1555,7 @@ fn only_the_launches_wait_for_a_host_change(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], false));
     pending(&mut fake);
     let _probe = probe_alone(&mut fake, cx);
-    assert_eq!(
-        hover(cx, "session-header-stop").as_deref(),
-        Some(
-            crate::session_list::menu_tests::with_cleanup_warning(
-                "Stop the agent and close its terminal tabs"
-            )
-            .as_str()
-        )
-    );
+    assert_eq!(hover(cx, "session-header-stop").as_deref(), Some(STOP_HELP));
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(

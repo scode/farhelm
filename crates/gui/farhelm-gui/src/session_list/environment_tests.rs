@@ -962,6 +962,11 @@ fn suspend_warns_about_reboots_only_for_containers(cx: &mut TestAppContext) {
     );
 }
 
+/// Both the hover card and the spoken description must include these risks even when Stop asks nothing.
+pub(super) const STOP_WARNINGS: &str = "This action can stop background jobs even after the agent or shell exits.\n\n\
+    If a tmux server first started in a session or one of its tabs, stopping that session \
+    can end the server and work you started in it from another login.";
+
 /// Why this matters: most commands' help says their visible line over again, so a screen reader gets the help alone
 /// (`MenuItem::help_covers_line`). An item marked that way whose line holds something of its own takes it from a screen
 /// reader user without any sign on screen.
@@ -969,7 +974,8 @@ fn suspend_warns_about_reboots_only_for_containers(cx: &mut TestAppContext) {
 /// Specified: on a sandbox Clone is described by its line, which says that the clone gets a new environment, and then
 /// its help; on the local host by the help alone. On a stopped container Resume says "Start this container again"
 /// before the text about starting, which alone would sound as if it were under way. While the container is being
-/// deleted, Stop and suspend gives the reason once, in full.
+/// deleted, Stop and suspend gives the reason once, in full. When available, both kinds of Stop read out
+/// the background-job and shared tmux server warnings that the visible line omits.
 #[gpui::test]
 fn a_screen_reader_hears_what_only_a_commands_line_says(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -988,6 +994,13 @@ fn a_screen_reader_hears_what_only_a_commands_line_says(cx: &mut TestAppContext)
         format!("New session in a new environment, keep this one. {help}")
     );
     assert_eq!(spoken("session-menu-b", "Clone", cx), help);
+    for (button, action) in [
+        ("session-menu-a", "Stop and suspend"),
+        ("session-menu-b", "Stop"),
+    ] {
+        let description = spoken(button, action, cx);
+        assert!(description.ends_with(STOP_WARNINGS), "{description}");
+    }
 
     let stopped = HostStateView::Stopped { start_failed: None };
     push_host(
@@ -1379,7 +1392,7 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     let help = "Close this session's terminal tabs, then suspend the whole container";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1411,8 +1424,8 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
 /// R-T55JR: a destructive question names what it will stop and omits terminal tabs the session does not have. A
 /// running session in its own environment with no open tabs used to be told, in every Stop and suspend wording, that
 /// its tabs would close, although plain Stop's question words that case "Stop the shell?" (the trailing review's "Stop
-/// and suspend promises closing absent tabs"). Specified: for a running shell with no tabs, the row menu's description and hover
-/// help, the question, its answer help and its Cancel help name the shell and never a tab, and the confirmed request
+/// and suspend promises closing absent tabs"). For a running shell with no tabs, the action description, the
+/// question and its answers promise to stop the shell without promising to close any tabs. The confirmed request
 /// still guards against a tab opening meanwhile (`refuse_if_tabs_open: true`). With one open tab the same row's words
 /// still name the tabs. A second working shell on the host makes the tabless case ask.
 #[gpui::test]
@@ -1431,7 +1444,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     let help = "Stop this session's shell, then suspend the whole sandbox";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1489,7 +1502,7 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
         "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1516,9 +1529,9 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     test_support::click(cx, "session-menu-a");
     assert_eq!(
         hover_help(cx, "session-menu-stop-and-suspend").as_deref(),
-        Some(
-            "Finish stopping this session, then suspend the whole container. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits."
-        ),
+        Some(format!(
+            "Finish stopping this session, then suspend the whole container. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}"
+        ).as_str()),
         "the ended row lists no tabs"
     );
     test_support::show_next_frame(cx);

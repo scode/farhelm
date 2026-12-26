@@ -376,7 +376,8 @@ fn marked_environment_controls_follow_the_host_phase(cx: &mut TestAppContext) {
     let help = hover_help(cx, "session-marked-stop-and-suspend");
     assert!(
         help.as_deref()
-            .is_some_and(|words| words.contains("Other sessions freeze until Resume")),
+            .is_some_and(|words| words.contains("Other sessions freeze until Resume")
+                && words.ends_with(super::environment_tests::STOP_WARNINGS)),
         "{help:?}"
     );
     let at = on_row(cx, "b");

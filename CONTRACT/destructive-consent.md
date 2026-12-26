@@ -24,7 +24,8 @@ bulk bar and marks in the session-list part.
   without refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and
   the Restart exception, in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
-  tab Close's question names the shell and everything it started as a whole.
+  tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
+  server first started there can end with it, taking work added from other logins too.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (Replace's new
   session may already exist, and Restart's settle may end stray earlier launches before its final check), opens no
   prompt by itself, and the next attempt asks afresh from the current state (or skips again while Skip session
@@ -189,7 +190,7 @@ review
 ### R-T55JR: A destructive prompt says what it would stop
 
 A tab Close's question names the terminal's shell and every process it started as a whole, not each program running in
-the tab (R-9BG71).
+the tab (R-9BG71). Explain the shared tmux server risk in existing help (R-XEDC6), without another question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/stop.rs::the_consequence_names_the_agent_only_while_it_lives_and_counts_the_tabs,

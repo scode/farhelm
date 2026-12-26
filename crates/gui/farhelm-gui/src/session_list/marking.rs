@@ -604,7 +604,7 @@ impl EnvControl {
             }
         };
         let hover = if !disabled && self.verb == Verb::StopAndSuspend {
-            super::stop::cleanup_help(words.clone())
+            super::stop::stop_warnings(words.clone())
         } else {
             HoverHelp::tooltip(words.clone())
         };
@@ -1101,7 +1101,7 @@ impl SessionList {
             let list = cx.weak_entity();
             let help = unavailable
                 .clone()
-                .map_or_else(|| super::stop::cleanup_help(help), HoverHelp::tooltip);
+                .map_or_else(|| lifecycle_help(action, help), HoverHelp::tooltip);
             Button::new(id, action.label(), help, Role::Button)
                 .tier(tier)
                 .toolbar()
@@ -1657,7 +1657,7 @@ impl MarkedMenu {
                 if disabled {
                     HoverHelp::tooltip(words.clone())
                 } else {
-                    super::stop::cleanup_help(words.clone())
+                    lifecycle_help(action, words.clone())
                 },
                 Role::MenuItem,
             )
@@ -1805,5 +1805,14 @@ impl Render for MarkedMenu {
                     .children(items),
             );
         focus::scroll_region(panel, &self.scroll)
+    }
+}
+
+/// The hover help of the marked sessions' Stop or Delete, on the bar and in the menu. A batch without terminal tabs
+/// stops without a question, so the help is where its Stop warns about a shared tmux server (R-XEDC6).
+fn lifecycle_help(action: bulk::Lifecycle, words: impl Into<gpui::SharedString>) -> HoverHelp {
+    match action {
+        bulk::Lifecycle::Stop => super::stop::stop_warnings(words),
+        bulk::Lifecycle::Delete => super::stop::cleanup_help(words),
     }
 }

@@ -92,7 +92,8 @@ directory has vanished (R-2S528).
 **Shared per-user programs**
 
 - R-XEDC6: A per-user shared program (the user's tmux server, an ssh ControlMaster) belongs to whichever agent or tab
-  started it first and ends with it, along with all later work in it (limits in detail).
+  started it first and ends with it, along with all later work in it (limits in detail). Session and tab help explains
+  that this can end work added to that tmux server from another login (R-WYGMZ).
 - R-XV11R: On scoped hosts, tmux pane jobs moved out of the session's scopes may survive; Farhelm does not try to tell
   its sessions' work in a shared server from the user's.
 
@@ -244,7 +245,8 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_termina
 
 A stock systemd-linked tmux moves its pane jobs into sibling `tmux-spawn-*.scope` units, which is why they can leave the
 session's scope. Their surviving is accepted as the intent of running them under tmux. Cleanup does not inspect scopes
-for tmux membership or keep the sweep because of it.
+for tmux membership or keep the sweep because of it. This is why the warning in R-XEDC6 describes what can end rather
+than promising that every pane job will stop.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server
@@ -453,11 +455,18 @@ first ends with that tab (closing it, Stop, or Delete), as the session-view part
 everything later run in it or through it, including windows and work the user started in it from outside Farhelm (for
 example over an SSH login), within this part's cleanup limits, including those of unscoped launches and tabs.
 
-enforced_by: review
+The help for Stop (including Stop and suspend, for one session or the marked ones) and New terminal explains this risk.
+Connecting to a server that was already running does not make it belong to the session or tab.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_screen_reader_hears_what_only_a_commands_line_says,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_rechecks_the_host_before_asking_or_sending,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::header_help_explains_each_action_before_the_click,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
 
 ### R-XV11R: Farhelm does not sort a shared server's work
 
-This is intended, not a defect (R-WYGMZ).
+This is intended (R-WYGMZ). Which login opened a window in the shared server makes no difference to cleanup.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server,

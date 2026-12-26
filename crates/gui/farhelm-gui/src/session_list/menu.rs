@@ -1348,26 +1348,23 @@ impl RowMenu {
             let (list, captured) = (self.list.clone(), captured.clone());
             let offer = availability.get(command.action());
             let reason = offer.menu_reason(command.action());
-            MenuItem::new(
-                id,
-                icon,
-                label,
-                offer
-                    .reason()
-                    .map_or_else(|| stop::cleanup_help(help), HoverHelp::tooltip),
-                Role::MenuItem,
-            )
-            .description(reason.unwrap_or(description))
-            .danger()
-            .disabled(!offer.is_available())
-            .on_click(move |_, window, cx| {
-                let mark = Mark::take(cx);
-                if let Some(target) = captured.shown() {
-                    let _ = list.update(cx, |list, cx| {
-                        list.lifecycle_from_menu(target, &mark, command, window, cx)
-                    });
-                }
-            })
+            let help = match (offer.reason(), command) {
+                (Some(reason), _) => HoverHelp::tooltip(reason),
+                (None, LifecycleCommand::Stop) => stop::stop_warnings(help),
+                (None, _) => stop::cleanup_help(help),
+            };
+            MenuItem::new(id, icon, label, help, Role::MenuItem)
+                .description(reason.unwrap_or(description))
+                .danger()
+                .disabled(!offer.is_available())
+                .on_click(move |_, window, cx| {
+                    let mark = Mark::take(cx);
+                    if let Some(target) = captured.shown() {
+                        let _ = list.update(cx, |list, cx| {
+                            list.lifecycle_from_menu(target, &mark, command, window, cx)
+                        });
+                    }
+                })
         };
         // A newly drawn menu can have a different launcher source even if its key hasn't changed.
         let launcher_item = |id: &'static str,
@@ -1826,12 +1823,12 @@ impl RowMenu {
                     "Stop and suspend",
                     offer
                         .reason()
-                        .map_or_else(|| stop::cleanup_help(help.clone()), HoverHelp::tooltip),
+                        .map_or_else(|| stop::stop_warnings(help.clone()), HoverHelp::tooltip),
                     Role::MenuItem,
                 )
                 .description(help)
-                // While it is unavailable the line is the short form of the reason in the help.
-                .when(!offer.is_available(), MenuItem::help_covers_line)
+                // The help adds the background-job and shared-server warnings or gives the full reason for a refusal.
+                .help_covers_line()
                 .danger()
                 .disabled(!offer.is_available())
                 .on_click(item(true)),
