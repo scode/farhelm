@@ -157,7 +157,7 @@ use farhelm_proto::direct_agent::{
     PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
     StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
 };
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -5368,10 +5368,8 @@ impl AcpDriver {
 /// `result` or `error`. The line was dropped for its length (so only its
 /// first bytes are here, cut anywhere) or is damaged.
 ///
-/// Those members are the envelope, and ACP's SDKs write it ahead of the
-/// payload, which is what makes a line long and where damage normally is. So
-/// the envelope is usually whole, and says whether the line can have been
-/// something the driver waits on (R-2G0T3).
+/// Damage and size usually come from the payload. Even if the ID follows
+/// it, the method alone can tell us the agent expects an answer (R-2G0T3).
 #[derive(Default)]
 struct Envelope {
     /// A member name was read, whatever it was.
@@ -5380,12 +5378,19 @@ struct Envelope {
     first_name_damaged: bool,
     jsonrpc: bool,
     method: bool,
+    request_method: bool,
+    /// A raw method could not be borrowed. On the retry skip its value
+    /// the same way we skip the other fields.
+    skip_method: bool,
+    /// Only the retry needs to know whether another method might have
+    /// named a request.
+    repeated_method: bool,
     id: bool,
     /// `params`, `result` or `error` was reached, where the walk stops.
     payload: bool,
 }
 
-impl<'de> serde::de::Visitor<'de> for &mut Envelope {
+impl<'de> Visitor<'de> for &mut Envelope {
     type Value = ();
     fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         formatter.write_str("a JSON-RPC message")
@@ -5399,14 +5404,37 @@ impl<'de> serde::de::Visitor<'de> for &mut Envelope {
                     return Ok(());
                 }
                 "jsonrpc" => self.jsonrpc = true,
-                "method" => self.method = true,
+                "method" if !self.skip_method => {
+                    self.method = true;
+                    let raw = map
+                        .next_value::<&serde_json::value::RawValue>()
+                        .inspect_err(|_| self.skip_method = true)?;
+                    self.request_method |= is_request_method(raw.get());
+                    continue;
+                }
+                "method" => {
+                    self.repeated_method |= self.method;
+                    self.method = true;
+                }
                 "id" => self.id = true,
                 _ => {}
             }
-            map.next_value::<serde::de::IgnoredAny>()?;
+            map.next_value::<IgnoredAny>()?;
         }
         Ok(())
     }
+}
+
+/// Only the two question methods rule out a notification on their own.
+/// A method might be a huge string or even an object. Decode a string
+/// only if it fits the longer name with each ASCII byte escaped as
+/// `\uXXXX`, plus the quotes. A lone surrogate cannot match either name.
+fn is_request_method(raw: &str) -> bool {
+    const PERMISSION: &str = "session/request_permission";
+    raw.len() <= 2 + 6 * PERMISSION.len()
+        && raw.starts_with('"')
+        && serde_json::from_str::<String>(raw)
+            .is_ok_and(|name| matches!(name.as_str(), PERMISSION | "elicitation/create"))
 }
 
 impl Envelope {
@@ -5417,6 +5445,29 @@ impl Envelope {
         let mut envelope = Envelope::default();
         let mut reader = serde_json::Deserializer::from_slice(line);
         let _ = reader.deserialize_map(&mut envelope);
+        if envelope.skip_method {
+            // RawValue requires UTF-8, but IgnoredAny can skip a string
+            // with bad bytes and still reach the payload. Keep treating
+            // such updates as notifications. Broken syntax stops both
+            // reads before the payload and still counts as lost output.
+            envelope = Self {
+                skip_method: true,
+                ..Self::default()
+            };
+            let _ = serde_json::Deserializer::from_slice(line).deserialize_map(&mut envelope);
+            if envelope.payload && !envelope.id && envelope.repeated_method {
+                // A second method could name a request even though one
+                // was unreadable. Only for that case, pay for a lossy
+                // copy of the bounded line. A replacement character
+                // cannot form either ASCII method name. Keep all other
+                // facts from the original bytes, in particular whether
+                // we could read the keys up to the payload.
+                let text = String::from_utf8_lossy(line);
+                let mut methods = Self::default();
+                let _ = serde_json::Deserializer::from_str(&text).deserialize_map(&mut methods);
+                envelope.request_method = methods.request_method;
+            }
+        }
         envelope.first_name_damaged = !envelope.named
             && line
                 .trim_ascii_start()
@@ -5425,14 +5476,22 @@ impl Envelope {
         envelope
     }
 
-    /// Whether the line shows a notification: `method` and no `id` ahead of
-    /// a payload. One that does not reach its payload is not known to be one.
+    /// A damaged update must not fail every load that replays it. Count a
+    /// method without an ID ahead of the payload as a notification, except
+    /// for permission and form requests whose ID can follow it (R-2G0T3).
+    /// Other requests with the ID last still look like notifications and
+    /// get no answer, so the agent may wait for one indefinitely.
     ///
-    /// Members after the payload are never seen, so a request that put its
-    /// `id` last would read as a notification, and be handled as one and
-    /// never answered. An answer has no `method` and never reads as one.
-    fn is_notification(&self) -> bool {
-        self.payload && self.method && !self.id
+    /// A second message on the same line could be a request too. Look
+    /// for trailing data only after a whole object in the bytes we kept.
+    /// `IgnoredAny` can skip a lone surrogate in a diff, so we can still
+    /// tell where that update ends even though we couldn't decode it.
+    fn is_notification(&self, line: &[u8]) -> bool {
+        if !self.payload || !self.method || self.id || self.request_method {
+            return false;
+        }
+        let mut reader = serde_json::Deserializer::from_slice(line);
+        IgnoredAny::deserialize(&mut reader).is_err() || reader.end().is_ok()
     }
 
     /// Whether the line could have been a protocol message at all: one of
@@ -5452,7 +5511,7 @@ impl Envelope {
 /// Whether `head`, the first bytes of a stdout line dropped for its length,
 /// shows a notification ([`Envelope::is_notification`]).
 fn is_notification_head(head: &[u8]) -> bool {
-    Envelope::read(head).is_notification()
+    Envelope::read(head).is_notification(head)
 }
 
 impl AcpDriver {
@@ -5566,7 +5625,7 @@ impl DirectAgentDriver for AcpDriver {
                     // into a failed session (R-N0Z5E).
                     if let Some(unsent) = unsent
                         && envelope.could_be_message()
-                        && !envelope.is_notification()
+                        && !envelope.is_notification(line)
                     {
                         // Said each time, unlike a stray line: this one costs
                         // the user a request or a turn's ending, and

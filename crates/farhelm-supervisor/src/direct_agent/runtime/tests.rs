@@ -8118,6 +8118,50 @@ fn an_overlong_update_during_a_load_only_warns() {
     assert_eq!(core.status().phase, DriverPhase::Ready);
 }
 
+/// The runtime keeps only a line's first bytes past 4 MiB. An ID at the
+/// end is lost, but either request method still lets one Interrupt end
+/// the turn. Text after a long update is out of sight too, so that line
+/// still only warns and leaves the turn certain (R-2G0T3).
+#[test]
+fn an_overlong_request_with_its_id_last_still_makes_the_turn_uncertain() {
+    for method in ["session/request_permission", "elicitation/create"] {
+        let mut core = ready_core();
+        core.on_input(identified("first"), 3).expect("prompt");
+        assert!(!core.status().turn.expect("premise").uncertain);
+        core.take_fresh();
+
+        let mut update = agent_says(&"x".repeat(MAX_PARTIAL));
+        update.extend_from_slice(b" more\n");
+        stdout(&mut core, &update, 4);
+        let said = warnings(&core.take_fresh());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("longer than"), "{said:?}");
+        assert!(!core.status().turn.expect("still running").uncertain);
+
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","method":"{method}","params":{{"pad":"{}"}},"id":7}}"#,
+            "x".repeat(MAX_PARTIAL)
+        );
+        stdout(&mut core, request.as_bytes(), 5);
+        stdout(&mut core, b"\n", 6);
+        let said = warnings(&core.take_fresh());
+        assert!(
+            said.iter().any(|text| text.contains("longer than")),
+            "{method}: {said:?}"
+        );
+        assert!(
+            said.iter().any(|text| text.contains("output was lost")),
+            "{method}: {said:?}"
+        );
+        assert!(
+            core.status().turn.expect("still running").uncertain,
+            "{method}"
+        );
+        core.on_input(stop(1), 7).expect("interrupt");
+        assert!(core.status().turn.is_none(), "{method}");
+    }
+}
+
 /// Why: review of the overlong-reply fix. Mid-turn, lost output withdraws
 /// pending permission requests and makes the turn uncertain; an agent's
 /// overlong update is not lost output the driver waits on, and must not
