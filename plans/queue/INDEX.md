@@ -12,7 +12,6 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [complete] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [complete] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
-- [landing 39aee8] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
 - [complete] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
 - [complete] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
