@@ -60,9 +60,10 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 
 **Template writes**
 
-- R-CRWGR: Before any card, the helm refuses a template edit with nothing to change, a `--command` or an edit's nonblank
-  `--resume-command` without a YOLO assertion, and a write whose result would mix agent-launch and command-launch
-  choices.
+- R-CRWGR: Before any card, the helm refuses a template edit with nothing to change or clear, a field both set and
+  cleared, a `--command` or an edit's nonblank `--resume-command` without a YOLO assertion, a switch of launch kind even
+  when clearing the last agent-only setting (R-4BFBR), a result that would mix agent-launch and command-launch choices,
+  and a result that fails the shared value check.
 - R-NA2KE: An approved agent template write or delete lands only on the template the card was built from; a change while
   the card waited is refused (agent path only).
 - R-VAWDN: On approval the store checks the named template and the whole ⚡/number-key snapshot from the card in one
@@ -242,13 +243,19 @@ enforced_by: review
 ### R-CRWGR: Template writes refused before the card
 
 Beyond R-HC4R4 (a command line in a template write, or a nonblank resume command in an edit, needs `--yolo` or
-`--no-yolo`): the YOLO assertion is `--yolo` or `--no-yolo`.
+`--no-yolo`): the YOLO assertion is `--yolo` or `--no-yolo`. An edit cannot add a command to an agent template by
+clearing its last agent-only setting (R-4BFBR).
 
 Why: a template mixing agent-launch and command-launch choices could never be applied by
-`farhelm_proto::launcher::apply_template`.
+`farhelm_proto::launcher::apply_template`. One whose agent type does not offer its settings is usually refused there
+too, so the agent hears it before the user is asked to approve it.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete,
-test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer, review
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_refuse_setting_and_clearing_the_same_field,
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval, review
 
 ### R-NA2KE: Template writes land on what the card showed
 

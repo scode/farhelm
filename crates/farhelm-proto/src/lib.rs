@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_119` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_120` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 119;
+pub const PROTOCOL_VERSION: u32 = 120;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -2539,6 +2539,34 @@ pub const UPLOAD_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
 /// as a bare cause: one line, user-legible, no leading "aborted:".
 pub const UPLOAD_ABORT_REASON_STALLED: &str = "transfer stopped making progress (stalled)";
 
+/// Settings an agent asks to remove from a saved template (R-WVMVV).
+///
+/// In [`launcher::TemplateFields`], omitting a setting leaves it alone on
+/// edit and a null can itself be a value to store (reset to default).
+/// Removal needs its own place on the edit request and has no place in
+/// the stored template.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateFieldClear {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub model: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub effort: bool,
+    /// Custom flags go with the permission they belong to (R-2NW45).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permissions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt: bool,
+}
+
+impl TemplateFieldClear {
+    /// An edit can consist entirely of removals. Only the empty set
+    /// can be omitted from the request.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// A template write's optional edits to the fleet's shortcut bindings.
 ///
 /// The bindings are deliberately outside [`launcher::TemplateFields`]:
@@ -2575,8 +2603,9 @@ pub enum TemplateKeyEdit {
 ///
 /// Internally tagged by `verb`, and every variant is a struct variant even
 /// where it currently carries nothing, so that giving a verb an argument
-/// later is an additive edit to that variant rather than a change of shape
-/// on the wire. Protocol 38 carries two discovery verbs, three lifecycle
+/// later keeps the object shape on the wire. A field an older peer cannot
+/// safely ignore still needs a protocol bump (R-BHMV9), as with template
+/// field removals. Protocol 38 carries two discovery verbs, three lifecycle
 /// verbs, and the two creating verbs; the profiles listing and profile
 /// resolution for spawn went with profiles. The exact-version handshake
 /// refuses older peers before they can interpret the now-required selectors
@@ -2822,16 +2851,15 @@ pub enum AgentVerb {
         #[serde(default, skip_serializing_if = "TemplateShortcutEdit::is_empty")]
         shortcuts: TemplateShortcutEdit,
     },
-    /// `farhelm agent template edit`: set `fields` (and `host`, as for
-    /// [`Self::TemplateCreate`]) on the existing template `name`, leaving
-    /// every field not given as it is. There is no way to unset a field: the
-    /// listing withholds command text, so an agent cannot reproduce a
-    /// template it did not write, and a whole replacement would drop that
-    /// text silently (R-W5QJT). Answered with [`AgentReply::TemplateWritten`].
+    /// `farhelm agent template edit` patches an existing template (R-WVMVV).
+    /// A whole replacement would risk losing command text the listing
+    /// withholds (R-W5QJT). Answered with [`AgentReply::TemplateWritten`].
     TemplateEdit {
         name: String,
         #[serde(default)]
         fields: crate::launcher::TemplateFields,
+        #[serde(default, skip_serializing_if = "TemplateFieldClear::is_empty")]
+        clear: TemplateFieldClear,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
         #[serde(default, skip_serializing_if = "TemplateShortcutEdit::is_empty")]
@@ -7450,6 +7478,8 @@ mod tests {
     /// save acknowledgements, a conversation count and whether a pending
     /// clear has opened its conversation. A viewer needs all four to
     /// decide what to do with drafts across a reconnect.
+    /// Version 120 adds `clear` to template edits. An older relay or helm
+    /// would silently drop the removals and keep the settings.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7460,8 +7490,42 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_119() {
-        assert_eq!(PROTOCOL_VERSION, 119);
+    fn protocol_version_is_pinned_at_120() {
+        assert_eq!(PROTOCOL_VERSION, 120);
+    }
+
+    /// An edit omits empty clears and carries only the requested removals.
+    /// Ignoring even one unknown name could let a partial edit succeed.
+    #[farhelm_testtrace::test]
+    fn template_edit_round_trips_clears_and_refuses_unknown_fields() {
+        let edit = |clear| AgentVerb::TemplateEdit {
+            name: "dev".into(),
+            fields: Default::default(),
+            clear,
+            host: None,
+            shortcuts: Default::default(),
+        };
+        let empty = edit(TemplateFieldClear::default());
+        let wire = serde_json::to_value(&empty).unwrap();
+        assert!(wire.get("clear").is_none());
+        assert_eq!(serde_json::from_value::<AgentVerb>(wire).unwrap(), empty);
+
+        let removals = edit(TemplateFieldClear {
+            model: true,
+            permissions: true,
+            ..Default::default()
+        });
+        let mut wire = serde_json::to_value(&removals).unwrap();
+        assert_eq!(
+            wire["clear"],
+            serde_json::json!({"model": true, "permissions": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<AgentVerb>(wire.clone()).unwrap(),
+            removals
+        );
+        wire["clear"]["command"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<AgentVerb>(wire).is_err());
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose

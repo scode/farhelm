@@ -183,8 +183,9 @@ R-..." adds only what this module promises on top of that product rule.
   or old Grok (R-WQSFF, R-SN1KA), or a command template declaring an undeclarable agent (a shell per R-8TXJ4 or a
   directly integrated agent per R-YHNGN), fails it. Save-time value checks run ahead of it (detail).
 - R-QWZHF: An agent's template writes use the same store path as the GUI's, with a precondition and refusals of their
-  own. Even a shortcut-only edit must pass the save check on the merged template before approval. If it still selects or
-  declares Cursor or old Grok, the helm refuses the edit (R-WQSFF, R-SN1KA, R-WVMVV).
+  own. Before approval the merged template must pass the shape check and the shared value check, even for a
+  shortcut-only edit, so one that still holds Cursor, old Grok or a setting that does not fit is refused (R-WQSFF,
+  R-SN1KA, R-WVMVV).
 - R-Y9CTY: New-name checks (whitespace, `/` and `\`) are separate from the stored-shape check, which stays permissive so
   historical names holding them still save and delete undo can recreate them (where each check runs in detail).
 
@@ -511,10 +512,10 @@ Beyond R-1EEKC, the store's shape check validates name, field size and placehold
 placeholders or placeholders joined to other text), refuses any field selecting or declaring a retired agent (Cursor,
 R-WQSFF; old Grok, R-SN1KA), and refuses a command template (explicit Command kind or any command field set) declaring
 an agent type that cannot be declared on a command launch (shells per R-8TXJ4 and directly integrated agents such as
-Antigravity (Farhelm) per R-YHNGN). The app checks other field values before this (R-A2R2Q). The store does not, so
-Delete with Undo can restore a template stored before those checks, as R-Y9CTY does for names. Whether a partial
-template fits the launch it ends up in is decided on application. Placeholder counts and requirements that depend on the
-assembled launch belong to launch admission.
+Antigravity (Farhelm) per R-YHNGN). The app and agent writes check other field values before this (R-QWZHF, R-A2R2Q).
+The store does not, so Delete with Undo can restore a template stored before those checks, as R-Y9CTY does for names.
+Whether a partial template fits the launch it ends up in is decided on application. Placeholder counts and requirements
+that depend on the assembled launch belong to launch admission.
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::a_template_write_with_a_bad_name_or_field_is_refused,
 test:crates/farhelm-proto/src/launcher.rs::template_save_checks_text_without_tightening_storage,
@@ -524,21 +525,25 @@ test:crates/farhelm-helm/src/templates.rs::saved_cursor_templates_stay_readable_
 test:crates/farhelm-helm/src/templates.rs::saved_grok_templates_stay_readable_until_repaired_or_deleted,
 test:crates/farhelm-proto/src/launcher.rs::the_save_check_refuses_what_a_command_template_cannot_declare,
 test:crates/farhelm-helm/src/templates.rs::template_put_refuses_an_undeclarable_command_agent_without_writing,
-test:crates/farhelm-helm/src/agent_requests.rs::agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval
 
 ### R-QWZHF: Agent template writes
 
 Beyond R-EAS4J (an agent's template write lands only on the template its approval card showed): the precondition and the
 agent-only refusals sit on top of the GUI's store path.
 
-`agent template edit` accepts `--no-quick-launch` or `--no-key` alone (R-2AB7P), but saves the template and its bindings
-together (R-M2T0G). Omitting `--agent` keeps the saved choice (R-WVMVV), so a Cursor or old Grok template still fails
-the save check (R-WQSFF, R-SN1KA). Clicking the lit bolt in Templates clears only the preference (R-KXXMT, R-W7W3F).
+`agent template edit` accepts `--no-quick-launch`, `--no-key` or a field clear alone (R-2AB7P, R-WVMVV), but saves the
+template and its bindings together (R-M2T0G). Omitting `--agent` keeps the saved choice, so a Cursor or old Grok
+template still fails (R-WQSFF, R-SN1KA). Clicking the lit bolt in Templates clears only the preference (R-KXXMT,
+R-W7W3F).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::conditional_template_writes_refuse_any_other_template,
 test:crates/farhelm-helm/src/templates.rs::conditional_template_save_keeps_raw_legacy_precondition,
 test:crates/farhelm-helm/src/agent_requests.rs::clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit,
-test:crates/farhelm-helm/src/agent_requests.rs::clearing_an_old_grok_templates_quick_launch_mark_requires_a_valid_agent_edit
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_an_old_grok_templates_quick_launch_mark_requires_a_valid_agent_edit,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices
 
 ### R-Y9CTY: Where new names are checked
 

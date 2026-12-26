@@ -86,7 +86,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 - R-8RFZD: Switching agents in a launcher draft clears incompatible choices and a permission equal to the previous
   agent's default; the Templates editor keeps explicit saved fields visible until changed or removed, and
-  `agent template edit` preserves unspecified fields.
+  `agent template edit` keeps fields it was not told to change or clear and refuses the edit if they no longer fit.
 - R-2456G: When an agent switch automatically makes the shown permission more dangerous, a red banner names both modes,
   with Undo and dismiss (timing and motion in detail).
 - R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom; only a move to a later group
@@ -360,7 +360,8 @@ agent type in a launcher draft clears Custom and its words, even when the new ag
 template setting another permission clears them. In the Templates editor, changing agent type keeps Custom and its words
 visible for explicit review before Save (blocking Save if the new agent type does not offer Custom, R-BKGDB), matching
 how the editor preserves other fields across an agent switch (R-8RFZD); `farhelm agent template edit` likewise keeps
-them as saved fields. Custom never becomes the remembered default permission.
+them. If the new agent type does not offer Custom, the edit is refused until the agent replaces or clears them. Custom
+never becomes the remembered default permission.
 
 Why: in a launcher draft the words belong to the previous agent type's command line and would be easy to launch by
 mistake, and a retired agent cannot launch with edited flags; in the Templates editor preserving fields prevents an
@@ -370,7 +371,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::clo
 test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::replace_with_sends_the_stored_words_then_an_edits,
 test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::reset_then_another_agents_custom_starts_empty,
 test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract,
-test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_agent_switch_keeps_custom_words_for_review
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_agent_switch_keeps_custom_words_for_review,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices, review
 
 ### R-N4N6K: The helm owns the catalog
 
@@ -449,11 +451,13 @@ When switching agents in a launcher draft (including when applying a template to
 clears choices the new agent cannot use and clears a permission equal to the previous agent's default so a default YOLO
 mode does not carry over to an agent whose default is Guarded. By contrast, the Templates editor treats each saved row
 as an explicit field that stays visible until the user changes or removes it (R-BKGDB, R-1V9GY), and
-`farhelm agent template edit` preserves unspecified fields (R-FVC4K, R-WVMVV).
+`farhelm agent template edit` keeps fields it was not told to change or clear (R-FVC4K, R-WVMVV) and refuses the edit
+when they do not fit the new agent type.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_switch_clears_what_the_new_agent_cannot_use_and_says_so,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval
 
 ### R-2456G: The danger banner
 

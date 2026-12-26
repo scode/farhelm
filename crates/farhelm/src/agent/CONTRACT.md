@@ -3,7 +3,7 @@ summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, lis
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
 implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
-implements_rules = ["R-X7A0R","R-06X43"]
+implements_rules = ["R-X7A0R","R-06X43","R-V8RAK"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -152,8 +152,9 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-9WBEC: Template writes take `farhelm agent create`'s edit flags; `--template` is parsed, hidden, only to be refused
   as a usage error.
 - R-8JK9F: `--key` and `--title-kind` take clap's possible values, so a refusal lists the choices.
-- R-2C6C4: A template edit sends only the fields given; an omitted name kind keeps the saved kind, a kind-only edit
-  merges with the saved template first, and a kind without a name after merging is refused (Base handling in detail).
+- R-2C6C4: A template edit sends only the fields given and the fields to clear. An omitted name kind keeps the saved
+  kind, a kind-only edit merges with the saved template first, and a kind without a name after merging is refused (Base
+  and clear handling in detail).
 - R-HD9FB: Each template write is relayed to the helm and waits for approval; on success stdout gets one line naming the
   template.
 - R-WB4DB: Template writes use the same initial prompt field as create and spawn, and the templates listing includes the
@@ -207,8 +208,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
   agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
-  refusals above, R-8TTK1 and the refusals R-6W088 lists (Cursor, old Grok, and a template edit's resume command without
-  a YOLO answer). A new retirement is a decision to surface (R-V6CP2).
+  refusals above, R-8TTK1 and the exceptions R-6W088 lists (Cursor, old Grok, a template edit's resume command without a
+  YOLO answer, and template writes that fail the save checks). A new retirement is a decision to surface (R-V6CP2).
 
 ## Rules
 
@@ -491,10 +492,13 @@ test:crates/farhelm/tests/agent_cli.rs::prompt_file_dash_does_not_wait_for_stdin
 
 Beyond R-62JFN (a template write's fields and `--host`): the verbs are
 `farhelm agent template create <name> [--cwd <dir>] [--title ...] [--title-kind base|fixed] [--host <name>] <launch flags>`,
-`farhelm agent template edit <name> ...` with the same flags, and `farhelm agent template delete <name>`.
+`farhelm agent template edit <name> ...` with the same flags plus `--no-quick-launch`, `--no-key`, `--clear-model`,
+`--clear-effort`, `--clear-permissions` and `--clear-prompt`, and `farhelm agent template delete <name>`.
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_template_create_sends_its_fields_and_refuses_template,
-test:crates/farhelm/tests/agent_cli.rs::template_edit_and_delete_send_their_verbs
+test:crates/farhelm/tests/agent_cli.rs::template_edit_and_delete_send_their_verbs,
+test:crates/farhelm/tests/agent_cli.rs::template_shortcut_only_edits_send_their_flags,
+test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with_setting_the_field
 
 ### R-9WBEC: No template from templates
 
@@ -509,13 +513,18 @@ enforced_by: test:crates/farhelm/src/main.rs::template_keys_and_title_kinds_are_
 
 ### R-2C6C4: What a template edit changes
 
-Beyond R-FVC4K (an edit sets only the given fields, and a resulting name kind without a name is refused): an explicit
-Base replaces a saved Fixed before the shared writer normalizes Base out, and the kind-only merge happens before shape
-validation, so it can use the existing name.
+Beyond R-FVC4K, an explicit Base replaces a saved Fixed before the shared writer normalizes Base out. The merge, clears
+included, happens before the shape and save checks, so a kind-only edit can use the existing name. A clear-only edit
+counts as a change. Setting and clearing the same field is refused by the CLI, before it reads a prompt file (R-GB5BP),
+and by the helm.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::template_name_kind_edits_preserve_omission_and_validate_the_merged_name,
-test:crates/farhelm/src/main.rs::template_title_kind_is_optional_and_scoped_to_template_writes
+test:crates/farhelm/src/main.rs::template_title_kind_is_optional_and_scoped_to_template_writes,
+test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with_setting_the_field,
+test:crates/farhelm/tests/agent_cli.rs::prompt_file_dash_does_not_wait_for_stdin_before_a_usage_error,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_refuse_setting_and_clearing_the_same_field
 
 ### R-HD9FB: Template writes wait for approval
 
@@ -661,6 +670,12 @@ An agent taught to choose Cursor or old Grok gets a refusal with a remedy, inclu
 in a template (R-6W088). An agent taught that only `--command` needs a YOLO answer gets a refusal that names the flags
 to add (R-HC4R4, R-6W088).
 
+An agent whose template write fails the save checks gets a refusal that names each field and how to fix or clear it
+(R-6W088). That includes `--permissions` for an agent type that always runs in YOLO mode, and `default` for a choice the
+agent type does not have, both accepted before.
+
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::the_manual_distinguishes_grok_launch_and_restart_choices,
 test:crates/farhelm/src/agent_instructions.rs::the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command,
-test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer, review
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval, review

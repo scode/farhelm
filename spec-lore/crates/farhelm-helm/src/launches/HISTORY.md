@@ -93,6 +93,9 @@ nothing here is a current rule.
 - 2026-12-26 (R-MDN9D): the `template-validation-and-stacking` plan left the store's shape check alone. Undo writes
   through the same route, so checking models and folders there would have made more stored templates require Delete
   permanently.
+- 2026-12-26 (R-MDN9D, R-QWZHF): under the `template-validation-and-stacking` plan even an agent's shortcut-only edit
+  must pass the value check before approval, since it saves the whole template. The store still accepts the previous
+  values so Undo can restore them.
 
 ## Composer and repository history
 

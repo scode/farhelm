@@ -112,9 +112,13 @@ parts; the GUI launcher's own rules are the launcher parts.
   `--template`); `--host` is stored as that host's install.
 - R-43G42: Template create stores the agent kind for any agent choice and the command kind for command choices;
   host/destination/name alone don't set a kind.
-- R-FVC4K: `agent template edit` sets only the given fields; a new name kind defaults to base and changes only as given;
-  a kind without a name is refused.
-- R-WVMVV: Agent template writes cannot unset a field; dropping one means deleting the template and creating it again.
+- R-FVC4K: `agent template edit` changes only the fields given or cleared (R-WVMVV), apart from save-time normalization
+  such as trimming a retained model ID (R-V8RAK). A new name kind defaults to base and changes only as given. A kind
+  without a name is refused.
+- R-WVMVV: An agent's template edit can remove only the model, effort, permissions and initial prompt, each with its own
+  `--clear-` flag. Dropping any other field means deleting the template and creating it again.
+- R-D3VJ6: An agent's template write that fails the save checks (R-V8RAK) is refused before any approval card, naming
+  every failing field and how to fix or clear it.
 - R-4BFBR: An edit that switches a template between agent-launch and command-launch is refused; delete and recreate
   instead.
 - R-HC4R4: A command line in a template write, or a nonblank resume command in a template edit, needs `--yolo` or
@@ -465,27 +469,47 @@ test:crates/farhelm-helm/src/agent_requests.rs::template_create_infers_kind_with
 
 ### R-FVC4K: Template edit
 
-`farhelm agent template edit <name>` takes the same flags as create. On edit, `--title` alone keeps the saved name kind,
-and `--title-kind` alone changes only the kind of an existing session name.
+`farhelm agent template edit <name>` takes the same flags as create, plus the shortcut clears (R-2AB7P) and the field
+clears (R-WVMVV). Setting and clearing the same field is refused. The save checks (R-V8RAK) trim even a model ID kept
+from the stored template. On edit, `--title` alone keeps the saved name kind, and `--title-kind` alone changes only the
+kind of an existing session name.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::template_name_kind_edits_preserve_omission_and_validate_the_merged_name,
-test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete
+test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_refuse_setting_and_clearing_the_same_field,
+test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with_setting_the_field
 
-### R-WVMVV: No unsetting a field
+### R-WVMVV: Fields an agent can remove
 
-The template is deleted with `farhelm agent template delete <name>`.
+The flags are `--clear-model`, `--clear-effort`, `--clear-permissions` (custom permission flags go with it) and
+`--clear-prompt`. The template is deleted with `farhelm agent template delete <name>`.
 
-Why: the templates listing withholds command text, so an agent cannot reproduce a template it did not write, and
-replacing the whole template would silently drop that text.
+These settings can stop fitting when the agent type changes. The templates listing withholds command text, so an agent
+cannot reproduce a template it did not write, and replacing the whole template would silently drop that text.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text, review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices,
+test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with_setting_the_field, review
+
+### R-D3VJ6: Check the whole template before asking for approval
+
+The checks judge the template the write would store, so an edit that changes only the agent type or a shortcut is
+refused while a stored setting does not fit. Nothing is dropped on the agent's behalf (R-8RFZD). A change of launch kind
+(R-4BFBR) or a retired agent type is refused first, on its own. The store's shape check (R-MDN9D) runs only once the
+save checks pass, since it stops at its first problem.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval, review
 
 ### R-4BFBR: No switching launch kind by edit
 
 Why: a template mixing the two could never apply.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind, review
 
 ### R-HC4R4: A command line needs a YOLO assertion
 

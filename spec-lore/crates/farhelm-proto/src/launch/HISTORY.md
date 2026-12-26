@@ -68,3 +68,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   blank model ID or one with whitespace cannot work. The `template-validation-and-stacking` plan gave saves their own
   check so the app can catch that without preventing a stored template from moving with the user's configuration or
   coming back through Undo.
+- 2026-12-26 (R-5EZHH, R-A2R2Q): the `template-validation-and-stacking` plan put agent writes through the same value
+  check. Returning every issue lets the editor mark individual rows and the helm name every remedy in one reply, even
+  when the template leaves the agent type open.

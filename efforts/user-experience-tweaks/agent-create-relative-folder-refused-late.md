@@ -18,8 +18,7 @@ the create. The supervisor refuses it in `ensure_cwd_usable`
 workspace trust reads the folder before the card (`agent_requests.rs:2262-2272`), but trust is off by default.
 
 Fix: refuse a folder that starts with neither `/` nor `~` in the command or before the card, and say "give the full path
-of the folder on the target host, or one that starts with ~". The template write in `template-saves-relative-folder.md`
-needs the same check.
+of the folder on the target host, or one that starts with ~".
 
 Suggested bucket: `other`, because it costs one wasted approval and nothing is lost.
 

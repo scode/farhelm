@@ -531,17 +531,23 @@ enum AgentCmd {
 const HYPHEN_VALUE_HELP: &str = "A value starting with - is joined to its option with =, as in \
      --option=-value. A positional one goes last, after --.";
 
-/// `farhelm agent template`'s verbs: an agent's template writes, each shown to
-/// the user on an approval card with the whole resulting template, command
-/// text included (R-Z7K9Q).
+/// Both verbs check the result, including settings an edit leaves alone.
+const TEMPLATE_SAVE_HELP: &str = "Before asking for approval, Farhelm checks the whole template. \
+    If it names an agent type, that type must offer the model, effort, permissions and initial \
+    prompt you save. Even a reset to default needs a supported setting. For a built-in agent, \
+    you cannot use a current model offered only by other agents. Farhelm trims model IDs and \
+    refuses empty IDs or whitespace within them.";
+
+/// The CLI sends the patch the helm uses to build an edit card (R-Z7K9Q).
 ///
-/// The fields are `farhelm agent create`'s flags, minus `--template`: a
-/// template built from other templates would copy their withheld command text
-/// into one the agent wrote, so the CLI refuses it rather than resolving it.
+/// A template built from other templates would copy their withheld command
+/// text into one the agent wrote. The CLI refuses `--template` for that reason.
+/// Edits have separate flags for removals (R-WVMVV). Setting a field to
+/// `default` still makes the template override an earlier choice.
 #[derive(Subcommand)]
 enum TemplateCmd {
     /// Create a launch template; refused if the name is taken.
-    #[command(after_help = HYPHEN_VALUE_HELP)]
+    #[command(after_help = format!("{TEMPLATE_SAVE_HELP}\n\n{HYPHEN_VALUE_HELP}"))]
     Create {
         /// The new template's name.
         name: String,
@@ -554,13 +560,25 @@ enum TemplateCmd {
         #[arg(long, value_name = "DIGIT", value_parser = TEMPLATE_KEYS)]
         key: Option<String>,
     },
-    /// Set the given fields on an existing template; others stay as they are.
-    #[command(after_help = HYPHEN_VALUE_HELP)]
+    /// Set or clear fields on an existing template. Other settings stay in the template.
+    #[command(after_help = format!("{TEMPLATE_SAVE_HELP}\n\n{HYPHEN_VALUE_HELP}"))]
     Edit {
         /// The template to change.
         name: String,
         #[command(flatten)]
         fields: TemplateFieldFlags,
+        /// Remove the saved model, including any reset to default.
+        #[arg(long, conflicts_with = "model")]
+        clear_model: bool,
+        /// Remove the saved effort, including any reset to default.
+        #[arg(long, conflicts_with = "effort")]
+        clear_effort: bool,
+        /// Remove the permission mode and any custom permission flags.
+        #[arg(long, conflicts_with = "permissions")]
+        clear_permissions: bool,
+        /// Remove the initial prompt. Conflicts with --prompt and --prompt-file.
+        #[arg(long, conflicts_with_all = ["prompt", "prompt_file"])]
+        clear_prompt: bool,
         /// Move the ⚡ quick-launch mark to this template.
         #[arg(long, conflicts_with = "no_quick_launch")]
         quick_launch: bool,
@@ -664,7 +682,7 @@ fn host_color_parser()
 /// hidden field of the same name refuses it ([`TemplateCmd`]).
 #[derive(clap::Args)]
 struct TemplateFieldFlags {
-    /// Folder sessions launched from the template start in, on their host.
+    /// Starting folder on the target host. Use an absolute path, ~ or ~/path.
     #[arg(long, value_name = "DIR")]
     cwd: Option<String>,
     /// Create a fresh managed checkout of this GitHub repository when applying the template.
@@ -1040,11 +1058,7 @@ fn parse_effort(value: &str) -> Result<Choice<farhelm_proto::LaunchEffortValue>,
         .map_err(|error| error.to_string())
 }
 
-/// Parse explicit permissions without advertising the older `default` alias.
-///
-/// The alias still means request omission, so existing callers keep the
-/// harness's admission default (guarded where offered, YOLO for Goose,
-/// Pi and OpenCode).
+/// An explicit default resets a saved choice. Keep it distinct from an omitted flag when building the patch.
 fn parse_permissions(value: &str) -> Result<Choice<farhelm_proto::LaunchPermission>, String> {
     if value == "custom" {
         return Err(
@@ -1149,8 +1163,8 @@ struct LaunchEditFlags {
     #[arg(long, value_name = "LEVEL", value_parser = parse_effort)]
     effort: Option<Choice<farhelm_proto::LaunchEffortValue>>,
     /// Permission mode for an agent launch (guarded, yolo, approve,
-    /// smart_approve, chat), where supported. `default` remains an alias for
-    /// omission; agents that offer guarded default to it, while Goose, Pi
+    /// smart_approve, chat), where supported. `default` resets the choice.
+    /// Agents that offer guarded default to it, while Goose, Pi
     /// and OpenCode default to YOLO.
     #[arg(long, value_name = "MODE", value_parser = parse_permissions)]
     permissions: Option<Choice<farhelm_proto::LaunchPermission>>,
@@ -2610,9 +2624,8 @@ fn run_supervisor(
     farhelm_supervisor::service::run(state_dir, startup, tether)
 }
 
-/// `farhelm agent template create|edit|delete`: one relayed request, which
-/// waits for the user's approval, and one confirmation line on stdout naming
-/// the template, as the lifecycle verbs confirm on stdout.
+/// Send one template request and print one confirmation on success. The helm
+/// merges edits, checks the result and handles any approval before replying.
 fn run_template_write(command: &TemplateCmd) -> anyhow::Result<()> {
     let (verb, done) = match command {
         TemplateCmd::Create {
@@ -2635,6 +2648,10 @@ fn run_template_write(command: &TemplateCmd) -> anyhow::Result<()> {
         TemplateCmd::Edit {
             name,
             fields,
+            clear_model,
+            clear_effort,
+            clear_permissions,
+            clear_prompt,
             quick_launch,
             no_quick_launch,
             key,
@@ -2643,6 +2660,12 @@ fn run_template_write(command: &TemplateCmd) -> anyhow::Result<()> {
             farhelm_proto::AgentVerb::TemplateEdit {
                 name: name.clone(),
                 fields: fields.fields(),
+                clear: farhelm_proto::TemplateFieldClear {
+                    model: *clear_model,
+                    effort: *clear_effort,
+                    permissions: *clear_permissions,
+                    prompt: *clear_prompt,
+                },
                 host: fields.host.clone(),
                 shortcuts: farhelm_proto::TemplateShortcutEdit {
                     quick_launch: if *quick_launch {
@@ -4944,6 +4967,32 @@ mod tests {
             .to_string();
         assert!(help.contains("--inherit-agent"), "premise: {help}");
         assert!(!help.contains("--parent"), "{help}");
+    }
+
+    /// Only an edit can remove a saved field. Even a reset sets the field,
+    /// so clap must reject it alongside a clear before reading a prompt.
+    #[farhelm_testtrace::test]
+    fn template_clears_are_edit_only_and_conflict_with_setting_the_field() {
+        use clap::error::ErrorKind;
+        for (set, value, clear) in [
+            ("--model", "default", "--clear-model"),
+            ("--effort", "high", "--clear-effort"),
+            ("--permissions", "guarded", "--clear-permissions"),
+            ("--prompt", "hello", "--clear-prompt"),
+            ("--prompt-file", "-", "--clear-prompt"),
+        ] {
+            let error = Cli::try_parse_from([
+                "farhelm", "agent", "template", "edit", "t", set, value, clear,
+            ])
+            .err()
+            .unwrap_or_else(|| panic!("{set} and {clear} parsed together"));
+            assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{error}");
+
+            let error = Cli::try_parse_from(["farhelm", "agent", "template", "create", "t", clear])
+                .err()
+                .unwrap_or_else(|| panic!("create accepted {clear}"));
+            assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{error}");
+        }
     }
 
     /// Spec: `--key` takes one of the ten digits and `--title-kind` one of `base` and `fixed`, refused otherwise as an

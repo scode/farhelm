@@ -97,10 +97,10 @@ template commands are in the agent CLI parts.
 
 **What a template save accepts**
 
-- R-V8RAK: Saving a template in the app trims its model ID and refuses settings its agent type does not offer, a current
-  catalog model only other agents offer (cases in detail), a blank model ID or one with whitespace, and any folder other
-  than an absolute path, `~` or a path under `~/`. Templates already stored with such values stay usable for export,
-  import, repair and Delete with Undo.
+- R-V8RAK: Saving a template in the app or by an agent trims its model ID and refuses settings its agent type does not
+  offer, a current catalog model only other agents offer (cases in detail), a blank model ID or one with whitespace, and
+  any folder other than an absolute path, `~` or a path under `~/`. Templates already stored with such values stay
+  usable for export, import, repair and Delete with Undo.
 - R-MHSFN: Template session names, launch commands and resume commands cannot contain control or invisible formatting
   characters (variation selectors are allowed; detail); saving one is refused from GUI, CLI or agent.
 - R-GAE06: A template saved before the character rule still launches, but saving any change to it is refused until those
@@ -495,16 +495,17 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_refuses_a_taken_n
 
 ### R-NNAQK: Delete permanently
 
-For a stored template that fails the store's shape check (R-95N90, the editor's further checks do not count), the
-control says "Delete permanently" before deletion and no undo is offered. A click on "Delete permanently" never offers
-undo, and a click on plain "Delete" always does, even if the stored copy changed in between: a press never carries out a
-kind whose label the user did not see. Delete removes the named template at whatever revision is currently stored.
+For a stored template that fails the store's shape check (R-95N90), the control says "Delete permanently" before
+deletion and no undo is offered. The extra checks on saves in the editor and by agents (R-V8RAK) do not count. A click
+on "Delete permanently" never offers undo, and a click on plain "Delete" always does, even if the stored copy changed in
+between: a press never carries out a kind whose label the user did not see. Delete removes the named template at
+whatever revision is currently stored.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_only_the_editor_refuses_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_with_bad_save_values_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
-test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo, review
 
 ### R-V8RAK: Agent settings and folders on save
 
@@ -532,7 +533,10 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_as_template_uses_a
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_retired_agent_precedes_mode_and_wrapper_refusals,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_custom_model_with_spaces_gets_the_field_remedy_on_save,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_with_bad_save_values_is_deleted_with_undo,
-test:crates/farhelm-helm/src/store/config_bundle.rs::every_grandfathered_template_shape_survives_a_move
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_grandfathered_template_shape_survives_a_move,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices
 
 ### R-MHSFN: No control or invisible formatting characters
 

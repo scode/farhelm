@@ -260,12 +260,12 @@ reason = "81 rule summaries come to 12.0 KB, over the 5.0 KB summary cap for a p
 [[allowance]]
 file = "CONTRACT/agent-cli-launch.md"
 kind = "size"
-reason = "70 rules, one per reviewable promise, across launch flags, keyed retries, prompts, template writes and host requests; 32.8 KB, over the 25 KB part budget"
+reason = "72 rules, one per reviewable promise, across launch flags, keyed retries, prompts, template writes and host requests. At 38.4 KB the part exceeds the 25 KB budget."
 
 [[allowance]]
 file = "CONTRACT/agent-cli-launch.md"
 kind = "summary"
-reason = "70 rule summaries come to 10.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "72 rule summaries come to 11.5 KB, over the 5.0 KB summary cap for a product part. Left for summary maintenance."
 
 [[allowance]]
 file = "CONTRACT/app-updates.md"
@@ -600,7 +600,7 @@ reason = "34 rule summaries come to 5.6 KB, over the 5.0 KB summary cap for a pr
 [[allowance]]
 file = "CONTRACT/templates.md"
 kind = "size"
-reason = "46 rules, one per reviewable promise. At 38.9 KB the part exceeds the 25.0 KB budget it crossed when R-FFS9P named every editor text field and the custom model and effort save refusals (2026-12-13). The promises stay separate for review."
+reason = "46 rules, one per reviewable promise. At 39.3 KB the part exceeds the 25.0 KB budget it crossed when R-FFS9P named every editor text field and the custom model and effort save refusals (2026-12-13). The promises stay separate for review."
 
 [[allowance]]
 file = "CONTRACT/templates.md"

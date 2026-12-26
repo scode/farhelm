@@ -158,7 +158,7 @@ use farhelm_proto::approvals::{
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::{
     AgentHost, AgentOutcome, AgentReply, AgentSession, AgentVerb, ErrorKind, HostAliasEdit,
-    SessionStatus, TemplateKeyEdit, TemplateShortcutEdit,
+    SessionStatus, TemplateFieldClear, TemplateKeyEdit, TemplateShortcutEdit,
 };
 use tracing::info;
 
@@ -851,12 +851,14 @@ impl AgentRequestHandler for HelmAgentRequests {
                         fields,
                         host: host.map(NonEmptyString::into_string),
                         shortcuts,
+                        clear: Default::default(),
                         create: true,
                     },
                 )
                 .await
             }
             ParsedAgentVerb::TemplateEdit {
+                clear,
                 name,
                 fields,
                 host,
@@ -871,6 +873,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         fields,
                         host: host.map(NonEmptyString::into_string),
                         shortcuts,
+                        clear,
                         create: false,
                     },
                 )
@@ -1280,6 +1283,7 @@ enum ParsedAgentVerb {
         shortcuts: TemplateShortcutEdit,
     },
     TemplateEdit {
+        clear: TemplateFieldClear,
         name: NonEmptyString,
         fields: farhelm_proto::launcher::TemplateFields,
         host: Option<NonEmptyString>,
@@ -1585,6 +1589,7 @@ impl ParsedAgentVerb {
                 }
             }
             AgentVerb::TemplateEdit {
+                clear,
                 name,
                 fields,
                 host,
@@ -1593,6 +1598,7 @@ impl ParsedAgentVerb {
                 let name = NonEmptyString::required(Some(name), "the template name")?;
                 let host = optional_host(host)?;
                 Self::TemplateEdit {
+                    clear,
                     name,
                     fields,
                     host,
@@ -3359,6 +3365,9 @@ async fn dispatch_agent_create(
 
 /// One `template create` or `template edit`, moved out of [`AgentVerb`].
 struct TemplateWrite {
+    /// An edit can remove a setting (R-WVMVV). Creates always leave
+    /// this empty, since there's no saved value to remove.
+    clear: TemplateFieldClear,
     name: String,
     fields: farhelm_proto::launcher::TemplateFields,
     /// The host to pin the template to, by display name.
@@ -3472,10 +3481,10 @@ fn apply_template_shortcuts(
 /// The host is named by display name and written as that host's recorded
 /// install identity, which is how every template names a host; a `host` field
 /// in the request itself is refused, so an agent cannot pin a template to an
-/// install the helm did not resolve. An edit sets only the fields it is given
-/// (R-WVMVV: no way to unset one). The template is read again after the
-/// approval, and a write whose template changed during the wait is refused
-/// rather than applied over a change the card did not show.
+/// install the helm did not resolve. Validate the whole result of an edit
+/// (R-WVMVV), even one changing only a shortcut. Keep the raw stored fields
+/// for the comparison after approval so that a concurrent edit invalidates
+/// the card even if it made the same repair.
 async fn write_template_for_agent(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -3483,6 +3492,7 @@ async fn write_template_for_agent(
     write: TemplateWrite,
 ) -> anyhow::Result<AgentReply> {
     let TemplateWrite {
+        clear,
         name,
         mut fields,
         host,
@@ -3509,10 +3519,29 @@ async fn write_template_for_agent(
         && fields == farhelm_proto::launcher::TemplateFields::default()
         && host.is_none()
         && shortcuts.is_empty()
+        && clear.is_empty()
     {
         return Err(crate::sessions::invalid_request(
-            "give at least one field to change".to_string(),
+            "give at least one field to change or clear".to_string(),
         ));
+    }
+    // A reset (--model default, for example) still sets a field. Enforce
+    // the CLI's conflicts here too, since a request can bypass clap.
+    for (remove, set, field) in [
+        (clear.model, fields.model.is_some(), "model"),
+        (clear.effort, fields.effort.is_some(), "effort"),
+        (
+            clear.permissions,
+            fields.permissions.is_some() || fields.permission_flags.is_some(),
+            "permissions",
+        ),
+        (clear.prompt, fields.prompt.is_some(), "prompt"),
+    ] {
+        if remove && set {
+            return Err(crate::sessions::invalid_request(format!(
+                "choose either --{field} or --clear-{field}"
+            )));
+        }
     }
     // A template's stored YOLO answer was given about the command lines it had
     // then, so a write that gives a new command line needs an answer of its
@@ -3569,7 +3598,7 @@ async fn write_template_for_agent(
         }
     }
     let before = find_template(state, &name).await?;
-    let template = match (&before, create) {
+    let mut template = match (&before, create) {
         (Some(_), true) => {
             return Err(anyhow::Error::new(crate::SupervisorError::helm(
                 ErrorKind::Conflict,
@@ -3585,18 +3614,58 @@ async fn write_template_for_agent(
             fields: with_launch_kind(fields),
         },
         (Some(existing), false) => {
-            // The merge would let `--command`'s kind replace the stored one;
-            // a template that says which kind it is keeps saying so.
-            if matches!((existing.fields.kind, fields.kind), (Some(was), Some(now)) if was != now) {
+            use farhelm_proto::launcher::LauncherKind;
+
+            // Check the old choices before a clear can erase the only
+            // evidence of a legacy template's launch kind (R-4BFBR).
+            // A command template that already has stray agent settings
+            // can still be repaired by removing them.
+            let old = &existing.fields;
+            let adds_command =
+                fields.sets_command_fields() || fields.kind == Some(LauncherKind::Command);
+            let agent_choices = old.sets_agent_only_fields()
+                && old.kind.or(old.implied_kind()) == Some(LauncherKind::Agent);
+            if matches!((old.kind, fields.kind), (Some(was), Some(now)) if was != now)
+                || (adds_command && agent_choices)
+            {
                 return Err(changes_launch_kind(&name));
             }
             farhelm_proto::launcher::LaunchTemplate {
                 name,
-                fields: merge_template_fields(existing.fields.clone(), fields),
+                fields: merge_template_fields(old.clone(), fields, clear),
             }
         }
     };
+    template.fields.trim_model();
     if mixes_launch_kinds(&template.fields) {
+        // An old command template can have stray agent settings. Its
+        // command is hidden from the agent (R-W5QJT), so point to the
+        // repair that preserves it when the edit can clear every leftover.
+        let fields = &template.fields;
+        if before
+            .as_ref()
+            .is_some_and(|old| mixes_launch_kinds(&old.fields))
+            && fields.kind != Some(farhelm_proto::launcher::LauncherKind::Agent)
+            && fields.wrapper_prefix.is_none()
+            && fields.container.is_none()
+        {
+            let flags = [
+                (fields.model.is_some(), "--clear-model"),
+                (fields.effort.is_some(), "--clear-effort"),
+                (
+                    fields.permissions.is_some() || fields.permission_flags.is_some(),
+                    "--clear-permissions",
+                ),
+                (fields.prompt.is_some(), "--clear-prompt"),
+            ]
+            .into_iter()
+            .filter_map(|(set, flag)| set.then_some(flag))
+            .collect::<Vec<_>>();
+            return Err(crate::sessions::invalid_request(format!(
+                "A command template cannot keep agent-only settings. Remove them with {}",
+                flags.join(" ")
+            )));
+        }
         return Err(changes_launch_kind(&template.name));
     }
     // Even --no-quick-launch writes the merged template. An agent edit
@@ -3619,6 +3688,18 @@ async fn write_template_for_agent(
              resume command; a template meant only for stacking can keep them.",
             agent.display_name()
         )));
+    }
+    // Shape stops at its first error, which can itself be a model or
+    // effort error. Give the agent every remedy together first.
+    let catalog = crate::launches::launcher_catalog();
+    let issues =
+        farhelm_proto::launcher::check_template_save_values(&template.fields, Some(&catalog));
+    if !issues.is_empty() {
+        let remedies = issues
+            .into_iter()
+            .map(|issue| template_save_remedy(issue, create, &template.fields, &catalog))
+            .collect::<Vec<_>>();
+        return Err(crate::sessions::invalid_request(remedies.join(". ")));
     }
     farhelm_proto::launcher::check_template_shape(&template)
         .map_err(crate::sessions::invalid_request)?;
@@ -4035,14 +4116,89 @@ fn with_launch_kind(
     fields
 }
 
+/// Give a remedy the requesting verb accepts, without echoing stored
+/// text. Omitting a flag on edit would keep the incompatible choice.
+/// Use the merged template and the validator's catalog for suggestions
+/// so the listed efforts work for the model the template would keep.
+fn template_save_remedy(
+    issue: farhelm_proto::launcher::TemplateSaveIssue,
+    create: bool,
+    fields: &farhelm_proto::launcher::TemplateFields,
+    catalog: &[farhelm_proto::launcher::LaunchCatalogModel],
+) -> String {
+    use farhelm_proto::launcher::TemplateSaveIssue::*;
+    let remove = |field: &str| {
+        if create {
+            format!("omit --{field}")
+        } else {
+            format!("use --clear-{field}")
+        }
+    };
+    let unavailable = |field: &str| {
+        format!(
+            "This agent type has no --{field} option. Change --agent or {}",
+            remove(field)
+        )
+    };
+    let replace =
+        |field: &str, reason: &str| format!("For --{field}, {reason}. Otherwise {}", remove(field));
+    match issue {
+        ModelNotOffered => unavailable("model"),
+        BlankModel => replace("model", "give a nonblank model ID"),
+        ModelWhitespace => replace("model", "give a model ID without whitespace"),
+        OtherAgentsModel(owner) => {
+            let why = match owner {
+                Some(agent) => format!("Only {} offers this model", agent.display_name()),
+                None => "Only other agents offer this model".to_string(),
+            };
+            format!(
+                "{why}. {}",
+                replace("model", "choose a model for this agent type")
+            )
+        }
+        InvalidCustomModel(reason) => replace("model", reason),
+        EffortNotOffered => unavailable("effort"),
+        UnsupportedEffort => {
+            let model = fields.model.as_ref().and_then(Option::as_deref);
+            let choices = fields
+                .agent
+                .map(|agent| farhelm_proto::launcher::compatible_efforts(agent, model, catalog))
+                .unwrap_or_default();
+            if choices.is_empty() {
+                format!(
+                    "This model has no --effort setting. Change --model or {}",
+                    remove("effort")
+                )
+            } else {
+                let words = choices
+                    .into_iter()
+                    .map(farhelm_proto::LaunchEffort::as_cli_arg)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                replace("effort", &format!("choose one of {words}"))
+            }
+        }
+        InvalidCustomEffort(reason) => replace("effort", reason),
+        PermissionsNotOffered => unavailable("permissions"),
+        UnsupportedPermissions => replace("permissions", "choose a mode this agent type offers"),
+        PromptNotOffered => unavailable("prompt"),
+        EmptyFolder => {
+            "The folder path is empty. Give --cwd an absolute path, ~, or a path starting with ~/"
+                .into()
+        }
+        NamedHome => {
+            "--cwd does not support ~user. Use an absolute path, ~, or a path starting with ~/"
+                .into()
+        }
+        RelativeFolder => "Start --cwd with / or ~/, or use ~ for the home folder".into(),
+    }
+}
+
 /// Whether `fields` holds choices only an agent launch takes beside choices
 /// only a command launch takes (or a kind that contradicts either).
 ///
-/// Such a template can never apply (`launcher::apply_template` refuses the
-/// side that does not match the kind), and an agent cannot repair one: an
-/// edit cannot unset a field, and an edit's flags never write the agent kind. Only
-/// the agent verbs' own merge can produce one, so it is refused there
-/// (R-4BFBR); the GUI's editor stores shape only.
+/// Such a template can never apply. Judge the merged result here so
+/// an edit can repair a stored mix using the clears in R-WVMVV.
 fn mixes_launch_kinds(fields: &farhelm_proto::launcher::TemplateFields) -> bool {
     use farhelm_proto::launcher::LauncherKind;
     let agent_side = fields.kind == Some(LauncherKind::Agent) || fields.sets_agent_only_fields();
@@ -4050,15 +4206,27 @@ fn mixes_launch_kinds(fields: &farhelm_proto::launcher::TemplateFields) -> bool 
     agent_side && command_side
 }
 
-/// `existing` with every field `edits` sets replaced, and every other field
-/// left as it was. `None` in `edits` means "not given", never "unset": an
-/// edit has no way to remove a field (R-WVMVV). Retired trust is always dropped
-/// from the outgoing definition; callers retain the raw old fields separately
-/// as the approval's compare-and-swap precondition.
+/// An omitted edit keeps the stored choice unless explicitly cleared
+/// (R-WVMVV). A reset like `Some(None)` must survive as a choice of its
+/// own when the template is stacked. Retired trust always drops out.
 fn merge_template_fields(
-    existing: farhelm_proto::launcher::TemplateFields,
+    mut existing: farhelm_proto::launcher::TemplateFields,
     edits: farhelm_proto::launcher::TemplateFields,
+    clear: TemplateFieldClear,
 ) -> farhelm_proto::launcher::TemplateFields {
+    if clear.model {
+        existing.model = None;
+    }
+    if clear.effort {
+        existing.effort = None;
+    }
+    if clear.permissions {
+        existing.permissions = None;
+        existing.permission_flags = None;
+    }
+    if clear.prompt {
+        existing.prompt = None;
+    }
     let farhelm_proto::launcher::TemplateFields {
         prompt,
         kind,
@@ -5681,6 +5849,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     name: "name".into(),
                     fields: Default::default(),
                     host: Some(String::new()),
@@ -9808,13 +9977,13 @@ mod tests {
 
     /// Spec: the request digest covers the request as the agent sent it and
     /// nothing else. For a create: the `--host` name, the template list (in
-    /// order), the flags (a sample here: title, folder, and a reset to the
+    /// order), the flags (including model whitespace, title, folder and a reset to the
     /// default), a one-time conversation, and whether it is a spawn. For a clone:
     /// the source, the host name, and each override, an absent override
     /// distinct from one that names a value. A create and a clone never
-    /// share a digest, and an inheriting spawn sends none. One request of
-    /// each kind is pinned to its encoding, because the shape is frozen; the
-    /// create's always-null `parent` is part of it.
+    /// share a digest, and an inheriting spawn sends none. The pinned
+    /// encodings include a create's always-null `parent` and a model ID
+    /// that a template save would trim.
     ///
     /// Why: each field the digest missed would let a reused key for a
     /// different request replay the first session, and each field it wrongly
@@ -9839,6 +10008,19 @@ mod tests {
                 .expect("a create has a digest")
         };
         let base = fingerprint(&create(Some("a"), &["x", "y"], TemplateFields::default()));
+        // Session creates share TemplateFields with template writes, but
+        // their frozen digest still covers the exact model the agent sent.
+        assert_eq!(
+            fingerprint(&create(
+                Some("a"),
+                &[],
+                TemplateFields {
+                    model: Some(Some(" custom ".into())),
+                    ..Default::default()
+                }
+            )),
+            "c5cb5304596d2ecd993122feb0a46a4766c91eea0c69188540ae57a8db0fd982"
+        );
         assert_eq!(base.len(), 64);
         assert_eq!(
             base,
@@ -12135,6 +12317,7 @@ mod tests {
             (
                 "asker",
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     name: "old".into(),
                     fields: Default::default(),
                     shortcuts: TemplateShortcutEdit {
@@ -12230,6 +12413,7 @@ mod tests {
         let _gui = h.manager.ui_seat().hold();
         let handler = HelmAgentRequests::for_state(&h.state);
         let verb = AgentVerb::TemplateEdit {
+            clear: Default::default(),
             name: "old".into(),
             fields: Default::default(),
             host: None,
@@ -15253,6 +15437,7 @@ mod tests {
                     name: Some("review".into()),
                     ..legacy
                 },
+                Default::default(),
             );
             assert_eq!(edited.workspace_trust, None);
             assert_eq!(edited.name.as_deref(), Some("review"));
@@ -15334,6 +15519,7 @@ mod tests {
                     origin,
                     "local-live",
                     AgentVerb::TemplateEdit {
+                        clear: Default::default(),
                         shortcuts: Default::default(),
                         name: name.into(),
                         host: None,
@@ -15356,6 +15542,507 @@ mod tests {
         }
     }
 
+    /// Remove the fixture's standing grant so a valid write would ask.
+    /// Each request helper holds the window seat for its whole request.
+    async fn template_fleet() -> (Harness, AgentOrigin) {
+        let (h, local, _remote) = two_host_fleet().await;
+        assert!(
+            h.store
+                .set_commands_without_asking(local, false)
+                .await
+                .unwrap()
+        );
+        let origin = origin_of(&h, local);
+        (h, origin)
+    }
+
+    /// Require one refusal with every expected remedy and no approval or
+    /// store change. Nobody answers a card here, so bound the wait too.
+    async fn refused_template_write(
+        h: &Harness,
+        origin: AgentOrigin,
+        verb: AgentVerb,
+        expected: &[&str],
+    ) -> String {
+        let _gui = h.state.manager.ui_seat().hold();
+        let before = h.store.launch_templates().await.unwrap();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            handler.handle(origin, "local-live", verb),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "write did not finish, cards: {:?}",
+                h.state.approvals.list()
+            )
+        });
+        assert!(h.state.approvals.list().is_empty());
+        assert_eq!(h.store.launch_templates().await.unwrap(), before);
+        let AgentOutcome::Err {
+            kind: ErrorKind::InvalidRequest,
+            message,
+        } = outcome
+        else {
+            panic!("expected an invalid template refusal, got {outcome:?}");
+        };
+        for &part in expected {
+            assert!(message.contains(part), "missing {part:?} in {message}");
+        }
+        message
+    }
+
+    /// Require the card and the subsequent write to agree on the whole
+    /// result, including any saved fields the request left alone.
+    async fn approve_template_write(
+        h: &Harness,
+        origin: AgentOrigin,
+        verb: AgentVerb,
+        expected: farhelm_proto::launcher::TemplateFields,
+    ) {
+        let _gui = h.state.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let mut task =
+            tokio::spawn(async move { handler.handle(origin, "local-live", verb).await });
+        let card = await_card_or_outcome(h, &mut task).await;
+        let ApprovalAction::TemplateWrite { fields, name, .. } = card.action else {
+            panic!("expected a template write card, got {:?}", card.action);
+        };
+        assert_eq!(fields, expected);
+        assert_eq!(
+            answer_card(h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let outcome = task.await.unwrap();
+        assert!(
+            matches!(
+                outcome,
+                AgentOutcome::Ok {
+                    reply: AgentReply::TemplateWritten { .. }
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            find_template(&h.state, &name)
+                .await
+                .unwrap()
+                .unwrap()
+                .fields,
+            expected
+        );
+    }
+
+    /// A field edit with no shortcut or host changes, so any change on
+    /// the approval card must come from the fields or their clears.
+    fn edit_template(
+        name: &str,
+        fields: farhelm_proto::launcher::TemplateFields,
+        clear: TemplateFieldClear,
+    ) -> AgentVerb {
+        AgentVerb::TemplateEdit {
+            name: name.into(),
+            fields,
+            clear,
+            shortcuts: Default::default(),
+            host: None,
+        }
+    }
+
+    /// A create must explain all incompatible choices before asking the
+    /// user. A mistyped effort should get the choices for that model,
+    /// since the CLI accepts free text for custom agents.
+    /// Only edits can clear fields. Partial templates and unknown
+    /// model IDs remain useful for stacking and must still save.
+    #[farhelm_testtrace::test]
+    async fn agent_template_creates_report_all_bad_values_before_approval() {
+        use farhelm_proto::launcher::{LauncherKind, TemplateDestination::Folder, TemplateFields};
+        use farhelm_proto::{LaunchHarness, LaunchPermission};
+        let (h, origin) = template_fleet().await;
+        let create = |fields| AgentVerb::TemplateCreate {
+            name: "new".into(),
+            fields,
+            shortcuts: Default::default(),
+            host: None,
+        };
+        let shell = TemplateFields {
+            agent: Some(LaunchHarness::Bash),
+            model: Some(None),
+            effort: Some(None),
+            permissions: Some(None),
+            prompt: Some("review".into()),
+            destination: Some(Folder(".".into())),
+            ..Default::default()
+        };
+        let message = refused_template_write(
+            &h,
+            origin,
+            create(shell),
+            &[
+                "omit --model",
+                "omit --effort",
+                "omit --permissions",
+                "omit --prompt",
+                "--cwd",
+                "~/",
+            ],
+        )
+        .await;
+        assert!(!message.contains("--clear-"), "{message}");
+        let typo = TemplateFields {
+            agent: Some(LaunchHarness::Codex),
+            model: Some(Some("gpt-6.2-sol".into())),
+            effort: Some(Some(farhelm_proto::LaunchEffortValue::Custom("hgh".into()))),
+            ..Default::default()
+        };
+        refused_template_write(
+            &h,
+            origin,
+            create(typo),
+            &["low, medium, high. Otherwise omit --effort"],
+        )
+        .await;
+        for (agent, mode) in [
+            (LaunchHarness::Pi, LaunchPermission::Yolo),
+            (LaunchHarness::Codex, LaunchPermission::Chat),
+        ] {
+            let fields = TemplateFields {
+                agent: Some(agent),
+                permissions: Some(Some(mode)),
+                ..Default::default()
+            };
+            refused_template_write(&h, origin, create(fields), &["omit --permissions"]).await;
+        }
+        for (agent, model, why) in [
+            (Some(LaunchHarness::Claude), " gpt-6.2-sol ", "Codex"),
+            (None, "two words", "whitespace"),
+            (None, "  ", "nonblank"),
+        ] {
+            let fields = TemplateFields {
+                agent,
+                model: Some(Some(model.into())),
+                ..Default::default()
+            };
+            refused_template_write(&h, origin, create(fields), &["omit --model", why]).await;
+        }
+        for (path, why) in [
+            ("work", "~/"),
+            ("~user/work", "does not support ~user"),
+            ("", "empty"),
+        ] {
+            let fields = TemplateFields {
+                destination: Some(Folder(path.into())),
+                ..Default::default()
+            };
+            refused_template_write(&h, origin, create(fields), &["--cwd", why]).await;
+        }
+        let partial = TemplateFields {
+            model: Some(Some(" future-id ".into())),
+            ..Default::default()
+        };
+        approve_template_write(
+            &h,
+            origin,
+            create(partial),
+            TemplateFields {
+                kind: Some(LauncherKind::Agent),
+                model: Some(Some("future-id".into())),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    /// A shortcut edit still writes the whole template. A switch to or
+    /// from a registered agent must name every retained choice that no
+    /// longer fits, even when the shape check would stop at the first.
+    #[farhelm_testtrace::test]
+    async fn agent_template_edits_check_retained_fields_before_approval() {
+        use farhelm_proto::launcher::{TemplateDestination::Folder, TemplateFields};
+        use farhelm_proto::{LaunchEffortValue, LaunchHarness};
+        let (h, origin) = template_fleet().await;
+        let registration = crate::custom_agents::create(
+            axum::extract::State(h.state.clone()),
+            axum::Json(farhelm_proto::custom_agents::CustomAgent {
+                id: "review-code".into(),
+                display_name: "Review Code".into(),
+                command: "review-code-wrapper".into(),
+                supports_resumption: true,
+                supports_reporting: false,
+            }),
+        )
+        .await;
+        assert_eq!(registration.status(), axum::http::StatusCode::CREATED);
+        let custom = TemplateFields {
+            agent: Some(LaunchHarness::Custom),
+            custom_agent: Some(Some("review-code".into())),
+            ..Default::default()
+        };
+        put_template(
+            &h,
+            "legacy",
+            TemplateFields {
+                effort: Some(Some(LaunchEffortValue::Custom("long_run".into()))),
+                model: Some(Some("model".into())),
+                destination: Some(Folder("relative".into())),
+                ..custom.clone()
+            },
+        )
+        .await;
+        let shortcuts = AgentVerb::TemplateEdit {
+            name: "legacy".into(),
+            fields: Default::default(),
+            host: None,
+            clear: Default::default(),
+            shortcuts: TemplateShortcutEdit {
+                key: Some(TemplateKeyEdit::Set("1".into())),
+                ..Default::default()
+            },
+        };
+        refused_template_write(&h, origin, shortcuts, &["--cwd", "~/"]).await;
+        let switch = TemplateFields {
+            agent: Some(LaunchHarness::GrokBuild),
+            ..Default::default()
+        };
+        refused_template_write(
+            &h,
+            origin,
+            edit_template("legacy", switch, Default::default()),
+            &["--clear-effort", "--clear-model", "--cwd", "~/"],
+        )
+        .await;
+        put_template(
+            &h,
+            "built-in",
+            TemplateFields {
+                agent: Some(LaunchHarness::Codex),
+                model: Some(Some("gpt-6.2-sol".into())),
+                ..Default::default()
+            },
+        )
+        .await;
+        refused_template_write(
+            &h,
+            origin,
+            edit_template("built-in", custom, Default::default()),
+            &["--clear-model", "lowercase"],
+        )
+        .await;
+    }
+
+    /// Clearing the last agent-only choice must not smuggle a command
+    /// into a kindless agent template. For an existing mixed template,
+    /// the refusal should name the clear that preserves its unseen command.
+    #[farhelm_testtrace::test]
+    async fn clearing_agent_choices_cannot_switch_a_templates_launch_kind() {
+        use farhelm_proto::launcher::TemplateFields;
+        let (h, origin) = template_fleet().await;
+        let agent = TemplateFields {
+            model: Some(Some("model".into())),
+            ..Default::default()
+        };
+        put_template(&h, "agent", agent.clone()).await;
+        let clear = || TemplateFieldClear {
+            model: true,
+            ..Default::default()
+        };
+        let command = TemplateFields {
+            yolo: Some(true),
+            ..template_fields("c")
+        };
+        refused_template_write(
+            &h,
+            origin,
+            edit_template("agent", command.clone(), clear()),
+            &["launch kind"],
+        )
+        .await;
+        put_template(
+            &h,
+            "mixed",
+            TemplateFields {
+                model: agent.model,
+                ..command.clone()
+            },
+        )
+        .await;
+        let title = TemplateFields {
+            name: Some("renamed".into()),
+            ..Default::default()
+        };
+        let refusal = refused_template_write(
+            &h,
+            origin,
+            edit_template("mixed", title, Default::default()),
+            &["--clear-model"],
+        )
+        .await;
+        assert!(!refusal.contains("delete"), "{refusal}");
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("mixed", Default::default(), clear()),
+            command,
+        )
+        .await;
+    }
+
+    /// A legacy template keeps its missing kind and still accepts an
+    /// unrelated edit. Trimming its model must reach both card and store
+    /// without changing the raw precondition. Switching agents must not
+    /// discard an incompatible model or Custom permissions on the user's
+    /// behalf. Clearing permissions must also remove the old agent's flags.
+    #[farhelm_testtrace::test]
+    async fn agent_template_edits_clear_only_the_requested_choices() {
+        use farhelm_proto::launcher::TemplateFields;
+        use farhelm_proto::{LaunchHarness, LaunchPermission};
+        let (h, origin) = template_fleet().await;
+        let old = TemplateFields {
+            agent: Some(LaunchHarness::Codex),
+            model: Some(Some(" gpt-6.2-sol ".into())),
+            effort: Some(None),
+            permissions: Some(Some(LaunchPermission::Custom)),
+            permission_flags: Some(vec!["--trust".into()]),
+            prompt: Some("review".into()),
+            ..Default::default()
+        };
+        put_template(&h, "legacy", old.clone()).await;
+        assert_eq!(
+            find_template(&h.state, "legacy")
+                .await
+                .unwrap()
+                .unwrap()
+                .fields,
+            old,
+            "the store must still hold the untrimmed model before the edit"
+        );
+        let title = TemplateFields {
+            name: Some("renamed".into()),
+            ..Default::default()
+        };
+        let trimmed = TemplateFields {
+            model: Some(Some("gpt-6.2-sol".into())),
+            name: title.name.clone(),
+            ..old
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("legacy", title.clone(), Default::default()),
+            trimmed.clone(),
+        )
+        .await;
+        let goose = TemplateFields {
+            agent: Some(LaunchHarness::Goose),
+            ..Default::default()
+        };
+        refused_template_write(
+            &h,
+            origin,
+            edit_template("legacy", goose, Default::default()),
+            &["--clear-permissions", "--clear-prompt"],
+        )
+        .await;
+        let switch = TemplateFields {
+            agent: Some(LaunchHarness::Claude),
+            ..Default::default()
+        };
+        refused_template_write(
+            &h,
+            origin,
+            edit_template("legacy", switch.clone(), Default::default()),
+            &["--clear-model", "Codex"],
+        )
+        .await;
+        let clear_model = TemplateFieldClear {
+            model: true,
+            ..Default::default()
+        };
+        let switched = TemplateFields {
+            model: None,
+            agent: switch.agent,
+            ..trimmed
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("legacy", switch.clone(), clear_model),
+            switched,
+        )
+        .await;
+        let rest = TemplateFieldClear {
+            effort: true,
+            permissions: true,
+            prompt: true,
+            ..Default::default()
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("legacy", Default::default(), rest),
+            TemplateFields {
+                agent: switch.agent,
+                ..title
+            },
+        )
+        .await;
+    }
+
+    /// A peer can bypass clap. Even a reset is a setting, so accepting
+    /// it alongside a clear would leave the intended result ambiguous.
+    #[farhelm_testtrace::test]
+    async fn agent_template_edits_refuse_setting_and_clearing_the_same_field() {
+        use farhelm_proto::launcher::TemplateFields;
+        let (h, origin) = template_fleet().await;
+        put_template(&h, "t", TemplateFields::default()).await;
+        let fields = TemplateFields {
+            model: Some(None),
+            effort: Some(None),
+            permissions: Some(None),
+            prompt: Some("review".into()),
+            ..Default::default()
+        };
+        for (flag, clear) in [
+            (
+                "--clear-model",
+                TemplateFieldClear {
+                    model: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--clear-effort",
+                TemplateFieldClear {
+                    effort: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--clear-permissions",
+                TemplateFieldClear {
+                    permissions: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--clear-prompt",
+                TemplateFieldClear {
+                    prompt: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            refused_template_write(
+                &h,
+                origin,
+                edit_template("t", fields.clone(), clear),
+                &[flag, "either"],
+            )
+            .await;
+        }
+    }
+
     /// Why: `farhelm agent template create --command ... --agent antigravity-acp` used to pass every check, put an
     /// approval card in front of the user and store a template that application refuses on every use (R-MDN9D,
     /// R-YHNGN). Specified: with approval required and the desktop app attached, a create declaring
@@ -15365,14 +16052,7 @@ mod tests {
     async fn agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card() {
         use farhelm_proto::LaunchHarness;
         use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateFields};
-        let (h, local, _remote) = two_host_fleet().await;
-        h.store
-            .set_commands_without_asking(local, false)
-            .await
-            .unwrap();
-        let _gui = h.state.manager.ui_seat().hold();
-        let handler = HelmAgentRequests::for_state(&h.state);
-        let origin = origin_of(&h, local);
+        let (h, origin) = template_fleet().await;
         let stored = LaunchTemplate {
             name: "tool".into(),
             fields: TemplateFields {
@@ -15383,6 +16063,7 @@ mod tests {
             },
         };
         h.store.put_launch_template(stored.clone()).await.unwrap();
+        assert_eq!(h.store.launch_templates().await.unwrap(), [stored]);
         let command = |agent| TemplateFields {
             agent: Some(agent),
             command: Some("tool {farhelm_args}".into()),
@@ -15410,6 +16091,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "tool".into(),
                     host: None,
@@ -15422,31 +16104,7 @@ mod tests {
             ),
         ];
         for (verb, reason) in writes {
-            // A regression shows a card, which nobody here answers: bound the wait so it fails with the card shown
-            // instead of hanging until the runner's timeout.
-            let outcome = tokio::time::timeout(
-                std::time::Duration::from_secs(20),
-                handler.handle(origin, "local-live", verb),
-            )
-            .await
-            .unwrap_or_else(|_| {
-                panic!(
-                    "the write waited for approval: {:?}",
-                    h.state.approvals.list()
-                )
-            });
-            match outcome {
-                AgentOutcome::Err {
-                    kind: ErrorKind::InvalidRequest,
-                    message,
-                } => assert!(message.contains(reason), "{message}"),
-                other => panic!("expected an agent type refusal, got {other:?}"),
-            }
-            assert!(h.state.approvals.list().is_empty());
-            assert_eq!(
-                h.store.launch_templates().await.unwrap().as_slice(),
-                std::slice::from_ref(&stored)
-            );
+            refused_template_write(&h, origin, verb, &[reason]).await;
         }
     }
 
@@ -15516,6 +16174,7 @@ mod tests {
                     origin,
                     "local-live",
                     AgentVerb::TemplateEdit {
+                        clear: Default::default(),
                         shortcuts: Default::default(),
                         name: old_name.clone(),
                         fields: TemplateFields {
@@ -15581,6 +16240,7 @@ mod tests {
             ),
         ] {
             let outcome = ask(AgentVerb::TemplateEdit {
+                clear: Default::default(),
                 name: "named".into(),
                 fields: TemplateFields {
                     name: name.map(str::to_string),
@@ -15632,6 +16292,7 @@ mod tests {
                     shortcuts: Default::default(),
                 },
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     name: "nameless".into(),
                     fields,
                     host: None,
@@ -15719,6 +16380,7 @@ mod tests {
             "{created_checkout:?}"
         );
         let edited_checkout = ask(AgentVerb::TemplateEdit {
+            clear: Default::default(),
             shortcuts: Default::default(),
             name: "checkout".into(),
             fields: farhelm_proto::launcher::TemplateFields {
@@ -15772,6 +16434,7 @@ mod tests {
         );
 
         let edited = ask(AgentVerb::TemplateEdit {
+            clear: Default::default(),
             shortcuts: Default::default(),
             name: "t".to_string(),
             fields: farhelm_proto::launcher::TemplateFields {
@@ -15827,6 +16490,7 @@ mod tests {
         let refusals: Vec<(AgentVerb, ErrorKind, &str)> = vec![
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "missing".to_string(),
                     fields: template_fields("x"),
@@ -15850,6 +16514,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "t".to_string(),
                     fields: Default::default(),
@@ -15860,6 +16525,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "t".to_string(),
                     fields: farhelm_proto::launcher::TemplateFields {
@@ -15873,6 +16539,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "t".to_string(),
                     fields: farhelm_proto::launcher::TemplateFields {
@@ -15887,6 +16554,7 @@ mod tests {
             ),
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "t".to_string(),
                     fields: farhelm_proto::launcher::TemplateFields {
@@ -15902,6 +16570,7 @@ mod tests {
             // would hold nothing contradictory (`agent` is both kinds').
             (
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "agent-kind".to_string(),
                     fields: template_fields("claude {farhelm_args}"),
@@ -15999,6 +16668,7 @@ mod tests {
             assert_eq!(row.key.as_deref(), key, "{row:?}");
         }
         let edited = ask(AgentVerb::TemplateEdit {
+            clear: Default::default(),
             name: "fast".into(),
             fields: Default::default(),
             host: None,
@@ -16070,6 +16740,7 @@ mod tests {
                     origin,
                     "local-live",
                     AgentVerb::TemplateEdit {
+                        clear: Default::default(),
                         name: "new".into(),
                         fields: Default::default(),
                         host: None,
@@ -16171,6 +16842,7 @@ mod tests {
                     origin,
                     "local-live",
                     AgentVerb::TemplateEdit {
+                        clear: Default::default(),
                         shortcuts: Default::default(),
                         name: "t".to_string(),
                         fields: farhelm_proto::launcher::TemplateFields {
@@ -16273,6 +16945,7 @@ mod tests {
             };
             tokio::spawn(async move {
                 let verb = AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "t".to_string(),
                     fields,
@@ -16464,6 +17137,7 @@ mod tests {
 
         // An edit whose template the GUI rewrites while the card waits.
         let edit = ask(AgentVerb::TemplateEdit {
+            clear: Default::default(),
             shortcuts: Default::default(),
             name: "t".to_string(),
             fields: farhelm_proto::launcher::TemplateFields {
@@ -17131,6 +17805,7 @@ mod tests {
                     shortcuts: Default::default(),
                 },
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     name: "elsewhere".into(),
                     fields: farhelm_proto::launcher::TemplateFields {
                         name: Some("edited".into()),
@@ -17500,6 +18175,7 @@ mod tests {
                     name: "recipe-template".into(),
                 },
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     name: "recipe-template".into(),
                     fields: farhelm_proto::launcher::TemplateFields {
                         name: Some("edited".into()),
@@ -20698,6 +21374,7 @@ mod tests {
             (
                 "template edit",
                 AgentVerb::TemplateEdit {
+                    clear: Default::default(),
                     shortcuts: Default::default(),
                     name: "existing".into(),
                     fields: farhelm_proto::launcher::TemplateFields {
