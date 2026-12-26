@@ -668,3 +668,8 @@ cited rule; nothing here is a current rule.
   viewer still holding a copy could recover it, but another agent had no such copy. The last save on orderly stop covers
   both, within the existing deadline. Source: plan `keep-typed-messages`, triage outcome
   `echoed-prompt-lost-at-supervisor-stop.md`.
+- 2026-12-26 (R-A6JEC): the refusal of 2026-12-25 for a resume or load that names another conversation now covers an
+  unreadable ID too. Only an omitted ID or JSON `null` lets Farhelm assume the agent continued the conversation it asked
+  for. This is one more exception to the 2026-12-21 decision to ignore behavior no agent has shown. Source: the TODO to
+  refuse chat Restart or Restart with… on an explicit unreadable conversation ID, plan
+  `chat-restart-and-helper-cleanup`.

@@ -827,6 +827,69 @@ fn an_answer_opening_another_conversation_fails_the_start() {
     }
 }
 
+/// An unreadable ID used to count as an omitted one, letting the launch
+/// send settings and prompts without knowing which conversation got them.
+/// Fail every opening before sending anything else, even a fallback load,
+/// and tell the runtime to put back the transcript it set aside for a load.
+#[test]
+fn an_unreadable_conversation_id_fails_the_start() {
+    for (opening, capabilities, launch) in [
+        ("session/new", json!({ "loadSession": true }), plan()),
+        (
+            "session/resume",
+            json!({ "loadSession": true, "sessionCapabilities": { "resume": {} } }),
+            continuing(false),
+        ),
+        (
+            "session/load",
+            json!({ "loadSession": true }),
+            continuing(false),
+        ),
+    ] {
+        for id in [json!(42), json!(false), json!([]), json!({})] {
+            let case = format!("{opening}, {id}");
+            let mut agent = Agent::new(LaunchPlan {
+                model: Some("pro".to_string()),
+                initial_prompt: Some("go".to_string()),
+                ..launch.clone()
+            });
+            agent.begin();
+            agent.answer("initialize", json!({ "agentCapabilities": capabilities }));
+            agent.answer(
+                opening,
+                json!({ "sessionId": id, "configOptions": config() }),
+            );
+            let view = agent.driver.view();
+            let DriverPhase::Failed(detail) = &view.phase else {
+                panic!("{case}: {:?}", view.phase);
+            };
+            assert!(
+                detail.contains("unreadable conversation ID"),
+                "{case}: {detail}"
+            );
+            if let Some(asked) = &launch.conversation {
+                assert!(detail.contains(asked), "{case}: {detail}");
+            }
+            assert!(detail.contains("No prompt was sent"), "{case}: {detail}");
+            assert!(
+                detail.contains("the session did not start"),
+                "{case}: {detail}"
+            );
+            assert_eq!(errors(&agent), std::slice::from_ref(detail), "{case}");
+            assert!(view.conversation.is_none(), "{case}");
+            assert!(!view.continues_no_conversation, "{case}: Restart stays");
+            assert_eq!(agent.methods(), ["initialize", opening], "{case}");
+            if opening == "session/load" {
+                assert_eq!(
+                    agent.rehydrate,
+                    [Rehydrate::Begin, Rehydrate::Failed],
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 /// Why: `session/resume` and `session/load` answers were read whole or not
 /// at all, so one unreadable field hid the conversation named beside it. An
 /// agent that had opened another conversation, or named an unusable one, was
@@ -836,7 +899,7 @@ fn an_answer_opening_another_conversation_fails_the_start() {
 /// answer naming an empty ID, one with a control character, one past the
 /// bound or another conversation each fail the start and report nothing for
 /// capture; one naming the conversation asked for opens it, and so does an
-/// empty answer.
+/// answer with an omitted or null ID.
 #[test]
 fn an_unreadable_field_hides_no_conversation_a_resume_or_load_names() {
     let long = "c".repeat(MAX_SENT_CONVERSATION_ID + 1);
@@ -870,6 +933,7 @@ fn an_unreadable_field_hides_no_conversation_a_resume_or_load_names() {
         for answer in [
             json!({ "sessionId": "c-42", "configOptions": "no list" }),
             json!({ "sessionId": "c-42" }),
+            json!({ "sessionId": null }),
             json!({}),
         ] {
             let view = opened(answer.clone());
@@ -5821,25 +5885,33 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
 /// serves the agent, so the run must neither fail (R-N0Z5E) nor lose the
 /// transcript the user was looking at.
 ///
-/// Specified: when `session/new` is answered with an error, with no
-/// conversation, with an empty conversation ID, or with the ID of the
-/// conversation being left (a new transcript would then hide context the
-/// agent still has), nothing tells the
-/// runtime to start a fresh transcript; the conversation reported, the
-/// plan and the current mode stay; the session is ready, with no error
-/// notice and one warning saying the conversation was not cleared (quoting
-/// the agent's error when it gave one); and a prompt held meanwhile goes to
-/// the old conversation.
+/// A refused clear or a missing, empty, unreadable or repeated ID keeps
+/// the transcript, conversation, plan and mode. The session stays ready
+/// and sends another agent's held prompt to the old conversation. Clearing
+/// on a repeated ID would hide context the agent still has. The warning
+/// distinguishes an unreadable ID from an omitted one.
 #[test]
 fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
-    for (what, answer) in [
-        ("an error", None),
+    let unreadable = "unreadable conversation ID";
+    for (why, answer) in [
+        ("too busy", None),
         (
-            "no conversation",
+            "named no new conversation",
             Some(json!({ "configOptions": [mode_option("default")] })),
         ),
-        ("an empty conversation", Some(json!({ "sessionId": "" }))),
-        ("the same conversation", Some(json!({ "sessionId": "s1" }))),
+        (
+            "named no new conversation",
+            Some(json!({ "sessionId": null })),
+        ),
+        (
+            "named no new conversation",
+            Some(json!({ "sessionId": "" })),
+        ),
+        (unreadable, Some(json!({ "sessionId": 42 }))),
+        (unreadable, Some(json!({ "sessionId": false }))),
+        (unreadable, Some(json!({ "sessionId": [] }))),
+        (unreadable, Some(json!({ "sessionId": {} }))),
+        ("already had", Some(json!({ "sessionId": "s1" }))),
     ] {
         let mut agent = idle(plan());
         agent.update(json!({ "sessionUpdate": "plan", "entries": [
@@ -5848,7 +5920,7 @@ fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
             .input(DirectAgentInput::NewConversation)
             .expect("an idle session clears");
         agent.input(prompt("still here")).expect("held");
-        let refused = answer.is_none();
+        let what = format!("{answer:?}");
         match answer {
             None => agent.fail("session/new", "too busy"),
             Some(result) => agent.answer("session/new", result),
@@ -5868,9 +5940,7 @@ fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
             .collect();
         assert_eq!(warnings.len(), 1, "{what}: {warnings:?}");
         assert!(warnings[0].contains("not cleared"), "{what}: {warnings:?}");
-        if refused {
-            assert!(warnings[0].contains("too busy"), "{warnings:?}");
-        }
+        assert!(warnings[0].contains(why), "{what}: {warnings:?}");
         assert_eq!(
             conversation_prompts(&agent).last(),
             Some(&("s1".to_string(), "still here".to_string())),
@@ -6936,6 +7006,21 @@ fn a_setting_answer_that_reports_another_value_warns() {
             .find(|option| option.id == "model")
             .map(|option| option.current.clone())
     };
+
+    // An extra field the agent got wrong must not turn a reported
+    // mismatch into apparent success.
+    let mut agent = idle(plan());
+    assert_eq!(model_shown(&agent).as_deref(), Some("flash"));
+    let id = set_model(&mut agent, "pro");
+    agent.events.clear();
+    agent.line(json!({"jsonrpc":"2.0", "id":id, "result":{
+        "sessionId":42, "configOptions":config_at("flash", "low")
+    }}));
+    assert_eq!(model_shown(&agent).as_deref(), Some("flash"));
+    assert_eq!(
+        warnings(&agent),
+        ["the agent did not set model to pro; it reports flash"]
+    );
 
     let unstated = {
         let mut config = config_at("flash", "low");
@@ -10430,6 +10515,10 @@ fn a_launch_effort_is_chosen_after_its_model() {
 fn an_opening_without_a_usable_conversation_fails_the_start() {
     for (session, why) in [
         (json!({}), "without naming its conversation"),
+        (
+            json!({ "sessionId": null }),
+            "without naming its conversation",
+        ),
         (json!({ "sessionId": "" }), "with an empty conversation ID"),
         (json!({ "sessionId": "s\u{1}" }), "holds control characters"),
     ] {
