@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`containers-leave-nothing-behind`](reports/containers-leave-nothing-behind.report.md) landed 2026-12-25 in #6234, #6235, #6236, #6237, #6238, #6239, #6240, #6241, #6242, #6243, #6307: Let users forget a container host that is gone or give it a new address, and fix wrong or missing container and image messages.
 - [`files-arrive-whole`](reports/files-arrive-whole.report.md) landed 2026-12-25 in #6281, #6282, #6283, #6284, #6285, #6286, #6287, #6288, #6289, #6290: Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
 - [`template-editor-refuses-bad-values`](reports/template-editor-refuses-bad-values.report.md) landed 2026-12-25 in #6302, #6303, #6304, #6305: Refuse saving templates that can never launch, and let templates with a slash in their name be changed and deleted.
 - [`direct-transcript-reads-right`](reports/direct-transcript-reads-right.report.md) landed 2026-12-25 in #6246, #6248, #6252, #6269, #6271, #6275, #6278, #6279: Show replies, tables, links and long edits in the Farhelm interface as the agent wrote them, with no false line about a turn.
