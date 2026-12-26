@@ -2,7 +2,7 @@
 //! each with its labelled control, its hint, its refusal and its ✕.
 //!
 //! Ported from the old app's `FieldEditor`, `Choice` and `NameKindControl` (`list/templates.rs` at reference commit
-//! `24bc0580`), with their labels, placeholders, hover help and hints word for word. Here's the TLDR of the shapes:
+//! `24bc0580`). Here's the TLDR of the shapes:
 //!
 //! - **A field row** (`.templates-set-field`) is the field's controls beside its ✕. A field that does not fit the
 //!   template's switch or agent type keeps its controls and says why under them, with the warning edge at its left
@@ -26,7 +26,7 @@
 //! parity file).
 
 use farhelm_proto::launcher::{
-    LaunchCatalogModel, LauncherKind, TemplateDestination, TemplateNameKind,
+    LaunchCatalogModel, LauncherKind, TemplateDestination, TemplateNameKind, TemplateSaveIssue,
 };
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::HostView;
@@ -85,9 +85,10 @@ pub(super) struct Rows<'a> {
     pub(super) recipes: &'a [RecipeView],
     /// What the Custom words' input holds now, for the words the block under it shows (empty without the input).
     pub(super) flags: &'a str,
-    /// The dialog's model catalog, for the effort choices, the model suggestions and the effort's refusal; `None`
-    /// before it is read or when the read failed, which refuses no effort and suggests no model.
+    /// Without a catalog the editor has no model suggestions and offers every known effort level.
     pub(super) catalog: Option<&'a [LaunchCatalogModel]>,
+    /// Check the draft against the catalog once per draw, since all rows show the same draft.
+    pub(super) issues: Vec<TemplateSaveIssue>,
 }
 
 impl Rows<'_> {
@@ -219,7 +220,7 @@ impl Rows<'_> {
     pub(super) fn field(&self, field: Field) -> AnyElement {
         let fields = &self.editor.draft.fields;
         let refusal = field
-            .refusal(fields, self.catalog)
+            .refusal(fields, &self.issues)
             .map(capitalize_validation);
         let mut controls = self.controls(field);
         if self.editor.field_read_only(field) {
@@ -604,7 +605,7 @@ impl Rows<'_> {
             controls.push(
                 hint(
                     "templates-model-hint",
-                    "Leave blank to use the agent's default model, or enter any model ID.",
+                    "Leave blank to use the agent's default model, or enter a model ID without spaces.",
                     self.palette,
                 )
                 .into_any_element(),

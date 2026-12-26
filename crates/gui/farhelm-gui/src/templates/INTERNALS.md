@@ -133,9 +133,9 @@ in the root parts `templates` and `templates-quick-launch`.
   a recipe and place pair for either environment segment.
 - R-1V9GY: The Templates editor's draft holds the wire fields: absence means no visible field, explicit null resets and
   false approval assertions survive editing, and add/remove changes presence.
-- R-72V1B: The template editor's per-harness choices use the shared capability answers and release catalog; model text
-  is free (custom agents excepted, R-HBESS) unless the chosen agent type offers no model choice, incompatible choices
-  stay visible and block save, and fields need not form a complete launch.
+- R-72V1B: The template editor's per-harness choices use the shared capability answers, release catalog and value check
+  (custom agents also R-HBESS). Incompatible choices stay visible and block save, and fields need not form a complete
+  launch.
 - R-GFBK1: Of the built-in agent types, a Command template's agent type offers only those a command launch may declare:
   no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
   (R-XR5J9).
@@ -567,13 +567,14 @@ test:apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_ba
 ### R-6BFEX: A GitHub destination is parsed first
 
 The template editor and Save as template refuse such text at Save, in the words application uses. The check is the app's
-own save check, not the shared one, so a stored template holding such text still loads and can be deleted with undo.
+own, outside both the shared value check, which judges folders, and the store's shape check, so a stored template
+holding such text still loads and can be deleted with undo.
 
 enforced_by: test:apply_tests.rs::a_repository_destination_chooses_that_repository,
 test:apply_tests.rs::a_destination_that_is_not_a_repository_is_refused,
 test:fields_tests.rs::a_repository_that_does_not_parse_refuses_saving,
 test:editor_tests.rs::a_refused_repository_shows_its_hidden_characters,
-test:leave_tests.rs::a_stored_template_with_a_bad_repository_is_deleted_with_undo
+test:leave_tests.rs::a_stored_template_with_a_bad_repository_is_deleted_with_undo, review
 
 ### R-7G3WV: How the snapshot reads the destination
 
@@ -630,13 +631,15 @@ enforced_by: test:fields_tests.rs::presence_decides_and_adding_chooses_nothing_e
 ### R-72V1B: Editor choices use the shared capability answers
 
 Beyond R-2AMC4: Per-harness choices in the editor use the shared capability answers and the release catalog, not another
-agent table. Only the model's text is unrestricted (except a custom agent's, R-HBESS), and suggestions use the existing
+agent table. The model box takes free text, which the shared value check judges, and suggestions use the existing
 catalog filter. A model field, one set to Default included, is incompatible with a chosen agent type that offers no
 model choice, like any other such choice; in an Agent template with no agent type chosen it fits (R-5EZHH). Incompatible
 choices stay visible and refuse save until corrected or removed. Fields need not form a complete launch, because another
 stacked template can supply what they omit.
 
-enforced_by: test:fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+enforced_by: test:fields_tests.rs::incompatible_fields_refuse_saving_but_unknown_model_ids_fit,
+test:fields_tests.rs::model_ownership_needs_a_catalog_and_an_agent,
+test:editor_tests.rs::model_and_folder_refusals_keep_hidden_text_out_of_the_message,
 test:fields_tests.rs::explicit_permissions_stay_saveable_and_partial_templates_offer_all,
 test:fields_tests.rs::a_command_template_refuses_an_agent_no_command_may_declare,
 test:editor_tests.rs::a_model_for_an_agent_without_a_model_choice_refuses_saving,

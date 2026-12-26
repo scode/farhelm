@@ -90,6 +90,9 @@ nothing here is a current rule.
 - 2026-12-24 (R-HQ281, R-Y9CTY): stored template names holding `/` or `\` got the query form of the template routes,
   because the UI channel refuses an encoded separator in a path segment (R-B39R9). Relaxing that check was rejected.
   Source: triage outcome `template-name-with-slash-stuck.md`.
+- 2026-12-26 (R-MDN9D): the `template-validation-and-stacking` plan left the store's shape check alone. Undo writes
+  through the same route, so checking models and folders there would have made more stored templates require Delete
+  permanently.
 
 ## Composer and repository history
 

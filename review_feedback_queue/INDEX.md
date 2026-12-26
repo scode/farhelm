@@ -3029,11 +3029,8 @@ consequences.
   then presses Duplicate cannot keep the edits as a second template: Save overwrites the original and Discard drops the
   edits.
 
-- [`template-saves-relative-folder.md`](template-saves-relative-folder.md) — The template editor saves a relative folder
-  such as projects/app without a word, and every session started from the template is then refused.
-
-- [`template-keeps-other-agents-model.md`](template-keeps-other-agents-model.md) — Changing a template's agent keeps the
-  old agent's model with no warning; Save accepts it and later use of the template is refused.
+- [`template-saves-relative-folder.md`](template-saves-relative-folder.md) — Agent template commands accept a relative
+  folder that prevents the session from starting.
 
 - [`template-choice-switch-loses-values.md`](template-choice-switch-loses-values.md) — Clicking another "Runs on" or
   Approvals choice in the template editor and then clicking back silently loses the host, recipe or typed permission
@@ -3046,11 +3043,7 @@ consequences.
   -2, -3 and so on when taken, but with an ordinary folder it never does, so sessions share one name.
 
 - [`custom-agent-model-hint-contradicts-refusal.md`](custom-agent-model-hint-contradicts-refusal.md) — For a custom
-  agent, the template editor's Model hint says to enter any model ID, then the field refuses ordinary ones such as
-  gpt-5.1.
-
-- [`template-saves-model-with-space.md`](template-saves-model-with-space.md) — A template saves a model ID typed with a
-  space, such as "Opus 5" or one with a trailing space, and every launch from it is then refused.
+  agent, the template editor's Model hint mentions only spaces, then the field refuses ordinary ones such as gpt-5.1.
 
 - [`blank-resume-command-disables-restart.md`](blank-resume-command-disables-restart.md) — The template editor says to
   leave Resume command blank "to use the default", but there is none: blank turns Resume off, so those sessions cannot

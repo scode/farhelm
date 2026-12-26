@@ -194,11 +194,11 @@ pub struct TemplatesDialog {
     new_focus: FocusHandle,
     /// The open template, once a row or "+ New template" opened one.
     pub(super) editor: Option<Editor>,
-    /// The model catalog for the editor's effort choices and model suggestions, once read; read when the first
+    /// The catalog for model suggestions, effort choices and checks of both fields. Read when the first
     /// editor opens, as nothing before needs it.
     catalog: Option<Vec<LaunchCatalogModel>>,
     /// Whether the catalog read was sent, so it is sent once per dialog. A failed read is not retried: without a
-    /// catalog the editor refuses no effort and suggests no model, as the old editor did.
+    /// catalog the editor skips the checks that depend on it and suggests no model.
     catalog_requested: bool,
     /// The unanswered leave question and its initial Save focus. A departure before the veil draws can reach
     /// the editor's buttons and take focus away from the question that just opened.
@@ -472,7 +472,7 @@ impl TemplatesDialog {
         self.leave(Departure::Duplicate, window, cx);
     }
 
-    /// The editor's Save, with the dialog's model catalog to judge the draft's effort by. Returns whether the save was
+    /// The editor's Save checks the model and effort against the dialog's catalog. Returns whether the save was
     /// sent. Nothing while any write of the dialog's is in flight (a ⚡ or number-key write included): the dialog's
     /// writes go one at a time, and Save's busy look only reaches the screen with the next frame.
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -522,7 +522,7 @@ impl TemplatesDialog {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        match editor.settled(outcome, cx) {
+        match editor.settled(outcome, window, cx) {
             Ended::Going => {}
             Ended::Saved => {
                 if let Some((departure, mark)) = self.leaving.take() {
@@ -857,8 +857,8 @@ impl TemplatesDialog {
         cx.notify();
     }
 
-    /// Read the release's model catalog (`GET /api/launch-catalog`), once per dialog, for the editor's effort choices
-    /// and model suggestions. The helm does not push it, so it is read, as the launcher reads it.
+    /// Read the catalog once per dialog for suggestions and validation. The helm doesn't push this list,
+    /// so a failed read leaves the editor without it until the next dialog.
     fn read_catalog(&mut self, cx: &mut Context<Self>) {
         if self.catalog_requested {
             return;

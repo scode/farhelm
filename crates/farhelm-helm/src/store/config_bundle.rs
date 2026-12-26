@@ -6006,14 +6006,39 @@ mod tests {
         assert_eq!(members, 1);
     }
 
-    /// Why: a rule added to saves after a release could store the shape keeps
-    /// that shape loadable on the live helm; a move that refused it would trap
-    /// the user's whole configuration on the old machine.
-    /// Specifies: a template of each kind a save now refuses and an older
-    /// release could store exports, imports and arrives unchanged.
+    /// Export and import preserve templates an older release could save,
+    /// even when saving them today would refuse or trim a field. One such
+    /// template must never block a move or get silently rewritten.
     #[farhelm_testtrace::test]
     async fn every_grandfathered_template_shape_survives_a_move() {
+        // A fixed Sol ID would stop testing the wrong-agent case once its successor ships (R-XB084).
+        let catalog = crate::launches::launcher_catalog();
+        let sol = catalog
+            .iter()
+            .find(|model| model.latest && model.family == "sol")
+            .expect("current Sol");
+        let wrong_agent = serde_json::json!({"agent": "claude", "model": sol.id}).to_string();
+        let fields = serde_json::from_str(&wrong_agent).expect("fields");
+        assert!(
+            !farhelm_proto::launcher::check_template_save_values(&fields, Some(&catalog))
+                .is_empty(),
+            "expected Claude to refuse {wrong_agent}"
+        );
         let shapes = [
+            // A move keeps even the spaces Save would trim from a model ID.
+            wrong_agent.as_str(),
+            r#"{"model":"two words"}"#,
+            r#"{"model":"   "}"#,
+            r#"{"model":" example "}"#,
+            r#"{"destination":{"folder":"."}}"#,
+            r#"{"destination":{"folder":"~user/work"}}"#,
+            r#"{"destination":{"folder":""}}"#,
+            r#"{"agent":"bash","model":"example"}"#,
+            r#"{"agent":"bash","effort":"high"}"#,
+            r#"{"agent":"bash","permissions":"guarded"}"#,
+            r#"{"agent":"bash","prompt":"hello"}"#,
+            r#"{"agent":"bash","model":null,"effort":null,"permissions":null}"#,
+            r#"{"agent":"pi","permissions":"yolo"}"#,
             // Retired agent types (R-WQSFF, R-SN1KA).
             r#"{"agent":"cursor"}"#,
             r#"{"agent":"grok"}"#,

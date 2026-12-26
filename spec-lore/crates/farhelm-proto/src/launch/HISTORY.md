@@ -64,3 +64,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   before the limits must keep restarting, and a helm of the same protocol without the limits must keep working; source:
   triage outcome `trailing-config-bundle-unbounded-snapshot-brick.md` and the maintainer's answers while planning
   `config-bundle-snapshot-cap-invariants`
+- 2026-12-26 (R-5EZHH, R-A2R2Q): a model-only template may get its agent type from another template, but even then a
+  blank model ID or one with whitespace cannot work. The `template-validation-and-stacking` plan gave saves their own
+  check so the app can catch that without preventing a stored template from moving with the user's configuration or
+  coming back through Undo.

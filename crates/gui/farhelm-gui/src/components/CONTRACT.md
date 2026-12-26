@@ -197,7 +197,8 @@ A choice is matched by its escaped ID as well as its raw one, since setting it s
 Second, a launcher or template editor field that R-YQCPT names shows each hidden character in its value spelled out, and
 an edit reads every complete spelling in the field back as its character, one the user typed by hand, or one that stood
 as text in a loaded value, included. This lasts as long as R-YQCPT says for that field. The draft, the launch and a
-saved template hold the raw text, and a value nobody edited is sent or saved byte for byte.
+saved template hold the raw text, and a value nobody edited is sent or saved byte for byte, except that saving a
+template trims outer whitespace from its model ID (R-FFS9P).
 
 A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
 escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated
@@ -206,6 +207,7 @@ or checking, never for drawing. A value whose spelling is not the shared escapin
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::saving_trims_the_model_in_the_write_and_the_editor,
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
 test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host_text_clear_of_every_escape,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,

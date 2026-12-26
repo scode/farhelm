@@ -13,8 +13,8 @@
 //!   which is host-supplied text and so drawn through the host-text element; the session name's Base name | Fixed name
 //!   choice with its help; and a line saying why, when the launcher's host or new environment can't be saved
 //!   ([`Candidate::host_omitted`]) and so is not offered.
-//! - **Saving.** The name is checked first (the new-name rules, then the helm's shape check), then the checked fields
-//!   by the editor's rules, then against the names the store holds, which already holds every template this window
+//! - **Saving.** The new-name check comes first, then the checked fields by the editor's rules, then the shape
+//!   check. Finally the name is checked against the store, which already holds every template this window
 //!   saved (the helm pushes a command's changes before its reply). A refusal is said in the panel. The save is
 //!   `PUT /api/templates/{name}`, work under the template's key in the operation store, like the editor's save. While it
 //!   is in flight the panel holds still (its name field read-only, its controls busy), and so do the launcher's Cancel,
@@ -68,7 +68,7 @@ pub(crate) struct SavePanel {
     /// The launcher's label for its host or new environment when the panel opened, shown as the Host field's value: the
     /// template stores the install identity, or the recipe and place, but the label is what the user recognizes.
     host_label: Option<HostText>,
-    /// The launcher's model catalog when the panel opened, which judges a checked effort as the editor does.
+    /// The latest catalog the launcher has read, for checking the selected model and effort at Save.
     catalog: Option<Vec<LaunchCatalogModel>>,
     /// The template name field.
     name: TextInputState,
@@ -123,6 +123,12 @@ impl SavePanel {
         }
     }
 
+    /// The catalog may arrive after the panel opens (R-V8RAK). Only the check at Save needs it.
+    /// Recapturing the draft would lose the user's selection or pick up later edits in the launcher.
+    pub(crate) fn set_catalog(&mut self, catalog: &[LaunchCatalogModel]) {
+        self.catalog = Some(catalog.to_vec());
+    }
+
     /// The name field's focus handle, where focus goes when the panel opens.
     pub(crate) fn name_focus(&self, cx: &App) -> gpui::FocusHandle {
         self.name.focus_handle(cx)
@@ -133,22 +139,21 @@ impl SavePanel {
         self.saving
     }
 
-    /// The template the panel would save now: its name as typed, the checked fields with the chosen name kind.
+    /// Trim the checked model before even the shape check, which applies the custom agent's grammar.
     fn template(&self, cx: &App) -> LaunchTemplate {
+        let mut fields = self.candidate.selected(&self.checked, self.name_kind);
+        fields.trim_model();
         LaunchTemplate {
             name: self.name.text(cx).to_string(),
-            fields: self.candidate.selected(&self.checked, self.name_kind),
+            fields,
         }
     }
 
-    /// Why the template cannot be saved, in the old panel's order: the new-name rules (Save as template always checks
-    /// them, R-Y9CTY), the helm's shape check, the checked fields by the editor's rules, then a name the store
-    /// already holds.
+    /// Check the selected fields before the shape check so a custom model's whitespace gets the same
+    /// explanation here as on its editor row. Every save here creates a new name (R-Y9CTY).
     fn refusal(&self, template: &LaunchTemplate, cx: &App) -> Option<HostSentence> {
         let plain = |reason: String| HostSentence::new("save-template-error-text").text(reason);
-        if let Err(reason) =
-            check_new_template_name(&template.name).and_then(|()| check_template_shape(template))
-        {
+        if let Err(reason) = check_new_template_name(&template.name) {
             return Some(plain(capitalize_validation(reason)));
         }
         let draft = fields::Draft {
@@ -158,6 +163,9 @@ impl SavePanel {
         };
         if let Some(reason) = draft.refusal(self.catalog.as_deref()) {
             return Some(plain(reason));
+        }
+        if let Err(reason) = check_template_shape(template) {
+            return Some(plain(capitalize_validation(reason)));
         }
         let names = available_names(cx);
         let names: Option<Vec<&str>> = names

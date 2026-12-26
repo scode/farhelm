@@ -479,6 +479,14 @@ pub fn stacked_quick_launch_eligible<'t>(
 }
 
 impl TemplateFields {
+    /// Normalize only an actual model ID. Omitting the field and resetting it
+    /// to Default have distinct effects when templates stack.
+    pub fn trim_model(&mut self) {
+        if let Some(Some(model)) = &mut self.model {
+            *model = model.trim().to_owned();
+        }
+    }
+
     /// A named registration or the generic declaration both identify a custom agent.
     pub fn declares_custom_agent(&self) -> bool {
         self.agent.is_some_and(LaunchHarness::uses_custom_catalog)
@@ -526,6 +534,133 @@ impl TemplateFields {
             None
         }
     }
+}
+
+/// A problem with one field of a proposed save. The editor can put it on
+/// the row and the CLI can name the flag that repairs it (R-A2R2Q).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateSaveIssue {
+    ModelNotOffered,
+    BlankModel,
+    ModelWhitespace,
+    /// Name an owner only when the catalog identifies exactly one.
+    OtherAgentsModel(Option<LaunchHarness>),
+    InvalidCustomModel(&'static str),
+    EffortNotOffered,
+    UnsupportedEffort,
+    InvalidCustomEffort(&'static str),
+    PermissionsNotOffered,
+    UnsupportedPermissions,
+    PromptNotOffered,
+    EmptyFolder,
+    NamedHome,
+    RelativeFolder,
+}
+
+/// A current listing elsewhere is evidence against a model only when the
+/// chosen agent has no listing at all. Compare in its catalog's spelling,
+/// including borrowed rows and bare OpenCode names (R-XB084).
+fn other_agents_model(
+    harness: LaunchHarness,
+    model: &str,
+    catalog: &[LaunchCatalogModel],
+) -> Option<TemplateSaveIssue> {
+    let spelled = harness.catalog_model_id(model);
+    let mut known = catalog
+        .iter()
+        .filter(|entry| !entry.harness.is_retired() && entry.id == spelled);
+    if known.clone().any(|entry| entry.offered_by(harness)) {
+        return None;
+    }
+    let first = known.clone().find(|entry| entry.latest)?.harness;
+    Some(TemplateSaveIssue::OtherAgentsModel(
+        known.all(|entry| entry.harness == first).then_some(first),
+    ))
+}
+
+/// Judge the resulting template, including choices an edit left alone.
+/// Report at most one issue per field. A missing catalog defers only the
+/// checks that need it. Callers still have to trim the model before writing.
+///
+/// Keep this separate from the checks used to restore older templates
+/// (R-A2R2Q). A retired agent has its own refusal before these checks.
+pub fn check_template_save_values(
+    fields: &TemplateFields,
+    catalog: Option<&[LaunchCatalogModel]>,
+) -> Vec<TemplateSaveIssue> {
+    use TemplateSaveIssue::*;
+    let mut issues = Vec::new();
+    let agent = fields.agent.filter(|agent| {
+        !agent.is_retired()
+            && fields.kind.or_else(|| fields.implied_kind()) == Some(LauncherKind::Agent)
+    });
+    let catalog = catalog.filter(|rows| !rows.is_empty());
+    let model = fields
+        .model
+        .as_ref()
+        .and_then(Option::as_deref)
+        .map(str::trim);
+    if fields.model.is_some() && agent.is_some_and(|a| !a.offers_model()) {
+        issues.push(ModelNotOffered);
+    } else if let Some(id) = model {
+        if id.is_empty() {
+            issues.push(BlankModel);
+        } else if id.contains(char::is_whitespace) {
+            issues.push(ModelWhitespace);
+        } else if fields.declares_custom_agent() {
+            if let Err(reason) = crate::custom_agents::validate_model_or_effort(id) {
+                issues.push(InvalidCustomModel(reason));
+            }
+        } else if let (Some(agent), Some(rows)) = (agent, catalog) {
+            issues.extend(other_agents_model(agent, id, rows));
+        }
+    }
+
+    // A partial template can supply a custom effort before it knows which
+    // agent will use it. Only a built-in choice closes the vocabulary.
+    if fields.effort.is_some() && agent.is_some_and(|a| !a.offers_effort()) {
+        issues.push(EffortNotOffered);
+    } else if let Some(Some(value)) = &fields.effort {
+        if fields.agent.is_none() || fields.declares_custom_agent() {
+            if let Err(reason) = crate::custom_agents::validate_model_or_effort(value.as_cli_arg())
+            {
+                issues.push(InvalidCustomEffort(reason));
+            }
+        } else if let Some(agent) = agent
+            && !value.known().is_some_and(|effort| {
+                catalog.is_none_or(|rows| compatible_efforts(agent, model, rows).contains(&effort))
+            })
+        {
+            issues.push(UnsupportedEffort);
+        }
+    }
+    if let Some(agent) = agent {
+        if let Some(choice) = fields.permissions {
+            if agent.is_shell() || agent.offers_only_yolo() {
+                issues.push(PermissionsNotOffered);
+            } else if choice.is_some_and(|mode| !agent.offers_permission(mode)) {
+                issues.push(UnsupportedPermissions);
+            }
+        }
+        if fields.prompt.is_some() && !agent.supports_initial_prompt(false) {
+            issues.push(PromptNotOffered);
+        }
+    }
+
+    // The destination belongs to the launch host. Its spelling is independent
+    // of the platform on which the editor happens to run.
+    if let Some(TemplateDestination::Folder(folder)) = &fields.destination {
+        if folder.is_empty() {
+            issues.push(EmptyFolder);
+        } else if folder != "~" && !folder.starts_with("~/") && !folder.starts_with('/') {
+            issues.push(if folder.starts_with('~') {
+                NamedHome
+            } else {
+                RelativeFolder
+            });
+        }
+    }
+    issues
 }
 
 /// The longest template name the helm stores, in bytes.
@@ -677,7 +812,7 @@ pub fn check_stored_template_fields(fields: &TemplateFields) -> Result<(), Strin
 /// refuse it on every use, so saving it would only store a broken template.
 /// What any stored template must satisfy too is in [`check_stored_template_fields`].
 /// Session names and commands cannot contain controls or invisible formatting
-/// characters: the single-line editor cannot show or preserve them. Every save path shares
+/// characters (R-MHSFN). Every save path shares
 /// this check; applying an already stored template does not run it, so legacy
 /// values remain usable until the user edits the template (R-GAE06).
 /// Initial prompts have their own multiline contract: newline and tab remain
@@ -868,7 +1003,7 @@ pub const CUSTOM_COMMAND_YOLO_REQUIRED: &str = "custom agents always run in YOLO
 /// (R-YHNGN); both point the user at the Agent tab.
 ///
 /// One wording for every place that judges a command template's agent: the
-/// shared save check ([`check_template_shape`]), application
+/// store's shape check ([`check_template_shape`]), application
 /// ([`apply_template`]) and the desktop template editor's field refusal. They
 /// used to disagree, which let a template that application always refuses be
 /// saved. This judges the agent type alone; whether the template is a command
@@ -1158,22 +1293,10 @@ pub fn apply_template(
                     if !harness.offers_model() {
                         return Err(refuse("model", format!("is not offered by {label}")));
                     }
-                    // Compared in the spelling of the catalog this agent type
-                    // offers (its own, or its lender's for a borrower such as
-                    // Antigravity (Farhelm)), as the launcher and the helm
-                    // compare it: a bare OpenCode name another type also lists
-                    // is OpenCode's (`LaunchHarness::catalog_model_id`).
-                    let spelled = harness.catalog_model_id(model);
-                    let mut known = context
-                        .catalog
-                        .iter()
-                        .filter(|entry| !entry.harness.is_retired() && entry.id == spelled);
                     if harness.uses_custom_catalog() {
                         crate::custom_agents::validate_model_or_effort(model)
                             .map_err(|reason| refuse("model", reason.into()))?;
-                    } else if !known.clone().any(|entry| entry.offered_by(harness))
-                        && known.any(|entry| entry.latest)
-                    {
+                    } else if other_agents_model(harness, model, context.catalog).is_some() {
                         return Err(refuse(
                             "model",
                             format!("{model:?} is not offered by {label}"),
@@ -1974,6 +2097,130 @@ mod tests {
                 efforts: vec![LaunchEffort::Low, LaunchEffort::High],
             },
         ]
+    }
+
+    /// A legacy template can omit the switch. Check all of its agent choices
+    /// together, including resets that would have no meaning for a shell.
+    #[test]
+    fn template_save_checks_agent_choices() {
+        use TemplateSaveIssue::*;
+        let mut fields = TemplateFields {
+            agent: Some(LaunchHarness::Bash),
+            model: Some(None),
+            effort: Some(None),
+            permissions: Some(None),
+            prompt: Some("hello".into()),
+            ..Default::default()
+        };
+        let check = |fields: &TemplateFields| check_template_save_values(fields, Some(&catalog()));
+        assert_eq!(
+            check(&fields),
+            [
+                ModelNotOffered,
+                EffortNotOffered,
+                PermissionsNotOffered,
+                PromptNotOffered
+            ]
+        );
+        assert!(check_stored_template_fields(&fields).is_ok());
+        assert!(check_template_shape(&template("shell", fields.clone())).is_ok());
+        fields.agent = Some(LaunchHarness::Cursor);
+        assert!(check(&fields).is_empty());
+        fields.agent = Some(LaunchHarness::Pi);
+        assert_eq!(check(&fields), [PermissionsNotOffered, PromptNotOffered]);
+        fields.agent = Some(LaunchHarness::Claude);
+        fields.permissions = Some(Some(LaunchPermission::Chat));
+        fields.effort = Some(Some(LaunchEffortValue::Known(LaunchEffort::Low)));
+        assert_eq!(check(&fields), [UnsupportedEffort, UnsupportedPermissions]);
+        fields.permissions = None;
+        assert!(check_template_save_values(&fields, None).is_empty());
+        fields.effort = Some(Some(LaunchEffortValue::Custom("long_run".into())));
+        assert_eq!(
+            check_template_save_values(&fields, None),
+            [UnsupportedEffort]
+        );
+        fields.agent = None;
+        assert!(check(&fields).is_empty());
+        fields.effort = Some(Some(LaunchEffortValue::Custom("BAD".into())));
+        assert!(matches!(
+            check(&fields).as_slice(),
+            [InvalidCustomEffort(_)]
+        ));
+        fields.agent = Some(LaunchHarness::Custom);
+        fields.model = Some(Some("gpt-6.2-sol".into()));
+        assert!(matches!(
+            check(&fields).as_slice(),
+            [
+                InvalidCustomModel(_),
+                InvalidCustomEffort(_),
+                PromptNotOffered
+            ]
+        ));
+    }
+
+    /// A catalog is evidence of ownership, never a complete list of what
+    /// a host might have installed. A borrowed row counts as an offer too.
+    #[test]
+    fn template_save_checks_model_ownership() {
+        let mut rows = catalog();
+        let fields = TemplateFields {
+            agent: Some(LaunchHarness::Claude),
+            model: Some(Some("gpt-6-luna".into())),
+            ..Default::default()
+        };
+        assert!(check_stored_template_fields(&fields).is_ok());
+        assert!(check_template_shape(&template("old", fields.clone())).is_ok());
+        assert!(check_template_save_values(&fields, None).is_empty());
+        let check = |rows: &[LaunchCatalogModel]| check_template_save_values(&fields, Some(rows));
+        assert_eq!(
+            check(&rows),
+            [TemplateSaveIssue::OtherAgentsModel(Some(
+                LaunchHarness::Codex
+            ))]
+        );
+        rows[1].latest = false;
+        assert!(check(&rows).is_empty());
+        rows[1].latest = true;
+        rows[1].harness = LaunchHarness::Antigravity;
+        let mut borrowed = fields.clone();
+        borrowed.agent = Some(LaunchHarness::AntigravityAcp);
+        assert!(check_template_save_values(&borrowed, Some(&rows)).is_empty());
+        rows.push(LaunchCatalogModel {
+            harness: LaunchHarness::Codex,
+            ..rows[1].clone()
+        });
+        assert_eq!(check(&rows), [TemplateSaveIssue::OtherAgentsModel(None)]);
+        borrowed.agent = None;
+        assert!(check_template_save_values(&borrowed, Some(&rows)).is_empty());
+        borrowed.model = Some(Some("local_model".into()));
+        borrowed.agent = Some(LaunchHarness::Custom);
+        assert!(check_template_save_values(&borrowed, Some(&rows)).is_empty());
+    }
+
+    /// Import and Undo must still be able to restore the exact bad values
+    /// that the user needs the editor to repair.
+    #[test]
+    fn template_save_checks_text_without_tightening_storage() {
+        use TemplateSaveIssue::*;
+        for (id, folder, expected) in [
+            ("  ", "", vec![BlankModel, EmptyFolder]),
+            ("a b", ".", vec![ModelWhitespace, RelativeFolder]),
+            ("a\u{2028}b", "~user/src", vec![ModelWhitespace, NamedHome]),
+            (" local ", "~/src", vec![]),
+            ("local", "~", vec![]),
+            ("local", "/src", vec![]),
+        ] {
+            let mut fields = TemplateFields {
+                model: Some(Some(id.into())),
+                destination: Some(TemplateDestination::Folder(folder.into())),
+                ..Default::default()
+            };
+            assert_eq!(check_template_save_values(&fields, None), expected);
+            assert!(check_stored_template_fields(&fields).is_ok());
+            assert!(check_template_shape(&template("old", fields.clone())).is_ok());
+            fields.trim_model();
+            assert_eq!(fields.model, Some(Some(id.trim().into())));
+        }
     }
 
     fn template(name: &str, fields: TemplateFields) -> LaunchTemplate {

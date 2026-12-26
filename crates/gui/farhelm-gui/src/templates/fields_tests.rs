@@ -85,7 +85,7 @@ fn adding_an_agent_field_never_picks_a_retired_identity() {
         assert!(LaunchHarness::BUILT_INS.contains(&agent));
         assert!(!agent.is_retired());
         assert!(kind != LauncherKind::Command || agent.declarable_by_command());
-        assert!(Field::Agent.refusal(&fields, None).is_none());
+        assert!(Field::Agent.refusal(&fields, &[]).is_none());
     }
 }
 
@@ -166,14 +166,14 @@ fn the_switch_and_agent_decide_what_is_offered() {
     assert!(!any_agent.contains(&Field::Container));
 }
 
-/// An incompatible field stays visible and refuses saving until corrected or removed (R-BKGDB), naming the field. Only
-/// the text of a model is free (R-72V1B). Why: a template with a model for Grok Build, which offers no model choice,
-/// used to save and was then refused at every launch. Specified: a model no catalog lists saves for an agent type that
-/// offers a model choice, and for an Agent template without an agent type, which another template may supply (R-5EZHH);
-/// any model, Default included, is refused for Grok Build and on a Command template; with a retired agent type the
+/// An incompatible field stays visible and refuses saving until corrected or removed (R-BKGDB), naming the field.
+/// A template with a model for Grok Build used to save and was then refused at every launch. A model no catalog
+/// lists saves for an agent type that offers a model choice, and for an Agent template without an agent type,
+/// which another template may supply (R-5EZHH). Any model, Default included, is refused for Grok Build and on
+/// a Command template. With a retired agent type the
 /// refusal is the agent row's, since the model may fit its replacement.
 #[test]
-fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
+fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
     let switched = draft(TemplateFields {
         kind: Some(LauncherKind::Command),
         command: Some("make".into()),
@@ -189,6 +189,12 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
         ..agent_fields(Some(LaunchHarness::Claude))
     });
     assert_eq!(custom_model.refusal(Some(&[])), None);
+    let effort = draft(TemplateFields {
+        effort: Some(None),
+        ..agent_fields(Some(LaunchHarness::GrokBuild))
+    });
+    assert!(!LaunchHarness::GrokBuild.offers_effort());
+    assert!(effort.refusal(None).unwrap().starts_with("Effort: "));
     assert!(
         !LaunchHarness::GrokBuild.offers_model(),
         "premise: Grok Build 2.x has no model choice"
@@ -232,13 +238,23 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
         assert_eq!(
             Field::Model.refusal(
                 &with_model(agent_fields(Some(LaunchHarness::Grok))).fields,
-                None
+                &[]
             ),
             None,
             "and the model's own row leaves it to the agent's"
         );
     }
     assert_pi_premise();
+    let prompt = draft(TemplateFields {
+        prompt: Some("hello".into()),
+        ..agent_fields(Some(LaunchHarness::Pi))
+    });
+    assert!(
+        prompt
+            .refusal(None)
+            .unwrap()
+            .starts_with("Initial prompt: ")
+    );
     let pi_yolo = draft(TemplateFields {
         permissions: Some(Some(LaunchPermission::Guarded)),
         ..agent_fields(Some(LaunchHarness::Pi))
@@ -249,6 +265,90 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
             .is_some_and(|reason| reason.starts_with("Approvals: ")),
         "Pi offers no Approvals field at all"
     );
+}
+
+/// A Command template switched to Agent keeps its command, which comes before the agent in row order.
+/// Save must still ask for the retired agent's replacement first, even with a malformed wrapper (R-V8RAK).
+#[test]
+fn a_retired_agent_precedes_mode_and_wrapper_refusals() {
+    let agent = LaunchHarness::Grok;
+    let retired = agent.require_offered().unwrap_err();
+    let mut edit = draft(TemplateFields {
+        command: Some("run".into()),
+        ..agent_fields(Some(agent))
+    });
+    let expected = format!("Agent type: {retired}");
+    assert_eq!(edit.refusal(None).as_deref(), Some(expected.as_str()));
+    edit.fields.wrapper_prefix = Some(None);
+    edit.wrapper_input = Some("env 'open".into());
+    assert_eq!(edit.refusal(None).as_deref(), Some(expected.as_str()));
+    edit.fields.agent = Some(LaunchHarness::Codex);
+    edit.wrapper_input = None;
+    assert!(edit.refusal(None).unwrap().starts_with("Command: "));
+}
+
+/// The catalog can rule out a current model only for a known agent. Without either input a refusal would
+/// block saving a partial template, or a save during a failed catalog read, without evidence of a mismatch.
+#[test]
+fn model_ownership_needs_a_catalog_and_an_agent() {
+    let catalog = [LaunchCatalogModel {
+        id: "codex-only".into(),
+        family: "only".into(),
+        latest: true,
+        harness: LaunchHarness::Codex,
+        efforts: vec![],
+    }];
+    let mut partial = draft(TemplateFields {
+        model: Some(Some(" codex-only ".into())),
+        ..agent_fields(None)
+    });
+    assert_eq!(partial.refusal(Some(&catalog)), None);
+    partial.fields.agent = Some(LaunchHarness::Claude);
+    assert_eq!(partial.refusal(None), None);
+    let reason = partial.refusal(Some(&catalog)).unwrap();
+    assert!(
+        reason.starts_with("Model: ") && reason.contains("Switch to Codex"),
+        "{reason}"
+    );
+    assert!(!reason.contains("codex-only"));
+    partial.fields.model = Some(Some("unknown".into()));
+    assert_eq!(partial.refusal(Some(&catalog)), None);
+    partial.fields.agent = None;
+    partial.fields.model = Some(Some("   ".into()));
+    assert!(
+        partial
+            .refusal(None)
+            .unwrap()
+            .starts_with("Model: enter a model ID")
+    );
+    partial.fields.model = Some(None);
+    assert_eq!(
+        partial.refusal(None),
+        None,
+        "an explicit default still fits"
+    );
+}
+
+/// A freshly added folder needs a value only on Save. Once filled, the row has enough information to
+/// explain an unsupported home shorthand without revealing any of the stored path.
+#[test]
+fn an_empty_folder_waits_for_save_but_a_named_home_marks_the_row() {
+    let mut edit = Draft::default();
+    Field::Destination.add(&mut edit.fields);
+    let issues = farhelm_proto::launcher::check_template_save_values(&edit.fields, None);
+    assert_eq!(Field::Destination.refusal(&edit.fields, &issues), None);
+    assert_eq!(
+        edit.refusal(None).as_deref(),
+        Some("Enter a destination, or remove this field")
+    );
+    edit.fields.destination = Some(TemplateDestination::Folder("~someone/work".into()));
+    let issues = farhelm_proto::launcher::check_template_save_values(&edit.fields, None);
+    let reason = Field::Destination.refusal(&edit.fields, &issues).unwrap();
+    assert!(
+        reason.contains("~user isn't supported") && !reason.contains("someone"),
+        "{reason}"
+    );
+    assert_eq!(edit.refusal(None), Some(format!("Destination: {reason}")));
 }
 
 /// Why: the editor used to refuse only a shell on a Command template, so a template switched from Agent to Command
@@ -283,7 +383,7 @@ fn a_command_template_refuses_an_agent_no_command_may_declare() {
 /// a pasted web address or a missing owner used to save silently, and every later launch from the template was refused.
 /// Specified: a repository without an owner, one given as a URL, and one with an invisible character are refused, the
 /// last with that character escaped; a valid one saves; an empty one keeps the sentence every empty text has; a folder
-/// is not judged as a repository.
+/// gets the folder check even when its name looks like a repository missing its owner.
 #[test]
 fn a_repository_that_does_not_parse_refuses_saving() {
     let refusal = |destination| {
@@ -317,7 +417,14 @@ fn a_repository_that_does_not_parse_refuses_saving() {
         github("").as_deref(),
         Some("Enter a destination, or remove this field")
     );
-    assert_eq!(refusal(TemplateDestination::Folder("project".into())), None);
+    assert_eq!(
+        refusal(TemplateDestination::Folder("/project".into())),
+        None
+    );
+    assert_eq!(
+        refusal(TemplateDestination::Folder("project".into())).as_deref(),
+        Some("Destination: start the folder path with / or ~/, or use ~ for home.")
+    );
 }
 
 /// A new environment saves only with a recipe, and with no folder but its home. Why: application refuses the other
@@ -414,6 +521,10 @@ fn effort_choices_follow_a_read_catalog_only() {
         vec![None, Some(LaunchEffort::Low)]
     );
     assert_eq!(effort_options(&fields, None).len(), 1 + EFFORT_ORDER.len());
+    assert_eq!(
+        effort_options(&fields, Some(&[])),
+        effort_options(&fields, None)
+    );
     assert!(
         draft(fields.clone()).refusal(Some(&catalog)).is_some_and(
             |reason| reason.starts_with("Effort: this agent or model doesn't support")
