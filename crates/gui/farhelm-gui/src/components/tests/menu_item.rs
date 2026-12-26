@@ -1,5 +1,6 @@
 //! Tests of the menu item: a menu's radio item reports whether it is the choice in force and ticks its label, keeping
-//! its icon and description, and an unavailable item shows where the keyboard is without looking chosen.
+//! its icon and description, and an unavailable item shows where the keyboard is without looking chosen and reports its
+//! state.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use crate::test_support::{
 };
 use crate::theme;
 
-use super::painted_under;
+use super::{painted_under, reports_unavailable};
 
 /// A menu's radio items must say which one is in force, to assistive technology as checked and on screen as the old
 /// " ✓" after the label, while keeping their icon and description, unlike a select's choice, which trades its icon for
@@ -163,4 +164,35 @@ fn an_unavailable_item_under_the_keyboard_shows_a_ring_and_no_fill(cx: &mut Test
     let fill = Background::from(theme::color(palette.accent_fill));
     assert_eq!(look(cx, "on").0, Some(fill));
     assert_eq!(look(cx, "on-ring").1, Some(theme::color(palette.on_fill)));
+}
+
+/// A dimmed command is read like any other unless it reports its state, so a screen reader's user chooses it and
+/// nothing happens. Specified: an unavailable item reports that it is, a checked one included, and an available item
+/// does not.
+#[gpui::test]
+fn an_unavailable_item_says_so(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        let item = |id: &'static str, role| {
+            MenuItem::new(
+                id,
+                Icon::Adjust,
+                "Rename",
+                HoverHelp::tooltip("Rename it"),
+                role,
+            )
+        };
+        div()
+            .w(px(240.))
+            .child(item("available", Role::MenuItem))
+            .child(item("unavailable", Role::MenuItem).disabled(true))
+            .child(
+                item("checked", Role::MenuItemRadio)
+                    .checked(true)
+                    .disabled(true),
+            )
+            .into_any_element()
+    });
+    assert!(!reports_unavailable(cx, "available"));
+    assert!(reports_unavailable(cx, "unavailable"));
+    assert!(reports_unavailable(cx, "checked"));
 }

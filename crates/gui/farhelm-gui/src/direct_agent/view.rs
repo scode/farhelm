@@ -8965,8 +8965,9 @@ impl DirectAgentView {
                 + key.as_ref().map_or(px(0.), |key| {
                     compact_width(window, key.clone().into()) + px(6.)
                 });
-            // A busy button is not announced as one, so its name has to carry the reason (`Button::busy`). It is a
-            // sentence of its own because the drawn label and the width measured from it must not change.
+            // A busy button is announced as unavailable but not why, so its name has to carry the reason
+            // (`Button::busy`). It is a sentence of its own because the drawn label and the width measured from it must
+            // not change.
             let blocked_name = card_waits.then(|| {
                 HostSentence::new(format!("direct-agent-ask-blocked-{identity}"))
                     .host(&HostText::from_host(option.label.as_str()))

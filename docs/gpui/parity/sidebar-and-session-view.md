@@ -151,8 +151,9 @@ rest, case by case (tests in crates/gui/farhelm-gui/src unless a path says other
   `a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions` and session_list/seen_tests.rs
   `a_pending_toggle_makes_the_sessions_other_actions_unavailable`; the keys walking through the unavailable commands,
   Enter and a click on one doing nothing, and Escape back to the ⋯: session_list/lifecycle_tests.rs
-  `a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them`. GPUI cannot report the item unavailable
-  to assistive technology; the old `aria-disabled` is not ported.
+  `a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them`. The items report that they are
+  unavailable, as the old `aria-disabled` did: crates/gui/farhelm-gui/src/components/tests/menu_item.rs
+  `an_unavailable_item_says_so`.
 - `an open menu leaves the other rows' toggles clickable`: session_list/menu_tests.rs
   `another_rows_menu_button_takes_a_click_while_a_menu_is_open`; the menu's place beside its button is
   `the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection`.
@@ -785,8 +786,8 @@ crates/gui/farhelm-gui/src/session_pane/header_tests.rs
   under the pointer taking focus but neither filling nor running by
   crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs
   `a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them`, on the session row's menu, whose item
-  the host menu shares. GPUI cannot report the item unavailable to assistive technology; the old `aria-disabled` is not
-  ported.
+  the host menu shares. The item reports that it is unavailable, as the old `aria-disabled` did:
+  crates/gui/farhelm-gui/src/components/tests/menu_item.rs `an_unavailable_item_says_so`.
 - `restart and replace menus keep one highlight and Enter uses the hovered choice`: the rule above, and the painted fill
   and Enter on the hovered choice by crates/gui/farhelm-gui/src/session_pane/header_tests.rs
   `a_caret_menus_pointer_and_arrows_move_one_fill_and_enter_runs_the_hovered_choice`, on Restart's menu, which is the

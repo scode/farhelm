@@ -808,7 +808,7 @@ fn open_uninstall_dialogs_wait_for_a_launch_that_starts(cx: &mut TestAppContext)
     );
     assert_eq!(
         label(cx, "prompt-confirm").as_deref(),
-        Some("Uninstall unavailable: wait for the pending launch to finish")
+        Some("Uninstall: wait for the pending launch to finish")
     );
     click(cx, "prompt-confirm");
     assert_eq!(helm.commands(), [], "the greyed answer sent nothing");
@@ -831,7 +831,7 @@ fn open_uninstall_dialogs_wait_for_a_launch_that_starts(cx: &mut TestAppContext)
     let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
     assert_eq!(
         label(cx, "host-refusal-remove").as_deref(),
-        Some("Remove unavailable: wait for the pending launch to finish")
+        Some("Remove: wait for the pending launch to finish")
     );
     assert_eq!(
         hover_help(cx, "host-refusal-remove").as_deref(),

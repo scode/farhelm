@@ -920,7 +920,11 @@ fn a_complete_listing_without_the_session_disables_save_and_keeps_the_draft(
     keys(cx, "y");
     assert_ne!(field(cx), typed, "typing still reaches the field");
 
-    // The button draws no accessible disabled state, so its being disabled is shown by what activating it does.
+    let save = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("rename-save"))
+        .expect("Save is drawn");
+    assert!(save.disabled, "Save reports that it is unavailable");
     keys(cx, "enter");
     test_support::click(cx, "rename-save");
     keys(cx, "enter");

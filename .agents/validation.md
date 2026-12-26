@@ -661,15 +661,16 @@ systemd or SSH substrate ran.
   — the vendored GPUI core's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): original repeat, Down and Up
   propagation, consumption before logical key matching, unchanged binding selection, and no native identity on synthetic
   keys or replayed prefixes; a list item's selected, not-selected and unmarked states in the bridge's driver record; and
-  a plain label's accessible value defaulting to its name, with no value given to other roles. The occlusion test covers
-  the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The accessibility press test checks
-  that a screen reader's press on a covered or scrolled away control does nothing. The motion preference test checks
-  that subscribers see each new value until their subscription is dropped. The activation token and ellipsis tests check
-  that activating a window with a token still activates it on a platform without tokens, and where a line that mixes
-  fonts is cut for its ellipsis. The right-to-left wrapping test checks that wrapped rows hold the words in the order
-  they are read, and that other text wraps as upstream wraps it. The GPUI trees are excluded from the workspace. Run
-  this selection when anything under `vendor/gpui`, `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`,
-  `vendor/gpui_renderer_wgpu` or `vendor/patches/gpui/` changes. It takes minutes, since it builds GPUI on its own.
+  a plain label's accessible value defaulting to its name, with no value given to other roles; and an unavailable
+  element's recorded state, with the names and states each platform is told. The occlusion test covers the order and
+  clipped bounds of mouse-blocking hitboxes in the rendered frame. The accessibility press test checks that a screen
+  reader's press on a covered or scrolled away control does nothing. The motion preference test checks that subscribers
+  see each new value until their subscription is dropped. The activation token and ellipsis tests check that activating
+  a window with a token still activates it on a platform without tokens, and where a line that mixes fonts is cut for
+  its ellipsis. The right-to-left wrapping test checks that wrapped rows hold the words in the order they are read, and
+  that other text wraps as upstream wraps it. The GPUI trees are excluded from the workspace. Run this selection when
+  anything under `vendor/gpui`, `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`, `vendor/gpui_renderer_wgpu`
+  or `vendor/patches/gpui/` changes. It takes minutes, since it builds GPUI on its own.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui_platform_linux clipboard, native keys and drop position' --concurrency 'libtest default threads' -- cargo test --locked -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read`
   — the vendored Linux tree's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): the physical identity native
   key events carry and the US label of a key that types a non-Latin letter, the drag position kept while the file list

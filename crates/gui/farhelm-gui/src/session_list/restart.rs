@@ -11,13 +11,12 @@
 //! bar's Restart/Replace (`super::bulk`) sends it for each marked session that can resume. Here's the TLDR of the
 //! rules:
 //!
-//! - **Offered only when the conversation can be resumed.** The supervisor supplies `restart_offer`. A retired
-//!   agent can't be relaunched regardless of that offer. An unavailable Restart stays greyed but focusable, and its
-//!   hover help and accessible name say why ([`offer_label`], [`hover_help`]), so the reason stays reachable. For a
-//!   directly integrated agent, an uncaptured conversation's reason states no timing: it says Farhelm has no
-//!   conversation it can resume, then names Restart with, and the Restart menu it is in, before Replace
-//!   ([`not_captured_clause`], [`restart_with_pointer`]), since naming the conversation there, with a launch whose
-//!   agent can continue it, can be the way back to it.
+//! - **Offered only when the conversation can be resumed.** The supervisor supplies `restart_offer`. A retired agent
+//!   can't be relaunched regardless of that offer. An unavailable Restart stays greyed but focusable, and its hover
+//!   help says why ([`hover_help`]), so the reason stays reachable. For a directly integrated agent, an uncaptured
+//!   conversation's reason states no timing: it says Farhelm has no conversation it can resume, then names Restart
+//!   with, and the Restart menu it is in, before Replace ([`not_captured_clause`], [`restart_with_pointer`]), since
+//!   naming the conversation there, with a launch whose agent can continue it, can be the way back to it.
 //! - **Ask only while the agent reads working.** A working agent (status Running) asks first, unless Skip session
 //!   confirmations is on; an idle, waiting or unknown agent is stopped and relaunched on the click, because a prompt
 //!   shown on every live agent gets clicked through unread.
@@ -78,18 +77,20 @@ pub(crate) fn compatibility_refusal(row: &SessionRow) -> Option<String> {
     ))
 }
 
-/// Restart's accessible name for `row`: the offer rather than the action, because "Restart" alone would leave the
-/// user guessing whether the conversation survives, which R-3XDE5 requires an honest answer to before the click.
+/// Restart's accessible name for `row`. While it is offered that is the offer rather than the action, because "Restart"
+/// alone would leave the user guessing whether the conversation survives, which R-3XDE5 requires an honest answer to
+/// before the click. When it is not, the name is the visible label: the button itself reports that it is unavailable
+/// (R-R6TZG), and [`hover_help`] says why.
 pub(crate) fn offer_label(row: &SessionRow) -> &'static str {
     if offered(row) {
         "Resume conversation"
     } else {
-        "Restart unavailable"
+        "Restart"
     }
 }
 
-/// Restart's hover help begins with the offer name. The same sentence supplies the accessible description,
-/// with the host's error escaped separately from the words around it.
+/// Restart's hover help begins with the offer, or with "Restart unavailable" when there is none. The same sentence
+/// supplies the accessible description, with the host's error escaped separately from the words around it.
 pub(crate) fn hover_help(row: &SessionRow, id: &'static str) -> HostSentence {
     offer_continuation(HostSentence::new(id), row, false)
 }
@@ -108,7 +109,12 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
     let sentence = if menu {
         sentence
     } else {
-        sentence.text(format!("{} — ", offer_label(row)))
+        let opening = if offered(row) {
+            offer_label(row)
+        } else {
+            "Restart unavailable"
+        };
+        sentence.text(format!("{opening} — "))
     };
     let status = &row.info.status;
     let ended = status.has_ended();
@@ -170,9 +176,9 @@ pub(crate) fn verification_note(info: &SessionInfo) -> &'static str {
 }
 
 /// Whether a restart resumes the conversation, and why not when it cannot, as one clause without its period. Name
-/// Replace with when the launch can't be copied and plain Replace otherwise. No "Restart is
-/// unavailable" here: the accessible name says so, and the hover help joins the two. The interrupted card's text
-/// (`session_pane/card.rs`) is built from the same clause, so the card and the hover help cannot drift apart.
+/// Replace with when the launch can't be copied and plain Replace otherwise. No "Restart is unavailable" here: the
+/// hover help puts that in front ([`offer_continuation`]). The interrupted card's text (`session_pane/card.rs`) is
+/// built from the same clause, so the card and the hover help cannot drift apart.
 pub(crate) fn offer_clause(
     sentence: HostSentence,
     row: &SessionRow,

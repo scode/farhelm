@@ -296,6 +296,8 @@ impl RenderOnce for Checkbox {
                 self.role
             })
             .aria_label(name)
+            // As a label it is no control that could be unavailable, and its name already says "Unavailable".
+            .aria_disabled(self.disabled && !self.value_unknown)
             .when(!self.value_unknown, |control| {
                 control.aria_toggled(if self.checked {
                     Toggled::True

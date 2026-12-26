@@ -11,7 +11,7 @@ use gpui::{
 use crate::components::{Button, HoverHelp, Role};
 use crate::test_support::{bounds, center, check, click, frame, keys, open};
 
-use super::{tooltip, wait_hover_delay};
+use super::{reports_unavailable, tooltip, wait_hover_delay};
 
 /// A mark toggle sits inside a control with a click of its own (a session's status dot inside the row that opens the
 /// session), so a click on the mark that also reached the control around it would do two things at once: toggle the
@@ -116,4 +116,27 @@ fn a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus(cx: &mu
         tooltip(cx).as_deref(),
         Some("Idle — new output — Mark read")
     );
+}
+
+/// A muted bell that cannot be pressed now is a button that is unavailable, while a held status dot is no button at all
+/// and only tells a state; a screen reader that called the second unavailable would say something false about the
+/// session. Specified: a mark with the button role reports that it is unavailable only without a click handler, and one
+/// with the status role never does.
+#[gpui::test]
+fn a_mark_says_it_is_unavailable_only_as_a_button(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        let mark = |id: &'static str, role| {
+            crate::components::MarkToggle::new(id, "Mark", HoverHelp::tooltip("A mark"), role)
+                .mark(div().w(px(8.)).h(px(8.)))
+        };
+        div()
+            .flex()
+            .child(mark("enabled", Role::Button).on_click(|_, _, _| {}))
+            .child(mark("unavailable", Role::Button))
+            .child(mark("status", Role::Status))
+            .into_any_element()
+    });
+    assert!(!reports_unavailable(cx, "enabled"));
+    assert!(reports_unavailable(cx, "unavailable"));
+    assert!(!reports_unavailable(cx, "status"));
 }

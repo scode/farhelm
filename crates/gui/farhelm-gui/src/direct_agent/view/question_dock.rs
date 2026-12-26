@@ -1566,6 +1566,7 @@ impl DirectAgentView {
                     } else {
                         gpui::Toggled::False
                     })
+                    .aria_disabled(locked)
                     .flex_none()
                     .flex()
                     .gap(px(8.))

@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "The focus rulebook: who may move focus, where it rests, opening and closing, things changing underneath, menus, keyboard reach; consent, warning and status text reach assistive technology"
+scope = "The focus rulebook: who may move focus, where it rests, opening and closing, things changing underneath, menus, keyboard reach; consent, warning and status text and unavailable controls reach assistive technology"
 +++
 
 # Keyboard focus
@@ -16,8 +16,8 @@ the test in R-8E0C9.
   rules and never override them.
 - R-R42A3: Where the UI and these rules differ, the rules are the intended behavior and the UI is behind (named gaps in
   detail).
-- R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology (known gap: some
-  approval text, R-R42A3).
+- R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology, and so is whether a
+  control is shown as unavailable or busy (known gap: some approval text, R-R42A3).
 - R-AMCX3: The banners across the top of the window, the screens shown without a helm connection and the reason shown
   inside one of Farhelm's own questions (R-2JEE1) after an answer fails are announced politely to a screen reader each
   time they appear, also when a notice is reported again or an answer fails again with the same words (limits in
@@ -195,7 +195,7 @@ The known differences, each a known gap until fixed:
 
 enforced_by: review
 
-### R-R6TZG: Consent, warning and status text reaches assistive technology
+### R-R6TZG: Consent, warning and status text and unavailable controls reach assistive technology
 
 All consent, warning and status text shown in the desktop app is exposed to assistive technology (screen readers and
 similar). A plain label exposes its accessible name as its text unless it sets a value of its own, so a consent, warning
@@ -205,7 +205,25 @@ sessions, one instance of a status line exposed with the status role, a refused 
 that is not attached, and a direct agent's transcript for a screen reader that connects late, with what is out of view
 included. Every other surface is checked in review. The UI is behind here for some approval text (R-R42A3).
 
+A control that Farhelm shows as unavailable, or holds busy while its action is under way, is exposed as unavailable.
+That includes one that keeps focus meanwhile, one that still takes a press, such as Launch while something is missing,
+whose press says why nothing happened, and the options of a direct agent's form while its answer is on its way. Any
+other control that ignores a press but keeps its ordinary look, such as a question's answer before the question is on
+screen (R-45WFZ), need not be. A quiet or dimmed look on a control that works is not "unavailable": the caret of a split
+button whose choices are all unavailable still opens its menu, where each choice says why (R-CTR2H), and New session's
+form is only dimmed behind open search results. The cited tests cover the state in GPUI, a button, a direct agent's form
+and the wording on each platform; other controls are checked in review.
+
+On Linux, a control of a kind for which the accessibility system is not told the state (buttons, ordinary menu commands,
+tabs and list options) says "unavailable" in its accessible name instead. On macOS, an option that is both selected and
+unavailable does too, because it would otherwise no longer be reported as selected.
+
 enforced_by: test:vendor/gpui/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
+test:vendor/gpui/tests/driver_record.rs::an_elements_disabled_state_reaches_the_driver_record,
+test:vendor/gpui/tests/driver_record.rs::each_platform_is_told_that_a_control_is_unavailable,
+test:vendor/gpui/tests/driver_record.rs::the_platform_is_sent_what_it_needs_told_about_unavailable_controls,
+test:crates/gui/farhelm-gui/src/components/tests/button.rs::a_button_says_when_it_is_unavailable,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_options_say_they_are_unavailable_while_an_answer_is_sent,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tabs_past_the_bound_are_listed_but_not_attached,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped,

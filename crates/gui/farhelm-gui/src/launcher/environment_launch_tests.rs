@@ -612,7 +612,7 @@ fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         test_support::label(cx, "host-menu-retry").as_deref(),
-        Some("Retry unavailable: wait for the pending launch to finish")
+        Some("Retry: wait for the pending launch to finish")
     );
     keys(cx, "escape");
 

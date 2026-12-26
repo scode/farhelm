@@ -187,6 +187,7 @@ impl RenderOnce for OptionRow {
             .debug_selector(|| self.id.to_string())
             .role(self.role)
             .aria_label(self.label.clone())
+            .aria_disabled(self.disabled)
             .aria_selected(self.accessible_selection.unwrap_or(self.selected))
             .w_full()
             .min_w_0()

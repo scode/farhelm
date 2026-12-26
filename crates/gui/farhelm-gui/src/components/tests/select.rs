@@ -18,7 +18,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Dialog};
 use crate::test_support::{bounds, check, click, focused_id, frame, keys, open, redraw};
 
-use super::{press, release, stroke};
+use super::{press, release, reports_unavailable, stroke};
 
 /// What a select test's owner holds: the chosen value, which the select is drawn from, every choice it heard, the
 /// Enter presses that reached the element around the select, and two things the owner can change while the list is
@@ -941,4 +941,31 @@ fn a_host_written_reason_is_drawn_and_announced_escaped_once(cx: &mut TestAppCon
     for line in &listed {
         assert!(paints_isolated(line, SHOWN), "isolated: {line:?}");
     }
+}
+
+/// Without the state a screen reader offers a select that cannot be opened, or a choice that cannot be made, like any
+/// other. Specified: the closed control reports that it is unavailable only while it is; in its open list the choice
+/// that cannot be made reports it and the one beside it does not.
+#[gpui::test]
+fn a_select_and_its_choices_say_when_they_are_unavailable(cx: &mut TestAppContext) {
+    let (cx, picker, _) = open_picker(cx, Some("low"), plain);
+    assert!(!reports_unavailable(cx, "effort"));
+    click(cx, "effort");
+    let choices: Vec<_> = frame(cx)
+        .into_iter()
+        .filter(|node| node.role == Some(Role::MenuListOption))
+        .map(|node| (node.label.unwrap_or_default().to_string(), node.disabled))
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            ("Low".to_owned(), false),
+            ("Medium".to_owned(), false),
+            ("High".to_owned(), false),
+            ("Max".to_owned(), true),
+        ]
+    );
+    picker.disabled.set(true);
+    redraw(cx);
+    assert!(reports_unavailable(cx, "effort"));
 }
