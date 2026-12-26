@@ -73,15 +73,13 @@ links are found and followed.
 
 **The slash-command menu**
 
-- R-51AQN: Beyond R-QHC43, a draft remembers whether it is typed text, a picked row or a message (sent before or
-  dictated, R-27FD6). Escape on the menu gives up only a pick Tab didn't write. The never-focus popover opens on edits
-  of a one-line `/` draft (message and pick limits in detail), on running a picked setting command or on Enter over a
-  still-matching typed fragment after a close without Escape, subject to room, form and history limits. Enter goes by
-  the draft with the menu out of sight. Enter and Tab on a default require the visibility, presentation and post-refusal
-  checks in detail. Clicks require the same row and placement since presentation through release and the 400 ms guard.
-  Clicks and `/clear` require the conversation shown uncovered. A withdrawn pick is refused, never replaced. The menu
-  distinguishes origins by mark, header, pill and accessible prefix. It keeps a form from opening (R-YC4WY). Escape
-  during dictation leaves the menu open. Built-ins never queue and `/clear` keeps chips.
+- R-51AQN: Beyond R-QHC43, Enter without a menu follows the draft (typed, picked or a returned or dictated message).
+  Only Escape drops unwritten picks on close. Open the never-focus menu on one-line `/` edits, running a picked setting
+  command or Enter on a fragment after dismissal without Escape (limits in detail). Freeze rows except one late batch of
+  agent commands. Keep origin marks, headers, pills and accessible prefixes. Highlight the pick, nothing if absent. With
+  no pick, prefer exact match, current choice or first row. One check covers Enter, Tab and clicks (visibility, 400 ms
+  and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first.
+  Built-ins never queue. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips.
 
 **Keys, attachments, drafts and copy**
 
@@ -704,65 +702,86 @@ test:tests/tables.rs::an_inert_table_has_no_controls, test:tests/reach.rs::leavi
 
 ### R-51AQN: The slash-command menu's lifecycle
 
-Keep the draft's meaning beside its text (R-F8PMQ). Identical `/clear` drafts can do different things.
+Keep the draft's meaning beside its text (R-F8PMQ).
 
-- **Typed.** Enter with no menu drawn reads the text (R-P8XKC). Farhelm wins ties.
-- **Picked.** An arrow or click picks a row. Plain Tab picks and writes it, caret after it (R-3K9DF). Remember whose
-  command, which one (built-in, raw agent name or setting and choice IDs) and whether Tab wrote it. Enter runs it even
-  with the menu gone. If the agent no longer offers it, say so and keep the pick, draft and chips. Never substitute or
-  send the fragment.
-- **Message.** Send a submitted prompt recalled, returned or taken back, or a voice preamble supplying the first word
-  even beside spaces (R-27FD6), as shown. No menu opens.
+- **Typed.** Without the menu Enter reads the text (R-P8XKC). Farhelm wins ties.
+- **Picked.** An arrow or click picks a row. Plain Tab picks and writes it, caret after it (R-3K9DF). Record its
+  identity (built-in, raw agent name or setting and choice IDs) and whether written. Enter runs it even after dismissal.
+- **Message.** Send recalled, returned and taken-back prompts as shown. Include voice preambles supplying the first word
+  even beside spaces (R-27FD6). No menu opens.
 
-An edit resets the highlight and makes the draft typed, with three exceptions. A message stays one until an edit touches
-its first word, leading whitespace included. An agent command Tab wrote allows argument edits. A built-in Tab wrote
-allows only spaces after it. Both lose the pick on edits of the name. Extending a word without separating whitespace
-counts, as does pasting over it even with identical text.
+Edits reset to typed and the default highlight. Tab-completed agent commands allow argument edits without opening
+built-in choices. Completed built-ins allow only trailing spaces. Editing either name ends the pick. Any edit ends a
+choice. A message stays one until its first word changes, leading whitespace included. Extending a word without
+whitespace or pasting over it, even identically, counts.
 
-Escape dismisses the menu and gives up only a pick Tab didn't write. During dictation it cancels that instead (R-Y35VV).
-Respect the half-second guard (R-REG31). An outside press, Ctrl+C, a history walk or hiding, closing or disabling the
-editor closes the menu without losing the pick (R-F20D9).
+Escape closes the menu, dropping only unwritten picks. During dictation it cancels that instead (R-Y35VV). Respect the
+half-second guard (R-REG31). Outside presses, Ctrl+C, history, a new attachment's snapshot or an inert, hidden or closed
+editor close the menu but keep picks (R-F20D9).
 
-Open on the user's edit of a one-line draft starting with `/`, never on restoration. Enter alone reopens without sending
-if a typed fragment still matches rows of a menu lost without Escape, there's room and no form waits. Include unfinished
-choices (`/model ` or `/model p`). A whole offered command or resolved choice takes one Enter. Running a picked `/model`
-or `/effort` fills in the command and opens its choices even after dismissal. With no room, a waiting form or a history
-walk, fill it in without opening a new menu. Carry the gesture's mark (R-35JH4).
+Open on user edits of one-line drafts starting with `/`, never restoration. Enter reopens without sending if a typed
+fragment still matches after a close without Escape, there's room and no form waits. Include unfinished choices
+(`/model `, `/model p`). Whole offered commands and resolved choices take one Enter. Running a picked `/model` or
+`/effort` fills it in. Open choices even after dismissal unless short of room, walking history or awaiting a form. Carry
+the gesture's mark (R-35JH4).
 
-Commands and choices share a never-focus popover (R-RWZ0K, R-9B0KF) capped above the activity line, ask bar and editor
-together, clear of waiting requests (R-JARBF, R-N40W8). Where no row fits, draw nothing and treat it as closed except
-for Escape. Shift+Tab reaches the transcript without closing. A click refocuses the editor (R-7Q1B1, R-J71VR). Hover
-only shades (R-9GM3R).
+Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
+reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover only shades (R-9GM3R).
 
-Filter the live rows by the draft. Give up to 512 advertised entries a computed width (R-44AXK). Use the harness map for
-R-QHC43's marks (R-48XTJ), falling back to Terminal and “Agent” until the session is listed. Both marks take the
-highlighted row's ink (R-AVK7G). Elsewhere the harness mark keeps its own color (R-KZ1EX). Headers take no highlight.
-Choices have no origin label. Match escaped IDs too. An exact match outranks the current choice. Send a Tab-completed
-agent command by raw name with its arguments. Keep Farhelm's choices closed over it.
+Freeze commands, choices, order and current marks per opening. Append late commands once to an empty agent section. Keep
+the highlight. Typing filters. During composition keep prior rows but run nothing. If nothing matches, close and try
+fresh rows if the edit or fill permits opening.
 
-Up and Down move by identity over rows last shown for this draft, else those drawn now, before history. Scroll to the
-highlight on opening, movement and edits. Enter and Tab can act on a pick scrolled away (R-P2EH0). An automatic
-highlight is no pick. Require it wholly visible and highlighted on screen and in the key's draw (before any frame shown
-for this draft, that draw alone, R-5NHH8). Otherwise only scroll to it. On a changed default ask to choose again. Wait
-for a frame drawn after refusal and shown before accepting even a restored default or reading the draft over an empty
-list (R-TS3VJ). Editing, picking or dismissing ends the wait.
+Highlight the pick by identity, nothing if absent. Without a pick prefer exact name (Farhelm first), current choice,
+then first row (`/model` for `/`). Match escaped IDs too. Arrows precede history and skip unseen additions. Scroll to
+highlights on opening, movement and edits.
 
-A click requires the same row under the pointer through release over the same attachment, opening and unchanged draft
-(Undo cancels). Require identical rows and placement since presentation, scroll included, and 400 ms since the lower
-edge moved. Require the conversation shown uncovered as for `/clear`.
+Compute width for up to 512 entries (R-44AXK). Use R-48XTJ's marks (Terminal and “Agent” until listed) in highlighted
+ink when selected, otherwise harness colors for agents (R-AVK7G, R-KZ1EX). Headers never highlight. Choices omit origin
+labels.
 
-Farhelm's commands never queue. Unless the surface is live and connected and the agent ready, keep the draft and say
-why. A turn allows setting changes. For `/clear` by key or click require the conversation shown on this connection
-without reconnect card or inert veil (R-G9KB0, R-TS3VJ, R-YT23K), and all R-QHC43 checks. A message Escape already asked
-to stop doesn't count unless shown queued. On host refusal return held messages first (R-A70GF), then restore the
-command as typed or picked, beside any chips. With text in the editor or a history walk under way put it under Up
-instead. A dispatched `/clear` keeps chips and follows the newest rows. A snapshot alone never sets following (R-Q76YA).
-Keep uncertain-send notes separate from upload notices across refreshes.
+Enter, Tab and clicks share one check (R-G9KB0, R-TS3VJ, R-YT23K).
 
-A form arriving over the menu waits on the activity line (R-YC4WY). Typing `/` puts away a form that opened itself.
-While one waits refuse `/clear` and still list choices, which the host refuses.
+- Require this opening, draft, attachment and row shown and drawn, highlighted for keys, wholly visible (top edge for
+  oversized rows). Keys honor arrow picks even offscreen (R-P2EH0). On mismatch a key only scrolls. Before presentation
+  for this draft, keys use their draw (R-5NHH8).
+- Without room treat it as closed except for Escape. If shown without room, Enter follows the draft until shown open.
+  After automatic closure or room loss, Enter waits for the menu to disappear even across edits.
+- Clicks need the same row under the pointer through release, unchanged draft (Undo cancels), rows, placement and scroll
+  since presentation, and 400 ms since the lower edge moved, even on return.
+- If the agent no longer offers the command or choice, say so. Keep draft, pick and chips. A click picks before refusal.
+  A default isn't a pick. Never substitute or send the fragment.
+
+Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
+setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
+inert veil. Apply R-QHC43. For `/clear`, ignore messages Escape targeted unless shown queued. On host refusal return
+held prompts first (R-A70GF), then restore the typed or picked command beside chips (under Up if walking history or text
+present). `/clear` keeps chips and follows newest rows. Snapshots alone never set following (R-Q76YA). Keep
+uncertain-send and upload notices apart across refreshes.
+
+Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
+one waits refuse `/clear` and list choices, which the host refuses.
 
 enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
+test:tests/slash_menu.rs::the_open_menu_keeps_its_choices_and_current_mark,
+test:tests/slash_menu.rs::late_commands_fill_the_section_once,
+test:tests/slash_menu.rs::the_whole_command_wins_over_a_longer_name,
+test:tests/slash_menu.rs::clear_runs_before_its_first_menu_frame,
+test:tests/slash_menu.rs::enter_waits_for_the_snapshot_to_close_the_menu_on_screen,
+test:tests/slash_menu.rs::enter_waits_for_the_menu_to_disappear_on_screen,
+test:tests/slash_menu.rs::enter_never_runs_a_default_that_only_just_fits,
+test:tests/slash_menu.rs::a_withdrawn_default_keeps_the_fragment_and_files,
+test:tests/slash_menu.rs::after_a_cover_only_a_fragment_reopens_the_menu,
+test:tests/slash_menu.rs::a_waiting_form_blocks_reopening_after_a_cover,
+test:tests/slash_menu.rs::a_fragment_after_a_cover_goes_as_text_without_room,
+test:tests/slash_menu.rs::a_space_or_enter_opens_choices_that_arrived_after_the_menu,
+test:tests/slash_menu.rs::a_new_filter_can_find_a_command_added_since_opening,
+test:tests/slash_menu.rs::enter_waits_when_an_edit_and_room_loss_coincide,
+test:tests/slash_menu.rs::a_menu_that_returns_at_another_height_waits_for_clicks,
+test:tests/slash_menu.rs::the_last_committed_rows_stay_while_the_filter_is_composed,
+test:tests/slash_menu.rs::an_edit_cannot_skip_the_wait_for_the_old_menu_to_leave,
+test:tests/slash_menu.rs::a_relisted_pick_waits_while_the_menu_has_no_highlight,
+test:tests/slash_menu.rs::a_refused_click_loses_the_arrows_offscreen_exception,
 test:tests/draft_kind.rs::enter_follows_the_draft_across_edits_and_returns,
 test:tests/draft_kind.rs::editing_a_fragment_ends_the_arrow_pick,
 test:tests/draft_kind.rs::extending_a_completed_name_sends_the_new_word,
@@ -816,7 +835,6 @@ test:tests.rs::after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_choose
 test:tests.rs::down_skips_a_row_added_since_the_shown_frame,
 test:tests.rs::a_stepped_onto_row_shown_again_is_an_ordinary_pick,
 test:tests.rs::down_with_no_pick_starts_from_the_highlight_shown,
-test:tests.rs::down_ignores_a_frame_replaced_before_it_went_up,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
 test:tests.rs::a_pick_seen_then_withdrawn_is_still_refused,
 test:tests.rs::up_wraps_over_the_rows_shown_not_a_list_shortened_since,
@@ -834,19 +852,13 @@ test:tests.rs::a_scroll_away_and_back_in_one_gesture_is_not_run_unseen,
 test:tests.rs::an_edit_scrolls_the_new_default_into_view,
 test:tests.rs::a_menu_opened_fresh_scrolls_its_default_into_view,
 test:tests.rs::a_default_partly_scrolled_out_of_view_is_not_run,
-test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
-test:tests.rs::a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
-test:tests.rs::a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it,
-test:tests.rs::a_default_refused_over_an_empty_menu_ends_its_note_once_the_empty_menu_is_shown_again,
-test:tests.rs::a_refused_default_withdrawn_at_once_never_sends_the_fragment_before_a_shown_frame,
-test:tests.rs::tab_on_a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
-test:tests.rs::an_edit_ends_the_note_for_a_swapped_default, test:tests.rs::an_arrow_ends_the_note_for_a_swapped_default,
-test:tests.rs::the_agent_restoring_the_seen_default_ends_its_note,
+test:tests.rs::a_change_of_current_model_does_not_redirect_enter,
+test:tests.rs::reordering_commands_before_a_key_keeps_the_default,
 test:tests.rs::undo_between_press_and_release_cancels_the_click,
 test:tests.rs::escape_between_press_and_release_cancels_the_click,
 test:tests.rs::an_ordinary_press_and_release_on_a_row_runs_it,
 test:tests.rs::a_row_that_replaced_the_pressed_one_is_not_run,
-test:tests.rs::a_click_on_a_row_moved_in_an_unshown_frame_runs_nothing,
+test:tests.rs::a_click_on_a_withdrawn_row_never_reaches_clear,
 test:tests.rs::a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_menu_a_turn_just_moved_runs_nothing,
@@ -876,7 +888,7 @@ test:tests.rs::a_short_window_shrinks_the_menu_rather_than_covering_the_request,
 test:tests.rs::tab_writes_literal_command_names_and_escapes_choice_ids,
 test:tests.rs::reused_choice_id_under_another_setting_requires_presentation,
 test:tests.rs::a_withdrawn_row_never_moves_the_users_pick_onto_another,
-test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
+test:tests.rs::a_withdrawn_default_model_never_sends_the_draft_or_file,
 test:tests.rs::the_choice_tab_completes_is_the_one_enter_sends,
 test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
 test:tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,

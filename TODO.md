@@ -37,12 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Rebuild the chat view's slash menu so that a pick stays a pick.** The menu works out what Enter means from the
-  draft's text, the agent's current command list and the last few frames, and its rule needs about 3,400 words of
-  exceptions. Record what the draft is (typed text, a picked command, or a message sent before) beside its text, keep
-  the rows still while the menu is open, and use one check for Enter, Tab and a click. Effort:
-  `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/slash-menu-keeps-the-pick.md`.
-
 - **Add experimental Codex (Farhelm) with the host's existing sign-in.** Follow the
   [implementation sequence](efforts/direct-agent-experience.md#codex-implementation-sequence) through one complete
   conversation. Include steering, explicit queueing, supported decisions, safe refusals, linked child activity,

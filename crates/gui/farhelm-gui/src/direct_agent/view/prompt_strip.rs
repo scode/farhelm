@@ -977,8 +977,8 @@ fn chevron(reach: f32) -> impl IntoElement {
 impl DirectAgentView {
     /// What the strip says now (R-QHC43, R-X7A0R). The settings are the ones the agent reports, never what the launch
     /// asked for. The key hint speaks for the editor, so a closed or inert surface has none. It follows the
-    /// slash-command menu: while that is open and drawn, Enter, Tab and Escape are the menu's (R-P8XKC). While a form
-    /// waits neither is true, and the open form names its own keys.
+    /// slash-command menu while drawn, offering Enter and Tab only with a highlight
+    /// (R-P8XKC). A waiting form suppresses the editor's send hint.
     pub(super) fn prompt_strip(&self, window: &Window, cx: &App) -> Strip {
         let settings: Vec<Setting> = [
             (MODEL, self.current_setting(ConfigCategory::Model)),
@@ -1008,8 +1008,14 @@ impl DirectAgentView {
             .map(|row| Pick::new(self.agent, row, window));
         let hint = (pick.is_none() && hint_fits)
             .then(|| {
-                if menu.is_some() {
-                    Some(SLASH_KEYS_TEXT)
+                if let Some(menu) = &menu {
+                    // A pick absent from this opening leaves no highlight.
+                    // Don't promise to complete or run a row then.
+                    Some(if menu.selected().is_some() {
+                        SLASH_KEYS_TEXT
+                    } else {
+                        "Esc closes"
+                    })
                 } else if self.question_waits() {
                     None
                 } else if self.transcript.turn().is_some() {

@@ -5,14 +5,13 @@
 //! for a built-in, an agent command and a recalled message. Only the first may clear
 //! the conversation. Picking a row records it even when the draft is still a fragment.
 //!
-//! The menu reads the live rows for its query. An arrow steps over the ones the user
-//! saw ([`Frames`]), including a row withdrawn just before the key. Enter refuses
-//! that pick until the agent lists it again. For an automatic highlight the wheel
-//! can scroll offscreen, Enter and Tab first check [`Slash::in_view`].
+//! An [`Opening`] keeps the commands and choices the agent offered when the menu
+//! opened. Typing filters those rows. A withdrawal can refuse a command at the
+//! point of use ([`Slash::target`]), but can't change which row Enter would run.
 //!
 //! A click is held to what was shown more strictly, since it goes by place: it runs a row only if the rows have not
 //! moved, nor the menu been hidden, in any frame drawn since the one on screen ([`Slash::press`],
-//! [`Slash::placement`]).
+//! [`MenuFrames::placement`]).
 //!
 //! ## What a command does
 //!
@@ -32,14 +31,14 @@
 //! name. Quiet section headers above each run of rows say it once more. The origin is the row's kind, never anything
 //! the agent wrote: the agent's name and mark come from the session's launch through [`crate::harness`] (R-48XTJ).
 //!
-//! Precedence on a shared name comes from how the rows are read, not how they are drawn: [`entries`] lists the
+//! Precedence on a shared name comes from how the rows are read, not how they are drawn: [`Catalog`] lists the
 //! built-ins first, so a built-in is the default highlight on a typed name ([`default_highlight`]), and [`typed`] runs
 //! the built-in for the name with the menu closed. The agent's row of that name runs only when the user picks it
 //! explicitly (the arrows, a click or Tab).
 //!
 //! Section headers sit among the list's children, so a row's place in the list is not its index among the rows: the
-//! scroll and the frame record go by [`Rows::children`], never the row index. Scrolling brings the highlighted row,
-//! not its header, into view, so in a list long enough to scroll, a highlight that wraps to `/clear` or moves up into
+//! scroll and the frame record count [`child_indexes`]. Scrolling brings the highlighted row,
+//! not its header, into view, so in a list long enough to scroll, a highlight that wraps to `/model` or moves up into
 //! the agent's first row leaves that section's header just above the view. The row's own mark and pill still say
 //! whose it is. Scrolling to the header instead would need to know the direction of travel, and could not, in a menu
 //! capped to one row's height, leave the row itself wholly in view, which Enter on the default requires.
@@ -103,15 +102,6 @@ const ANCHOR_KEY: &str = "direct-agent-slash-anchor-state";
 
 /// The menu's list role's accessible name.
 const MENU_LABEL: &str = "Commands";
-
-/// The line a menu shows when nothing matches any more (the agent withdrew what was shown while it was open).
-pub(crate) const EMPTY_TEXT: &str = "No matching command";
-
-/// The element id of the [`EMPTY_TEXT`] line, which carries the status role and its words as its name, as the quick
-/// switcher's "No sessions match" does: bare text in a div reaches no accessibility node, so a screen reader would meet
-/// an empty list and nothing saying why (R-R6TZG). Unlike the quick switcher's, this line sits inside the list box (the
-/// menu surface itself), which some screen readers may announce as an empty list before reaching it.
-pub(crate) const EMPTY_ID: &str = "direct-agent-slash-empty";
 
 /// How wide the menu is drawn, in pixels: a computed width rather than one taken from its content, so up to
 /// [`farhelm_proto::direct_agent::DIRECT_AGENT_MAX_LIST`] rows never make layout shape each label to size the list
@@ -184,7 +174,7 @@ pub(crate) const UNKNOWN_AGENT_NAME: &str = "Agent";
 
 // ---- The draft's reading -------------------------------------------------------------------------------------------
 
-/// A command Farhelm runs itself rather than sending to the agent. The menu lists them first, in this order.
+/// The menu lists Farhelm's commands first, in [`Builtin::ALL`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Builtin {
     Clear,
@@ -194,7 +184,7 @@ pub(crate) enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the menu's order.
-    pub(crate) const ALL: [Builtin; 3] = [Builtin::Clear, Builtin::Model, Builtin::Effort];
+    pub(crate) const ALL: [Builtin; 3] = [Builtin::Model, Builtin::Effort, Builtin::Clear];
 
     /// The command's name, without the slash.
     pub(crate) fn name(self) -> &'static str {
@@ -292,7 +282,7 @@ fn breaks_line(ch: char) -> bool {
 /// One row the menu offers.
 ///
 /// What the agent wrote (a command's name and description, a choice's ID and name) is [`HostText`] from the moment
-/// [`entries`] reads it (R-7KPFS), so a row, its hover help and its accessible name can only draw it escaped. The raw
+/// [`Catalog`] reads it (R-7KPFS), so a row, its hover help and its accessible name can only draw it escaped. The raw
 /// value is reached through [`HostText::raw`], and only where the agent's own bytes are what counts: matching, row
 /// ids, completion's escaped spelling and what is sent (R-3K9DF). The option's ID is never drawn, so it stays a plain
 /// string for dispatch.
@@ -334,60 +324,28 @@ fn listed_commands(meta: &SessionMeta) -> impl Iterator<Item = &CommandInfo> {
     })
 }
 
-/// The rows `query` lists against what the agent advertises, in the menu's order.
-///
-/// Commands match by name prefix, ignoring case. A command from [`listed_commands`] that
-/// shares a built-in's name follows it in the menu. Only a pick can name that agent command
-/// since typing it runs the built-in. Choices match where their
-/// name or ID contains the filter, ignoring case, since a model's name may start with its family (`Gemini 4 Neon`).
-/// Advertised entries keep the agent's order, each name or ID once (the rows' ids are made from them, R-SAMRN).
-pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
-    match query {
-        Query::Commands { filter } => {
-            let filter = filter.to_lowercase();
-            let mut seen: Vec<&str> = Vec::new();
-            let builtins = Builtin::ALL
-                .into_iter()
-                .filter(|builtin| builtin.name().starts_with(&filter))
-                .map(Entry::Builtin);
-            let mut entries: Vec<Entry> = builtins.collect();
-            for command in listed_commands(meta) {
-                if seen.contains(&command.name.as_str())
-                    || !command.name.to_lowercase().starts_with(&filter)
-                {
-                    continue;
-                }
-                seen.push(&command.name);
-                entries.push(Entry::Agent {
-                    name: HostText::from_host(command.name.as_str()),
-                    description: command.description.as_deref().map(HostText::from_host),
-                });
-            }
-            entries
-        }
-        Query::Choices { command, filter } => {
+/// Keep all three lists from one instant, including the active choice. Typing a
+/// space after `/model` changes the filter in the same opening (R-51AQN).
+struct Catalog {
+    commands: Vec<Entry>,
+    choices: Vec<Entry>,
+}
+
+impl Catalog {
+    /// Keep the agent's order, each ID once. Row identity depends on it (R-SAMRN).
+    fn new(meta: &SessionMeta) -> Self {
+        let mut choices = Vec::new();
+        for command in [Builtin::Model, Builtin::Effort] {
             let Some(option) = option_for(command, meta) else {
-                return Vec::new();
+                continue;
             };
-            let filter = filter.to_lowercase();
             let mut seen: Vec<&str> = Vec::new();
-            let mut entries = Vec::new();
             for choice in &option.choices {
-                // The escaped spellings count too: Tab puts a choice's escaped ID in the editor, and the row it came
-                // from must still be listed under it.
-                let matches = [
-                    choice.name.clone(),
-                    choice.id.clone(),
-                    escaped(&choice.name),
-                    escaped(&choice.id),
-                ]
-                .iter()
-                .any(|spelling| spelling.to_lowercase().contains(&filter));
-                if !matches || seen.contains(&choice.id.as_str()) {
+                if seen.contains(&choice.id.as_str()) {
                     continue;
                 }
                 seen.push(&choice.id);
-                entries.push(Entry::Choice {
+                choices.push(Entry::Choice {
                     command,
                     option_id: option.id.clone(),
                     id: HostText::from_host(choice.id.as_str()),
@@ -395,17 +353,95 @@ pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
                     active: choice.id == option.current,
                 });
             }
-            entries
+        }
+        let mut catalog = Self {
+            commands: Builtin::ALL.into_iter().map(Entry::Builtin).collect(),
+            choices,
+        };
+        catalog.add_commands(meta);
+        catalog
+    }
+
+    /// Startup and a fresh conversation can leave the commands missing for a
+    /// while. Fill that section once, even if the filter hides all the additions.
+    fn add_commands(&mut self, meta: &SessionMeta) -> bool {
+        if self.commands.len() > Builtin::ALL.len() {
+            return false;
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for command in listed_commands(meta) {
+            if seen.contains(&command.name.as_str()) {
+                continue;
+            }
+            seen.push(&command.name);
+            self.commands.push(Entry::Agent {
+                name: HostText::from_host(command.name.as_str()),
+                description: command.description.as_deref().map(HostText::from_host),
+            });
+        }
+        !seen.is_empty()
+    }
+
+    /// Match commands by prefix. A model's name often starts with its family,
+    /// so choices match anywhere, including in the escaped ID Tab writes.
+    fn matching(&self, query: Query<'_>) -> Vec<Entry> {
+        match query {
+            Query::Commands { filter } => {
+                let filter = filter.to_lowercase();
+                self.commands
+                    .iter()
+                    .filter(|entry| match entry {
+                        Entry::Builtin(command) => command.name().starts_with(&filter),
+                        Entry::Agent { name, .. } => name.raw().to_lowercase().starts_with(&filter),
+                        Entry::Choice { .. } => false,
+                    })
+                    .cloned()
+                    .collect()
+            }
+            Query::Choices { command, filter } => {
+                let filter = filter.to_lowercase();
+                self.choices
+                    .iter()
+                    .filter(|entry| {
+                        let Entry::Choice {
+                            command: setting,
+                            id,
+                            name,
+                            ..
+                        } = entry
+                        else {
+                            return false;
+                        };
+                        *setting == command
+                            && [id.raw(), name.raw()].iter().any(|word| {
+                                word.to_lowercase().contains(&filter)
+                                    || escaped(word).to_lowercase().contains(&filter)
+                            })
+                    })
+                    .cloned()
+                    .collect()
+            }
         }
     }
 }
 
-/// The row a menu for `query` over `entries` highlights before the user moves it. In a choice list, the choice the
+/// What a fresh menu would list. A dismissed fragment can reopen it if rows still match.
+pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
+    Catalog::new(meta).matching(query)
+}
+
+/// An exact name beats a longer command listed earlier. On ties the order
+/// in the catalog gives Farhelm's row precedence. In a choice list, the choice the
 /// typed filter names exactly comes first ([`exact_rank`], the same precedence Enter with the menu closed uses), so
 /// `/model pro` highlights `pro` even while a longer `pro-preview` is the active one; then the active choice, so Enter
 /// alone keeps the setting; and otherwise the first row.
 pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
     let exact = match query {
+        Query::Commands { filter } => entries.iter().position(|entry| match entry {
+            Entry::Builtin(command) => command.name() == filter,
+            Entry::Agent { name, .. } => name.raw() == filter,
+            Entry::Choice { .. } => false,
+        }),
         Query::Choices { filter, .. } if !filter.is_empty() => entries
             .iter()
             .enumerate()
@@ -431,8 +467,8 @@ pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
 /// How exactly `value`, as typed, names the choice `id` (`name`), lower being closer, or `None` if it does not name
 /// it: the ID as the editor spells it, which is what Tab writes (0); the ID as the agent wrote it (1); the name as the
 /// editor spells it (2) or as written (3); then the ID (4) and the name (5) ignoring case. One precedence serves the
-/// menu's highlight ([`default_highlight`]) and Enter with the menu closed ([`typed`]), so the two never pick different
-/// choices for one draft.
+/// menu's highlight ([`default_highlight`]) and Enter with the menu closed ([`typed`]).
+/// They use different lists only once the agent has changed its offers.
 ///
 /// The editor's spelling ranks ahead of the raw ID because two choices can tie otherwise: an ID that is literally
 /// `n<U+200B>eon` in ASCII, and one holding a real zero-width space, which Tab writes as `n<U+200B>eon`. The escaping
@@ -959,87 +995,114 @@ pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
 
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
-/// The editor's current draft, and the menu's layer, anchor and frame records.
+/// A draft outlives every opening. Closing discards the lists, scroll position,
+/// handlers and frame records together. In particular, a late presentation of
+/// an old opening can't authorize input in the next one.
 #[derive(Default)]
 pub(crate) struct Slash {
     pub(crate) draft: Kept,
-    /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
-    /// anchor no longer drawn) without telling the view, so [`Slash::is_open`] asks it rather than trusting this.
-    layer: Option<LayerId>,
-    /// The prompt area, from the activity line down to the editor, refreshed every frame the editor is drawn.
     anchor: Option<Anchor>,
-    /// The open menu's latest shown frame ([`Frame`]), written by the menu's view once that frame is on screen. A new
-    /// cell for every menu opened, so a frame of a menu since closed never writes into this one.
-    presented: Frames,
-    /// How many times a key has refused a row of the open menu as no longer shown, asking the user to choose again
-    /// ([`Slash::note_refusal`]). Every menu frame is stamped with this count when it is drawn ([`Frame::refusals`]),
-    /// so a frame tells by its own stamp whether it was drawn after the latest refusal. A moved
-    /// default needs this to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the
-    /// moment the frame was admitted as shown: a frame drawn before the refusal and admitted after it still carries the
-    /// older count. A new cell for every menu opened, starting at zero, since every frame a new menu draws postdates a
-    /// refusal made before it opened. Shared with the menu's view, which stamps its frames ([`SlashMenu::recorder`]).
-    refusals: Rc<Cell<u64>>,
-    /// The number of the open menu's current placement: where its rows stand in the window, for which draft. It goes up
-    /// whenever a frame draws the rows anywhere else than the frame drawn before it ([`SlashMenu::recorder`]) or leaves
-    /// the menu out ([`Slash::note_undrawn`]), and every menu frame is stamped with it
-    /// ([`Frame::placement`]). Two frames with the same number therefore had the rows in the same places, and so did
-    /// every frame drawn between them, which is what a press needs to know ([`Slash::press`]). A new cell for every menu
-    /// opened, like [`Slash::refusals`], and shared with the menu's view.
-    placement: Rc<Cell<u64>>,
-    /// When a shown frame last had the open menu's lower edge somewhere else than the shown frame before it: the
-    /// start of [`Slash::press`]'s wait. A new cell for every menu opened, empty until its menu moves, since the user
-    /// opened it where it stands.
-    ///
-    /// The lower edge follows what is above the editor and the editor's own height, and nothing in the menu itself. An
-    /// activity line that comes with a turn or goes with it, a permission request, a warning: each moves the menu while
-    /// the user may be aiming at a row. The wheel, and typing that doesn't wrap the draft, move only the rows.
-    moved: Rc<Cell<Option<Instant>>>,
-    /// Whether a frame has drawn the open menu's rows since the view last drew itself: set by the menu's view with every
-    /// frame it records, taken by [`Slash::note_undrawn`]. A new cell for every menu opened.
-    recorded: Rc<Cell<bool>>,
-    /// The open menu's latest drawn frame, shown or not: what a key sees, since GPUI draws a dirty frame before it
-    /// dispatches one. Written at the list's prepaint, so it knows which rows the layout put in view.
-    drawn: Frames,
-    /// The open menu's list scroll, shared with its view so that a key can bring a row it must not act on unseen into
-    /// view ([`Slash::bring_into_view`]).
-    scroll: ScrollHandle,
-    /// The default highlight Enter or Tab refused because it moved after the frame on screen ([`MovedDefault`]): the
-    /// agent replaced or reordered its commands, or moved a value command's current choice, before a frame drawing the
-    /// new default went up, so the user saw another row highlighted. While it stands, the view keeps up the note asking
-    /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It goes
-    /// with whatever moves or drops the highlight (a close, an edit, an
-    /// arrow, Tab, a click) and once the live default is again the row the user saw and a frame drawn since the refusal
-    /// has shown it ([`Slash::moved_default_held`]), so it never outlives the draft and menu it was refused over.
-    pub(crate) moved_default: Option<MovedDefault>,
-    /// What a press on the open menu was made over, until its release: a click runs its row only while this press is on
-    /// record, the menu is still open, the draft is still this text (R-51AQN) and the transcript still shows this
-    /// connection's state (R-G9KB0). GPUI hands a release to the listeners of the frame last drawn and keeps a press pending
-    /// across frames that draw the same row, so neither the row nor its frame can tell that the user edited the draft,
-    /// closed the menu or saw a reconnect while holding the button. Every user edit, open and close drops it, as does
-    /// the surface being hidden or going inert, which the menu outlives by a frame; the text comparison covers the
-    /// view's own changes to the draft, which report no edit.
-    pub(crate) pressed: Option<DrawnIn>,
+    opening: Option<Opening>,
+    /// A background close can leave the old menu on screen through the next key.
+    /// A deliberate dismissal needs no such wait (R-6V6DF).
+    closing: Rc<Cell<bool>>,
+    /// Placement of the menu at mouse down. GPUI pairs the click by row ID.
+    pub(crate) pressed: Option<u64>,
 }
 
-/// A default highlight Enter or Tab refused as moved since the frame on screen ([`Slash::moved_default`]): the draft
-/// it was refused over, and the row that frame drew highlighted, the one the user saw. That row can be `None` (a frame
-/// that drew nothing highlighted, the live default since appearing), and it need not be listed any more. It counts only
-/// while the draft is still that text.
+/// The catalog stays put. The filtered rows and highlight can change on
+/// each keystroke. Frames retain their own copy of that result.
+struct Opening {
+    layer: LayerId,
+    window: gpui::AnyWindowHandle,
+    catalog: Catalog,
+    shown: Rc<Shown>,
+    frames: Rc<MenuFrames>,
+}
+
+/// The rows for a single draft. The only way to add to them without an edit
+/// is the initial arrival of the agent's commands, always at the end.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MovedDefault {
+pub(crate) struct Shown {
     pub(crate) draft: String,
-    pub(crate) seen: Option<SharedString>,
+    pub(crate) entries: Vec<Entry>,
+    pub(super) highlighted: Option<Highlight>,
+    children: Vec<usize>,
+}
+
+/// Only an arrow can authorize a highlight that's scrolled out of view
+/// (R-P2EH0). This belongs to the highlight, since a click and an arrow can
+/// choose the same row without changing what Tab wrote into the draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Highlight {
+    Ordinary(usize),
+    Arrow(usize),
+}
+
+impl Highlight {
+    fn index(self) -> usize {
+        match self {
+            Self::Ordinary(index) | Self::Arrow(index) => index,
+        }
+    }
+}
+
+impl Shown {
+    /// An edit starts a new default. If a surviving pick isn't in this opening,
+    /// leave the highlight empty, even with a built-in of exactly the same name.
+    fn filtered(catalog: &Catalog, draft: &Kept, query: Query<'_>) -> Option<Self> {
+        let entries = catalog.matching(query);
+        if entries.is_empty() {
+            return None;
+        }
+        let highlighted = match draft.kind.highlight(query) {
+            Some(pick) => entries.iter().position(|row| row.same_action(pick)),
+            None => Some(default_highlight(query, &entries)),
+        };
+        Some(Self {
+            draft: draft.text.clone(),
+            children: child_indexes(&entries),
+            entries,
+            highlighted: highlighted.map(Highlight::Ordinary),
+        })
+    }
+
+    pub(crate) fn selected(&self) -> Option<&Entry> {
+        self.entries.get(self.highlighted?.index())
+    }
+
+    /// Scroll by child, since section headers take space but never a highlight.
+    fn reveal(&self, scroll: &ScrollHandle) {
+        if let Some(index) = self.highlighted.map(Highlight::index) {
+            scroll.scroll_to_item(self.children[index]);
+        }
+    }
+}
+
+/// A key can belong to the draft even with the layer still open. A click
+/// always names a row. Neither may fall through to the draft on a failed check.
+pub(crate) enum Target {
+    Draft,
+    Row(Entry),
+    /// Check for withdrawal so the user gets an explanation, but don't act
+    /// even if the pick has returned to the live list (R-51AQN).
+    Unhighlighted,
 }
 
 impl Slash {
-    /// Whether the menu is open: opened by the view and not since closed by the layer manager.
+    /// Escape and an outside press can take the layer away before the next render.
     pub(crate) fn is_open(&self, window: &Window, cx: &App) -> bool {
-        self.layer
-            .is_some_and(|layer| layers::is_open(layer, window, cx))
+        self.opening
+            .as_ref()
+            .is_some_and(|menu| layers::is_open(menu.layer, window, cx))
     }
 
-    /// Track the element the menu opens above, and return its tracker for the element to draw. The anchor exists only
-    /// while the editor is drawn, so an inert or ended surface's menu closes with its anchor.
+    pub(crate) fn shown(&self) -> Option<&Rc<Shown>> {
+        self.opening.as_ref().map(|menu| &menu.shown)
+    }
+
+    /// Anchor above the activity line and ask bar together. Neither may be
+    /// covered even in the frame in which a request first arrives.
     pub(crate) fn track_anchor(
         &mut self,
         window: &mut Window,
@@ -1052,260 +1115,207 @@ impl Slash {
         tracker
     }
 
-    /// Open the menu above the anchor as a popover that never takes focus, carrying `mark`, the edit that asked for it
-    /// (R-35JH4). Nothing opens before the anchor has been drawn once.
-    pub(crate) fn open(
-        &mut self,
-        mark: &Mark,
-        window: &mut Window,
-        cx: &mut Context<DirectAgentView>,
-    ) {
-        let Some(anchor) = self.anchor.clone() else {
-            return;
-        };
-        let view = cx.weak_entity();
-        self.pressed = None;
-        self.moved_default = None;
-        self.presented = Frames::default();
-        self.refusals = Rc::default();
-        self.placement = Rc::default();
-        self.moved = Rc::default();
-        self.recorded = Rc::default();
-        self.drawn = Frames::default();
-        self.scroll = ScrollHandle::new();
-        let frames = MenuFrames {
-            presented: self.presented.clone(),
-            refusals: self.refusals.clone(),
-            placement: self.placement.clone(),
-            moved: self.moved.clone(),
-            recorded: self.recorded.clone(),
-            drawn: self.drawn.clone(),
-            scroll: self.scroll.clone(),
-        };
-        let menu = cx.new(|cx| SlashMenu::new(view.clone(), frames, cx));
-        let container = cx.focus_handle();
-        // Escape alone calls the dismissal hook. Save before a session switch can
-        // drop this view, even if no more frames draw it.
-        let hook: DismissHook = Rc::new(move |_, cx| {
-            let _ = view.update(cx, |view, cx| view.dismiss_slash(cx));
-            Dismissal::CloseMenu
-        });
-        self.layer = layers::open_popover(
-            Popover::floating(menu, container, anchor).on_dismiss(hook),
-            mark,
-            window,
-            cx,
-        );
-        self.draft.reopen = self.layer.is_some();
-    }
-
-    /// Whether the view opened the menu and has not yet seen it closed: open as far as the view's own state goes, drawn
-    /// or hidden for want of room, without asking the window.
-    pub(crate) fn opened(&self) -> bool {
-        self.layer.is_some()
-    }
-
-    /// Whether the layer manager drew the menu not at all in the last frame, for want of [`MENU_MIN_ROOM`] above the
-    /// prompt area ([`Anchor::lacks_room_above`]). A hidden menu takes no keys except Escape, but a hidden pick still
-    /// rules out falling back to Farhelm's `/clear` (R-51AQN). `false` before the anchor has been drawn.
     pub(crate) fn lacks_room(&self, window: &Window) -> bool {
         self.anchor
             .as_ref()
             .is_some_and(|anchor| anchor.lacks_room_above(window))
     }
 
-    /// End the menu's placement ([`Slash::placement`]) when the frame before drew none of the open menu's rows, which is
-    /// what a frame without room for it does. Such a frame records nothing, and the menu can come back exactly as it
-    /// was, so without this a press on it would run before the screen shows the menu again ([`Slash::press`]).
-    ///
-    /// The view calls this once each time it draws, before the menu does, so the first frame to draw the menu again
-    /// already has the new number. It goes by what the menu recorded, not by [`Slash::lacks_room`], which measures the
-    /// last frame's anchor against the window as it is now and so misses a menu hidden by the window's own title bar
-    /// once that is gone again.
-    pub(crate) fn note_undrawn(&mut self) {
-        if self.opened() && !self.recorded.take() {
-            self.placement.set(self.placement.get() + 1);
-        }
-    }
-
-    /// Close the layer. The draft keeps its meaning when the menu goes away.
-    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
-        if let Some(layer) = self.layer.take()
-            && layers::is_open(layer, window, cx)
-        {
-            layers::close(layer, window, cx);
-        }
-        self.moved_default = None;
+    /// Follow an edit or a completion. Only the user's gesture can start a new
+    /// opening. Keep the original lists as long as anything matches.
+    pub(crate) fn change(
+        &mut self,
+        may_open: bool,
+        meta: &SessionMeta,
+        window: &mut Window,
+        cx: &mut Context<DirectAgentView>,
+    ) {
         self.pressed = None;
-    }
-
-    /// Retire frame-specific state once the layer manager closes the menu.
-    pub(crate) fn follow(&mut self, window: &Window, cx: &App) {
-        if self.layer.is_some() && !self.is_open(window, cx) {
-            self.layer = None;
-            self.moved_default = None;
-            self.pressed = None;
+        let Some(query) = self.draft.kind.query(&self.draft.text) else {
+            self.close(window, cx);
+            return;
+        };
+        if self.is_open(window, cx)
+            && let Some(menu) = &mut self.opening
+            && let Some(shown) = Shown::filtered(&menu.catalog, &self.draft, query)
+        {
+            shown.reveal(&menu.frames.scroll);
+            menu.shown = Rc::new(shown);
+            return;
+        }
+        // This opening is over. The same edit can start another one,
+        // e.g. the space after /model when the choices arrived mid-word.
+        let next = if may_open {
+            let catalog = Catalog::new(meta);
+            Shown::filtered(&catalog, &self.draft, query).map(|shown| (catalog, shown))
+        } else {
+            None
+        };
+        self.close(window, cx);
+        if let Some((catalog, shown)) = next {
+            self.open(catalog, shown, window, cx);
         }
     }
 
-    /// A moved default only counts as back when shown on a frame drawn after this refusal.
-    pub(crate) fn note_refusal(&mut self) {
-        self.refusals.set(self.refusals.get() + 1);
-    }
-
-    /// Whether the default from before the refusal is back on screen. The last frame
-    /// may still be one drawn before the refusal, even if admitted afterwards (R-TS3VJ).
-    /// Its own stamp distinguishes that from a frame showing the same row again.
-    ///
-    /// `None` asks the same of a menu that highlights nothing, which the agent leaves open by withdrawing the last
-    /// matching row: a moved default refused over that view has no row to wait for ([`MovedDefault::seen`]).
-    pub(crate) fn shown_again(&self, draft: &str, row: Option<&SharedString>) -> bool {
-        self.presented.0.borrow().as_ref().is_some_and(|frame| {
-            frame.refusals == self.refusals.get()
-                && frame.rows.draft == draft
-                && frame.rows.highlighted.as_ref() == row
-        })
-    }
-
-    /// The rows, and the highlight among them, that the open menu's latest shown frame drew for `draft`; `None` when no
-    /// frame showing this draft's rows has gone up yet (the user typed since, or the menu just opened). What the arrows
-    /// step over ([`Frames`]).
-    pub(crate) fn presented_rows(&self, draft: &str) -> Option<Rows> {
-        self.presented
-            .0
-            .borrow()
-            .as_ref()
-            .filter(|frame| frame.rows.draft == draft)
-            .map(|frame| frame.rows.clone())
-    }
-
-    /// Whether `row` is wholly in view in the open menu for `draft`, as far as the frames for that draft tell: both the
-    /// latest shown frame and the latest drawn one must have it inside the list's scrolled viewport, and the shown one
-    /// must have drawn it highlighted. Enter and Tab act on a default only while this holds (R-G9KB0; R-51AQN). Both
-    /// frames, because each misses a case the other covers: the drawn frame is the one a key sees, a wheel scroll
-    /// included, and the shown one is what the user saw, which a frame drawn for the key but not yet up may differ from.
-    /// The highlight check is for a default that moved since the user saw it (the agent changing a value command's
-    /// current choice, say): Enter may refuse the row the user saw but never run another in its place (R-2TZ5M). A frame
-    /// for another draft says nothing, so with none for `draft` at all (nothing drawn since the edit, which a real key
-    /// never meets, as GPUI draws first) the row counts as in view: early input acts as delivered (R-5NHH8).
-    ///
-    /// While a refused moved default stands over `draft` ([`Slash::moved_default`]), the shown frame must also have
-    /// been drawn after the refusal ([`Frame::refusals`]). The agent can put the first default back before the frame
-    /// with the note is admitted as shown. The frame from before the refusal then still matches the live default, while
-    /// the screen may show the note over the other row, and Enter would send past it.
-    pub(crate) fn in_view(&self, draft: &str, row: &SharedString) -> bool {
-        let in_view = |frames: &Frames, highlighted: bool| {
-            frames
-                .0
-                .borrow()
-                .as_ref()
-                .filter(|frame| frame.rows.draft == draft)
-                .is_none_or(|frame| {
-                    frame.in_view.contains(row)
-                        && (!highlighted || frame.rows.highlighted.as_ref() == Some(row))
-                })
+    /// Open on the gesture that asked for it, never on a metadata update (R-35JH4).
+    fn open(
+        &mut self,
+        catalog: Catalog,
+        shown: Shown,
+        window: &mut Window,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        let Some(anchor) = self.anchor.clone() else {
+            return;
         };
-        in_view(&self.presented, true)
-            && in_view(&self.drawn, false)
-            && !self.moved_default_unanswered(draft, Some(row))
+        let mark = Mark::take(cx);
+        let frames = Rc::new(MenuFrames::default());
+        let view = cx.weak_entity();
+        let menu = cx.new(|cx| SlashMenu::new(view.clone(), frames.clone(), cx));
+        let container = cx.focus_handle();
+        // Escape alone calls this hook. Save before a session switch can drop the view.
+        let hook: DismissHook = Rc::new(move |_, cx| {
+            let _ = view.update(cx, |view, cx| view.dismiss_slash(cx));
+            Dismissal::CloseMenu
+        });
+        let layer = layers::open_popover(
+            Popover::floating(menu, container, anchor).on_dismiss(hook),
+            &mark,
+            window,
+            cx,
+        );
+        shown.reveal(&frames.scroll);
+        self.opening = layer.map(|layer| Opening {
+            layer,
+            window: window.window_handle(),
+            catalog,
+            shown: Rc::new(shown),
+            frames,
+        });
     }
 
-    /// Whether a refused moved default ([`Slash::moved_default`]) stands over `draft` and no frame drawn since the
-    /// refusal, and shown, has drawn the live default `live` highlighted, or no row with `None`
-    /// ([`Slash::shown_again`]). Until one has, the screen can still say "Choose again" over other rows, so Enter and
-    /// Tab may not act on a default the agent put back, and Enter may not read the draft as typed once the agent has
-    /// withdrawn every row (R-51AQN). Unlike [`Slash::moved_default_held`] it does not ask whether the row is the one
-    /// the user saw: once the screen has caught up, whatever it shows is what a key acts on (R-DT3YT).
-    pub(crate) fn moved_default_unanswered(
-        &self,
-        draft: &str,
-        live: Option<&SharedString>,
-    ) -> bool {
-        self.moved_default
+    /// Fill the empty section at delivery, even if several replacements arrive
+    /// before the next draw. An exact name arriving late can't move the highlight.
+    pub(crate) fn add_commands(&mut self, meta: &SessionMeta) {
+        if let Some(menu) = &mut self.opening
+            && menu.catalog.add_commands(meta)
+            && let Some(query @ Query::Commands { .. }) = query(&menu.shown.draft)
+        {
+            let entries = menu.catalog.matching(query);
+            let shown = Rc::make_mut(&mut menu.shown);
+            shown.entries = entries;
+            shown.children = child_indexes(&shown.entries);
+            // A command Tab wrote can finally be listed. In that case the
+            // opening had no highlight to keep and the pick already exists.
+            if shown.highlighted.is_none()
+                && let Some(pick) = self.draft.kind.pick()
+            {
+                shown.highlighted = shown
+                    .entries
+                    .iter()
+                    .position(|row| row.same_action(pick))
+                    .map(Highlight::Ordinary);
+                shown.reveal(&menu.frames.scroll);
+            }
+        }
+    }
+
+    /// An arrow wraps over the rows already shown. Commands appended below them
+    /// join the walk only once on screen. Rapid arrows start from the latest pick.
+    pub(crate) fn step(&self, vertical: Vertical) -> Option<Entry> {
+        let menu = self.opening.as_ref()?;
+        let shown = &menu.shown;
+        let presented = menu.frames.presented.borrow();
+        let count = presented
             .as_ref()
-            .is_some_and(|moved| moved.draft == draft)
-            && !self.shown_again(draft, live)
+            .filter(|frame| frame.rows.draft == shown.draft)
+            .map_or(shown.entries.len(), |frame| frame.rows.entries.len());
+        step(shown.highlighted.map(Highlight::index), vertical, count)
+            .and_then(|index| shown.entries.get(index).cloned())
     }
 
-    /// Why no key acts on the default `live` over `draft` when [`Slash::in_view`] says no: `Some` when it moved since
-    /// the frame on screen, which drew another row highlighted (or none), and `None` when that frame drew it
-    /// highlighted (it is only out of view, or a refusal's note is still up and the only shown frame of this default,
-    /// new or restored, is from before that refusal) or no frame for `draft` has gone up yet, so nothing on screen
-    /// showed another row. The two get different answers (R-51AQN): a moved default is refused with a note asking the
-    /// user to choose again, since what they saw highlighted is not what the key would act on (R-2TZ5M), while one the
-    /// wheel scrolled away is brought back into view without a word, the row the user saw being still the one a key
-    /// will act on.
-    pub(crate) fn moved_default_over(
-        &self,
-        draft: &str,
-        live: &SharedString,
-    ) -> Option<MovedDefault> {
-        let seen = self.presented_rows(draft)?.highlighted;
-        (seen.as_ref() != Some(live)).then(|| MovedDefault {
-            draft: draft.to_owned(),
-            seen,
-        })
+    /// A refused click chooses its row too. A subsequent Enter must never
+    /// substitute the old default for the command the user just clicked.
+    pub(crate) fn highlight(&mut self, row: &Entry, by_arrow: bool) {
+        if let Some(menu) = &mut self.opening {
+            let shown = Rc::make_mut(&mut menu.shown);
+            shown.highlighted = shown
+                .entries
+                .iter()
+                .position(|entry| row.same_action(entry))
+                .map(|index| {
+                    if by_arrow {
+                        Highlight::Arrow(index)
+                    } else {
+                        Highlight::Ordinary(index)
+                    }
+                });
+            shown.reveal(&menu.frames.scroll);
+        }
     }
 
-    /// Whether a refused moved default ([`Slash::moved_default`]) still stands over `draft`, with `live` the row the
-    /// live rows highlight by default now. It stands until the live default is again the row the user saw and a frame
-    /// drawn after the refusal, and shown, has drawn that row highlighted ([`Slash::shown_again`]), that is until Enter
-    /// would run the row the user saw. A user who saw no row highlighted waits the same way for a frame with none. The
-    /// frame from before the refusal drew the same too, but it does not count: the note would go in the draw that
-    /// restores the row, before the user could see either. A shown frame of the new default does not end it: Enter then
-    /// runs that default (R-DT3YT, on what is now on screen), and running it ends the note with the draft, but the note
-    /// itself must not vanish in the very frame it first goes up in, which is a frame showing the new default.
-    pub(crate) fn moved_default_held(&self, draft: &str, live: Option<&SharedString>) -> bool {
-        self.moved_default
-            .as_ref()
-            .filter(|moved| moved.draft == draft)
-            .is_some_and(|moved| moved.seen.as_ref() != live || !self.shown_again(draft, live))
+    /// Keep the wait for a menu still on screen through every edit, even one
+    /// that starts and closes another opening before the next presentation.
+    /// Only the callback in `begin_frame` can release it.
+    fn retire(&mut self, automatic: bool) -> Option<Opening> {
+        self.pressed = None;
+        let menu = self.opening.take()?;
+        if automatic && menu.frames.presented.borrow().is_some() {
+            self.closing = Rc::new(Cell::new(true));
+        }
+        Some(menu)
     }
 
-    /// The ids of the rows the latest shown frame for `draft` had wholly in view, for tests; `None` when no frame for
-    /// that draft has gone up.
-    #[cfg(test)]
-    pub(crate) fn presented_in_view(&self, draft: &str) -> Option<Vec<SharedString>> {
-        self.presented
-            .0
-            .borrow()
-            .as_ref()
-            .filter(|frame| frame.rows.draft == draft)
-            .map(|frame| frame.in_view.clone())
+    /// A user dismissal takes effect immediately. If the menu already lost
+    /// its room, closing it must keep Enter waiting for the old rows to go.
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(menu) = self.retire(self.lacks_room(window)) {
+            layers::close(menu.layer, window, cx);
+        }
     }
 
-    /// The ids of the rows the latest drawn frame for `draft` had wholly in view, for tests; `None` when no frame for
-    /// that draft has been drawn.
-    #[cfg(test)]
-    pub(crate) fn drawn_in_view(&self, draft: &str) -> Option<Vec<SharedString>> {
-        self.drawn
-            .0
-            .borrow()
-            .as_ref()
-            .filter(|frame| frame.rows.draft == draft)
-            .map(|frame| frame.in_view.clone())
+    /// A snapshot, hidden pane or lost editor ends the opening synchronously.
+    /// These updates can run inside the window or outside it, so leave only
+    /// removal of the old layer to the end of the update.
+    pub(crate) fn interrupt(&mut self, cx: &mut App) {
+        if let Some(menu) = self.retire(true) {
+            let Opening { layer, window, .. } = menu;
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| layers::close(layer, window, cx));
+            });
+        }
     }
 
-    /// Record a press on the open menu's frame drawn over `drawn_in`, made while the draft is `draft` and the transcript
-    /// shows connection `connection` ([`DrawnIn::connection`]). `conversation_shown` says whether that connection's
-    /// conversation has been on screen uncovered ([`DirectAgentView::conversation_shown`]). GPUI hands pointer input to
-    /// the frame last drawn, so a press can reach a frame drawn before an edit, or before a reconnect brought another
-    /// connection's snapshot in an update that drew nothing; such a press, or one on a menu since closed, records
-    /// nothing, and its release runs nothing.
-    ///
-    /// The frame last drawn may also not be on screen yet, since GPUI draws a dirty frame to dispatch a key (R-TS3VJ).
-    /// The menu grows up from the editor, so a shorter list drawn that way can put Farhelm's `/clear` where the screen
-    /// still shows an agent's command. A press therefore also needs the rows to have stood where they stand now ever
-    /// since the frame on screen ([`Slash::drawn_rows_shown`]). A reconnect's transcript can be drawn early the same way
-    /// with every row left in place, and `/clear` would then leave a conversation still to be shown, so
-    /// `conversation_shown` has to hold too. The menu's own shown frame can't tell that: the menu is also drawn, and
-    /// shown, under the reconnect card, whose scrim hides the conversation. Without either, the press records nothing
-    /// (R-51AQN).
-    ///
-    /// Nor is it enough that the rows are on screen where they are pressed, if the menu has only just moved there. A
-    /// turn that ends takes the activity line away and lets the menu down by about a row, which can bring `/clear`
-    /// under a pointer that was on the row below it. The press the user was about to make then has to wait for
-    /// [`ASK_GUARD`], as it does for a permission request that has only just appeared.
+    /// The prompt draws even when no menu fits. Record that absence on
+    /// presentation, since the menu itself then gets no prepaint (R-JARBF).
+    pub(crate) fn begin_frame(&mut self, window: &Window, cx: &App) {
+        if self.closing.get() {
+            let closing = self.closing.clone();
+            prompt::when_shown(window, move |_, _| closing.set(false));
+        }
+        if !self.is_open(window, cx) {
+            self.opening = None;
+            self.pressed = None;
+        } else if let Some(menu) = &self.opening {
+            let frames = menu.frames.clone();
+            if !frames.recorded.take() {
+                // A click may not span a frame without the menu, even if the
+                // next frame draws every row back at exactly the same place.
+                frames.placement.set(frames.placement.get() + 1);
+            }
+            let shown = menu.shown.clone();
+            prompt::when_shown(window, move |_, _| {
+                if !frames.recorded.get() {
+                    frames.presented.borrow_mut().take();
+                    *frames.hidden.borrow_mut() = Some(shown.draft.clone());
+                }
+            });
+        }
+    }
+
+    /// The press reaches the last drawn handlers, which may belong to a
+    /// replaced opening, an older draft or a conversation behind a reconnect
+    /// card. Save it only for a placement that the user has seen settle.
     pub(crate) fn press(
         &mut self,
         drawn_in: &DrawnIn,
@@ -1315,463 +1325,299 @@ impl Slash {
         window: &Window,
         cx: &App,
     ) {
-        self.pressed = (self.is_open(window, cx)
-            && drawn_in.is_over(draft, connection)
+        self.pressed = None;
+        if let Some(menu) = &self.opening
+            && self.is_open(window, cx)
+            && Rc::ptr_eq(&menu.frames, &drawn_in.frames)
+            && drawn_in.draft == draft
+            && drawn_in.connection == connection
+            && conversation_shown
             && self.drawn_rows_shown()
-            && self.settled(cx)
-            && conversation_shown)
-            .then(|| drawn_in.clone());
+            && menu.frames.moved.get().is_none_or(|at| {
+                cx.background_executor().now().saturating_duration_since(at) >= ASK_GUARD
+            })
+        {
+            self.pressed = Some(menu.frames.placement.get());
+        }
     }
 
-    /// Whether the rows of the open menu's latest drawn frame stand where its latest shown one has them, so that a press
-    /// on the drawn frame hits the row the user sees there. `false` until a frame of this menu has been shown.
-    ///
-    /// Comparing the two frames' rows would not be enough. The frame held as shown can be older than the one on screen
-    /// ([`Frames`]), so rows that moved and moved back would match it while the screen shows them moved. The placement
-    /// number ([`Slash::placement`]) counts what was drawn in between too.
+    /// A press needs one continuous placement. Equal endpoints alone would
+    /// allow a move away and back in two draws that hadn't gone up yet.
     pub(crate) fn drawn_rows_shown(&self) -> bool {
-        let (drawn, presented) = (self.drawn.0.borrow(), self.presented.0.borrow());
-        drawn
-            .as_ref()
-            .zip(presented.as_ref())
-            .is_some_and(|(drawn, presented)| drawn.placement == presented.placement)
-    }
-
-    /// Whether the open menu has stood where it stands for long enough that the user can have seen it there
-    /// ([`Slash::moved`]).
-    fn settled(&self, cx: &App) -> bool {
-        self.moved.get().is_none_or(|moved| {
-            let now = cx.background_executor().now();
-            now.saturating_duration_since(moved) >= ASK_GUARD
+        self.opening.as_ref().is_some_and(|menu| {
+            let frames = &menu.frames;
+            frames.recorded.get()
+                && frames.presented.borrow().as_ref().is_some_and(|frame| {
+                    frame.placement == frames.placement.get()
+                        && frame.offset == frames.scroll.offset().y
+                })
         })
     }
 
-    /// Whether the release of a click on a row may run it, with the draft now `draft` and the transcript showing
-    /// connection `connection`: the press that began the click is on record ([`Slash::pressed`]), so no edit, close or
-    /// reopening came between, the menu is still open, and the view is still over the draft and connection the press
-    /// was made over, so a press held through a reconnect runs nothing. The press is used up either way, so one press
-    /// runs at most one row.
-    ///
-    /// Which row runs is GPUI's to pair: it fires a click only on the element the press hit, matched by element id, and
-    /// a row's id names the command or choice it stands for ([`row_id`]), so a row the agent put where the pressed one
-    /// was never runs.
-    pub(crate) fn release(
+    /// Resolve Enter, Tab and a click against this opening (R-51AQN). The view
+    /// checks the result against the live offers before acting. `None` consumes
+    /// the gesture without running anything, even the literal draft.
+    pub(crate) fn target(
         &mut self,
-        draft: &str,
-        connection: u64,
+        click: Option<&Entry>,
         window: &Window,
-        cx: &App,
-    ) -> bool {
+        cx: &mut Context<DirectAgentView>,
+    ) -> Option<Target> {
         let pressed = self.pressed.take();
-        self.is_open(window, cx)
-            && pressed.is_some_and(|pressed| pressed.is_over(draft, connection))
-    }
-
-    /// Scroll the open menu's list so `shown`'s highlighted row is in view at its next draw. By the row's place among
-    /// the list's children ([`Shown::child`]), which the section headers shift.
-    pub(crate) fn bring_into_view(&self, shown: &Shown) {
-        if let Some(row) = shown.highlighted {
-            self.scroll.scroll_to_item(shown.child(row));
+        if self.closing.get() {
+            return None;
         }
-    }
-}
-
-// ---- The open menu's view ------------------------------------------------------------------------------------------
-
-/// The rows one menu frame drew: the draft they were listed for, each row's id ([`row_id`]) in the menu's order, each
-/// row's index among the list's children, and the id of the row it drew highlighted. The highlight belongs with the
-/// rows because an arrow with no pick of its own yet starts from the highlight the user saw: the default the live rows
-/// give can since have moved (the default row withdrawn, or a value command's active choice changed), and stepping from
-/// it would skip the row the user expected.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Rows {
-    draft: String,
-    pub(crate) ids: Vec<SharedString>,
-    /// An arrow can reach a row the agent has already withdrawn. Keep its setting
-    /// and label as shown so the draft can still identify it and explain a refusal.
-    pub(crate) entries: Vec<Entry>,
-    /// Each row's index among the list's children, which the section headers shift ([`child_indexes`]): what the
-    /// list's laid-out bounds are looked up by ([`Frame::laid_out`]).
-    children: Vec<usize>,
-    pub(crate) highlighted: Option<SharedString>,
-}
-
-impl Rows {
-    /// The rows a menu frame drawing `shown` lists.
-    fn of(shown: &Shown) -> Self {
-        Rows {
-            draft: shown.draft.clone(),
-            ids: shown.entries.iter().map(row_id).collect(),
-            entries: shown.entries.clone(),
-            children: child_indexes(&shown.entries),
-            highlighted: shown.selected().map(row_id),
+        if !self.is_open(window, cx) {
+            return click.is_none().then_some(Target::Draft);
         }
+        let menu = self.opening.as_ref()?;
+        let shown = &menu.shown;
+        if shown.draft != self.draft.text {
+            return None;
+        }
+        let frames = &menu.frames;
+        let presented = frames.presented.borrow();
+        let seen = presented
+            .as_ref()
+            .filter(|frame| frame.rows.draft == shown.draft);
+        if let Some(row) = click {
+            // GPUI pairs the press and release by row ID. No placement change,
+            // including a scroll or a hidden frame, may come between them.
+            return (pressed == Some(frames.placement.get())
+                && self.drawn_rows_shown()
+                && !self.lacks_room(window)
+                && seen?.in_view.contains(&row_id(row)))
+            .then(|| Target::Row(row.clone()));
+        }
+        if self.lacks_room(window) {
+            // The draft doesn't own Enter while the menu is still on screen.
+            return presented.is_none().then_some(Target::Draft);
+        }
+        if frames.hidden.borrow().as_deref() == Some(&shown.draft) {
+            // The key's draw made room, but the screen still shows only the draft.
+            return Some(Target::Draft);
+        }
+        let Some(row) = shown.selected() else {
+            return Some(Target::Unhighlighted);
+        };
+        // An arrow can pick a row and the user can then scroll it away.
+        // That pick still runs (R-P2EH0). Tab writes a new draft instead.
+        if !matches!(shown.highlighted, Some(Highlight::Arrow(_))) {
+            // A fast key after typing can have only its own draw (R-5NHH8).
+            // After a wheel scroll, check both it and the last shown frame.
+            let id = row_id(row);
+            let visible = |frame: &Frame| {
+                frame
+                    .rows
+                    .selected()
+                    .is_some_and(|entry| entry.same_action(row))
+                    && frame.in_view.contains(&id)
+            };
+            if seen.is_some_and(|frame| !visible(frame))
+                || frames
+                    .drawn
+                    .borrow()
+                    .as_ref()
+                    .filter(|frame| frame.rows.draft == shown.draft)
+                    .is_some_and(|frame| !visible(frame))
+            {
+                shown.reveal(&frames.scroll);
+                cx.notify();
+                return None;
+            }
+        }
+        Some(Target::Row(row.clone()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn presented_highlight(&self, draft: &str) -> Option<SharedString> {
+        let presented = self.opening.as_ref()?.frames.presented.borrow();
+        let frame = presented
+            .as_ref()
+            .filter(|frame| frame.rows.draft == draft)?;
+        frame.rows.selected().map(row_id)
+    }
+
+    /// Tests distinguish what the key saw drawn from what reached the screen.
+    #[cfg(test)]
+    pub(crate) fn visible_rows(&self, draft: &str, presented: bool) -> Option<Vec<SharedString>> {
+        let frames = &self.opening.as_ref()?.frames;
+        let frame = if presented {
+            &frames.presented
+        } else {
+            &frames.drawn
+        };
+        frame
+            .borrow()
+            .as_ref()
+            .filter(|frame| frame.rows.draft == draft)
+            .map(|frame| frame.in_view.clone())
     }
 }
 
-/// One menu frame as drawn: its rows ([`Rows`]), the ones its layout put wholly inside the list's scrolled viewport,
-/// the viewport and scroll offset of that layout, the number of the placement that makes ([`Slash::placement`]), how
-/// many choose-again refusals had been made when it was drawn, and the connection whose transcript it was drawn over.
-/// Recorded at the list's prepaint, the first moment the layout is known, since visibility is a matter of layout and
-/// the wheel's scrolling, never of the rows alone.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) rows: Rows,
-    /// The ids of the rows wholly in view. A row cut off at either edge is not: R-P2EH0 treats one partly out of view
-    /// as out of view, and Enter acts on that only for the user's explicit pick.
+// ---- The menu's view -----------------------------------------------------------------------------------------------
+
+/// Each opening has its own pair of records. GPUI can draw to dispatch a
+/// key without showing that frame, so the key and the user can see different
+/// scroll positions or even different amounts of room (R-TS3VJ).
+#[derive(Default)]
+struct MenuFrames {
+    scroll: ScrollHandle,
+    drawn: RefCell<Option<Frame>>,
+    presented: RefCell<Option<Frame>>,
+    /// Draft last presented without the menu for lack of room.
+    hidden: RefCell<Option<String>>,
+    /// Whether the menu recorded a layout in the prompt's current draw.
+    recorded: Cell<bool>,
+    /// Raised on every move, even one reversed before presentation.
+    placement: Cell<u64>,
+    /// Keep the last shown edge across a spell without room. Coming back at
+    /// the same height needs no guard. Coming back a row lower does.
+    bottom: Cell<Option<Pixels>>,
+    /// Last time the lower edge moved on screen. A turn ending can lower
+    /// the menu by a row just as the user presses (R-51AQN).
+    moved: Cell<Option<Instant>>,
+}
+
+/// The list's prepaint is the first place its layout and clamped offset are
+/// both known. The opening itself identifies the attachment.
+#[derive(Clone, PartialEq)]
+struct Frame {
+    rows: Rc<Shown>,
     in_view: Vec<SharedString>,
-    /// The list's vertical scroll offset the frame was laid out at, so the shown-frame callback can tell a frame a
-    /// wheel scroll has already replaced.
     offset: Pixels,
-    /// The list's bounds in the window. The menu hangs above the prompt area, so the same rows at the same offset still
-    /// move on screen when that area changes height (a request raising the ask bar, say), which makes another placement
-    /// ([`Frame::places_rows_like`]).
     viewport: Bounds<Pixels>,
-    /// A restored default can look exactly like a frame drawn before the refusal.
-    /// The stamp distinguishes them so the recorder admits the new frame ([`Slash::shown_again`]).
-    refusals: u64,
-    /// [`Slash::placement`] for this frame. Like the refusal stamp it is part of the comparison with the last frame, so a
-    /// menu whose rows are back where the shown frame has them, after moving or being hidden, still learns when it is
-    /// shown.
     placement: u64,
-    /// The view's [`DirectAgentView::connection()`] at the draw, as [`DrawnIn::connection`] has it. A reconnect can leave
-    /// every row where it was, so nothing else here tells the frames before and after it apart. The recorder goes by it
-    /// to refuse a frame that a reconnect's redraw replaced before it went up ([`SlashMenu::recorder`]). It says nothing
-    /// about whether the user has seen that connection's conversation, since the menu is drawn under the reconnect card
-    /// too. A press asks the view that ([`Slash::press`]).
-    connection: u64,
 }
 
-/// How far a row may stand past the viewport's edge and still count as wholly in view: layout and scroll offsets are
-/// floats, and a row exactly at the edge must not flicker out on rounding.
+/// Allow for rounding where a row sits exactly at an edge.
 const IN_VIEW_SLACK: f32 = 0.5;
 
 impl Frame {
-    /// The frame `rows` makes at the list's prepaint, read from the list's scroll state there: the viewport's bounds,
-    /// each row's laid-out (unscrolled) bounds and the offset the list scrolls them by, all final for this frame by
-    /// then (GPUI clamps the offset and applies a pending scroll to a row before it prepaints the rows). `refusals` is
-    /// the count of choose-again refusals at this draw ([`Frame::refusals`]), `placement` the number of the menu's
-    /// placement up to this draw, which the recorder raises if this frame moves the rows ([`Frame::placement`]), and
-    /// `connection` the one the menu was rendered over ([`Frame::connection`]).
-    fn laid_out(
-        rows: Rows,
-        scroll: &ScrollHandle,
-        refusals: u64,
-        placement: u64,
-        connection: u64,
-    ) -> Self {
+    /// A row taller than the viewport can't be made wholly visible. In that
+    /// case scrolling it to the top is enough to let the user choose it.
+    fn laid_out(rows: Rc<Shown>, frames: &MenuFrames) -> Self {
+        let scroll = &frames.scroll;
         let viewport = scroll.bounds();
         let offset = scroll.offset().y;
         let slack = px(IN_VIEW_SLACK);
         let whole = |bounds: Bounds<Pixels>| {
-            bounds.top() + offset >= viewport.top() - slack
-                && bounds.bottom() + offset <= viewport.bottom() + slack
+            let top = bounds.top() + offset;
+            top >= viewport.top() - slack
+                && (bounds.bottom() + offset <= viewport.bottom() + slack
+                    || (bounds.size.height > viewport.size.height && top < viewport.bottom()))
         };
-        // By each row's child index: the section headers are children of the list too.
         let in_view = rows
-            .ids
+            .entries
             .iter()
             .zip(&rows.children)
             .filter(|(_, child)| scroll.bounds_for_item(**child).is_some_and(whole))
-            .map(|(id, _)| id.clone())
+            .map(|(entry, _)| row_id(entry))
             .collect();
-        Frame {
+        Self {
             rows,
             in_view,
             offset,
             viewport,
-            refusals,
-            placement,
-            connection,
+            placement: frames.placement.get(),
         }
     }
 
-    /// Whether the menu's lower edge is where it is in `other` ([`Slash::moved`]).
-    fn stands_like(&self, other: &Frame) -> bool {
-        (self.viewport.bottom() - other.viewport.bottom()).abs() <= px(IN_VIEW_SLACK)
-    }
-
-    /// Whether this frame and `other` draw the same rows for the same draft in the same places in the window, so that a
-    /// point hits the same row in both. The highlight is left out: an arrow moves it without moving a row. So is the
-    /// connection, which a press checks on its own ([`Slash::press`]).
+    /// Arrows move only the highlight. They leave the click targets in place.
     fn places_rows_like(&self, other: &Frame) -> bool {
         self.rows.draft == other.rows.draft
-            && self.rows.ids == other.rows.ids
-            && self.rows.children == other.rows.children
+            && self.rows.entries == other.rows.entries
             && self.offset == other.offset
             && self.viewport == other.viewport
     }
 }
 
-/// A menu frame shared between [`Slash`] (which reads it through [`Slash::presented_rows`], [`Slash::in_view`] and
-/// [`Slash::press`]) and the menu's view (which writes it). [`Slash`] holds two: the latest frame drawn, and the
-/// latest shown.
-///
-/// The shown one records a frame only once it is on screen ([`prompt::when_shown`]), never when it is merely drawn:
-/// GPUI draws a dirty frame to dispatch a key (R-TS3VJ), and a frame drawn for an agent's withdrawal just before Down
-/// would otherwise count as seen. A shown frame takes effect at the frame request after it goes up, about a frame
-/// later. Until a frame for the current draft has taken effect, the arrows step over the rows as drawn now, which are
-/// then the only rows there are for that draft. Keys read the record when they arrive, but the view's render reads it
-/// only when it draws, and taking effect changes nothing GPUI redraws for: every admission therefore asks the view to
-/// draw again ([`SlashMenu::recorder`]), so a note waiting on the shown frame ends on screen as soon as that frame
-/// does. Each frame carries the count of choose-again refusals at its draw ([`Frame::refusals`]), so a refusal can
-/// tell a shown frame drawn before it from one drawn after it ([`Slash::shown_again`]), and the number of its placement
-/// ([`Frame::placement`]), so a press can tell whether the rows moved since ([`Slash::press`]).
-///
-/// [`prompt::when_shown`] alone is not exact enough for this: a frame drawn early for a key runs its callback in the
-/// next frame request, which then redraws a dirty window and shows that instead. So a frame is admitted only when a
-/// draw at that moment would list the same rows at the same scroll offset, over the same connection's transcript
-/// ([`SlashMenu::recorder`]); otherwise the shown frame stays the last one admitted, never one drawn at a key and
-/// replaced before it went up. A frame with the same rows at another scroll offset (the wheel moved before its callback)
-/// has its rows admitted, but only narrows the rows in view to those both it and the shown frame had
-/// ([`SlashMenu::recorder`]), so a scroll away and back within one gesture never leaves a frame from before it as the
-/// one shown.
-///
-/// The menu's place in the window is not part of that check, since only a draw can tell it. If the redraw moves the
-/// menu, the frame then drawn has another placement than the one admitted, and a press waits for the redraw's own
-/// callback ([`Slash::press`]).
-///
-/// "Equal rows and offset at the callback" stands in for "this frame, or one drawing the same, went up", and it errs
-/// both ways at the edges. A frame that did go up is not admitted when the agent changed its rows, or a reconnect
-/// replaced the transcript, within the frame before its callback, so the frame held can be older than the last frame
-/// shown. With no earlier shown frame for the draft, a default the agent moves
-/// in that window is judged by the drawn frame alone ([`Slash::in_view`], R-5NHH8). A frame replaced in the same request
-/// by a redraw that hides the menu for want of room is admitted though nothing went up, since the callback runs before
-/// that redraw and cannot know it will draw no menu. Both need the agent, a reconnect or a resize to land within one
-/// frame of a key.
-///
-/// A press is held to more than this record, since an older frame held as shown would not be the safe side for it: see
-/// [`Slash::drawn_rows_shown`].
-#[derive(Clone, Default)]
-struct Frames(Rc<RefCell<Option<Frame>>>);
-
-/// The cells a menu's view shares with [`Slash`]: the frames it records, the counts it stamps them with
-/// ([`Slash::refusals`], [`Slash::placement`]), when the menu last moved ([`Slash::moved`]), the mark that it recorded
-/// a frame ([`Slash::recorded`]), and the list's scroll.
-struct MenuFrames {
-    presented: Frames,
-    refusals: Rc<Cell<u64>>,
-    placement: Rc<Cell<u64>>,
-    moved: Rc<Cell<Option<Instant>>>,
-    recorded: Rc<Cell<bool>>,
-    drawn: Frames,
-    scroll: ScrollHandle,
-}
-
-/// What a menu frame was drawn over, which a press on that frame carries: the draft, so that a press reaching a frame
-/// drawn before an edit records nothing ([`Slash::press`]), and the connection whose state the transcript showed, so
-/// that a press reaching a frame drawn before a reconnect does not act on a conversation the user has not seen
-/// (R-G9KB0, R-DT3YT). This is what the frame hit was drawn over, whether or not it is on screen yet; whether the
-/// screen has shown that conversation is the view's to say, and a press checks both.
-#[derive(Clone)]
+/// A mouse-down handler can still belong to a frame that an update has
+/// invalidated. Check this identity at the press, before trusting the row.
 pub(crate) struct DrawnIn {
     draft: String,
-    /// The view's [`DirectAgentView::connection()`] at the draw: the count of snapshots it had applied. Not the
-    /// stream's attachment number, which changes when an attachment is announced, before its snapshot replaces the
-    /// transcript, and starts again from 1 on the stream a protocol fault restarts.
     connection: u64,
+    frames: Rc<MenuFrames>,
 }
 
-impl DrawnIn {
-    /// Whether a view with `draft` in the editor and its transcript showing connection `connection` is still over
-    /// what this frame was drawn over.
-    fn is_over(&self, draft: &str, connection: u64) -> bool {
-        self.draft == draft && self.connection == connection
-    }
-}
-
-/// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: the draft, its
-/// rows, and the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been
-/// withdrawn since. Enter refuses a withdrawn pick even when other rows still match.
-pub(crate) struct Shown {
-    pub(crate) draft: String,
-    pub(crate) entries: Vec<Entry>,
-    pub(crate) highlighted: Option<usize>,
-}
-
-impl Shown {
-    /// The highlighted row, if any: what Enter and Tab act on.
-    pub(crate) fn selected(&self) -> Option<&Entry> {
-        self.entries.get(self.highlighted?)
-    }
-
-    /// Row `row`'s index among the list's children ([`child_indexes`]), which is what the list scrolls by.
-    pub(crate) fn child(&self, row: usize) -> usize {
-        row + (0..=row)
-            .filter(|index| heading_before(&self.entries, *index).is_some())
-            .count()
-    }
-}
-
-/// The open menu's view: the rows the view's draft lists, kept scrolled so the highlighted row is in view. It holds
-/// nothing that takes focus (R-RWZ0K): its rows are option rows, and the keys stay with the editor.
+/// The editor keeps focus. The popover only draws the rows and takes clicks.
 pub(crate) struct SlashMenu {
     view: WeakEntity<DirectAgentView>,
-    /// Where this menu records its frames ([`Frames`]) and its list's scroll, shared with the view's [`Slash`]. The
-    /// frames also keep repeats quiet: a frame equal to both the last drawn and the last shown does not ask to learn
-    /// when it is shown, since it changes nothing Enter, the arrows or the view's render read, and a turn redraws the
-    /// menu once a second. A frame drawn after a choose-again refusal is never such a repeat, since its stamp
-    /// ([`Frame::refusals`]) differs from every frame drawn before it, and neither is the first one drawn after
-    /// the rows moved or the menu was hidden ([`Frame::placement`]), or after a reconnect ([`Frame::connection`]). The
-    /// same check ends the redraw an admission asks of the view ([`SlashMenu::recorder`]).
-    frames: MenuFrames,
-    /// The row last scrolled into view, with the draft it was listed for. The list scrolls only when the highlight moves
-    /// or the draft changes, so a wheel scroll is not pulled back on the next redraw (and a turn's once-a-second redraw
-    /// moves nothing), while an edit that keeps the default at the same index (`/` to `/c`) still brings it into view.
-    scrolled_to: Option<(String, usize)>,
-    /// Redraws the rows when the view changes (an edit, the highlight, the agent's advertised commands).
+    frames: Rc<MenuFrames>,
     _redraw: Option<Subscription>,
 }
 
 impl SlashMenu {
-    fn new(view: WeakEntity<DirectAgentView>, frames: MenuFrames, cx: &mut Context<Self>) -> Self {
+    fn new(
+        view: WeakEntity<DirectAgentView>,
+        frames: Rc<MenuFrames>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let redraw = view
             .upgrade()
             .map(|entity| cx.observe(&entity, |_, _, cx| cx.notify()));
-        SlashMenu {
+        Self {
             view,
             frames,
-            scrolled_to: None,
             _redraw: redraw,
         }
     }
 
-    /// The list's prepaint listener for a frame drawing `rows`: record the frame as drawn ([`Slash`]'s drawn
-    /// [`Frames`]), and once a frame other than the last is shown, as shown. Frames go up in the order they were drawn,
-    /// so the latest shown wins.
-    ///
-    /// Every frame is stamped with the count of choose-again refusals at its draw ([`Slash::refusals`]) and the number of
-    /// its placement ([`Slash::placement`]), which goes up here when the frame draws the rows elsewhere than the last
-    /// one did. It is also stamped with `connection`, read in the render that listed `rows`, so the stamp and the rows
-    /// come from the same state of the view.
-    ///
-    /// Redraw the [`DirectAgentView`] on admission so it can retire a moved default's note
-    /// as soon as the user sees that row back. GPUI would otherwise wait for unrelated input
-    /// or output. A repeat of the same frame asks for no callback and admits nothing.
+    /// Admit a draw only if a redraw at the callback would still show those
+    /// rows. A key can trigger an early draw, replaced in that same frame
+    /// request after the callbacks run (R-TS3VJ).
     fn recorder(
         &self,
-        rows: Rows,
-        connection: u64,
+        rows: Rc<Shown>,
     ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
-        let MenuFrames {
-            presented,
-            refusals,
-            placement,
-            moved,
-            recorded,
-            drawn,
-            scroll,
-        } = &self.frames;
-        let (presented, refusals, placement, moved, recorded, drawn, scroll) = (
-            presented.clone(),
-            refusals.clone(),
-            placement.clone(),
-            moved.clone(),
-            recorded.clone(),
-            drawn.clone(),
-            scroll.clone(),
-        );
+        let frames = self.frames.clone();
         let view = self.view.clone();
-        // The bounds GPUI passes are empty for a list that tracks its scroll; the scroll handle has them.
         move |_, window, _| {
-            // Before the early return below: a repeat of the last frame drew the menu too.
-            recorded.set(true);
-            let mut frame = Frame::laid_out(
-                rows.clone(),
-                &scroll,
-                refusals.get(),
-                placement.get(),
-                connection,
-            );
-            // Compared with the frame drawn last, not with the one shown, so that rows that move and move back get a new
-            // number each time.
-            if drawn
-                .0
+            frames.recorded.set(true);
+            let mut frame = Frame::laid_out(rows.clone(), &frames);
+            if frames
+                .drawn
                 .borrow()
                 .as_ref()
-                .is_some_and(|last| !last.places_rows_like(&frame))
+                .is_some_and(|old| !old.places_rows_like(&frame))
             {
-                placement.set(placement.get() + 1);
-                frame.placement = placement.get();
+                frame.placement += 1;
+                frames.placement.set(frame.placement);
             }
-            // A frame equal to the last one drawn and to the one shown changes nothing a key reads. One equal to the last
-            // drawn but not to the shown one still asks: the callback below can have refused that frame (the wheel
-            // moved first, even past an edge the redraw clamps back), and a redraw equal to it is then the only frame
-            // left to admit it. Skipping it left the shown frame stale for good, and Enter refusing a default in plain
-            // view. The refusal stamp matters because a restored default can draw the
-            // same rows as before the refusal (a menu hidden for want of room, then
-            // shown again unchanged), and taking it for a repeat left the note up and Enter refusing a row in view.
-            if drawn.0.borrow().as_ref() == Some(&frame)
-                && presented.0.borrow().as_ref() == Some(&frame)
+            // A repeat of the last draw can still need presentation if the
+            // wheel moved before its callback and a redraw clamped it back.
+            if frames.drawn.borrow().as_ref() == Some(&frame)
+                && frames.presented.borrow().as_ref() == Some(&frame)
             {
                 return;
             }
-            *drawn.0.borrow_mut() = Some(frame.clone());
-            let (presented, moved, scroll, view) = (
-                presented.clone(),
-                moved.clone(),
-                scroll.clone(),
-                view.clone(),
-            );
+            *frames.drawn.borrow_mut() = Some(frame.clone());
+            let view = view.clone();
+            let frames = frames.clone();
             prompt::when_shown(window, move |_, cx| {
-                // GPUI runs this at the start of a frame request and only then redraws a dirty window, so this frame
-                // can still be replaced before it goes up: one drawn early for a key, with the agent changing its rows,
-                // a reconnect replacing the transcript or the wheel scrolling the list before the next frame. What a
-                // draw now would give tells: other rows, another connection or another offset mean this request draws
-                // over `frame`, which the user never saw, and that draw's own callback admits it a frame later. Until
-                // then the shown frame stays the one before.
                 let stands = view.upgrade().is_some_and(|view| {
-                    let view = view.read(cx);
-                    view.connection() == frame.connection
-                        && view
-                            .slash_shown(cx)
-                            .is_some_and(|shown| Rows::of(&shown) == frame.rows)
+                    view.read(cx).slash_shown(cx).as_ref() == Some(&frame.rows)
                 });
-                if !stands {
+                if !stands || !frames.recorded.get() {
                     return;
                 }
-                let mut shown = presented.0.borrow_mut();
-                let admitted = if scroll.offset().y == frame.offset {
-                    frame
-                } else {
-                    // The same rows, but the wheel moved since: `frame` may have gone up (the wheel moved after it
-                    // did) or not (it was drawn early for a key and the redraw replaces it). Its rows stand either
-                    // way, for the arrows. Which rows the user saw in view is unsure, so keep only those this frame
-                    // and the one shown before both had in view. That errs toward refusing a default, and the next
-                    // frame the wheel leaves alone is admitted whole. Keeping the older set instead let a scroll away
-                    // and back within one gesture leave the frame from before it, with the default in view, as the
-                    // one shown.
-                    let in_view = match shown
-                        .as_ref()
-                        .filter(|old| old.rows.draft == frame.rows.draft)
-                    {
-                        Some(old) => frame
-                            .in_view
-                            .iter()
-                            .filter(|row| old.in_view.contains(row))
-                            .cloned()
-                            .collect(),
-                        None => frame.in_view.clone(),
-                    };
-                    Frame { in_view, ..frame }
-                };
-                if shown
-                    .as_ref()
-                    .is_some_and(|old| !old.stands_like(&admitted))
+                let mut shown = frames.presented.borrow_mut();
+                if let Some(old) = shown.as_ref()
+                    && frames.scroll.offset().y != frame.offset
+                    && old.rows.draft == frame.rows.draft
                 {
-                    moved.set(Some(cx.background_executor().now()));
+                    // A wheel gesture crossed this callback. Count only
+                    // rows visible on both sides until the next stable draw.
+                    frame.in_view.retain(|row| old.in_view.contains(row));
                 }
-                *shown = Some(admitted);
-                drop(shown);
-                // GPUI draws only a window something changed, and nothing else changes when a frame goes up: without
-                // this the view never re-reads the record, and a note it retires on a shown frame stays beside a row it
-                // no longer applies to until unrelated input or output redraws the window. Every admission asks, not
-                // only one that changes the shown draft or highlight. A restored default's note
-                // also ends on a shown frame stamped after its refusal ([`Slash::shown_again`]), which can repeat the
-                // highlight of a frame from before the refusal. The redraw does not loop: the menu frame it draws
-                // repeats this one, so it either asks nothing more (equal to both records) or, after a wheel-narrowed
-                // admission, admits that frame whole once, and the redraw for that is equal to both.
-                let _ = view.update(cx, |_, cx| cx.notify());
+                let bottom = frame.viewport.bottom();
+                if let Some(old) = frames.bottom.replace(Some(bottom))
+                    && (old - bottom).abs() > px(IN_VIEW_SLACK)
+                {
+                    frames.moved.set(Some(cx.background_executor().now()));
+                }
+                frames.hidden.borrow_mut().take();
+                *shown = Some(frame);
             });
         }
     }
@@ -1782,28 +1628,12 @@ impl Render for SlashMenu {
         let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
-        let shown = view.read(cx).slash_shown(cx);
+        let Some(shown) = view.read(cx).slash_shown(cx) else {
+            return div().into_any_element();
+        };
         let connection = view.read(cx).connection();
         let agent = view.read(cx).slash_agent();
-        // Scroll the highlighted row into view when it moves or the draft changes. GPUI applies the request in the
-        // prepaint of the frame this render draws, once it knows the list's rows and that it scrolls, so a menu opened
-        // fresh on a value command's long choices has the current one in view from its first frame on.
-        if let Some(shown) = &shown
-            && let Some(highlighted) = shown.highlighted
-            && self
-                .scrolled_to
-                .as_ref()
-                .is_none_or(|(draft, index)| *draft != shown.draft || *index != highlighted)
-        {
-            self.frames.scroll.scroll_to_item(shown.child(highlighted));
-            self.scrolled_to = Some((shown.draft.clone(), highlighted));
-        }
-        // A frame with no rows records itself too: the user then saw none, and the arrows step over none.
-        let surface = match &shown {
-            Some(shown) => layers::surface(cx)
-                .on_children_prepainted(self.recorder(Rows::of(shown), connection)),
-            None => layers::surface(cx),
-        };
+        let surface = layers::surface(cx).on_children_prepainted(self.recorder(shown.clone()));
         // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it
         // fits, it caps the height to the room. Both against the frame being drawn, so nothing here measures.
         let list = surface
@@ -1825,30 +1655,14 @@ impl Render for SlashMenu {
             .overflow_y_scroll()
             .track_scroll(&self.frames.scroll)
             .text_size(metrics::TEXT_MD);
-        let Some(shown) = shown else {
-            return list.into_any_element();
-        };
-        if shown.entries.is_empty() {
-            let dim = theme::color(theme::palette(cx).fg_1);
-            return list
-                .child(
-                    div()
-                        .id(EMPTY_ID)
-                        .role(Role::Status)
-                        .aria_label(EMPTY_TEXT)
-                        .px(px(7.))
-                        .text_color(dim)
-                        .child(EMPTY_TEXT),
-                )
-                .into_any_element();
-        }
         // A press anywhere on the list records the menu, draft and connection it was made over, for the release
-        // of a click on a row to check ([`Slash::press`], [`Slash::release`]). On the list rather than each row, since
+        // of a click on a row to check ([`Slash::press`], [`Slash::target`]). On the list rather than each row, since
         // the option rows take a click handler only; a press between rows records one too, but no row's click follows
         // it.
         let drawn_in = DrawnIn {
             draft: shown.draft.clone(),
             connection,
+            frames: self.frames.clone(),
         };
         let pressing = self.view.clone();
         let list = list.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
@@ -1861,7 +1675,7 @@ impl Render for SlashMenu {
             if let Some(origin) = heading_before(&shown.entries, index) {
                 children.push(heading(origin, agent, palette));
             }
-            let selected = Some(index) == shown.highlighted;
+            let selected = Some(index) == shown.highlighted.map(Highlight::index);
             children
                 .push(row(entry.clone(), selected, agent, palette, &self.view).into_any_element());
         }
@@ -1965,7 +1779,7 @@ fn row_pill(
 /// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
 /// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
 /// (R-N9C6S). A click runs it if the menu and draft it was pressed in, and the connection it was drawn over, still
-/// stand ([`Slash::release`]). The floating popover never takes focus (R-RWZ0K), and a click that runs a row brings
+/// stand ([`Slash::target`]). The floating popover never takes focus (R-RWZ0K), and a click that runs a row brings
 /// focus back to the editor if it was elsewhere ([`DirectAgentView::click_slash_entry`]).
 fn row(
     entry: Entry,

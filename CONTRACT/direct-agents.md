@@ -143,7 +143,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   Labels and controls keep the size of the app's controls (detail). The surface counts as an open terminal for the text
   size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/clear`, `/model`, `/effort`) and agent commands (excluded names, Escape, fragment reopening and setting
+  built-ins (`/model`, `/effort`, `/clear`) and agent commands (excluded names, Escape, fragment reopening and setting
   choices in detail), visibly and accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark,
   quiet section headers, truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as
   `/clear`, Farhelm's built-in always lists first and runs on a typed name plus Enter unless an agent command was
@@ -998,11 +998,15 @@ message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 An agent command whose name holds a space, a control character or an invisible or direction-changing character isn't
 listed. It can still be typed, as far as its characters can be (accepted gap).
 
+A bare `/` highlights `/model`. A complete name takes precedence over a longer one starting the same way. The menu keeps
+its rows and their order while open. Typing filters them, and late agent commands can fill an empty section once without
+moving the highlight (R-51AQN).
+
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
-runs it. Esc closes the menu without clearing the draft or cancelling a turn. Esc gives up a pick only if Tab didn't
-write it into the draft. Any other close keeps the pick, even when the draft is brought back later. If the agent isn't
-listing the picked agent command or choice, Enter says so and sends nothing. During voice dictation, Esc cancels
-dictation and leaves the menu open (R-Y35VV).
+runs it, subject to R-51AQN's presentation and availability checks. Esc closes the menu without clearing the draft or
+cancelling a turn. Esc gives up a pick only if Tab didn't write it into the draft. Any other close keeps the pick, even
+when the draft is brought back later. If the agent isn't listing the picked agent command or choice, Enter says so and
+sends nothing. During voice dictation, Esc cancels dictation and leaves the menu open (R-Y35VV).
 
 While the draft is a picked command and the menu isn't drawn, the strip on the editor's top edge starts with a pill
 naming the command and whose it is. The strip shows the settings the agent reports now, in the order **Model**,
@@ -1038,6 +1042,9 @@ enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_sto
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::late_commands_fill_the_section_once,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::the_whole_command_wins_over_a_longer_name,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_withdrawn_default_keeps_the_fragment_and_files,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::agent_names_with_spaces_or_hidden_characters_are_not_listed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
