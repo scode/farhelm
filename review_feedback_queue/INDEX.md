@@ -105,10 +105,6 @@ consequences.
   question does not move from Delete to Cancel, so a user who presses Tab to back out and then Enter deletes the
   session.
 
-- [`key-after-shell-exit-hits-next-terminal.md`](key-after-shell-exit-hits-next-terminal.md) — When a terminal tab's
-  shell exits, the tab to its left or the agent takes its place and the keyboard at once, so a repeated Ctrl+D can end
-  the next shell with its background jobs, and an Enter can go to the agent.
-
 - [`adopt-drops-sessions-without-asking.md`](adopt-drops-sessions-without-asking.md) — Choosing Adopt on a host that
   reports a new ID acts at once: its listed sessions vanish and its credential choices, tunnels and permissions are
   cleared. No text mentions the sessions, and the menu shows only "Accept identity".
@@ -148,10 +144,6 @@ consequences.
 - [`enter-launches-yolo-past-warning.md`](enter-launches-yolo-past-warning.md) — When Enter on an agent button switches
   a Guarded setup to an agent that only runs in YOLO mode, the same key press launches it, so on a host set not to ask
   the red warning and Undo are never seen.
-
-- [`codex-example-approval-first-only.md`](codex-example-approval-first-only.md) — The docs recommend codex
-  {farhelm_args} --approve-for-me as a custom command, but that flag covers only the first conversation; after /new or
-  /clear Codex uses the user's own, possibly looser, settings.
 
 - [`unticked-approvals-follow-last-mode.md`](unticked-approvals-follow-last-mode.md) — Save as template lists
   'Approvals: Guarded' unticked and doesn't say that launches will then use the mode last chosen in New, which can later
@@ -244,10 +236,6 @@ consequences.
 - [`window-raising-click-presses-stop.md`](window-raising-click-presses-stop.md) — On a Mac, the click that brings
   Farhelm to the front also acts on what is under the pointer: it can stop a working agent without a question, open a
   web link, or replace the clipboard with the session's command.
-
-- [`close-question-names-renumbered-tab.md`](close-question-names-renumbered-tab.md) — If an earlier tab ends while
-  "Close Terminal 2?" is open, the question keeps that name, so confirming ends the shell now labelled Terminal 1 while
-  another tab is called Terminal 2.
 
 - [`typing-after-new-terminal-goes-to-agent.md`](typing-after-new-terminal-goes-to-agent.md) — A command typed right
   after New terminal goes to the agent and Enter submits it, and because a key was pressed the new shell then stays in

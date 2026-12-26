@@ -83788,3 +83788,43 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
 - Execution: change `usxsuupuqyslqryrkprqmwxxtovlromr`, bookmark `plan/slash-menu-keeps-the-pick/02-rows-stay-still`,
   [#6821](https://github.com/scode/farhelm/pull/6821/changes).
+
+## key-after-shell-exit-hits-next-terminal.md
+
+- Outcome: `other`
+- Assessment: After a shell exits, a fresh Ctrl+D or Enter goes to the next terminal. The tab switch chooses the
+  preceding live tab and the held-key guard only suppresses repeats.
+- Decision: R-S0XCJ explicitly accepts fresh presses going to the new target to avoid requiring a click to resume
+  typing.
+- Completion criteria: Remove the duplicate or out-of-scope report and its index entry.
+- Execution: Complete for queue cleanup only. No product change.
+
+## host-setup-warning-hidden-after-success.md
+
+- Outcome: `other`
+- Assessment: Host setup clears the warning indicator on success even when the details include a warning that logout
+  could end sessions.
+- Decision: The queued plan `plans/queue/host-setup-update-and-uninstall-follow-ups.md`, item 1 and PR 6, requires
+  persistent warnings visible outside the open row through app restarts until resolved or dismissed.
+- Completion criteria: Remove the duplicate or out-of-scope report and its index entry.
+- Execution: Already removed by [#6792](https://github.com/scode/farhelm/pull/6792/changes), which landed the fix during triage.
+
+## codex-example-approval-first-only.md
+
+- Outcome: `other`
+- Assessment: The custom command example uses an approval option without explaining its reported first-conversation
+  limit. The report asks only for a change to the docs example. Codex behavior was not tested.
+- Decision: The example in `website/src/content/docs/docs/agents/custom-commands.md` belongs to a docs refresh under
+  `website/AGENTS.md`, “Regular changes do not edit docs pages”.
+- Completion criteria: Remove the duplicate or out-of-scope report and its index entry.
+- Execution: Complete for queue cleanup only. No product change.
+
+## close-question-names-renumbered-tab.md
+
+- Outcome: `other`
+- Assessment: A close question keeps the tab identity and old numbered label while the strip numbers tabs by position.
+  Another shell exiting can make the question name a different tab.
+- Decision: The queued plan `plans/queue/shell-tab-numbers-guard-and-wording.md`, entry C and PR 1, requires stable
+  lifetime numbers and guards against renumbering while the question is open.
+- Completion criteria: Remove the duplicate or out-of-scope report and its index entry.
+- Execution: Complete for queue cleanup only. No product change.
