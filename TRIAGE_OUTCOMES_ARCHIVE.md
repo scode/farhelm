@@ -78267,3 +78267,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `qqntwkmluqqw`, bookmark `plan/tests-helm-connections/06-sign-in-round-trip`,
   [#6558](https://github.com/scode/farhelm/pull/6558/changes).
+
+## upload-filename-forwarding-untested.md
+
+- Outcome: `fix code`
+- Assessment: When you upload a file to a session, its name should travel with it. If the name were dropped on the way,
+  the file would arrive without it, and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/farhelm-helm/src/uploads.rs:194-196 forwards the name. The successful-upload test sends
+  screenshot.png (527), but its fake host ignores the name (about 467-476). The test at 1750 covers only a missing name.
+  The client tests check only what the client sends (crates/farhelm-helm-client/src/transfers/tests.rs:443 and 723).
+  Bucket: `other`. Other fits.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Check the received name in the successful-upload test, using a name that needs encoding. About 5
+  lines, tests included.
+- Execution: Fixed as decided. Change `uxksuruouotp`, bookmark `plan/tests-helm-connections/07-upload-name-check`,
+  [#6559](https://github.com/scode/farhelm/pull/6559/changes).
