@@ -39,6 +39,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the rest: no take-over is sent when the record cannot be written, where a failed reset used to be a warning on a
   connected host, and the local host's row carries a mark (R-FZTH7, R-HR7TV, R-Q6YPE).
 
+- 2026-12-26 (R-VFXDK): preparing a take-over used to clear all three state-file stamps, as identity adoption still
+  does. That let a Setup rerun after a failed take-over overwrite the combined file with Claude's credentials alone. The
+  plan `credential-delivery-follow-ups` keeps Codex's stamp for Setup (R-WPGZ2). Clearing Claude's still forces the next
+  connection to reconcile both agents (R-0FYHC).
+
 - 2026-12-24 (R-S8F1D): the maintainer accepted that containers dropped by **Forget this host** keep their delivered
   credentials, perhaps for good. Farhelm cannot reach a machine that is gone, and the question says to revoke them where
   they came from. Source: planning of `containers-leave-nothing-behind`.
