@@ -383,8 +383,8 @@ fn a_cached_session_card_explains_deletion_in_progress(cx: &mut TestAppContext) 
 
 /// After a failed deletion the card says where the user can try again. Retry is in Hosts (R-4S0RT) and not on the card, so
 /// the card must not tell the user to choose it here. Its heading says that the deletion failed, not that the host is being
-/// deleted, which would contradict the sentence below it. Checked for both kinds of environment, each named by its own
-/// word.
+/// deleted, which would contradict the sentence below it, and its diagnostics give the provider's reason. Checked for both
+/// kinds of environment, each named by its own word.
 #[gpui::test]
 fn a_cached_session_card_sends_a_failed_deletion_to_hosts(cx: &mut TestAppContext) {
     for (provider, place) in [
@@ -402,6 +402,10 @@ fn a_cached_session_card_sends_a_failed_deletion_to_hosts(cx: &mut TestAppContex
         assert_eq!(
             label_of(cx, HEADING_ID).as_deref(),
             Some("Session unavailable — delete failed")
+        );
+        assert_eq!(
+            label_of(cx, DETAIL_ID).as_deref(),
+            Some("buildbox: Failed to delete this host: the provider refused")
         );
     }
 }

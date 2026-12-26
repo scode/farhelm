@@ -1129,10 +1129,11 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
 /// evidence the Hosts panel shows for the host. The cases began as the old card's (`hosts.rs`'s `stale_session_notice`
 /// at the reference commit); its words aren't kept where they claimed more than is known. Specified: an unreachable
 /// host that is not answering, the local host with no supervisor (its remedy, to reopen the Farhelm app, as the
-/// explanation and the helm's dial failure as the diagnostics), a version skew (the helm's remedy verbatim), a
-/// duplicate (naming its twin), a connected host whose listing is catching up, a suspended, suspending and stopped
-/// environment, an unread host list, one not read yet, and a removed host, each with its heading, explanation and
-/// diagnostics.
+/// explanation and the helm's dial failure as the diagnostics), a host being connected to, a version skew (the helm's
+/// remedy verbatim), a duplicate (naming its twin), a connected host whose listing is catching up, a suspended,
+/// suspending and stopped environment, an unread host list, one not read yet, and a removed host, each with its
+/// heading, explanation and diagnostics. [`the_card_words_the_remaining_host_states`] has the identity, ownership and
+/// stopped-connection states, and [`a_standalone_sandbox_being_deleted_says_so`] a deletion.
 #[test]
 fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(
@@ -1161,8 +1162,12 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         last_error: None,
     };
     assert_eq!(
-        words_for(connecting).2.as_deref(),
-        Some("buildbox: Attempt 3: connecting to the host…")
+        words_for(connecting),
+        (
+            WAITING.to_owned(),
+            "buildbox isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect.".to_owned(),
+            Some("buildbox: Attempt 3: connecting to the host…".to_owned()),
+        )
     );
     let skew = HostStateView::VersionSkew {
         peer_protocol: 7,
@@ -1172,18 +1177,31 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         remediation: "Update the host to this helm's build".into(),
         other_manager: None,
     };
-    let (heading, explanation, _) = words_for(skew);
-    assert_eq!(heading, "Session unavailable — host needs update");
-    assert_eq!(explanation, "Update the host to this helm's build");
+    assert_eq!(
+        words_for(skew),
+        (
+            "Session unavailable — host needs update".to_owned(),
+            "Update the host to this helm's build".to_owned(),
+            Some(
+                "buildbox: Host runs Farhelm 0.39.0 (protocol 7), but this helm runs Farhelm 0.40.0 (protocol 8)."
+                    .to_owned()
+            ),
+        )
+    );
     let duplicate = HostStateView::Duplicate {
         twin: 5,
         identity: "install-1".into(),
     };
-    let (heading, explanation, _) = words_for(duplicate);
-    assert_eq!(heading, "Session unavailable — duplicate host");
     assert_eq!(
-        explanation,
-        "Remove other-box or change this host's SSH destination, then choose Retry."
+        words_for(duplicate),
+        (
+            "Session unavailable — duplicate host".to_owned(),
+            "Remove other-box or change this host's SSH destination, then choose Retry.".to_owned(),
+            Some(
+                "buildbox: This address points to the same machine as other-box (host ID install-1), so Farhelm didn't connect it again."
+                    .to_owned()
+            ),
+        )
     );
     assert_eq!(
         words_for(connected()),
@@ -1213,8 +1231,15 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         observed_at: None,
     };
     assert_eq!(
-        words_for(suspending).1,
-        "buildbox is suspending. This session will continue when the host resumes."
+        words_for(suspending),
+        (
+            "Session unavailable — host suspending".to_owned(),
+            "buildbox is suspending. This session will continue when the host resumes.".to_owned(),
+            Some(
+                "buildbox: Requested suspend at 1970-01-01 00:00:00. Waiting for confirmation."
+                    .to_owned()
+            ),
+        )
     );
     let stopped = HostStateView::Stopped { start_failed: None };
     assert_eq!(
@@ -1268,6 +1293,75 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
             Some("buildbox".to_owned()),
         )
     );
+}
+
+/// Why this matters: these hosts stay out of reach until something is put right, so the card's advice is what gets the
+/// session back, and advice for the wrong cause sends the user the wrong way (R-08DR0). Hosts' own tests pin most of
+/// these sentences there; this one pins that the card uses the right ones and shows the evidence under them, and is the
+/// only one that checks the advice to take a host over. Specified, for a session on an ordinary SSH host, with the
+/// heading, explanation and diagnostics of each: a changed identity (both ids, and Adopt or a corrected destination),
+/// an identity the host no longer reports (no Adopt, and Farhelm goes on trying), a connection that was stopped (the
+/// helm's reason, and Retry), and a host another Farhelm manages that is connected to it now (that Farhelm's tag, and
+/// Take over). A deletion that failed on a session's own sandbox or container is in `environment_tests`,
+/// `a_cached_session_card_sends_a_failed_deletion_to_hosts`.
+///
+/// The words are written out rather than taken from `phase`, which would agree with any mistake made there.
+#[test]
+fn the_card_words_the_remaining_host_states() {
+    let unverified = HostStateView::IdentityUnverified {
+        recorded: "install-1".into(),
+    };
+    let stopped = HostStateView::Retired {
+        reason: "the connection task stopped unexpectedly".into(),
+    };
+    let owned = HostStateView::OwnedElsewhere {
+        host_identity: "install-1".into(),
+        owner: farhelm_proto::HelmOwnerRefusal {
+            tag: "cd34".into(),
+            owner_revision: "owner-2".into(),
+            connected: true,
+            last_connected_at: 42,
+        },
+        suspending_observed_at: None,
+    };
+    for (state, heading, explanation, diagnostics) in [
+        (
+            changed_identity(),
+            "Session unavailable — host identity mismatch",
+            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets this host's permissions to ask and clears its saved credentials and configured outbound tunnels.",
+            "buildbox: Expected host ID install-1, but this address now reports install-2. Farhelm won't connect until you choose what to do from this host's menu.",
+        ),
+        (
+            unverified,
+            "Session unavailable — host identity unverified",
+            "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps retrying and will reconnect automatically once it reports its ID again.",
+            "buildbox: This host didn't report a host ID, so Farhelm can't verify it matches the expected host (install-1).",
+        ),
+        (
+            stopped,
+            "Session unavailable — host connection stopped",
+            "Choose Retry from this host's menu to reconnect.",
+            "buildbox: the connection task stopped unexpectedly",
+        ),
+        (
+            owned,
+            // The product's name should be capitalized here. This is what the card says today, not what it should say,
+            // and the fix changes this line (`review_feedback_queue/unavailable-card-lowercases-farhelm.md`).
+            "Session unavailable — host managed by another farhelm",
+            "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",
+            "buildbox: Helm cd34, connected now",
+        ),
+    ] {
+        assert_eq!(
+            words_for(state.clone()),
+            (
+                heading.to_owned(),
+                explanation.to_owned(),
+                Some(diagnostics.to_owned()),
+            ),
+            "{state:?}"
+        );
+    }
 }
 
 /// Why this matters: the card used to say of every session that it was still running, right under a band saying that it
@@ -1392,8 +1486,9 @@ fn a_refused_host_without_advice_is_said_to_be_unconnected() {
 
 /// Why this matters: while a sandbox is being deleted at the user's request, the card said that its session was still
 /// running there and would come back (R-08DR0). A session's own sandbox had words for it already; one that stands on
-/// its own in Hosts did not. Specified: a standalone sandbox under deletion says that it is being deleted and that the
-/// session is unavailable for that reason, whatever the session's last status was.
+/// its own in Hosts did not. Specified: a standalone sandbox under deletion says in the heading that the host is being
+/// deleted, in the explanation that the session is unavailable for that reason, and in the diagnostics that the deletion
+/// is under way, whatever the session's last status was.
 #[test]
 fn a_standalone_sandbox_being_deleted_says_so() {
     let host = crate::hosts::tests::host(2, "tensorlake", deleting(None));
@@ -1401,8 +1496,12 @@ fn a_standalone_sandbox_being_deleted_says_so() {
     for last in last_statuses() {
         let card = notice("buildbox", &last, HostLookup::Known(&host), None, |_| None);
         assert_eq!(
-            lines(&card).1,
-            "buildbox is being deleted, so this session is unavailable."
+            lines(&card),
+            (
+                "Session unavailable — host being deleted".to_owned(),
+                "buildbox is being deleted, so this session is unavailable.".to_owned(),
+                Some("buildbox: Deleting this host…".to_owned()),
+            )
         );
     }
 }

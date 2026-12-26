@@ -83289,3 +83289,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Four checks each stop such a click, more than the finding named, and the test fails once
   all four are gone. Change `nkvsqltzlurl`, bookmark `plan/tests-gui-sessions/04-changed-path-click`,
   [#6732](https://github.com/scode/farhelm/pull/6732/changes).
+
+## unavailable-card-tests-skip-host-states.md
+
+- Outcome: `fix code`
+- Assessment: When a host is out of reach, a card explains why and what to do. The tests meant to hold those words leave
+  out several causes, such as a changed host identity, a host managed by another Farhelm, and one being deleted. Wrong
+  advice there could ship unnoticed, and one wrong sentence already has. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. unavailable_tests.rs, the_cards_words_name_the_cause_the_remedy_and_the_evidence
+  (from 998) covers unreachable, local, connecting (diagnostics only), version mismatch and duplicate (diagnostics
+  ignored), connected, suspended, suspending (explanation only) and stopped. It has no identity mismatch, owned
+  elsewhere, identity unverified, retired or deleting case, and a search of the file finds no deleting state.
+  Correction: sign-in needed has its own test (sign_in_uses_the_completed_attempt_or_only_the_known_phase). Not
+  verified: Whether environment_tests.rs covers some of these through the drawn card; the hits there are about hover
+  help on a failed deletion. Bucket: `other`. 'other' is right: test only. Goes with
+  unavailable-card-claims-session-running.md and deletion-failed-card-names-missing-retry.md.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a table of the missing host states that asserts heading, explanation and diagnostics, in the
+  same change as the card's wording fixes. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `vmkzskxnzuou`, bookmark `plan/tests-gui-sessions/05-card-words`,
+  [#6733](https://github.com/scode/farhelm/pull/6733/changes).
