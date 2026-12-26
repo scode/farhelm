@@ -617,6 +617,9 @@ Why: a snapshot build runs on Tensorlake, which cannot run a container base.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::container_bases_explain_their_provider_and_offer_no_tensorlake_build,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_place_reports_unfinished_work_without_losing_the_previous_image,
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::rebuild_keeps_a_helper_record_until_it_publishes_both_images,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_host_line_keeps_unfinished_work_beside_the_image_and_cleanup,
 review
 
 ### R-045QW: One build per recipe
@@ -663,9 +666,9 @@ small for the one it has before it registers a host, at Continue and again at Cr
 does not lift that refusal, nor a session launch's. Setup of a host that is already registered joins the rebuild instead
 and checks its result. Existing hosts keep the disk they were made with.
 
-A container host's warning also shows beside an old-image or failure text. In the launcher an unavailable host or
-running work takes its place. It is left out where the base cannot run in containers, and does not suggest a rebuild
-while the host is unavailable or work on the recipe is running there.
+A container host's warning also shows beside an old-image, unfinished-work or failure text. In the launcher an
+unavailable host or running work takes its place. It is left out where the base cannot run in containers, and does not
+suggest a rebuild while the host is unavailable or work on the recipe is running there.
 
 Why: a host cannot start from a snapshot larger than its disk.
 
@@ -683,6 +686,7 @@ test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_too_large_snapshot_k
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::a_place_says_when_its_recipe_changed_since_the_image_was_built,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_host_line_says_when_the_recipe_changed_since_its_image_was_built,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_host_line_keeps_unfinished_work_beside_the_image_and_cleanup,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_says_when_the_recipe_changed_since_its_image_was_built
 
 ### R-9JRSS: Rebuilds replace safely

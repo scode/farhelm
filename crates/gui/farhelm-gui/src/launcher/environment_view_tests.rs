@@ -658,7 +658,7 @@ fn the_note_gives_a_running_preparation_before_why_the_host_is_unusable(cx: &mut
 
 /// R-1Q83D: an edit to a recipe reaches no container until its image is rebuilt, and the launcher is where a user would
 /// otherwise start one believing the new packages are in it. Specified: with `web` changed since host1's image was
-/// built, the note says so after "Ready on host1", after an old image's text and after a failed rebuild's, and Launch
+/// built, the note says so after "Ready on host1", an old image, unfinished work or a failed rebuild, and Launch
 /// can still be pressed. While the recipe builds there, or host1 cannot be used, the note says that instead, and a build
 /// that replaces an old image is no exception, although the helm still sends the old image's text.
 #[gpui::test]
@@ -688,6 +688,34 @@ fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut Test
     const CHANGED: &str = "Changed since this image was built; rebuild to apply";
     for (view, note, usable) in [
         (changed(), format!("Ready on host1 · {CHANGED}"), true),
+        (
+            RecipePlaceView {
+                reason: Some("Build interrupted".into()),
+                ..web_place(false)
+            },
+            "Build interrupted".into(),
+            true,
+        ),
+        (
+            RecipePlaceView {
+                ready: false,
+                built_at: Some(1_700_000_000),
+                reason: Some("Preparation incomplete".into()),
+                ..changed()
+            },
+            format!("Preparation incomplete · {CHANGED}"),
+            true,
+        ),
+        (
+            RecipePlaceView {
+                built_at: Some(1_700_000_000),
+                prepared_at: Some(1_700_000_001),
+                reason: Some("Rebuild interrupted. New sessions use the previous image".into()),
+                ..changed()
+            },
+            format!("Rebuild interrupted. New sessions use the previous image · {CHANGED}"),
+            true,
+        ),
         (
             RecipePlaceView {
                 ready: false,
@@ -726,6 +754,7 @@ fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut Test
         (
             RecipePlaceView {
                 unavailable_reason: Some("Podman is not installed".into()),
+                reason: Some("Rebuild interrupted".into()),
                 ..changed()
             },
             "Podman is not installed".into(),

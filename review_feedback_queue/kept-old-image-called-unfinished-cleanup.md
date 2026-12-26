@@ -4,9 +4,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-The user rebuilds a recipe while older containers made from it are still in use. The recipe's line now says "Previous
-image cleanup is unfinished". Farhelm is right to keep that image, but the words sound like a fault. After the user
-deletes the old container the words still stay, until the recipe is built again, and the image goes on using disk space.
+The user rebuilds a recipe while older containers made from it are still in use. The recipe's line now says "Cleanup
+from an earlier build is unfinished". Farhelm is right to keep that image, but the words sound like a fault. After the
+user deletes the old container the words still stay, until the recipe is built again, and the image goes on using disk
+space.
 
 ## Details
 

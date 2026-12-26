@@ -45,7 +45,7 @@ const SESSIONS: &str = "uninstall is refused while sessions on this host have no
                         uninstall again";
 
 /// The helm's refusal of a plan it no longer holds.
-const USED: &str = "the provisioning plan is unknown or has already been used; probe again";
+const USED: &str = "This plan is no longer valid or was already used. Start the check again.";
 
 /// The reference screens' `build-box` uninstall plan, as the helm words one for a connected Linux host: its lead, the
 /// six steps a full uninstall plans, and what it keeps.

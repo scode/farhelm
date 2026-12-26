@@ -101,7 +101,7 @@ fn retry_sends_one_attempt_under_the_hosts_key(cx: &mut TestAppContext) {
     click(cx, "host-menu-toggle-2");
     click(cx, "host-menu-retry");
     let (sent, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/retry");
-    let words = "host 2 is busy with another operation; try again after it finishes";
+    let words = "This host is busy with another operation. Try again after it finishes.";
     helm.reply(sent, 409, Some(json!(words)));
     settle(cx);
     assert_eq!(

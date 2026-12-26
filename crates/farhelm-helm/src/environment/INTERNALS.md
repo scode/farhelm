@@ -197,7 +197,9 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   variables into the container user's `environment.d`.
 - R-JC4FD: A Podman Rebuild forces both the software build and the preparation.
 - R-XAA0M: Replacement images stay owned in the retirement record until one edit under source exclusion publishes the
-  pair and records the superseded images.
+  pair and records the superseded images. Keep the removed helper's ID and start until the write that reserves the next
+  helper after bootstrap or, on Rebuild, reserves the preparer or publishes the pair. Failure cleanup, retry and recipe
+  Delete clear the record on confirmed removal.
 - R-JG8M4: A failed Rebuild removes its staged images and keeps the previous pair, subject to the ordinary freshness and
   existence checks; a ready place also reports the Rebuild failure.
 - R-5TAAM: Recipe deletion cleans owned images at every place it still records before forgetting their records;
@@ -833,7 +835,15 @@ enforced_by: review
 
 Beyond R-APDPJ (a superseded owned image is removed once no container uses it).
 
-enforced_by: test:podman/failure_tests.rs::launch_joins_rebuild_and_only_success_replaces_the_working_pair
+When a job advances from bootstrap to the software build, the next reservation replaces the removed helper's canonical
+ID and start in one write. Rebuild does the same when it advances to preparation and clears the preparer's record when
+it publishes the pair. This keeps a stop between stages visible (R-Y8CT1). Failure cleanup, retry and recipe Delete
+clear the record once they confirm removal. Retry can settle an absent canonical ID immediately, even when a reserved
+name would still need time to rule out a late create.
+
+enforced_by: test:podman/failure_tests.rs::launch_joins_rebuild_and_only_success_replaces_the_working_pair,
+test:podman/failure_tests.rs::rebuild_keeps_a_helper_record_until_it_publishes_both_images,
+test:podman/tests.rs::retry_clears_a_recent_canonical_helper_after_confirming_absence
 
 ### R-JG8M4: A failed Rebuild
 

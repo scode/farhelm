@@ -83,7 +83,7 @@ const NEWER: &str = "This host runs Farhelm 9.0.0, which is newer than this helm
                      older version over a newer one, so update this helm instead.";
 
 /// The helm's refusal of a plan it no longer holds.
-const USED: &str = "the provisioning plan is unknown or has already been used; probe again";
+const USED: &str = "This plan is no longer valid or was already used. Start the check again.";
 
 /// Choose Update from host `id`'s menu and check that it sent the plan request; that request's id.
 fn choose_update(helm: &mut FakeHelm, id: i64, cx: &mut VisualTestContext) -> u64 {

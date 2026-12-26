@@ -2087,10 +2087,9 @@ pub(crate) fn provision_lock_or_busy(
     state.manager.try_host_provision_lock(host).ok_or_else(|| {
         anyhow::Error::new(crate::SupervisorError::helm(
             farhelm_proto::ErrorKind::Conflict,
-            format!(
-                "host {host} is busy with another operation, such as a setup, update or uninstall, or an \
-                 earlier removal that is still finishing; try again after it finishes"
-            ),
+            "This host is busy with another operation, such as a setup, update, uninstall, or an \
+             earlier removal still in progress. Try again after it finishes."
+                .to_owned(),
         ))
     })
 }

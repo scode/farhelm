@@ -25,10 +25,12 @@ pub(super) enum ProvisioningRequestError {
     /// machine untouched, or for a Tensorlake host deleting its sandbox.
     #[error("{0}")]
     RemoveInstead(String),
-    #[error("the provisioning plan is unknown or has already been used; probe again")]
+    #[error("This plan is no longer valid or was already used. Start the check again.")]
     UnknownPlan,
-    #[error("host {0} already has a provisioning operation in flight")]
-    Busy(HostId),
+    #[error(
+        "This host is busy with another operation, such as a setup, update, or uninstall. Try again after it finishes."
+    )]
+    Busy,
     /// A proposal waited behind a route edit. It never reached the replacement connection.
     #[error("The SSH connection settings changed. Start the check again.")]
     SshRouteChanged,
@@ -381,7 +383,7 @@ pub(crate) fn provisioning_error(error: anyhow::Error) -> Response {
             ProvisioningRequestError::Refused(_)
             | ProvisioningRequestError::RemoveInstead(_)
             | ProvisioningRequestError::UnknownPlan
-            | ProvisioningRequestError::Busy(_)
+            | ProvisioningRequestError::Busy
             | ProvisioningRequestError::SshRouteChanged => StatusCode::CONFLICT,
         };
         let mut response = (status, format!("{error:#}")).into_response();

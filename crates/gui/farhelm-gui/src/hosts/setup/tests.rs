@@ -122,7 +122,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
 }
 
 /// The helm's refusal of a plan it no longer holds.
-const USED: &str = "the provisioning plan is unknown or has already been used; probe again";
+const USED: &str = "This plan is no longer valid or was already used. Start the check again.";
 
 /// The reference screens' plan (`host-add-setup-plan`): the setup of `dev@new-box` the old app showed, now seven
 /// steps with their paths and explanations, for the screenshot golden.

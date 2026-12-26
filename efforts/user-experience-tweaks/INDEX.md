@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (12)
-- [Host setup and connections](#host-setup-and-connections) (53)
+- [Host setup and connections](#host-setup-and-connections) (52)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
 - [Launch templates](#launch-templates) (21)
@@ -883,10 +883,6 @@
 - [`settings-menu-item-misnames-sections.md`](settings-menu-item-misnames-sections.md) — A host's menu describes
   Settings with a "Name" that the dialog calls Alias, and for an SSH host it never mentions the Credentials and Tunnels
   sections.
-
-- [`busy-host-refusals-use-internal-number.md`](busy-host-refusals-use-internal-number.md) — When a host is busy,
-  Remove, the Tailscale switch and Uninstall are refused with "host 3 is busy" or "host 3 already has a provisioning
-  operation in flight", an internal number.
 
 ## Installation and updates
 

@@ -857,6 +857,11 @@ impl Commands {
                 let item = self
                     .container(last)
                     .expect("remove only observed canonical resource");
+                // Rebuild must still be able to fail after the last capture.
+                // Refuse once, so failure cleanup can settle the same helper.
+                if item.role == "prepare" && self.hit("prepare-remove") {
+                    return Ok(failure("prepare-remove"));
+                }
                 assert_eq!(
                     last, item.id,
                     "name must be pinned to canonical ID before deletion"
@@ -1012,12 +1017,122 @@ async fn cold_provider_success_establishes_build_install_and_reuse_premise() {
     drop(reused);
 }
 
+/// A stop between helpers must leave the first Rebuild visible, and a
+/// replacement must stay visible without taking its working pair out of use.
+/// Inspect every committed state as a restarted helm would see it. Looking
+/// only at Podman commands misses a clear followed by another reservation.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn rebuild_keeps_a_helper_record_until_it_publishes_both_images() {
+    for replacing in [false, true] {
+        let f = Fixture::new().await;
+        if replacing {
+            drop(f.prepare(&Progress::default()).await.unwrap());
+        }
+        let before = f.recipe_state().await;
+        assert_eq!(before.prepared.is_some(), replacing);
+        let removed = f.commands.removed_containers().len();
+        let db = f.store.conn();
+        db.call("watching recipe writes", |conn| {
+            // The fixture shares one connection with its writer. The trace
+            // rolls back with the write and lives only on that connection.
+            conn.execute_batch(
+                "CREATE TEMP TABLE writes (state TEXT);
+                 CREATE TEMP TRIGGER trace_build AFTER UPDATE OF state_json ON tensorlake_recipes
+                 WHEN NEW.name = 'dev' BEGIN INSERT INTO writes VALUES (NEW.state_json); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let place = Place::PodmanHost(f.place);
+        f.provider
+            .rebuild_recipe("dev", place, Arc::new(FleetEvents::new()))
+            .await
+            .unwrap();
+        let builds = &f.provider.0.builds;
+        // This runtime cannot run the newly spawned job before we join it.
+        assert!(builds.podman_job("dev", f.place).is_some());
+        drop(f.prepare(&Progress::default()).await.unwrap());
+        assert!(builds.podman_job("dev", f.place).is_none());
+        let (recipe, after) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+        let published = &after.podman[&f.place];
+        assert_ne!(published.prepared, before.prepared);
+        assert_ne!(published.image, before.image);
+        let helpers = f.commands.removed_containers();
+        assert_eq!(
+            helpers.len() - removed,
+            3,
+            "bootstrap, software and preparation"
+        );
+        let writes = db
+            .call("reading recipe writes", |conn| {
+                let mut query = conn.prepare("SELECT state FROM writes ORDER BY rowid")?;
+                let mut rows = query.query([])?;
+                let mut states = Vec::new();
+                while let Some(row) = rows.next()? {
+                    states.push(serde_json::from_str::<recipes::RecipeState>(
+                        &row.get::<_, String>(0)?,
+                    )?);
+                }
+                Ok(states)
+            })
+            .await
+            .unwrap();
+
+        // Admission may clear a previous failure before the first reservation.
+        let mut started = false;
+        let mut seen = Vec::new();
+        let mut finished = false;
+        for saved in writes {
+            let state = saved.podman.get(&f.place).cloned().unwrap_or_default();
+            let builder = state.builder_container_id.as_deref();
+            let preparer = state.preparer_container_id.as_deref();
+            assert_eq!(builder.is_some(), state.build_started_at.is_some());
+            assert_eq!(preparer.is_some(), state.prepare_started_at.is_some());
+            if state.prepared == published.prepared {
+                assert_eq!(state.image, published.image);
+                assert!(builder.is_none() && preparer.is_none(), "{state:?}");
+                finished = true;
+                continue;
+            }
+            assert!(!finished);
+            assert_eq!(state.image, before.image);
+            assert_eq!(state.prepared, before.prepared);
+            started |= builder.is_some();
+            if !started {
+                continue;
+            }
+            let helper = builder
+                .xor(preparer)
+                .expect("one helper record until publication");
+            if canonical(helper).is_ok() {
+                seen.push(helper.to_owned());
+            }
+            let view = builds.place_view("dev", &recipe, &saved, place, None);
+            assert_eq!(view.ready, replacing);
+            assert!(view.cleanup_pending);
+            assert_eq!(
+                view.reason.as_deref(),
+                Some(if replacing {
+                    "Rebuild interrupted. New sessions use the previous image"
+                } else {
+                    "Build interrupted"
+                })
+            );
+        }
+        seen.dedup();
+        assert_eq!(seen, helpers[removed..]);
+        assert!(finished, "the trace must include publication");
+    }
+}
+
 /// A launch must join a Rebuild even when the job holds the source guard and
 /// the old pair is still fresh. The real preparation stages then show whether
 /// a failed replacement preserves that pair and a successful one replaces it.
+/// Even a failure removing the last helper must leave the old pair in use.
 #[farhelm_testtrace::test(flavor = "current_thread")]
 async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
-    for fail in [true, false] {
+    for failure in [Some("prepare-commit"), Some("prepare-remove"), None] {
         let f = Fixture::new().await;
         drop(f.prepare(&Progress::default()).await.unwrap());
         let before = f.recipe_state().await;
@@ -1028,8 +1143,8 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
         assert!(f.commands.image(&prepared.id).is_some());
         assert!(before.retired_images.is_empty());
         let removed_before = f.commands.state.lock().unwrap().removed_images.len();
-        if fail {
-            f.commands.fail("prepare-commit");
+        if let Some(phase) = failure {
+            f.commands.fail(phase);
         }
 
         let (recipe, _) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
@@ -1082,21 +1197,23 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
             "unused retired images must be cleaned up"
         );
 
-        if fail {
+        if let Some(phase) = failure {
             let error = launched
                 .err()
                 .expect("joined launch must receive the failed Rebuild");
             let outcome = job.borrow().result.clone().unwrap().unwrap_err();
             assert_eq!(error.to_string(), outcome);
-            assert_eq!(f.commands.failed().as_deref(), Some("prepare-commit"));
+            assert_eq!(f.commands.failed().as_deref(), Some(phase));
+            assert!(state.preparer_container_id.is_none() && state.prepare_started_at.is_none());
+            assert!(f.commands.container_ids().is_empty());
             assert_eq!(source, software);
             assert_eq!(current, prepared);
             assert!(f.commands.image(&software.id).is_some());
             assert!(f.commands.image(&prepared.id).is_some());
             assert_eq!(
                 f.commands.state.lock().unwrap().removed_images.len() - removed_before,
-                2,
-                "the replacement software and its bootstrap layer were captured and cleaned up"
+                if phase == "prepare-remove" { 3 } else { 2 },
+                "all captured layers of the failed replacement must be cleaned up"
             );
 
             let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();

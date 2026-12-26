@@ -19,6 +19,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-JXX48, R-865W8) The maintainer approved refusing lifecycle changes for a known seal in
   `container-host-and-lifecycle-follow-ups` (#6774). This includes an automatic start already scheduled when the seal
   arrives. The 2026-12-24 decision to refuse Resume on a suspending sandbox at once still stands.
+- 2026-12-26 (R-Y8CT1) The maintainer approved reporting unfinished container builds even after a base change. An
+  interrupted Rebuild keeps a usable image. Once preparation is stale, a preparation start alone no longer tells us
+  whether Rebuild or renewal stopped, so the stale reason and pending cleanup show. Source:
+  `container-host-and-lifecycle-follow-ups`, defaults 4, 5 and 10.
+- 2026-12-26 (R-XAA0M, R-Y8CT1) Removing a helper used to clear the only evidence of a build before its successor or the
+  new pair was recorded. The handoff now keeps the removed helper's ID with its start until that write. Retired images
+  alone also occur after Delete or a successful Rebuild, so older records without a start cannot identify an
+  interruption.
 - 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
   until the container host's own Farhelm was connected, although the start never went through it. No reason for that
   wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome

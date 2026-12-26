@@ -274,9 +274,12 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-GR406: A recipe cleanup refusal names every provider with unresolved resources, including at the final deletion
   check. Late failures follow R-KF51V.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
-  refusal apart from build failure and freshness. The helm pushes typed details keyed by immutable recipe name and
-  place, including places without a host. Catalog replies derive the same facts from that projection. Report a snapshot
-  larger than the proposed disk as incompatible for new creations, independently of freshness.
+  refusal apart from build failure, interrupted or incomplete work, and freshness. The helm pushes typed details keyed
+  by immutable recipe name and place, including places without a host. Catalog replies derive the same facts from that
+  projection. Report a snapshot larger than the proposed disk as incompatible for new creations, independently of
+  freshness. With no job or failure, report unfinished container work even on an unsupported base and keep readiness
+  unchanged. For a stale prepared image with only a preparation start, show the stale reason and pending cleanup without
+  promising renewal at next launch.
 - R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
 - R-88QNM: A failed place check is kept in an existing recipe entry for that place, or else only in the build registry's
   memory, from which Settings shows it; it never creates an empty build record.
@@ -1158,12 +1161,22 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_afte
 
 ### R-Y8CT1: The recipe-place projection
 
-Keeping the refusal separate lets an unavailable row still explain both its build failure and its artifact freshness.
+Keeping the refusal separate lets an unavailable row still explain both its build failure and its artifact freshness. On
+a container host with no job and no recorded failure, unfinished work is a status of its own: a recorded image that was
+never prepared is reported as incomplete preparation, a recorded build or preparation start without a recorded image as
+an interrupted build, and a Rebuild cut short over a prepared image as an interrupted rebuild, which leaves readiness
+unchanged. A base that can no longer run there does not hide it (R-M56KF). None of them promises that a launch or
+Rebuild will finish the work, because a retry can be refused for a while after an interruption. Accepted: once the
+prepared image is stale, a Rebuild cut short while preparing cannot be told apart from an ordinary renewal, so the stale
+reason and the pending cleanup show instead.
+
 The catalog can report the account's snapshot state even when the place list omits the account. The two reads share the
 projection (R-WVPRC) but can observe different moments in a running job.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_keep_usable_history_and_single_provider_places,
+test:podman/tests.rs::a_place_reports_unfinished_work_without_losing_the_previous_image,
+test:podman/failure_tests.rs::rebuild_keeps_a_helper_record_until_it_publishes_both_images,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::account_place_and_catalog_share_snapshot_and_job_state, review
 
 ### R-XG86S: Rebuild refuses over a preparation

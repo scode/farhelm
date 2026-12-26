@@ -18,7 +18,7 @@ only; nothing was run.
 After it publishes the new pair, `prepare_images_owned` stores the cleanup error as `last_failure`
 (`crates/farhelm-helm/src/environment/podman/build.rs:571-587`). Both places in the app prefer that reason to 'ready'
 (`crates/gui/farhelm-gui/src/settings/recipes/places.rs:331`, `launcher/view/placement.rs`). `cleanup_pending` is set as
-well and already adds the right words, 'Previous image cleanup is unfinished'.
+well and already adds the right words, 'Cleanup from an earlier build is unfinished'.
 
 Fix: do not store a cleanup error as a build failure. Keep it as detail for the cleanup note.
 

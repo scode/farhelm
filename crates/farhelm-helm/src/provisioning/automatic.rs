@@ -417,7 +417,7 @@ fn refused(
 ) -> Option<u64> {
     if matches!(
         error.downcast_ref::<ProvisioningRequestError>(),
-        Some(ProvisioningRequestError::Busy(_) | ProvisioningRequestError::SshRouteChanged)
+        Some(ProvisioningRequestError::Busy | ProvisioningRequestError::SshRouteChanged)
     ) {
         None
     } else {
