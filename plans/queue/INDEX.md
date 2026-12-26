@@ -11,7 +11,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [complete] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
-- [landing 34423c] `edit-hidden-command.md` — Keep templates with hidden commands intact.
 - [complete] `mac-uninstall-list.md` — Explain which processes block uninstall.
 - [complete] `fresh-template-base.md` — Start direct template launches from built-in defaults.
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
