@@ -1208,6 +1208,7 @@ impl SystemBackend {
                 policy,
                 crate::access::RemoteCommand::Script(&script),
                 prepared,
+                None,
             )
             .await?
             .command();

@@ -36,6 +36,11 @@ tag = "move"
 reason = "(from transport) ssh argv and shared masters; belongs at src/transport/ssh.rs"
 
 [[owns]]
+path = "crates/farhelm-helm/src/ssh/startup_banner.rs"
+tag = "move"
+reason = "(from transport) the SSH login shell's stdout boundary"
+
+[[owns]]
 path = "crates/farhelm-helm/src/ssh/tailscale.rs"
 tag = "move"
 reason = "(from transport) Tailscale SSH route and ControlMaster naming"

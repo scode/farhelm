@@ -834,7 +834,12 @@ impl SystemPlaceCommands {
         ];
         clean.extend_from_slice(argv);
         let mut process = route
-            .command(&self.control_dir, connection, RemoteCommand::Argv(&clean))
+            .command(
+                &self.control_dir,
+                connection,
+                RemoteCommand::Argv(&clean),
+                None,
+            )
             .await?;
         if let BaseRoute::Ssh { .. } = route {
             // Quiet user config must not erase the mux refusal before a
