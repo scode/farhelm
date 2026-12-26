@@ -35,6 +35,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit the Copy button on a path whose upload finished while you were elsewhere.** Decided on the maintainer's
+  behalf on 2026-12-26 because the plan blocked. When a file finishes uploading while you are on another session or tab,
+  its path is shown in the terminal's upload strip with the same **Copy** and **Dismiss** buttons as any other path that
+  wasn't typed. The plan had said that there would be no Copy button, but the strip has gained one since. The
+  alternative was to leave Copy out for these paths only, so you would have to copy them by hand. From plan
+  `background-file-uploads`.
+
 ## Immediate
 
 - **Add experimental Codex (Farhelm) with the host's existing sign-in.** Follow the
