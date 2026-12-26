@@ -1276,7 +1276,6 @@ impl SystemBackend {
                 policy,
                 crate::access::RemoteCommand::Script(&script),
                 prepared,
-                Some(&StdoutStartMarker::new()),
             )
             .await?;
         Ok((

@@ -22,6 +22,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-D97SY): The maintainer accepted requiring the stdout start marker even when a forced command happens to
+  run the stdio proxy (R-XTWEW). Source is the `ignore-remote-shell-startup-banners` plan.
 - 2026-12-08 (R-G3SZD): the maintainer decided that a connection whose socket cannot fit may run unshared, with no
   interactive sign-in, for the longest supported macOS usernames (18 to 20 characters for the supervisor connection, 17
   to 20 for provisioning's), choosing minimum complexity for such rare names, settling the open question between

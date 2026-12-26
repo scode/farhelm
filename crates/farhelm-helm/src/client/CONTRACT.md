@@ -161,6 +161,11 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 **Connection diagnostics**
 
+- R-D97SY: SSH routes through `RemoteRoute` and `BaseRoute` skip up to 64 KiB of shell startup output before a
+  per-command marker (R-XTWEW). Local routes and Tensorlake builder shells stay unmarked. Silence keeps the ordinary
+  exit diagnosis. Remaining startup noise gets an explanation and advice to silence it. Only Hosts and Copy can quote
+  stdout from a failed supervisor connection (R-H3RQE). A login forced to run a fixed command cannot connect (accepted
+  gap in detail).
 - R-PY2WX: The ssh child's stderr is piped and relayed as bounded, control-escaped tracing events attributed to the
   host, never inherited.
 - R-GZX6D: The host manager bounds and escapes diagnostic copies of peer text; identity checks and protocol operations
@@ -172,11 +177,14 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   browser-check link, in the sign-in notice (R-REZPK).
 - R-V5KSH: Before hello, natural ssh exit 255 means a connection or login failure, 126 and 127 a remote Farhelm that
   could not be executed or found, 75 no supervisor running (with the start command when it can be shown exactly,
-  otherwise a description), and any other status a failed remote command (known gap in detail).
-- R-18MN3: A missing status, a signal or a failed wait never invents a numeric exit code; already observed malformed or
-  partial protocol data keeps its protocol diagnosis.
-- R-WAPH7: Without a current connected marker a timeout stays uncertain between logging in and an older remote, unless
-  this helm process already saw the marker for the same destination, program and state directory.
+  otherwise a description), and any other status a failed remote command (known gap in detail). Over SSH, statuses other
+  than 255 mean this only when the start marker was seen or the host printed nothing (R-18MN3).
+- R-18MN3: A missing status, a signal or a failed wait never invents a numeric exit code. Malformed or partial binary
+  protocol data keeps its diagnosis. Before hello, SSH exit 255 takes precedence over startup noise, an unmarked reply
+  and unexpected text after the marker (R-V5KSH, R-3WMEJ). See detail for a broken hello write.
+- R-WAPH7: Without a current connected marker or a pre-hello stdout diagnosis under R-18MN3 on an SSH route, a timeout
+  stays uncertain between logging in and an older remote, unless this helm process already saw the marker for the same
+  destination, program and state directory.
 - R-9T0QR: A completed hello outranks the stderr marker and always keeps the attempt in final setup.
 
 **The supervisor client**
@@ -532,6 +540,26 @@ enforced_by: test:/crates/farhelm-helm/src/manager.rs::nested_container_channel_
 test:/crates/farhelm-helm/src/provisioning/backend.rs::nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure,
 test:/crates/farhelm-helm/src/provisioning/backend.rs::a_refused_upload_whose_cleanup_fails_too_names_the_session_limit
 
+### R-D97SY: The login shell's stdout
+
+R-N62D5 leaves protocol framing and the input deadline (R-6E396) unchanged. SSH failure at exit 255, including R-3WMEJ,
+takes precedence over startup noise. Local Podman never gets SSH advice (R-A4PAR). Live Connecting detail never includes
+stdout or stderr (R-SGMFC).
+
+On failure Hosts and Copy can quote the first 128 bytes of unexpected text ahead of the invocation and up to 1 KiB in
+the command detail. Each stops before the first NUL, escapes controls and marks truncation. A partial start marker at
+the end is discarded. Successfully skipped text stays out of both excerpts.
+
+Accepted gap: an SSH server that forces a fixed command for this login skips the start marker, even when set up by hand
+to run the stdio proxy (R-HNJRC). An unmarked binary reply gets an explanation that the host didn't run Farhelm's
+command (R-EF0DR), without advice to silence startup files.
+
+enforced_by: test:/crates/farhelm-helm/src/transport.rs::direct_and_nested_ssh_skip_a_greeting_before_the_first_frame,
+test:/crates/farhelm-helm/src/transport.rs::failed_dial_keeps_text_but_never_the_following_frame,
+test:/crates/farhelm-helm/src/manager.rs::local_container_exit_does_not_claim_an_ssh_failure,
+test:/crates/farhelm-helm/src/manager.rs::an_overlong_greeting_has_two_bounded_private_excerpts,
+test:/crates/farhelm-helm/src/manager.rs::a_forced_proxy_without_the_start_marker_cannot_connect, review
+
 ### R-PY2WX: The ssh child's stderr is relayed, never inherited
 
 The relay drains continuously (a full stderr pipe would wedge the child), caps each line, stops logging after a
@@ -579,16 +607,32 @@ could not be executed or found, and 75 Farhelm with no supervisor running: the d
 describes it when the shown command would not be exact (too long, or altered by the diagnostic's escaping). Other
 numeric statuses, including zero before hello, report a failed remote command.
 
+Over SSH a status other than 255 has these meanings only when the start marker was seen or nothing was printed.
+Otherwise the status may be a startup file's own (R-18MN3), including status 2, so R-6E396's second dial doesn't apply.
+
 Known gap: an SSH server that loses exit statuses can leave this live connection with that generic failure detail.
 
-enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_natural_exit_categories_preserve_the_remote_evidence
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_natural_exit_categories_preserve_the_remote_evidence,
+test:/crates/farhelm-helm/src/manager.rs::startup_output_without_a_marker_belongs_to_the_shell,
+test:/crates/farhelm-helm/src/manager.rs::nested_container_channel_refusal_names_the_place_host,
+test:/crates/farhelm-helm/src/manager.rs::an_old_host_without_a_running_supervisor_says_so,
+test:/crates/farhelm-helm/src/manager.rs::no_other_failed_dial_is_repeated_without_the_input_deadline,
+test:/crates/farhelm-helm/src/manager.rs::a_host_too_old_for_the_input_deadline_still_shows_its_version
 
 ### R-18MN3: No invented exit codes
 
 A missing status, a signal or a failed wait does not invent a numeric exit code. Already observed malformed or partial
-protocol data keeps its protocol diagnosis; an exit status does not replace it.
+binary protocol data keeps its protocol diagnosis. Startup noise means output beyond the skip limit, or readable text
+without a start marker at EOF or the deadline. Other nonempty output without a marker means the host didn't run
+Farhelm's command. Both diagnoses outrank any exit except SSH's 255.
+
+Readable text after the marker is unexpected protocol data. A natural exit that already explains a broken hello write
+keeps its diagnosis. Once the reader rejects the text, only SSH exit 255 takes precedence. Other malformed bytes keep
+their protocol error.
 
 enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_unknown_termination_never_invents_an_exit_code,
+test:/crates/farhelm-helm/src/manager.rs::unexpected_text_after_the_marker_keeps_its_protocol_diagnosis,
+test:/crates/farhelm-helm/src/manager.rs::startup_output_without_a_marker_belongs_to_the_shell,
 test:/crates/farhelm-helm/src/manager.rs::ssh_status_classification_does_not_mistake_midframe_eof_for_clean_close,
 test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof
 
@@ -597,11 +641,14 @@ test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_
 Without a current connected marker, a timeout remains uncertain between connecting or logging in and an older remote
 that cannot report progress, unless this helm process already observed the marker for that host's current connection
 configuration. That knowledge is memory only, scoped to the existing destination, program and state-directory snapshot;
-a retarget does not borrow another endpoint's evidence.
+a retarget does not borrow another endpoint's evidence. When stdout already explains the pre-hello failure on an SSH
+route (R-18MN3), the timeout reports that diagnosis instead.
 
 enforced_by:
 test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof,
 test:/crates/farhelm-helm/src/manager.rs::ssh_capability_is_reset_by_every_dial_coordinate,
+test:/crates/farhelm-helm/src/manager.rs::a_timeout_during_shell_startup_keeps_the_private_excerpt,
+test:/crates/farhelm-helm/src/manager.rs::startup_noise_outranks_connected_lines_until_hello,
 test:/crates/farhelm-helm/src/manager.rs::ssh_marker_publishes_live_hello_and_refines_the_next_unmarked_timeout
 
 ### R-9T0QR: Hello outranks the marker

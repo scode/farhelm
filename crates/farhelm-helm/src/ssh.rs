@@ -193,7 +193,6 @@ impl SharedConnection {
     }
 }
 
-#[allow(dead_code)] // Callers opt in as they learn to strip the marker.
 pub(crate) mod startup_banner;
 pub(crate) mod tailscale;
 
@@ -557,7 +556,9 @@ pub(crate) fn ssh_exact_control_exit_args(
     Ok(args)
 }
 
-/// The ssh argv for reaching a remote supervisor, as a pure function so
+/// The ssh argv for reaching a remote supervisor without the per-dial
+/// marker, so tests can compare the quoted argv literally. The transport
+/// tests cover the complete command. Keep this a pure function so
 /// the quoting seam is unit-testable — the ssh path as a whole cannot run
 /// in CI, and this argv is where its subtlest bug class lives.
 ///

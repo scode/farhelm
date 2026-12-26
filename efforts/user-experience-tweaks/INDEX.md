@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (12)
-- [Host setup and connections](#host-setup-and-connections) (54)
+- [Host setup and connections](#host-setup-and-connections) (53)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
 - [Launch templates](#launch-templates) (22)
@@ -750,10 +750,6 @@
 - [`host-refusals-use-internal-numbers.md`](host-refusals-use-internal-numbers.md) — When Farhelm refuses Adopt, Retry
   or Take over, the dialog says things like "host 7 already holds identity ...; host 2 cannot adopt it", with numbers
   shown nowhere in the app, so the user cannot tell which host to fix.
-
-- [`startup-file-output-gives-protocol-error.md`](startup-file-output-gives-protocol-error.md) — If a line in .bashrc on
-  a host starts printing text, the host becomes unreachable with "frame length ... exceeds maximum" and words that blame
-  Farhelm; nothing says that startup output is the cause.
 
 - [`last-connection-error-buries-reason.md`](last-connection-error-buries-reason.md) — The "Last connection error" for
   an SSH host opens with "SSH started: yes" and a long ssh command the user never typed; the reason, such as "Connection

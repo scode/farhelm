@@ -10,6 +10,8 @@ retired, and how the writer queues are shaped.
 
 - R-Q6J97: No SSH library replaces the system `ssh` binary: only the real binary honors the user's config fully.
 - R-Y082R: The remote-command constructor builds argv layers, quoting once per parsing shell.
+- R-N62D5: The outer remote login shell prints the stdout start marker split across `printf` arguments, then runs
+  `exec`. The helm strips the prefix through the marker before command capture or protocol framing.
 - R-YAGP2: The child-process connection owns stderr drainage, the connected marker and exit diagnostics for SSH and
   Podman exec, so local Podman uses a process pipe.
 
@@ -78,6 +80,18 @@ The constructor builds argv layers with quoting applied once per parsing shell.
 
 enforced_by: test:/crates/farhelm-helm/src/access.rs::local_and_nested_exec_preserve_each_argv_layer,
 test:/crates/farhelm-helm/src/ssh.rs::shell_quote_always_uses_single_quotes
+
+### R-N62D5: Where command output starts
+
+Splitting the marker across arguments keeps an echo of the command from matching. Using `exec` preserves the exit status
+without leaving a shell around a long-lived proxy. Skipped bytes don't count against the command's capture limit. The
+marker shows that startup files finished. A job they left running can still write after it.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh/startup_banner.rs::only_running_the_command_prints_its_marker,
+test:/crates/farhelm-helm/src/ssh/startup_banner.rs::only_the_first_complete_marker_starts_the_payload,
+test:/crates/farhelm-helm/src/ssh/startup_banner.rs::the_skip_budget_counts_only_the_banner,
+test:/crates/farhelm-helm/src/access.rs::only_ssh_routes_mark_the_outer_command,
+test:/crates/farhelm-helm/src/access.rs::local_and_nested_exec_preserve_each_argv_layer
 
 ### R-YAGP2: One child-process connection
 

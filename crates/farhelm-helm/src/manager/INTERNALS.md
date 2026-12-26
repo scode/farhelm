@@ -67,8 +67,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
   for a user action.
 - R-D77PC: One connection attempt has a 20-second budget covering recording that credential cleanup is due before a
   take-over (R-VFXDK), the transport, hellos, identity recording and the browser-link setting.
-- R-6Y9YG: An expired ordinary attempt names the last observed connection stage; the ladder and re-probe cadence carry
-  on as for any failure.
+- R-6Y9YG: An expired ordinary attempt names the last observed connection stage or the pre-hello stdout diagnosis on an
+  SSH route (R-WAPH7). The ladder and re-probe cadence carry on as for any failure.
 - R-Z4DX3: Stage evidence is kept outside the cancelled attempt; local socket, waiting for hello and final setup are
   separate stages (detail).
 - R-PGBW2: Active attempts publish stage changes through the changed-only host snapshot, guarded against retargeting;
@@ -329,15 +329,18 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_
 ### R-6Y9YG: An expired attempt is an ordinary failure
 
 enforced_by:
-test:crates/farhelm-helm/src/manager.rs::a_peer_that_accepts_and_never_says_hello_still_advances_the_ladder, review
+test:crates/farhelm-helm/src/manager.rs::a_peer_that_accepts_and_never_says_hello_still_advances_the_ladder,
+test:crates/farhelm-helm/src/manager.rs::a_timeout_during_shell_startup_keeps_the_private_excerpt, review
 
 ### R-Z4DX3: Connection stages
 
 Spawning SSH alone establishes only that the helm is connecting to the host. A remote connected marker establishes
-waiting for hello; without one, the timeout wording follows the SSH transport's marker-capability evidence.
+waiting for hello. Without one, the timeout wording follows the SSH transport's marker-capability evidence (R-WAPH7),
+except when stdout already explains the pre-hello failure.
 
 enforced_by:
-test:crates/farhelm-helm/src/manager.rs::ssh_marker_publishes_live_hello_and_refines_the_next_unmarked_timeout, review
+test:crates/farhelm-helm/src/manager.rs::ssh_marker_publishes_live_hello_and_refines_the_next_unmarked_timeout,
+test:crates/farhelm-helm/src/manager.rs::startup_noise_outranks_connected_lines_until_hello, review
 
 ### R-PGBW2: Publishing stages
 

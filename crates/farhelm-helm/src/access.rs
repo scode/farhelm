@@ -122,7 +122,6 @@ impl BaseRoute {
         control_dir: &Path,
         connection: SharedConnection,
         payload: RemoteCommand<'_>,
-        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
         match self {
             Self::Local => {
@@ -144,12 +143,7 @@ impl BaseRoute {
                     destination: destination.clone(),
                     access: *access,
                 }
-                .command(
-                    control_dir,
-                    ConnectionPolicy::Shared(connection),
-                    payload,
-                    marker,
-                )
+                .command(control_dir, ConnectionPolicy::Shared(connection), payload)
                 .await
             }
         }
@@ -345,9 +339,8 @@ impl RemoteRoute {
         control_dir: &Path,
         policy: ConnectionPolicy,
         payload: RemoteCommand<'_>,
-        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
-        self.command_with_access(control_dir, policy, payload, None, marker)
+        self.command_with_access(control_dir, policy, payload, None)
             .await
     }
 
@@ -361,7 +354,6 @@ impl RemoteRoute {
         policy: ConnectionPolicy,
         payload: RemoteCommand<'_>,
         prepared: Option<&SshAccess>,
-        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
         match self {
             Self::Ssh {
@@ -382,9 +374,9 @@ impl RemoteRoute {
                         &resolved
                     }
                 };
+                let marker = StdoutStartMarker::new();
                 Ok(ProcessCommand {
                     program: "ssh".into(),
-                    marker: marker.cloned(),
                     scrub_environment: false,
                     args: ssh_command_args(
                         destination,
@@ -392,8 +384,9 @@ impl RemoteRoute {
                         policy,
                         access,
                         &payload.argv(),
-                        marker,
+                        Some(&marker),
                     )?,
+                    marker: Some(marker),
                 })
             }
             Self::PodmanExec {
@@ -436,20 +429,21 @@ impl RemoteRoute {
                                 .into(),
                         ];
                         remote.extend(argv);
+                        let marker = StdoutStartMarker::new();
                         let mut args = ssh_command_args(
                             destination,
                             control_dir,
                             ConnectionPolicy::Shared(SharedConnection::Supervisor),
                             &access,
                             &remote,
-                            marker,
+                            Some(&marker),
                         )?;
                         // A quiet user config must not hide a refused mux
                         // session before a failed noninteractive fallback.
                         args.splice(0..0, ["-o".into(), "LogLevel=ERROR".into()]);
                         Ok(ProcessCommand {
                             program: "ssh".into(),
-                            marker: marker.cloned(),
+                            marker: Some(marker),
                             args,
                             scrub_environment: true,
                         })
@@ -730,7 +724,6 @@ mod tests {
     /// would hide errors from Podman itself.
     #[farhelm_testtrace::test]
     async fn only_ssh_routes_mark_the_outer_command() {
-        let marker = StdoutStartMarker::new();
         let dir = Path::new("/state");
         let connection = SharedConnection::Supervisor;
         let policy = ConnectionPolicy::Shared(connection);
@@ -742,16 +735,11 @@ mod tests {
         };
         for via in [BaseRoute::Local, place] {
             let direct = via
-                .command(
-                    dir,
-                    connection,
-                    RemoteCommand::Script(script),
-                    Some(&marker),
-                )
+                .command(dir, connection, RemoteCommand::Script(script))
                 .await
                 .unwrap();
             let nested = container_route(via.clone())
-                .command(dir, policy, RemoteCommand::Script(script), Some(&marker))
+                .command(dir, policy, RemoteCommand::Script(script))
                 .await
                 .unwrap();
             match via {
@@ -763,11 +751,12 @@ mod tests {
                     assert_eq!(nested.args.last().unwrap(), script);
                 }
                 BaseRoute::Ssh { .. } => {
+                    assert_ne!(
+                        direct.marker.as_ref().unwrap().expected(),
+                        nested.marker.as_ref().unwrap().expected()
+                    );
                     for command in [&direct, &nested] {
-                        assert_eq!(
-                            command.marker.as_ref().unwrap().expected(),
-                            marker.expected()
-                        );
+                        let marker = command.marker.as_ref().unwrap();
                         let [.., terminator, destination, remote] = command.args.as_slice() else {
                             panic!("expected one remote command after the destination");
                         };
@@ -792,7 +781,6 @@ mod tests {
                 Path::new("/state"),
                 ConnectionPolicy::Shared(SharedConnection::Provisioning),
                 RemoteCommand::Script(script),
-                None,
             )
             .await
             .unwrap();
@@ -830,13 +818,14 @@ mod tests {
             Path::new("/state"),
             ConnectionPolicy::OneShot,
             RemoteCommand::Script(script),
-            None,
         )
         .await
         .unwrap();
         let separator = nested.args.iter().position(|arg| arg == "--").unwrap();
         assert_eq!(nested.args[separator + 1], "place's $host");
-        let parsed = shell_words::split(&nested.args[separator + 2..].join(" ")).unwrap();
+        let prefix = nested.marker.unwrap().command_prefix();
+        let command = nested.args[separator + 2..].join(" ");
+        let parsed = shell_words::split(command.strip_prefix(&prefix).unwrap()).unwrap();
         assert_eq!(
             &parsed[..4],
             ["sh", "-c", CLEAN_PLACE_EXEC, "farhelm-container-exec"]
@@ -873,7 +862,6 @@ mod tests {
                 Path::new("/state"),
                 ConnectionPolicy::OneShot,
                 RemoteCommand::Argv(&argv),
-                None,
             )
             .await
             .unwrap();

@@ -16,8 +16,8 @@ use crate::provisioning::{
 };
 use crate::ssh::SharedConnection;
 use crate::ssh::startup_banner::{
-    EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, StdoutStartMarker, UnameOs,
-    classify_uname_os, other_uname_token,
+    EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, UnameOs, classify_uname_os,
+    other_uname_token,
 };
 use crate::store::{DialedAs, HelmStore, HostId, HostRow, PlaceClaim, PodmanPlaceIdentity};
 use crate::units::{MANAGER_ENVIRONMENT_BUSCTL_ARGS, ManagerEnvironment, ManagerValue};
@@ -946,12 +946,7 @@ impl SystemPlaceCommands {
         ];
         clean.extend_from_slice(argv);
         let mut process = route
-            .command(
-                &self.control_dir,
-                connection,
-                RemoteCommand::Argv(&clean),
-                Some(&StdoutStartMarker::new()),
-            )
+            .command(&self.control_dir, connection, RemoteCommand::Argv(&clean))
             .await?;
         if let BaseRoute::Ssh { .. } = route {
             // Quiet user config must not erase the mux refusal before a
