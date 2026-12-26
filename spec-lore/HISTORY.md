@@ -1541,6 +1541,9 @@ retired: R-CVE73
   session's Stop or Delete; source: planning answer `service-spares-itself`, plan `app-starts-and-explains`. The same
   answer accepts that a supervisor the desktop app started from inside a session for another state directory outlives
   that session once the app has exited, because it carries no session marker.
+- 2026-12-26 (R-CEY1Z): the maintainer chose to ask systemd to leave surviving processes running after a memory kill. A
+  compiler running out of memory could otherwise take the agent with it. Support for the property remains optional so
+  older hosts can still start sessions. Source: triage outcome `memory-kill-ends-whole-session.md`.
 
 ## Security
 

@@ -65,10 +65,6 @@ consequences.
   'Approvals: Guarded' unticked and doesn't say that launches will then use the mode last chosen in New, which can later
   be YOLO (`templates/save.rs:143`).
 
-- [`memory-kill-ends-whole-session.md`](memory-kill-ends-whole-session.md) — On Linux, when a build an agent started is
-  killed for lack of memory, the agent and everything else in that session or shell tab is ended too, unlike in an SSH
-  login, and nothing says that memory was the cause.
-
 - [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
   Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
   them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.

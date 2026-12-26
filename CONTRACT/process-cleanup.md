@@ -34,6 +34,8 @@ directory has vanished (R-2S528).
 **Scoped launches (Linux)**
 
 - R-CEY1Z: On Linux, every session launch, Restart and terminal tab runs in its own systemd scope, with no fallback.
+  Where supported, request `OOMPolicy=continue` independently of other scope options so systemd leaves survivors alone
+  after a memory kill. Lack of that option does not prevent launch. Linux can still kill the agent or the entire group.
   When Farhelm's check finds no usable user manager, the action is refused visibly, with nothing started and nothing
   stopped; a manager that fails after that check can still leave a session stopped or showing the error, or a new tab
   closing by itself (detail).
@@ -175,7 +177,13 @@ noticed only when the scope cannot be made, so the session can be left showing t
 earlier release started without a scope keep running under the limits of unscoped launches until they are restarted or
 closed. macOS has no scopes and is not affected.
 
-enforced_by:
+For new scopes Farhelm asks systemd to leave the other processes running if Linux kills one for lack of memory. Farhelm
+checks support for `OOMPolicy=continue` separately from other options and omits it if unavailable. The check runs once,
+with the check that finds the manager usable. If it fails or runs out of time, new scopes go without the option until
+the supervisor restarts. This cannot save a process Linux kills, whether Linux picks one process or the whole group.
+
+enforced_by: test:crates/farhelm-supervisor/src/scope.rs::session_and_tab_scopes_select_optional_settings_independently,
+test:crates/farhelm-supervisor/src/scope.rs::oom_probe_needs_the_property_and_a_successful_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_terminal_agents_restart_is_refused_before_the_stop_without_a_user_manager,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_direct_agents_restart_is_refused_before_the_stop_without_a_user_manager,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_restart_of_a_session_whose_id_cannot_name_a_scope_is_refused,

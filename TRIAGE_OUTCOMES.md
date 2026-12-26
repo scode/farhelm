@@ -354,21 +354,6 @@
   report that it fell outside the approved scope.
 - Execution: planned in `plans/queue/sandbox-reconnect.md`
 
-## memory-kill-ends-whole-session.md
-
-- Outcome: `fix code`
-- Assessment: Likely. A memory-limited test workload exhibited the behavior. The Linux launch does not request a
-  specific memory policy. Depending on the machine a single memory kill can end the group. The uncapped case was not
-  reproduced. No live reproduction during triage.
-- Decision: On 2026-12-26, for “If Linux kills a build for using too much memory, should Farhelm try to keep the agent
-  running?” the maintainer chose “Keep other programs running — Ask systemd to leave surviving programs alone after
-  Linux kills one for memory. Keep current behavior where systemd lacks this setting. Medium change.” Ask systemd to
-  leave the rest of a session or terminal tab running when Linux kills one process for lack of memory.
-- Completion criteria: Request OOMPolicy=continue for new Linux session and tab scopes where supported. Check support
-  independently of other systemd features and preserve launch behavior without it. Do not promise survival when Linux
-  kills the agent itself or the whole group. No new diagnosis required.
-- Execution: planned in `plans/queue/linux-survivors.md`
-
 ## trashed-checkout-breaks-its-git-worktrees.md
 
 - Outcome: `fix spec`
