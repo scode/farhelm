@@ -1468,11 +1468,11 @@ Restart, and a Restart with the same launch, named or not, are refused before an
 conversation if there is one. The way back is a Restart with a launch whose agent can continue, naming that
 conversation, whose ID the refusal gives (and the failed Restart's error, unless that Restart named another): it
 continues the conversation (R-2S4A6, R-RG0ME). Replace starts the session over. A Restart with another launch that names
-no conversation resumes the kept capture too; that is the helm API's form, since the app asks for the conversation while
-the offer is not `resume` (R-0B625). The run's checkpoint saves that its agent advertised neither, so a starting
-supervisor knows it again once it adopts the run's host. Until then the session list offers Restart on the kept capture,
-though a Restart is refused while the host cannot be read (`INTERNALS.md`, R-BQ832); once that host is gone, a Restart
-of the same launch runs and fails again as above.
+no conversation resumes the kept capture too, unless an earlier run left a mismatch (R-BPTZ2). That is the helm API's
+form, since the app asks for the conversation while the offer is not `resume` (R-0B625). The run's checkpoint saves that
+its agent advertised neither, so a starting supervisor knows it again once it adopts the run's host. Until then the
+session list offers Restart on the kept capture, though a Restart is refused while the host cannot be read
+(`INTERNALS.md`, R-BQ832); once that host is gone, a Restart of the same launch runs and fails again as above.
 
 A conversation clear (R-BWGME) opens a new conversation within the run. Guarded goes first, as at launch; then the model
 and effort the cleared conversation had, which may be the user's later picks rather than the launch's, are set where the

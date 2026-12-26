@@ -3791,6 +3791,12 @@ fn relaunched_entry_with(
         && direct.is_none()
         && terminal.is_none()
         && matches!(outcome, LastOutcome::Error { .. });
+    // Claiming a launch, or even starting its host, doesn't mean the
+    // agent opened the requested conversation. A failed attempt can
+    // leave no runtime at all to remember what the previous one saw.
+    let previous = entry.direct.as_ref().map(|runtime| runtime.reading());
+    let previous_gone_conversation =
+        super::status::gone_conversation(entry, previous.as_ref()).map(str::to_owned);
     Arc::new(SessionEntry {
         info,
         terminal,
@@ -3798,6 +3804,7 @@ fn relaunched_entry_with(
         run: RunCells {
             failed_before_host,
             leftover_child: None,
+            previous_gone_conversation,
             later_launch_unread: false,
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -4904,6 +4911,12 @@ pub(crate) struct RunCells {
     /// markers to go by (R-VWAAM). A rename copies it with the rest of the
     /// group; a relaunch drops it, having swept from it first.
     pub(crate) leftover_child: Option<crate::hosts::ProcessRoot>,
+    /// What an earlier run last reported before losing its host (R-BQ832).
+    /// A named Restart is a one-time choice, not evidence that its agent
+    /// ever opened anything. Keep the observation across further failures
+    /// until the current run has its own. It can explain or refuse a
+    /// Restart, never supply a resume target or a capture. Reload loses it.
+    pub(crate) previous_gone_conversation: Option<String>,
     /// The entry stands for a launch later than its row's, whose host may run
     /// and could not be read (`host_handover`'s "Launches later than the
     /// row's"). What the row records is about the earlier launch, so the
@@ -8135,6 +8148,7 @@ impl Supervisor {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        unsaved_conversation: None,
                         id: row.id,
                         title: row.title,
                         created_at: row.created_at,
@@ -8186,6 +8200,7 @@ impl Supervisor {
                     direct,
                     run: RunCells {
                         leftover_child: None,
+                        previous_gone_conversation: None,
                         later_launch_unread,
                         failed_before_host,
                         launch_boot_ended,
@@ -11535,6 +11550,7 @@ impl Supervisor {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    unsaved_conversation: None,
                     restart_offer: snapshot.restart_offer(
                         row.captured_conversation.as_deref(),
                         row.capture_ownership_version,
@@ -11736,6 +11752,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child,
+                    previous_gone_conversation: None,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -12555,6 +12572,7 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            unsaved_conversation: None,
             id: id.clone(),
             title,
             // The same value just persisted: a fresh mint for a first-time
@@ -13218,6 +13236,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child: None,
+                    previous_gone_conversation: None,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -13755,9 +13774,9 @@ impl Supervisor {
         // launch, plain or with, named or not, runs as a Restart
         // (`DirectStart::restart`), which that agent fails the same way, so
         // each is refused here, before anything stops; a named one too,
-        // though it skips the offer checks below (R-RG0ME). The capture is
-        // kept, so a Restart with another launch, whose agent may continue
-        // it, still resumes it (R-2S4A6).
+        // though it skips the offer checks below (R-RG0ME). A different
+        // launch can still resume the kept capture (R-2S4A6). Without a
+        // named conversation it must pass the mismatch check (R-BPTZ2).
         if restart_with
             .as_ref()
             .is_none_or(|launch| *launch == entry.info.launch)
@@ -13785,10 +13804,19 @@ impl Supervisor {
         {
             return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
         }
+        // Both unnamed forms need this before the offer's generic reason.
+        // A direct agent can have named a conversation without ever getting
+        // far enough through catch-up for us to save it (R-K32D7).
+        if named_start.is_none()
+            && let Some(reason) =
+                direct_agents::unsaved_conversation_refusal(&entry, reading.as_ref(), &snapshot)
+        {
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+        }
         // Whether the agent is gone for good, so a reporting agent's refusal
         // can say the conversation was never captured (for Grok Build 2.x,
         // that no saved one was found) rather than when it normally is (a
-        // directly integrated agent's reason reads the same either way).
+        // directly integrated agent's remaining reasons need no timing).
         let ended = matches!(
             *entry.run.outcome.lock().expect("outcome mutex poisoned"),
             LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }
@@ -14889,6 +14917,7 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            unsaved_conversation: None,
             id: entry.info.id.clone(),
             title: entry.info.title.clone(),
             // A restart is a new LAUNCH GENERATION of the same session, not
@@ -15144,9 +15173,8 @@ impl Supervisor {
                 return Err(uncertain());
             }
             // Known, not uncertain: the agent named a conversation the row
-            // lacks. Once its host is gone nothing will record it, so trying
-            // again may never help, and the refusal names the way on
-            // (R-0GZCQ).
+            // lacks. Once its host is gone we can't count on recording it,
+            // so the refusal names the way on (R-0GZCQ).
             if reading.conversation.as_deref().is_some_and(|conversation| {
                 snapshot.captured_conversation.as_deref() != Some(conversation)
                     && crate::agent_kind::accepts_reported_conversation(
@@ -17302,6 +17330,7 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            unsaved_conversation: None,
             id: row.id.clone(),
             title: row.title.clone(),
             created_at: row.created_at,
@@ -17348,6 +17377,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: row.failed_before_host,
                     leftover_child,
+                    previous_gone_conversation: None,
                     later_launch_unread: false,
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -22355,6 +22385,7 @@ pub(crate) mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                unsaved_conversation: None,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "t".to_string(),
@@ -22379,6 +22410,7 @@ pub(crate) mod tests {
             run: RunCells {
                 failed_before_host: false,
                 leftover_child: None,
+                previous_gone_conversation: None,
                 later_launch_unread: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),

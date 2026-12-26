@@ -807,6 +807,8 @@ impl Actionable {
             unknown_authoritative,
             terminal_missing,
             restart_offer,
+            // An unavailable Restart's explanation names it (R-1DHJ0).
+            unsaved_conversation,
             annotation,
             tabs,
             // Ages, ordering, notices and sampled screen hints supply no consent. In particular,
@@ -847,6 +849,7 @@ impl Actionable {
             && unknown_authoritative == &new.unknown_authoritative
             && terminal_missing == &new.terminal_missing
             && restart_offer == &new.restart_offer
+            && unsaved_conversation == &new.unsaved_conversation
             && annotation == &new.annotation
             // These actions warn about all open tabs together (R-7KJS4).
             && tabs.len() == new.tabs.len()

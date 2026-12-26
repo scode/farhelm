@@ -665,14 +665,66 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
     entry_info_with_direct(entry, direct.as_ref())
 }
 
-/// [`entry_info`] from `direct`, one reading of the entry's runtime. Bulk
+/// The last observation from a gone host, if no newer report supersedes
+/// it. Only the current runtime knows what its host reported. Its live
+/// conversation (including a clear still awaiting a checkpoint) can
+/// displace older evidence but must never become the fallback itself.
+///
+/// This also supplies the observation to keep across another attempt,
+/// even when the runtime just closed. Visibility depends on the link
+/// separately, below.
+pub(super) fn gone_conversation<'a>(
+    entry: &'a SessionEntry,
+    direct: Option<&'a DirectReading>,
+) -> Option<&'a str> {
+    if let Some(reading) = direct {
+        // Bulk Replace can still see an older ID in this reading.
+        if reading.lost_clear {
+            return None;
+        }
+        if let Some(id) = reading.conversation.as_deref() {
+            return reading.status.host_missing().then_some(id);
+        }
+    }
+    entry.run.previous_gone_conversation.as_deref()
+}
+
+/// A host that is still connecting or that we can't read keeps its own
+/// explanation, even if a previous launch left an ID behind.
+pub(super) fn can_name_gone_conversation(status: &DirectStatus) -> bool {
+    use crate::direct_agent::runtime::Link;
+    matches!(status.link, Link::Gone | Link::Connected)
+}
+
+/// The one conversation Restart can name when the session has no capture.
+/// Keep this check shared with the refusal, but let each caller supply its
+/// own capture (the listing's mirror or Restart's durable snapshot).
+pub(super) fn unsaved_conversation<'a>(
+    entry: &'a SessionEntry,
+    direct: Option<&'a DirectReading>,
+    offer: RestartOffer,
+    captured: Option<&str>,
+) -> Option<&'a str> {
+    if offer != RestartOffer::NotCaptured
+        || captured.is_some()
+        || direct.is_some_and(|reading| {
+            reading.continues_none || !can_name_gone_conversation(&reading.status)
+        })
+    {
+        return None;
+    }
+    gone_conversation(entry, direct)
+        .filter(|id| crate::agent_kind::accepts_reported_conversation(entry.snapshot.kind, id))
+}
+
+/// [`entry_info`] from one reading of the entry's runtime. Bulk
 /// Replace must not check one moment of a run and build the row from another.
 pub(super) fn entry_info_with_direct(
     entry: &SessionEntry,
-    direct: Option<&DirectReading>,
+    reading: Option<&DirectReading>,
 ) -> SessionInfo {
-    let continues_none = direct.is_some_and(|direct| direct.continues_none);
-    let direct = direct.map(|direct| &direct.status);
+    let continues_none = reading.is_some_and(|direct| direct.continues_none);
+    let direct = reading.map(|direct| &direct.status);
     let mut info = entry.info.clone();
     info.terminal_missing = direct.map_or_else(
         || agent_terminal_missing(entry.terminal.as_ref()),
@@ -687,10 +739,19 @@ pub(super) fn entry_info_with_direct(
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
     drop(activity);
-    info.restart_offer = {
+    {
+        // A later tick can still save a published conversation after its
+        // host goes. The offer and the explanation must agree on that save.
         let capture = entry.run.capture.lock().expect("capture mutex poisoned");
-        entry_restart_offer(entry, continues_none, &capture)
-    };
+        info.restart_offer = entry_restart_offer(entry, continues_none, &capture);
+        info.unsaved_conversation = unsaved_conversation(
+            entry,
+            reading,
+            info.restart_offer,
+            capture.committed_conversation(),
+        )
+        .map(str::to_owned);
+    }
     // The entry's `info` froze this at build time (creation, reload, or
     // restart); the sampler has been advancing the cell beside it ever
     // since. Overwritten here rather than kept in sync on the entry

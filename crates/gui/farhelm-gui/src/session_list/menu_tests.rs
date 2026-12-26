@@ -2025,6 +2025,9 @@ fn changed_session_consent_needs_a_new_frame(cx: &mut TestAppContext) {
     assert!(!skip.skips_questions);
     skip.skips_questions = true;
     cases.push(("skip", current(cx), skip));
+    let mut unsaved = current(cx);
+    unsaved.row.info.unsaved_conversation = Some("chat-123".to_owned());
+    cases.push(("unsaved conversation", current(cx), unsaved));
     let mut delete = current(cx);
     let lane = &mut delete.environment_delete.as_mut().unwrap().lane;
     assert_eq!(*lane, Lane::Session);

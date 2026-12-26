@@ -321,6 +321,40 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     );
 }
 
+/// Once the chat is gone the recovery card may be the only place the user looks for its ID. Show it there
+/// and in the card's accessible name, escaped in both, without offering a plain Restart.
+#[gpui::test]
+fn the_recovery_card_names_the_unsaved_conversation(cx: &mut TestAppContext) {
+    let direct = missing_terminal("a")
+        .launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "antigravity-acp", "permissions": "guarded"},
+            "start": ["agy", "acp"],
+            "resume": null,
+        }))
+        .agent_kind("antigravity-acp")
+        .restart_offer("not_captured");
+    let mut state = snapshot(&[(direct, 0)], false);
+    let entry = state
+        .iter_mut()
+        .find(|collection| collection.collection == farhelm_proto::ui_channel::Collection::Sessions)
+        .and_then(|sessions| sessions.entries.first_mut())
+        .expect("one listed session");
+    entry.value["unsaved_conversation"] = json!("chat\u{202e}123");
+    let main = open_main(cx, state);
+    assert_eq!(selected(main.cx).as_deref(), Some("a"));
+    let words = label_of(main.cx, CARD).expect("a recovery card");
+    assert!(words.contains("chat<U+202E>123"), "{words}");
+    assert!(words.contains("Restart with…"), "{words}");
+    let nodes = frame(main.cx);
+    assert!(
+        crate::session_list::host_rail::tests::texts_within(&nodes, "session-recovery-reason")
+            .iter()
+            .any(|line| line.text.contains("\u{2066}chat<U+202E>123\u{2069}"))
+    );
+    assert!(!drawn(main.cx, "session-card-restart"));
+}
+
 /// R-W0R12: "Nothing respawns unattended", so looking at an interrupted session is never a
 /// request to bring it back, and leaving it is no request to clean it up. The old `terminal-multihost.spec.ts` case
 /// "reboot-already-interrupted" (reference commit `24bc0580`) pinned that opening such a session mounts no terminal and

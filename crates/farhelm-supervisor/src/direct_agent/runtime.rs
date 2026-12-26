@@ -3041,9 +3041,8 @@ impl Core {
     /// conversation not yet saved. The transcript is already the cleared
     /// one's then, so naming no conversation here would let Restart carry
     /// it under the conversation the store still holds. Naming the cleared
-    /// one instead makes an unnamed Restart refuse it as a conversation
-    /// Farhelm has not recorded yet, to try again shortly
-    /// (`service::core::direct_agents::restart_carry`).
+    /// one instead lets Restart refuse the mismatch, even when it reads
+    /// the transcript from an earlier launch's host (R-BQ832).
     ///
     /// While a `session/load` replays, the transcript is the one set aside:
     /// the Restart ends the replay, and what it had repeated so far is only
@@ -3423,6 +3422,9 @@ pub(crate) struct ClosingReading {
 pub(crate) struct DirectReading {
     pub(crate) status: DirectStatus,
     pub(crate) conversation: Option<String>,
+    /// A clear lost with the host supersedes both an older ID still
+    /// kept for bulk Replace and an earlier launch's ID (R-BWGME).
+    pub(crate) lost_clear: bool,
     pub(crate) continues_none: bool,
     /// Whether the host held output nobody read, so that `conversation` may
     /// lack one the agent named (`SharedState::unread`).
@@ -3639,27 +3641,58 @@ const SENT_BEFORE_READOPTION: &str = "The session changed before your view updat
 /// reconnect catches up beside the one it replaces), so the position, not
 /// the order they were dropped in, tells which one knew more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NamedConversation {
-    pub(crate) conversation: String,
+struct NamedConversation {
+    conversation: String,
     /// The core's place in the host's output ([`Core::offset`]).
-    pub(crate) offset: u64,
+    offset: u64,
+    /// How many clears this report includes, on this host alone.
+    clears: u64,
 }
 
-/// What is known of the last named conversation once `core` is dropped:
-/// its own, or `kept` when `core` had read less of the host's output or can
-/// name none. Taken from [`Core::status`], which withholds a cleared
-/// conversation no checkpoint holds.
-fn last_named(kept: Option<NamedConversation>, core: &Core) -> Option<NamedConversation> {
-    let named = core
-        .status()
-        .conversation
-        .map(|conversation| NamedConversation {
-            conversation,
-            offset: core.offset(),
-        });
-    match (kept, named) {
-        (Some(kept), Some(named)) if named.offset < kept.offset => Some(kept),
-        (kept, named) => named.or(kept),
+/// Bulk Replace still needs the furthest report even if the host went
+/// during a later clear. Restart instead goes on from the capture then
+/// (R-BWGME), which can have advanced since that report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LastConversation {
+    named: Option<NamedConversation>,
+    /// The latest clear seen without a checkpoint, even when no core
+    /// left an ID. Otherwise Restart could revive an earlier launch's ID.
+    pending_clear: Option<u64>,
+}
+
+impl LastConversation {
+    /// A replay can prove the host saved a switch whose acknowledgement
+    /// the displaced core missed. Compare clear counts for that proof.
+    /// The displaced core may have read more bytes before losing the
+    /// connection, and either core can be dropped first.
+    fn observe(&mut self, core: &Core) {
+        if core.opening_unsaved() {
+            if self
+                .named
+                .as_ref()
+                .is_none_or(|named| named.clears < core.conversation)
+            {
+                self.pending_clear = self.pending_clear.max(Some(core.conversation));
+            }
+        } else if let Some(conversation) = core.status().conversation {
+            if self
+                .pending_clear
+                .is_some_and(|clear| clear <= core.conversation)
+            {
+                self.pending_clear = None;
+            }
+            if self
+                .named
+                .as_ref()
+                .is_none_or(|named| named.offset <= core.offset())
+            {
+                self.named = Some(NamedConversation {
+                    conversation,
+                    offset: core.offset(),
+                    clears: core.conversation,
+                });
+            }
+        }
     }
 }
 
@@ -3719,19 +3752,19 @@ struct SharedState {
     /// the runtime was started with ([`KnownRun::config_overrides`], usually
     /// `None`).
     dropped_config_overrides: Option<DirectConfigOverrides>,
-    /// The conversation the runs this runtime dropped last named, for bulk
-    /// Replace alone ([`DirectAgentHandle::reading`]): it deletes the
-    /// session, so it must not miss one the session never recorded
-    /// (R-M429Y). It covers what the published status cannot: a run dropped
+    /// The last conversation seen, for bulk Replace (R-M429Y) and, once
+    /// the host is gone, the listing and Restart's refusal (R-05KGH).
+    /// It covers what the published status cannot. A run dropped
     /// while it was still catching up with its host was never published, and
     /// a reopened runtime starts with no status ([`KnownRun::last_named`]).
-    /// It is never published or saved, since a run still catching up can
-    /// name a conversation it already left (R-K32D7), and a cleared one that
-    /// no checkpoint holds is not in it (R-BWGME).
+    /// A run still catching up can name a conversation it already left
+    /// (R-K32D7), so never take this as a report to save or resume.
+    /// A clear that no checkpoint holds leaves only its count so
+    /// Restart knows to ignore an older report (R-BWGME).
     ///
     /// Only what was read of the host's output counts. That more of it was
     /// there is [`Self::unread`]'s to say.
-    last_named: Option<NamedConversation>,
+    last_named: LastConversation,
     /// Whether the host said it held output that no core of this session
     /// has read. The agent may have named a conversation there, so once the
     /// host is gone nobody can tell whether the session has one, and bulk
@@ -3834,10 +3867,9 @@ pub(crate) struct RuntimeConfig {
 /// (`SharedState::dropped_stderr_tail` says why), and so is the status it
 /// published: the YOLO marker, a recorded exit and a run's error. Until it
 /// adopts the host, a reopened runtime answers none of those. The exceptions
-/// are that the host was refused for good ([`Self::refused`]), and what
-/// bulk Replace needs, neither of which it publishes: the conversation the
-/// run last named ([`Self::last_named`]) and whether output was left unread
-/// ([`Self::unread`]).
+/// are that the host was refused for good ([`Self::refused`]), and the
+/// evidence for refusing a bulk Replace or an unnamed Restart (R-05KGH).
+/// Neither [`Self::last_named`] nor [`Self::unread`] is a status report.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownRun {
     /// The host's child as it was last pinned. Without it a runtime that
@@ -3871,11 +3903,11 @@ pub(crate) struct KnownRun {
     /// does not withdraw Restart (R-A6JEC). It stays so in every runtime
     /// reopened on that host, since none of them is the new launch's.
     pub(crate) replaced_launch: bool,
-    /// The conversation the closed runtime's run last named, recorded or not,
-    /// for bulk Replace alone (`SharedState::last_named`). Without it a
-    /// session whose host went with a failed Delete or Restart would read as
-    /// having named none, and be started over (R-M429Y).
-    pub(crate) last_named: Option<NamedConversation>,
+    /// The last report and any later clear still awaiting a checkpoint,
+    /// for the same checks as `SharedState::last_named`. Without them a
+    /// session whose host went with a failed Delete or Restart could start
+    /// over or resume an older conversation unasked (R-M429Y, R-BQ832).
+    pub(crate) last_named: LastConversation,
     /// Whether the closed runtime left output of the host unread that it
     /// knew was there, for bulk Replace alone (`SharedState::unread`).
     pub(crate) unread: bool,
@@ -4046,12 +4078,20 @@ impl DirectAgentHandle {
     /// status it publishes: a [`Self::reporting`] handle has no core, so
     /// [`Self::reading`] looks for it there.
     #[cfg(test)]
-    fn named_in(status: &DirectStatus) -> Option<NamedConversation> {
-        let conversation = status.core.as_ref()?.conversation.clone()?;
-        Some(NamedConversation {
-            conversation,
-            offset: 0,
-        })
+    fn named_in(status: &DirectStatus) -> LastConversation {
+        let named = status
+            .core
+            .as_ref()
+            .and_then(|core| core.conversation.clone())
+            .map(|conversation| NamedConversation {
+                conversation,
+                offset: 0,
+                clears: 0,
+            });
+        LastConversation {
+            named,
+            pending_clear: None,
+        }
     }
 
     /// The settings to save for Restart: the published core's, or, once its
@@ -4214,10 +4254,10 @@ impl DirectAgentHandle {
                 state.continues_none,
             ),
         };
-        let last_named = match state.core.as_ref() {
-            Some(core) => last_named(state.last_named.clone(), core),
-            None => state.last_named.clone(),
-        };
+        let mut last_named = state.last_named.clone();
+        if let Some(core) = state.core.as_ref() {
+            last_named.observe(core);
+        }
         KnownRun {
             pinned_child: state.child,
             adopted_host: state.host,
@@ -4548,18 +4588,25 @@ impl DirectAgentHandle {
     /// The conversation is [`Self::carried_run`]'s, or, once the core is
     /// dropped, the last one any dropped run named, published or not
     /// (`SharedState::last_named`; never an unsaved cleared one, R-BWGME).
+    /// Unless a later clear went with the host, Restart can refuse over
+    /// that ID without ever resuming it unasked (R-05KGH).
     pub(crate) fn reading(&self) -> DirectReading {
         let state = self.shared.state.lock().expect("direct agent state lock");
         let (status, core) = (self.status(), state.core.as_ref());
         let view = core.map(|core| core.driver.view());
         DirectReading {
+            lost_clear: core.is_none() && state.last_named.pending_clear.is_some(),
             // As [`Self::continues_no_conversation`] answers.
             continues_none: !state.replaced_launch
                 && (view.as_ref())
                     .map_or(state.continues_none, |view| view.continues_no_conversation),
             conversation: match core {
                 Some(_) => view.and_then(|view| view.conversation),
-                None => (state.last_named.as_ref()).map(|named| named.conversation.clone()),
+                None => state
+                    .last_named
+                    .named
+                    .as_ref()
+                    .map(|named| named.conversation.clone()),
             },
             unread: state.unread || core.is_some_and(Core::leaves_unread),
             status,
@@ -4578,13 +4625,10 @@ impl DirectAgentHandle {
     ///
     /// A cleared conversation not yet saved goes with its host, since the
     /// core does: [`retire`] drops it in the step that marks the host gone,
-    /// so no reader finds a gone host's core. Naming that conversation would
-    /// refuse every unnamed Restart (and, in [`Self::reading`], a bulk
-    /// replace) with "try again shortly" for good, as nothing will ever
-    /// checkpoint it. The clear ended with the host, as one a reconnect
-    /// rebuilds in the old conversation does (R-BWGME), and the session goes
-    /// on from the conversation it recorded
-    /// (`service::core::direct_agents::restart_carry`).
+    /// so no reader finds a gone host's core. No checkpoint will ever
+    /// save that switch. Naming it in either this read or [`Self::reading`]
+    /// would prevent an unnamed Restart from going on in the recorded
+    /// conversation (R-BWGME).
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
         match state.core.as_ref() {
@@ -4890,12 +4934,15 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
 /// whether its agent continues no conversation, the prompts it still held
 /// for a Restart to name, the model and effort it had not yet had saved,
 /// the conversation it last named, whether it left output unread, and its
-/// last error output. The published status gets the core's final report in the same update as the link: the
-/// core can have moved on since it was last published (a checkpoint making
-/// a cleared conversation reportable just before a send failed), and
-/// nothing publishes it again. With no core
-/// to drop, all of these stay as they are, which keeps what a reopened
-/// runtime was started with ([`KnownRun`]) when its host turns out gone.
+/// last error output. A clear lost with the host leaves the previous
+/// report for bulk Replace alone (R-05KGH, R-BWGME). Only the
+/// published status can still advance the capture
+/// (R-K32D7). It gets the core's final report in the same update as the
+/// link. The core can have moved on since it was last published (a
+/// checkpoint making a cleared conversation reportable just before a send
+/// failed), and nothing publishes it again. With no core to drop, all of
+/// these stay as they are, which keeps what a reopened runtime was started
+/// with ([`KnownRun`]) when its host turns out gone.
 ///
 /// The state lock is taken before the watch, the order [`publish_status`]
 /// documents.
@@ -4906,7 +4953,7 @@ fn retire(shared: &Shared, link: Link) {
         state.continues_none = core.continues_no_conversation();
         state.recovery = core.recovery();
         state.dropped_config_overrides = core.offered_config_overrides();
-        state.last_named = last_named(state.last_named.take(), &core);
+        state.last_named.observe(&core);
         state.unread |= core.leaves_unread();
         state.dropped_stderr_tail = Some(core.stderr_tail_text());
         core.status()
@@ -5542,10 +5589,10 @@ async fn serve(
             .or_else(|| (state.closed && !save_on_close(&core)).then_some(Ended::Closed));
         if let Some(ended) = interrupted {
             // Nothing else ever sees this core. If the host is gone at the
-            // next connect, what is kept here is all that stops a bulk
-            // Replace: the conversation this core names, and whether it left
-            // output unread (`SharedState::last_named`, `unread`).
-            state.last_named = last_named(state.last_named.take(), &core);
+            // next connect, only this memory can stop Restart from going
+            // back to an older conversation. Bulk Replace also needs to
+            // know whether we missed any output (R-05KGH).
+            state.last_named.observe(&core);
             state.unread &= core.leaves_unread();
             return ended;
         }
@@ -5557,6 +5604,11 @@ async fn serve(
         core.take_fresh();
         core.take_reset_viewers();
         state.recovery = Recovery::default();
+        // A complete replay can put us back in the old conversation.
+        // A core installed with deferred output hasn't settled that yet.
+        if !core.leaves_unread() {
+            state.last_named.pending_clear = None;
+        }
         state.core = Some(core);
         // Under the same hold, so no input made over the replaced core can
         // reach this one ([`CoreInstall`]).

@@ -37,13 +37,15 @@ reclaim do with agent hosts.
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, or a
   launch record under R-HQJ57 when the launch is unconfirmed or a later one is recorded) without repeating input;
   permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete (detail).
-- R-BQ832: Restart (and Restart with) refuses unsafe runs (including an unnamed Restart whose target differs from the
-  runtime's conversation when it chooses its transcript; a clear finishing later keeps that matching pair, R-BPTZ2),
-  settles all other recorded agent hosts (and current launch when no runtime), re-checks consent and state as the old
-  runtime closes, sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript
-  (after an unconfirmed launch no runtime caught up with, the newest settled host's), conversation and (on plain
-  Restart) any persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with clears the
-  overrides, refusal and unwind matrix in detail).
+- R-BQ832: Restart (and Restart with) refuses unsafe runs. An unnamed Restart refuses a mismatch with the conversation
+  whose transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the
+  last conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost
+  with that host. A clear finishing later keeps that matching pair (R-BPTZ2). Restart settles all other recorded agent
+  hosts (and current launch when no runtime), re-checks consent and state as the old runtime closes, sweeps pinned
+  trees, starts a fresh host carrying the prompt record and undelivered list, transcript (after an unconfirmed launch no
+  runtime caught up with, the newest settled host's), conversation and (on plain Restart) any persisted model/effort
+  overrides, and ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and unwind
+  matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
@@ -143,8 +145,10 @@ either, so the runtime drops the core, replaces the channel and marks its link g
 refused from then on; a Restart then has no transcript to carry from this runtime
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5). A host refused for good is retired in
 the same one step. What a later read still needs is kept: the prompt record and undelivered list, the last accepted
-model and effort, the agent's last error output, whether it can continue a conversation, and, for a marked Replace alone
-(`crates/farhelm-proto/CONTRACT.md`, R-M429Y), the conversation it last named and whether it left output unread.
+model and effort, the agent's last error output, whether it can continue a conversation, the conversation it last named
+and whether it left output unread. A marked Replace checks the last conversation and the unread output flag
+(`crates/farhelm-proto/CONTRACT.md`, R-M429Y). Only that check needs the unread output flag. Once the host is gone, an
+unnamed Restart's refusal (R-BQ832) and the listing (R-09ZDC) also use the last conversation.
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
@@ -158,6 +162,12 @@ queue update carrying the change (`CONTRACT.md`, R-ZE9PQ), unless the clear also
 viewers keep their receivers until that answer and on a refusal.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::interrupted_catchup_keeps_a_lost_clear_without_publishing_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkpoint_proves_a_clear_even_if_the_displaced_core_missed_the_ack,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_last_error_output,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::retiring_a_run_publishes_its_final_status_with_the_link,
@@ -242,37 +252,57 @@ agent runs. One still connecting or reconnecting, which includes catching up wit
 (R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone has no transcript of
 its own to carry, only the prompt record and undelivered list (`CONTRACT.md`, R-ACCKR), or, when it was reopened after a
 failed Delete or Restart and never adopted the host, those of the closed runtime. Restart goes ahead from the captured
-or named conversation. A runtime whose agent named a cleared conversation that no checkpoint the host accepted holds yet
-when its host went carries no transcript and no conversation: nothing will save that switch, so the clear ended with the
-host (`CONTRACT.md`, R-BWGME). A runtime held back because its host's socket directory is refused (R-9K9QQ) is refused
-too, but waiting does not change that, so Restart and Stop check the directory again when asked and, while it is
-refused, name it and what is wrong with it instead; one that cannot be checked at all is reported as such, with the
-error. A Restart that names no conversation is refused when the runtime's conversation is not the one it would resume,
-since the transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and
-after a clear (R-BWGME) the one resumed would be the one the user left. The refusal is decided when Restart reads the
-conversation and the transcript together to choose what to carry (`DirectAgentHandle::carried_run`). A clear the agent
-completes after that, while the earlier launches are settled with the runtime still open or as the old run closes and
-stops, does not reopen that choice: the run is read again once closed, and its later transcript is carried only while it
-is still the chosen conversation's, so Restart resumes the conversation it chose with that conversation's own
-transcript, from the decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went
-with its host, as above: the close reads no conversation, and only the prompt record and list go on, with a warning for
-each prompt settled at the close (`CONTRACT.md`, R-ACCKR). Such a clear can still end the Restart through the later
-checks: a prompt it held that sets the agent working before the close is refused without consent (below), and a capture
-of its conversation before the new generation is claimed makes the relaunch's comparison with the recorded conversation
-refuse it, after the old agent was stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2). For a conversation the capture
-would record (a clear that finished after the decision-time capture, or one whose new conversation no checkpoint the
-host accepted holds yet, R-K32D7) the refusal says to try again shortly; for one it refuses, which can never be resumed,
-it says so and names the captured conversation as the one to name. One that has stopped retrying its host is refused
-with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ), and the refusal names only what the
-user can do about the cause. Delete ends a recorded host when its tag reads as this session's or, on unconditional
-Delete, when the recorded host does not answer usefully (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`,
-R-FYA95, R-JTD92), and still refuses foreign or unreadable tags, so a refusal names Delete exactly then: for a
-checkpoint a newer Farhelm wrote, updating Farhelm on that machine or deleting the session; for a tag of a newer
-version, updating Farhelm only; for another session's tag or one this build does not trust (not Farhelm's, malformed,
-version 0), the cause and that Farhelm leaves that host running, with no way out; for any other cause, deleting the
-session. Where the host belongs to this session but cannot identify the failed run, and the row does not show that the
-agent ended, qualify the Delete advice. Such an Error row requires that identity (R-9BG71, R-399SH). Stop refuses it the
-same way.
+or named conversation.
+
+The exception is an unnamed Restart when the last conversation the runtime reported (R-05KGH) differs from the captured
+one. Farhelm can't count on recording it any more, so Restart refuses and names both IDs in full for Restart with…. If
+the capture would refuse the unsaved ID, the refusal says it cannot be recorded and names only the captured one. With
+nothing captured, the refusal names the unsaved ID when the capture would record it. The refusal describes it as the
+last conversation Farhelm saw. The supervisor forgets that unsaved ID when it restarts. After that, Restart goes ahead
+from the captured one. A runtime still connecting, reconnecting or done retrying gives its own refusal instead.
+
+Keep that observation across attempts to start a replacement. Use it when an ambiguous failure leaves no runtime
+(R-NKQG2). If the new run has yet to open a conversation or failed before opening one, use it while the runtime is
+connected and once its host is gone. A connecting, reconnecting, closed or permanently refused runtime doesn't use it. A
+run known to continue no conversation keeps its own refusal for that same launch and shows no unsaved ID in the listing
+(R-A6JEC, R-09ZDC). An unnamed Restart with a different launch still checks the previous observation against the kept
+capture. The ID a named Restart with asked for is no evidence that it opened (R-C7SQB). A report from the new run
+supersedes the old observation even if it matches the capture. Losing a later clear with its host does not bring the
+previous run's observation back. The previous observation can only explain or refuse an unnamed Restart (R-09ZDC). It
+never supplies a capture, chooses a conversation or transcript, restores a launch (R-C0AHZ) or changes a marked
+Replace's checks (R-M429Y).
+
+A runtime whose agent named a cleared conversation that no checkpoint the host accepted holds yet when its host went
+carries no transcript and no conversation: nothing will save that switch, so the clear ended with the host
+(`CONTRACT.md`, R-BWGME). A runtime held back because its host's socket directory is refused (R-9K9QQ) is refused too,
+but waiting does not change that, so Restart and Stop check the directory again when asked and, while it is refused,
+name it and what is wrong with it instead; one that cannot be checked at all is reported as such, with the error. A
+Restart that names no conversation is refused when the runtime's conversation is not the one it would resume, since the
+transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and after a clear
+(R-BWGME) the one resumed would be the one the user left. The refusal is decided when Restart reads the conversation and
+the transcript together to choose what to carry (`DirectAgentHandle::carried_run`). A clear the agent completes after
+that, while the earlier launches are settled with the runtime still open or as the old run closes and stops, does not
+reopen that choice: the run is read again once closed, and its later transcript is carried only while it is still the
+chosen conversation's, so Restart resumes the conversation it chose with that conversation's own transcript, from the
+decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went with its host, as
+above: the close reads no conversation, and only the prompt record and list go on, with a warning for each prompt
+settled at the close (`CONTRACT.md`, R-ACCKR). Such a clear can still end the Restart through the later checks: a prompt
+it held that sets the agent working before the close is refused without consent (below), and a capture of its
+conversation before the new generation is claimed makes the relaunch's comparison with the recorded conversation refuse
+it, after the old agent was stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2). While the run's host still answers, for a
+conversation the capture would record (a clear that finished after the decision-time capture, or one whose new
+conversation no checkpoint the host accepted holds yet, R-K32D7) the refusal says to try again shortly; for one it
+refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that has
+stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ),
+and the refusal names only what the user can do about the cause. Delete ends a recorded host when its tag reads as this
+session's or, on unconditional Delete, when the recorded host does not answer usefully
+(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95, R-JTD92), and still refuses foreign or unreadable
+tags, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine
+or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one this
+build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running, with no
+way out; for any other cause, deleting the session. Where the host belongs to this session but cannot identify the
+failed run, and the row does not show that the agent ended, qualify the Delete advice. Such an Error row requires that
+identity (R-9BG71, R-399SH). Stop refuses it the same way.
 
 Restart settles a copy of the record and list as at the end of a run (`CONTRACT.md`, R-ACCKR). Any prompt a clear still
 holds counts as undelivered. The new run starts with an empty queue and continues the record's ID and acceptance count.
@@ -309,18 +339,21 @@ carries no transcript: an older host's history would lack that run without sayin
 supervisor runs: after a supervisor restart that leaves the session with no runtime, the older host is read all the
 same, without the lost run's part. Output that waits for room (`CONTRACT.md`, R-PS4ZX) is not waited for: what was read
 up to there is carried. A Restart that names no conversation is refused when that host is in another one than it would
-resume, and the refusal names the saved conversation as the one to name; a Restart that names one goes ahead
-(`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-RG0ME). If the host stops being readable after the settle
-(no answer in time, a read error or a closed connection), Restart is refused, saying to try again. The refusal speaks of
-the process holding the conversation, never a terminal host, and does not say that it ended, which a lost connection
-does not show. It then adds that deleting the session is possible if retrying keeps failing, what that removes, and that
-the agent's own copy stays unless a sandbox or container is deleted with the session, without promising that Delete
-succeeds. It leaves that out when the session's Error has no identified run and its agent is not shown ended, since
-Delete is then blocked (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-1P2ZG). A host the settle cannot
-connect to, or that stops answering before its child is read, is refused as above, in the same plain words for the cause
-but without this Delete advice, since a guarded Delete refuses over such a host too (R-JTD92). An unreadable checkpoint
-is refused with its host untouched (`CONTRACT.md`, R-HADPJ), and the refusal names Delete, and updating Farhelm when a
-newer one wrote it. A clear whose unsaved conversation went with its host still carries no transcript.
+resume. This includes a clear no accepted checkpoint holds, since the transcript already belongs to that conversation.
+The refusal says that the previous launch was in a different, unsaved conversation and names both IDs in full for
+Restart with…. If the capture would refuse that ID, it says that it cannot be recorded and names only the saved one. A
+Restart that names one goes ahead (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-RG0ME). If the host stops
+being readable after the settle (no answer in time, a read error or a closed connection), Restart is refused, saying to
+try again. The refusal speaks of the process holding the conversation, never a terminal host, and does not say that it
+ended, which a lost connection does not show. It then adds that deleting the session is possible if retrying keeps
+failing, what that removes, and that the agent's own copy stays unless a sandbox or container is deleted with the
+session, without promising that Delete succeeds. It leaves that out when the session's Error has no identified run and
+its agent is not shown ended, since Delete is then blocked (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`,
+R-1P2ZG). A host the settle cannot connect to, or that stops answering before its child is read, is refused as above, in
+the same plain words for the cause but without this Delete advice, since a guarded Delete refuses over such a host too
+(R-JTD92). An unreadable checkpoint is refused with its host untouched (`CONTRACT.md`, R-HADPJ), and the refusal names
+Delete, and updating Farhelm when a newer one wrote it. A clear whose unsaved conversation went with its host still
+carries no transcript.
 
 The settle can take seconds, and a prompt sent meanwhile, or one a clear held until its new conversation opened
 (R-BWGME), can set the agent working after the decision-time checks. So the old runtime closes in one hold of the lock
@@ -379,6 +412,14 @@ previous host as above. A failed Restart records no pending cleanup while the se
 for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_new_hosts_report_supersedes_the_previous_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_capture_after_exit_makes_restart_safe,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_read_from_an_earlier_launch_refuses_an_unnamed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_lost_with_its_host_resumes_the_saved_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_does_not_hold_the_old_agents_limits_against_the_new_launch,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_is_reported_as_the_failed_start_it_follows,
@@ -488,24 +529,29 @@ start or again at a reconnect, keeps the core it restores from the stored checkp
 connecting, until that core has processed the host's output through the end the adoption's `Info` reported, and the
 `Exited` record too when an `Info` it asked before its `Read` reported the child's exit
 (`crates/agent-host/CONTRACT.md`, R-BEYC2): the stored checkpoint's conversation can be one a clear already left, so it
-is never reported, committed or served. Meanwhile a reconnecting runtime keeps reporting what the core it served before
-last held. The exception is a restored core whose output has to wait for room while it catches up (`CONTRACT.md`,
-R-PS4ZX): only a published runtime writes the messages it waits on, so it is published where it stopped. Every message
-is recorded in an accepted checkpoint before it is sent (`CONTRACT.md`, R-650Q4), so a core of the same build, with the
-same room, read no further with those messages unwritten, and what it reports is nothing the session had already moved
-past. It takes no input while its output waits, and it begins the protocol only once it has caught up. A runtime whose
-agent just named a cleared conversation reports none either until the host has accepted a checkpoint holding it
-(`CONTRACT.md`, R-BWGME), so a capture never records a switch a reconnect could take back; Restart meanwhile reads the
-run as in a conversation not yet recorded (R-BQ832). Each reported value is tried once per runtime, so a refused one
-warns once; one that failed on the store is tried again. A hook report for such a session is refused: the agent has no
-hook, and a report would be a second, unchecked source of identity.
+is never reported, committed or served until then. Meanwhile a reconnecting runtime keeps reporting what the core it
+served before last held. When the host goes before the restored core has caught up, the last conversation it read is
+kept only for a marked Replace's check (`crates/farhelm-proto/CONTRACT.md`, R-M429Y) and to refuse an unnamed Restart
+and name the conversation to the user (R-BQ832, R-05KGH). It is never committed or resumed unasked on that evidence.
+What a published core last reported is still committed after its host goes.
+
+The exception to keeping a catching-up core private is one whose output has to wait for room while it catches up
+(`CONTRACT.md`, R-PS4ZX): only a published runtime writes the messages it waits on, so it is published where it stopped.
+Every message is recorded in an accepted checkpoint before it is sent (`CONTRACT.md`, R-650Q4), so a core of the same
+build, with the same room, read no further with those messages unwritten, and what it reports is nothing the session had
+already moved past. It takes no input while its output waits, and it begins the protocol only once it has caught up. A
+runtime whose agent just named a cleared conversation reports none either until the host has accepted a checkpoint
+holding it (`CONTRACT.md`, R-BWGME), so a capture never records a switch a reconnect could take back; Restart meanwhile
+reads the run as in a conversation not yet recorded (R-BQ832). Each reported value is tried once per runtime, so a
+refused one warns once; one that failed on the store is tried again. A hook report for such a session is refused: the
+agent has no hook, and a report would be a second, unchecked source of identity.
 
 When the runtime's agent advertised no way to continue a conversation, it reports none, so no conversation is committed
 and a capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run
 without touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's
 included, derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag,
-every Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the kept capture,
-or the conversation it names.
+every Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the conversation it
+names, or the kept capture subject to the mismatch check in R-BQ832.
 
 Independently of conversation capture, the ticker and Restart re-read the settled model and effort under the capture
 claim (R-A6JEC). Restart does so before taking the session snapshot, even for Restart with, so a definitive abort can
@@ -532,6 +578,10 @@ that matches both. Retry on store errors. A later acceptance of the same choices
 seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_capture_after_exit_makes_restart_safe,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_leaves_the_replacement_launchs_model_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
