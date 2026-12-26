@@ -19,12 +19,15 @@
 //!   stop, and activation does nothing. While the keyboard has put focus on it, it draws the focus ring as any other
 //!   item does (R-QA2VK), or a keyboard user would lose their place among several unavailable commands. The ring is an
 //!   accent one at full strength, since there is no accent fill for it to stand on and the item itself is dimmed.
-//!   Nothing about it tells a screen reader that it is unavailable, so an item whose reason is only in its hover help
-//!   says so in its name ([`MenuItem::accessible_name`]).
-//! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. The visible description
-//!   line is its accessible description, as the old item's `aria-describedby` made it. R-4J7VJ lets an item that shows
-//!   a description go without hover text; the component layer has no form of [`HoverHelp`] that stands for a visible
-//!   description yet, so every item carries a tooltip too.
+//!   An item held back for now can say so in its name too ([`MenuItem::accessible_name`]).
+//! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. R-4J7VJ
+//!   lets an item that shows a description go without hover text; the component layer has no form of [`HoverHelp`] that
+//!   stands for a visible description yet, so every item carries a tooltip too.
+//! - **Its accessible description** is everything the item says besides its name: the visible description or suffix,
+//!   and the help where it adds something ([`spoken_description`]), or the help alone on an item whose help says the
+//!   same as its line, only more fully ([`MenuItem::help_covers_line`]). The help can hold what is shown nowhere else,
+//!   such as why a command is unavailable or what choosing it resets, and a tooltip in the app's own words is not
+//!   exposed to assistive technology (R-R6TZG).
 //! - **Shortcut hints.** A shortcut for the same command appears beside the label, at the far edge where a submenu
 //!   trigger would put its arrow. The item also exposes the chord to assistive technology.
 //!
@@ -97,6 +100,8 @@ pub struct MenuItem {
     checked: Option<bool>,
     submenu: Option<SubmenuTrigger>,
     help: HoverHelp,
+    /// Whether the help is the fuller form of the visible line ([`MenuItem::help_covers_line`]).
+    help_covers_line: bool,
     role: Role,
     danger: bool,
     disabled: bool,
@@ -151,6 +156,7 @@ impl MenuItem {
             checked: None,
             submenu: None,
             help: help.beside_menu(),
+            help_covers_line: false,
             role,
             danger: false,
             disabled: false,
@@ -196,7 +202,7 @@ impl MenuItem {
     }
 
     /// Words drawn after the label on the same line, after a middle dot: why an unavailable choice cannot be chosen
-    /// ("Podman · Needs setup"), as the old app's disabled options read. They are the item's accessible description
+    /// ("Podman · Needs setup"), as the old app's disabled options read. They are in the item's accessible description
     /// too, so a screen reader hears the reason; give an item a suffix or a [`MenuItem::description`], not both.
     pub fn suffix(mut self, suffix: impl Into<Line>) -> Self {
         self.suffix = Some(suffix.into());
@@ -212,7 +218,9 @@ impl MenuItem {
     }
 
     /// The accessible name, when the visible label alone would leave something out, as [`super::Button`]'s: a command
-    /// held back for now is named with the reason, which its hover help shows only to the eye. The drawn label stays,
+    /// held back for now is named with the reason, which is also its hover help. The name must therefore hold what the
+    /// help says: the accessible description is then the visible line alone, or the user would hear the reason twice
+    /// and, on an item whose help covers its line, never what the command does. The drawn label stays,
     /// and so does the part a menu compares to tell its commands apart ([`MenuFace`]), so naming an item differently
     /// while the menu is open neither moves it nor closes the menu.
     pub(crate) fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
@@ -244,6 +252,15 @@ impl MenuItem {
         self
     }
 
+    /// The visible line says over again what the hover help says, so a screen reader gets the help alone rather than
+    /// the same thing twice in other words. Whoever writes the two texts has to say so: comparing words cannot tell two
+    /// wordings of one fact from two facts. Leave it off where the user would miss what the line says, such as the
+    /// identity Adopt accepts, or that Resume starts an environment that is stopped. What is drawn does not change.
+    pub(crate) fn help_covers_line(mut self) -> Self {
+        self.help_covers_line = true;
+        self
+    }
+
     /// Advertise the app shortcut for this direct command. The caller supplies the platform label and checks that
     /// the shortcut operates on the same target with the same effect. Submenu triggers reserve this space for an arrow.
     pub(crate) fn shortcut(mut self, shortcut: &'static str) -> Self {
@@ -253,7 +270,7 @@ impl MenuItem {
 
     /// [`MenuItem::description`] for a line that names a host value: the Templates dialog's number-key menu says which
     /// template holds a key ("my-codex (moves here)"), and a template's name is host-supplied text. The sentence is
-    /// drawn through the host-text element, and the item's accessible description is its text with each host value
+    /// drawn through the host-text element, and the item's accessible description has its text with each host value
     /// escaped, as for hover help that names one.
     pub fn description_sentence(mut self, description: HostSentence) -> Self {
         self.description = Some(Line::Sentence(description));
@@ -312,6 +329,80 @@ impl MenuItem {
         });
         self
     }
+}
+
+/// An item's accessible description: `line`, its visible description or suffix, and `help`, its hover help, without
+/// saying anything twice. All three are spoken text, so a host's value in them is already escaped (R-07RYQ). An item
+/// whose help covers its line ([`MenuItem::help_covers_line`]) passes no line.
+///
+/// Much of the help repeats the label or the description, so what adds nothing is dropped: the label at the start of
+/// the help ([`without_label`]), and whichever of the two is made of sentences the other has too, compared without
+/// regard to case and the final period. Two texts that merely overlap both stay, as two sentences.
+fn spoken_description(label: &str, line: Option<&str>, help: &str) -> SharedString {
+    // Sentences end with their paragraph, or at a stop with space after it, so "v1.2" and "example.com" are no ends.
+    let sentences = |text: &str| -> Vec<String> {
+        text.split("\n\n")
+            .flat_map(|paragraph| {
+                paragraph.split_inclusive(char::is_whitespace).fold(
+                    vec![String::new()],
+                    |mut found, word| {
+                        if let Some(last) = found.last_mut() {
+                            last.push_str(word);
+                        }
+                        if word.trim_end() != word && word.trim_end().ends_with(['.', '!', '?']) {
+                            found.push(String::new());
+                        }
+                        found
+                    },
+                )
+            })
+            .map(|sentence| sentence.trim().trim_end_matches('.').to_lowercase())
+            .filter(|sentence| !sentence.is_empty())
+            .collect()
+    };
+    let help = without_label(label, help);
+    let Some(line) = line else {
+        return help.into();
+    };
+    let (lined, helped) = (sentences(line), sentences(&help));
+    let has_all = |whole: &[String], part: &[String]| part.iter().all(|one| whole.contains(one));
+    if has_all(&lined, &helped) {
+        line.to_owned().into()
+    } else if has_all(&helped, &lined) {
+        help.into()
+    } else if line.ends_with(['.', '!', '?', '…']) {
+        format!("{line} {help}").into()
+    } else {
+        format!("{line}. {help}").into()
+    }
+}
+
+/// `help` without the item's own label at its start, whatever its case: a screen reader has just read the label as the
+/// name. Help that is only the label becomes empty. Otherwise the label goes only where a colon, a middle dot or a
+/// paragraph break sets it apart, the forms the app's help uses ("Rename: give this session a new title", a recipe's
+/// choice repeated in full), and never as the first words of a sentence. What followed a colon then starts the
+/// description, so it gets a capital letter. A label's closing "…" need not be in the help ("Replace with…" and
+/// "Replace with: edit the settings").
+fn without_label(label: &str, help: &str) -> String {
+    let named = label.strip_suffix('…').unwrap_or(label);
+    let Some((start, rest)) = help.split_at_checked(named.len()) else {
+        return help.to_owned();
+    };
+    if start.to_lowercase() != named.to_lowercase() {
+        return help.to_owned();
+    }
+    let rest = rest.strip_prefix('…').unwrap_or(rest);
+    if matches!(rest, "" | ".") {
+        return String::new();
+    }
+    if let Some(clause) = rest.strip_prefix(": ") {
+        return super::capitalize_validation(clause.to_owned());
+    }
+    [" · ", "\n\n"]
+        .iter()
+        .find_map(|apart| rest.strip_prefix(apart))
+        .unwrap_or(help)
+        .to_owned()
 }
 
 impl RenderOnce for MenuItem {
@@ -396,6 +487,15 @@ impl RenderOnce for MenuItem {
                     .text_color(theme::color(description_ink))
                     .child(description)
             }));
+        let line = self.description.as_ref().or(self.suffix.as_ref());
+        let described = if self.accessible_name.is_some() {
+            // The name already says what the help does.
+            line.map(Line::accessible_text).unwrap_or_default()
+        } else {
+            let line = line.filter(|_| !self.help_covers_line);
+            let line = line.map(Line::accessible_text);
+            spoken_description(&self.label, line.as_deref(), &self.help.description())
+        };
         let item = div()
             .id(ElementId::Name(self.id.clone()))
             .relative()
@@ -472,13 +572,9 @@ impl RenderOnce for MenuItem {
                     Toggled::False
                 })
             })
-            .when_some(
-                self.description
-                    .as_ref()
-                    .or(self.suffix.as_ref())
-                    .map(Line::accessible_text),
-                |item, description| item.aria_description(description),
-            );
+            .when(!described.is_empty(), |item| {
+                item.aria_description(described)
+            });
         let ring_id = format!("{}-ring", self.id);
         let ring = ring.then(|| {
             // `outline: 2px solid var(--on-fill); outline-offset: -3px`: inside the fill, since an accent ring would
@@ -496,7 +592,7 @@ impl RenderOnce for MenuItem {
                 .rounded(metrics::RADIUS_SM)
                 .debug_selector(move || ring_id)
         });
-        // The visible description is the accessible description, so the help is the tooltip alone.
+        // The help is already in the description composed above, so here it is the tooltip alone.
         let item =
             super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
         let item = super::activate_on_click(
@@ -531,5 +627,108 @@ impl RenderOnce for MenuItem {
             })
             .child(item)
             .children(ring)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spoken_description;
+
+    /// Why this matters: hover help is the only place some menu commands say why they are unavailable or what they
+    /// reset, and a screen reader reads none of it unless it is in the description (R-R6TZG). Read out in full beside a
+    /// description that says the same, it doubles what the user has to sit through at every command.
+    ///
+    /// Specified: help alone is the description, unless it only repeats the label; a label set apart at the start of
+    /// the help is left out, its closing "…" or not, and what followed a colon gets a capital letter; a label that
+    /// begins a sentence stays; of a line and a help where one has all of the other's sentences, whatever their case
+    /// and final period, only the longer is said; otherwise the line is said and then the help, as two sentences, also
+    /// where the two share words but no whole sentence.
+    #[test]
+    fn the_spoken_description_adds_help_that_says_something_else() {
+        for (label, line, help, spoken) in [
+            ("Suspend", None, "Try again later.", "Try again later."),
+            ("Rename", None, "rename.", ""),
+            (
+                "Rename",
+                Some("Change the title"),
+                "Rename",
+                "Change the title",
+            ),
+            ("Retry", Some("Try again"), "try again.", "Try again"),
+            (
+                "Re-run",
+                None,
+                "Re-run: try this host's failed update again",
+                "Try this host's failed update again",
+            ),
+            (
+                "Replace with…",
+                Some("Edit settings"),
+                "Replace with: edit the settings, then swap",
+                "Edit settings. Edit the settings, then swap",
+            ),
+            ("Replace with…", None, "Replace with…", ""),
+            (
+                "Rename",
+                Some("Give this session a new title"),
+                "Rename: give this session a new title",
+                "Give this session a new title",
+            ),
+            (
+                "Rust · 4 CPUs",
+                Some("Build it first"),
+                "Rust · 4 CPUs · Build it first\n\nRun in this recipe",
+                "Build it first\n\nRun in this recipe",
+            ),
+            (
+                "Rust · 4 CPUs",
+                None,
+                "Rust · 4 CPUs\n\nRun in this recipe",
+                "Run in this recipe",
+            ),
+            (
+                "Stop",
+                Some("Ends the agent"),
+                "Stop the agent and keep its files",
+                "Ends the agent. Stop the agent and keep its files",
+            ),
+            (
+                "Remove",
+                Some("Stops it"),
+                "Stops it. Its files stay.",
+                "Stops it. Its files stay.",
+            ),
+            (
+                "Remove",
+                Some("Stops it. Its files stay."),
+                "Its files stay",
+                "Stops it. Its files stay.",
+            ),
+            (
+                "Adopt",
+                Some("Accept identity new-id"),
+                "Accept this host's new ID. This resets its permissions to ask.",
+                "Accept identity new-id. Accept this host's new ID. This resets its permissions to ask.",
+            ),
+            (
+                "⌘1",
+                Some("This template"),
+                "Assign ⌘1 to this template",
+                "This template. Assign ⌘1 to this template",
+            ),
+            ("Go", Some("Runs v1.2"), "Runs v1", "Runs v1.2. Runs v1"),
+            (
+                "Go",
+                Some("Working…"),
+                "Wait for it",
+                "Working… Wait for it",
+            ),
+        ] {
+            assert_eq!(
+                spoken_description(label, line, help),
+                spoken,
+                "{label}: {line:?}, {help}"
+            );
+        }
     }
 }

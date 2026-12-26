@@ -411,6 +411,7 @@ impl Render for HelpMenu {
                 Role::MenuItem,
             )
             .description(item.description())
+            .help_covers_line()
             .when(
                 item == Item::KeyboardShortcuts && can_hint_shortcut,
                 |entry| entry.shortcut(KEYBOARD_SHORTCUTS_SHORTCUT_NAME),

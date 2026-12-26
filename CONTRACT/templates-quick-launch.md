@@ -369,7 +369,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifi
 ### R-JPF35: The key menu
 
 Every option has a description, and occupied keys name their template there. Accessible command names remain "No
-shortcut" or the key chord; ownership and binding help are separate accessible descriptions.
+shortcut" or the key chord; who holds the key and what choosing it does are in the accessible description, not in the
+name.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_key_menu_offers_every_key_and_moves_the_chosen_one,

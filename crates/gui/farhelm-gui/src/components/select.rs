@@ -39,14 +39,14 @@
 //!   change for it. A control for which a repeat choice means something, such as a retry or a confirmation, uses
 //!   [`Select::on_pick`].
 //!
-//! An option can be unavailable ([`SelectOption::unavailable`]): drawn dimmed with its reason after its label (" · " and
-//! the reason, the old options' wording), which is also its accessible description, and impossible to choose; the arrow
-//! keys pass over it. A select whose stored value is no longer among its options can keep showing it, chosen, until the
-//! user picks another ([`Select::retained`]), as the old environment selects did with "Unavailable recipe (retained)".
-//! And a select with nothing chosen shows a placeholder in the closed control ([`Select::placeholder`]), as the old
-//! "Choose a host" and "Choose a recipe" options did. An option can carry a mark drawn before its label, in the list and
-//! in the closed control while it is chosen ([`SelectOption::mark`]), for R-X40DV's New sandbox recipes "with a cube
-//! mark"; a native `<option>` could hold no image, so the old selects had none.
+//! An option can be unavailable ([`SelectOption::unavailable`]): drawn dimmed with its reason after its label (" · "
+//! and the reason, the old options' wording), which also opens its accessible description, and impossible to choose;
+//! the arrow keys pass over it. A select whose stored value is no longer among its options can keep showing it, chosen,
+//! until the user picks another ([`Select::retained`]), as the old environment selects did with "Unavailable recipe
+//! (retained)". And a select with nothing chosen shows a placeholder in the closed control ([`Select::placeholder`]),
+//! as the old "Choose a host" and "Choose a recipe" options did. An option can carry a mark drawn before its label, in
+//! the list and in the closed control while it is chosen ([`SelectOption::mark`]), for R-X40DV's New sandbox recipes
+//! "with a cube mark"; a native `<option>` could hold no image, so the old selects had none.
 //!
 //! NOTE: Deviations from the old native control, all decided or accepted as part of the GPUI migration. The pop-up was
 //! the platform's own menu, which on macOS opened over the control with the chosen option on top of it and was at
@@ -137,8 +137,8 @@ impl SelectOption {
     }
 
     /// An option that cannot be chosen now, for `reason` ("Needs setup"): drawn dimmed with the reason after its label,
-    /// reported with the reason as its description, and skipped by the arrow keys. It still shows in the closed
-    /// control, with its reason, when it is the chosen one.
+    /// described by the reason and by any help that adds to it, and skipped by the arrow keys. It still shows in the
+    /// closed control, with its reason, when it is the chosen one.
     ///
     /// A reason that quotes a host (a container host's own command output) is a sentence with that part as host text,
     /// so it is drawn isolated and announced in the same escaped spelling. Never pass such a reason as a string.

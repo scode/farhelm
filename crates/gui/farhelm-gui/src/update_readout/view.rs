@@ -626,6 +626,7 @@ impl Render for UpdateMenu {
             Role::MenuItem,
         )
         .description("Sessions keep running")
+        .help_covers_line()
         .focus(&self.restart_focus)
         .on_click(move |_, window, cx| {
             UpdateMenu::close(&restart_menu, window, cx);
@@ -639,6 +640,7 @@ impl Render for UpdateMenu {
             Role::MenuItem,
         )
         .description("Opens the release notes in your browser")
+        .help_covers_line()
         .focus(&self.whats_new_focus)
         .on_click(move |_, window, cx| {
             UpdateMenu::close(&notes_menu, window, cx);

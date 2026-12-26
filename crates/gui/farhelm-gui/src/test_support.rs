@@ -430,6 +430,31 @@ pub(crate) fn focused(cx: &mut VisualTestContext, handle: &FocusHandle) -> bool 
     cx.update(|window, _| handle.is_focused(window))
 }
 
+/// The accessible description a screen reader gets for the one menu command named `label`, or `None` when it has none.
+/// Only menu commands count, since a button on the page can have the same name (the session header's Clone). Connects a
+/// screen reader first, since there is no accessibility tree without one: the driver record that [`frame`] returns has
+/// no descriptions.
+pub(crate) fn spoken_description(cx: &mut VisualTestContext, label: &str) -> Option<String> {
+    cx.simulate_accessibility_activation();
+    redraw(cx);
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: serde_json::Value =
+        serde_json::from_str(&tree.expect("the premise: a screen reader")).unwrap();
+    let nodes = tree["nodes"].as_object().expect("the tree has nodes");
+    let mut named = nodes
+        .values()
+        .map(|node| &node["aria"])
+        .filter(|aria| aria["role"] == "MenuItem" && aria["label"] == label);
+    let found = named
+        .next()
+        .unwrap_or_else(|| panic!("no menu command is named {label}"));
+    assert!(
+        named.next().is_none(),
+        "more than one menu command is named {label}"
+    );
+    found["description"].as_str().map(str::to_owned)
+}
+
 /// A screen reader asks to focus `target`, and what follows has settled. GPUI grants such a request itself, without
 /// asking the focus coordinator; the test platform cannot send one, so [`focus::force_focus`] stands in for it.
 pub(crate) fn request_focus(cx: &mut VisualTestContext, target: &FocusHandle) {

@@ -836,6 +836,55 @@ fn clone_describes_a_new_environment_for_an_environment_session(cx: &mut TestApp
     assert!(describes("session-menu-b", cx).contains(&"New session, keep this one".to_owned()));
 }
 
+/// Why this matters: most commands' help says their visible line over again, so a screen reader gets the help alone
+/// (`MenuItem::help_covers_line`). An item marked that way whose line holds something of its own takes it from a screen
+/// reader user without any sign on screen.
+///
+/// Specified: on a sandbox Clone is described by its line, which says that the clone gets a new environment, and then
+/// its help; on the local host by the help alone. On a stopped container Resume says "Start this container again"
+/// before the text about starting, which alone would sound as if it were under way. While the container is being
+/// deleted, Stop and suspend gives the reason once, in full.
+#[gpui::test]
+fn a_screen_reader_hears_what_only_a_commands_line_says(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let rows = [(session("a"), 0), (session("b").host(1), 0)];
+    let (mut fake, cx) = open(cx, &rows, false, &host);
+    pending(&mut fake);
+    let spoken = |button: &'static str, item: &str, cx: &mut VisualTestContext| {
+        test_support::click(cx, button);
+        let spoken = test_support::spoken_description(cx, item).expect("the command is described");
+        test_support::keys(cx, "escape");
+        spoken
+    };
+    let help = "Open the session launcher with these settings (keeps this session running)";
+    assert_eq!(
+        spoken("session-menu-a", "Clone", cx),
+        format!("New session in a new environment, keep this one. {help}")
+    );
+    assert_eq!(spoken("session-menu-b", "Clone", cx), help);
+
+    let stopped = HostStateView::Stopped { start_failed: None };
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Container, stopped),
+        cx,
+    );
+    let resume = spoken("session-menu-a", "Resume", cx);
+    assert!(
+        resume.starts_with("Start this container again. Starting the container again. "),
+        "{resume}"
+    );
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Container, deleting(None)),
+        cx,
+    );
+    assert_eq!(
+        spoken("session-menu-a", "Stop and suspend", cx),
+        "This session's container is being deleted, so its actions are unavailable"
+    );
+}
+
 // ---- Suspend's activity read ----------------------------------------------------------------------------------------
 
 /// R-0QQ0X: Suspend asks first unless the host reads connected after the activity read and a complete, fresh listing

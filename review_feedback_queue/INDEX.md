@@ -1312,10 +1312,6 @@ consequences.
   itself disabled for assistive technology, so greyed-out buttons, menu items, checkboxes and selects read as usable
   (`components/menu_item.rs:278`, `button.rs:1137`, `select.rs:534`).
 
-- [`menu-help-never-reaches-screen-readers.md`](menu-help-never-reaches-screen-readers.md) — Menu items don't expose
-  their hover help, so a screen reader isn't told why a host's Suspend or Resume is off, or that Adopt clears its
-  credentials and tunnels (`components/menu_item.rs:441`; `R-R6TZG`).
-
 - [`quick-launch-pill-silent-to-screen-readers.md`](quick-launch-pill-silent-to-screen-readers.md) — The quick-launch
   sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
   keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).

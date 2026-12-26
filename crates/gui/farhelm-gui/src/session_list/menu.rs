@@ -1286,7 +1286,9 @@ impl RowMenu {
             },
             SessionAction::Clone,
             entry::open_clone,
-        );
+        )
+        // In a sandbox or container only the line says that the clone gets an environment of its own.
+        .when(environment.is_none(), MenuItem::help_covers_line);
         let replace_with = launcher_item(
             "session-menu-replace-with",
             Icon::Adjust,
@@ -1295,7 +1297,8 @@ impl RowMenu {
             "Edit settings, then swap",
             SessionAction::ReplaceWith,
             entry::open_replace_with,
-        );
+        )
+        .help_covers_line();
         let replace = lifecycle(
             "session-menu-replace",
             Icon::Replace,
@@ -1307,7 +1310,8 @@ impl RowMenu {
                 "Fresh conversation, same settings"
             },
             LifecycleCommand::Replace,
-        );
+        )
+        .help_covers_line();
         let stop = lifecycle(
             "session-menu-stop",
             Icon::Stop,
@@ -1322,6 +1326,12 @@ impl RowMenu {
                 |environment| environment.ui.stop_help(),
             ),
             LifecycleCommand::Stop,
+        )
+        // In a sandbox or container the line is about what keeps running there, which the help leaves out. While Stop
+        // is unavailable both texts are the reason, and the help has it in full.
+        .when(
+            environment.is_none() || !availability.get(SessionAction::Stop).is_available(),
+            MenuItem::help_covers_line,
         );
         let delete = lifecycle(
             "session-menu-delete",
@@ -1445,6 +1455,7 @@ impl RowMenu {
             Role::MenuItem,
         )
         .description("Give this group a new name")
+        .help_covers_line()
         .disabled(busy)
         .focus(&self.rename_focus)
         .on_click({
@@ -1631,6 +1642,12 @@ impl RowMenu {
                 },
                 str::to_owned,
             ))
+            // A stopped environment's help is the text its card shows while it starts ("Starting the sandbox"). Alone
+            // it would sound as if that were happening already, so the line that names the command is read first.
+            .when(
+                !stopped || !offer.is_available(),
+                MenuItem::help_covers_line,
+            )
             .on_click(item(false))
         } else {
             MenuItem::new(
@@ -1645,6 +1662,7 @@ impl RowMenu {
                 Role::MenuItem,
             )
             .description(reason.unwrap_or("Freeze every process; everything continues on Resume"))
+            .help_covers_line()
             .on_click(item(false))
         };
         let mut items = vec![toggle.disabled(!offer.is_available())];
@@ -1668,6 +1686,8 @@ impl RowMenu {
                     Role::MenuItem,
                 )
                 .description(help)
+                // While it is unavailable the line is the short form of the reason in the help.
+                .when(!offer.is_available(), MenuItem::help_covers_line)
                 .danger()
                 .disabled(!offer.is_available())
                 .on_click(item(true)),

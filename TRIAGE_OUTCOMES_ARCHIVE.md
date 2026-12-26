@@ -82281,3 +82281,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and keep it unfilled. About 35 lines, tests included.
 - Execution: Fixed as decided. Change `vvllkkxu`, bookmark `plan/screen-readers-reach-controls/03-ring-on-unavailable`,
   [#6653](https://github.com/scode/farhelm/pull/6653/changes).
+
+## menu-help-never-reaches-screen-readers.md
+
+- Outcome: `fix code`
+- Assessment: With a screen reader you open a host's menu. Adopt says which host ID it accepts, but not that it also
+  resets the host's permissions and clears its saved credentials and tunnels, and it acts at once. Suspend is read
+  without the reason it is unavailable. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  components/menu_item.rs passes the hover help as a tooltip only ("The visible description is the accessible
+  description, so the help is the tooltip alone") and describes the item only by its description or suffix.
+  hosts/menu.rs: Suspend and Resume have help and no description; Adopt's description is "Accept identity ..." while the
+  consequences are only in its help. hosts/remedies.rs `adopt` sends at once. The same warning is in the host's mismatch
+  line (hosts/identity/phase.rs, IdentityMismatch), outside the menu. Note that a sighted user gets Adopt's warning only
+  by hovering, too. Not verified: Whether that line is always present, and read, while Adopt is offered. Bucket:
+  `other`. `other` fits if clearing a host's saved credential choices is not counted as losing credentials; the same
+  warning is shown on the host's row. If it does count, this is `highest`.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: In the shared menu item, use the help as the spoken description when there is none and add it
+  when it says something else. Or give these three items visible descriptions with the reason and the consequence, which
+  would help everyone. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `stslyply`, bookmark `plan/screen-readers-reach-controls/04-menu-help-spoken`,
+  [#6654](https://github.com/scode/farhelm/pull/6654/changes).

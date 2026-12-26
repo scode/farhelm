@@ -43,8 +43,7 @@ Confidence: confirmed from source for the missing question, the wording and the 
 machine again brings its sessions back into the list was not followed.
 
 Possible cover: R-NQMYN lists the resets and R-VDHBP says a reinstalled host comes without its old sessions. R-NEN0F
-specifies the choice. None accepts leaving the sessions out or acting without a question.
-`menu-help-never-reaches-screen-readers.md` records that the Adopt consequences reach only hover users. The plan
+specifies the choice. None accepts leaving the sessions out or acting without a question. The plan
 `host-settings-keep-edits` changes the advice by kind of host and keeps today's words for SSH hosts.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing

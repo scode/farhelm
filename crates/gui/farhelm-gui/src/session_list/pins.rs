@@ -361,6 +361,7 @@ fn move_items<'a>(
                     Role::MenuItem,
                 )
                 .description(direction.description(area.is_none()))
+                .help_covers_line()
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
                     let _ = list.update(cx, |list, cx| {
