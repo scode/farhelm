@@ -1597,6 +1597,7 @@ check "K1: farhelm is now the Terminal link" [ -L "$INSTALL_K1/farhelm" ]
 K1_EXPECTED="✅ Farhelm 1.2.3 is installed.
 
    Open Farhelm from Spotlight or ~/Applications.
+   Keep Farhelm in Applications in your home folder for updates.
 
 💬 I'd love to hear what you think, even a quick throwaway
    comment. In Farhelm, click ? at the foot of the navigation
@@ -1991,11 +1992,13 @@ assert_closing_message_contract() {
   if [ "$is_update" = yes ]; then
     expected='✅ Farhelm 1.2.4 is ready.
 
-   Quit and reopen Farhelm to finish updating. Your sessions keep running.'
+   Quit and reopen Farhelm to finish updating. Your sessions keep running.
+   Keep Farhelm in Applications in your home folder for updates.'
   else
     expected="✅ Farhelm 1.2.4 is installed.
 
    Open Farhelm from Spotlight or ~/Applications.
+   Keep Farhelm in Applications in your home folder for updates.
 
 💬 I'd love to hear what you think, even a quick throwaway
    comment. In Farhelm, click ? at the foot of the navigation
@@ -2122,7 +2125,8 @@ for out_tty, err_tty in ((True, True), (True, False), (False, True), (False, Fal
         # survives this stripping and fails the exact comparison.
         plain = re.sub(rb"\x1b\[[0-9;]*m", b"", out)
         expected = ("✅ Farhelm 1.2.3 is installed.\n\n"
-                    "   Open Farhelm from Spotlight or ~/Applications.\n\n"
+                    "   Open Farhelm from Spotlight or ~/Applications.\n"
+                    "   Keep Farhelm in Applications in your home folder for updates.\n\n"
                     "💬 I'd love to hear what you think, even a quick throwaway\n"
                     "   comment. In Farhelm, click ? at the foot of the navigation\n"
                     "   rail and choose Send feedback; it comes privately to me, the\n"
@@ -2846,11 +2850,50 @@ mkdir -p "$HOME_OLD"
 run_install "$MAC_TOOLS" "$HOME_OLD" "$BASE/old" 0.27.0
 check "hand-off (pinned): exits 0" [ "$RC" -eq 0 ]
 check "hand-off (pinned): says the older release's own installer runs" contains "$ERR" "$HANDOFF_BANNER"
+check "hand-off (pinned): qualifies the location advice" contains "$OUT" \
+  'Keep Farhelm in Applications in your home folder.
+   Automatic updates work only there and only on versions that support them.'
 check "hand-off (pinned): the older release is Installed" \
   [ "$(cat "$HOME_OLD/Applications/Farhelm.app/Contents/Versions/installed")" = 0.27.0 ]
 check "hand-off (pinned): the older installer wrote its own two-field record" [ "$(record_fields "$HOME_OLD")" -eq 2 ]
 check "hand-off (pinned): the older installer fetched itself from its release folder" \
   [ "$(grep -c '/old/v0.27.0/install.sh' "$SERVER_LOG")" -ge 1 ]
+
+# An installer silent on stdout gives us control over the status and makes the
+# wrapper's advice the only write to stdout. Check the pin and marker in
+# the child so a refusal before the hand-off cannot pass for its failure.
+mkdir -p "$WWW/silent" "$WORKDIR/home-silent"
+cat >"$WWW/silent/install.sh" <<'OLD'
+test "$FARHELM_VERSION" = v0.27.0 && test "$FARHELM_INSTALL_HANDED_OFF" = 1 || exit 2
+echo "delegated status $RESULT" >&2
+exit "$RESULT"
+OLD
+(cd "$WWW/silent" && sha256sum install.sh >SHA256SUMS)
+run_install "$MAC_TOOLS" "$WORKDIR/home-silent" "$BASE/silent" 0.27.0 RESULT=47
+check "hand-off failure: the child ran" contains "$ERR" "delegated status 47"
+check "hand-off failure: preserves the exit status" [ "$RC" -eq 47 ]
+check "hand-off failure: no success report" [ -z "$OUT" ]
+
+# Close the reader before spawning the installer. Piping to a command
+# that immediately exits would race the write we're trying to break.
+check "hand-off (broken pipe): preserves the exit status" \
+    python3 - "$MAC_TOOLS" "$WORKDIR/home-silent" "$BASE/silent" "$INSTALL_SH" <<'PY'
+import os
+import subprocess
+import sys
+
+path, home, base, script = sys.argv[1:]
+reader, writer = os.pipe()
+os.close(reader)
+result = subprocess.run(
+    ["env", "-i", f"PATH={path}", f"HOME={home}", f"FARHELM_INSTALL_TEST_BASE_URL={base}",
+     "FARHELM_VERSION=0.27.0", "RESULT=0", "/bin/sh", script],
+    stdout=writer, stderr=subprocess.PIPE,
+)
+os.close(writer)
+if result.returncode != 0 or b"delegated status 0" not in result.stderr:
+    sys.exit(f"hand-off with broken pipe: status {result.returncode}, stderr {result.stderr!r}")
+PY
 
 HOME_LATEST="$WORKDIR/home-handoff-latest"
 mkdir -p "$HOME_LATEST"

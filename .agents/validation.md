@@ -725,7 +725,9 @@ systemd or SSH substrate ran.
   On Linux it needs the packages the clippy entry above names, and no others. The release gate runs this selection on
   both of its test legs: on x86_64 Linux after the workspace run, and on macOS together with the GUI crates
   (`-p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping`), each with a doctest run beside
-  it.
+  it. The focused `uninstall-macos` job also runs the three tests for installed, symlinked and moved bundles on the
+  native filesystem with
+  `cargo nextest run --locked -p farhelm-desktop --lib -E 'test(/the_updater_runs_only_for_the_installed_release_bundle|a_symlinked_path_to_the_installed_bundle_counts|a_moved_release_hands_the_window_only_location_advice/)'`.
 - `python3 -B scripts/check-gui-lints.py` and `python3 -B scripts/test-check-gui-lints.py` — proves every ban in
   `crates/gui/clippy.toml` still fires: it lints `crates/gui/lint-demo` (a non-default member that violates each ban on
   purpose behind its `violations` feature) and fails when a demo's expected diagnostic is missing or a ban has no demo.
@@ -1085,7 +1087,9 @@ systemd or SSH substrate ran.
   path and report unexpected request lines, so delayed requests from another fixture cannot silently become this
   install's request count. The forwarder fixture checks custom callbacks for busy and successful version claims, and
   agent hooks when no version can be chosen or claimed. The suite parses the installed microphone usage description on
-  fresh install and after updating an app without one.
+  fresh install and after updating an app without one. It checks the location advice on fresh installs, updates and
+  successful older-installer handoffs. A failed handoff prints no success report, and even a broken pipe on the advice
+  leaves the older installer's exit status intact.
 - `python3 scripts/record-test-run.py --kind development --selection 'installed uninstall acceptance' --concurrency 'one fixture at a time' -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh`
   — macOS-only, after building the CLI: runs the actual installer and installed uninstaller against private fixture
   homes and release archives. Covers updates, legacy upgrade-floor refusal with the old installation preserved,

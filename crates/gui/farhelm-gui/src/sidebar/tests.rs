@@ -3,10 +3,9 @@
 //! Everything is tested in the real main view over the helm client's fake, which hands the test every command the
 //! window sent and lets it push preference changes and answer commands as the helm would. The fleet is empty, so the
 //! only commands the window sends are the sidebar's own (with sessions listed, the selection rules write their own
-//! preference too), except in the tests of Tab's order and of a press beside the divider, which need a session open so
-//! the pane holds a terminal. Widths are read from GPUI's driver record of a fresh frame, where the sidebar's column is
-//! the element drawn under `sidebar`. The one layout test, the main pane's floor, uses the real text system, as every
-//! test whose outcome is layout does.
+//! preference too), except where the test needs a terminal or a scrolling list. Widths are read from GPUI's driver
+//! record of a fresh frame, where the sidebar's column is the element drawn under `sidebar`. The layout tests use
+//! the real text system.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,6 +29,7 @@ use farhelm_proto::BUILD_VERSION;
 use super::default_width;
 use super::header::{version_help, wordmark};
 use crate::components::{self, Button, HoverHelp};
+use crate::desktop::{self, MovedApp, UpdateSource};
 use crate::main_view::MainView;
 use crate::session_list::tests::{listing, session};
 use crate::test_support::{self, frame, meta, started};
@@ -182,6 +182,11 @@ fn shifted(at: Point<Pixels>, dx: f32) -> Point<Pixels> {
 fn the_header_shows_the_wordmark_and_the_build_with_its_hover_help(cx: &mut TestAppContext) {
     let (_fake, cx) = open(cx, None);
     let nodes = frame(cx);
+    assert!(
+        nodes
+            .iter()
+            .all(|node| node.element_id.as_deref() != Some("app-location-warning"))
+    );
     let mark = node(&nodes, "app-wordmark");
     assert_eq!(
         (mark.role, mark.label.as_deref()),
@@ -205,6 +210,135 @@ fn the_header_shows_the_wordmark_and_the_build_with_its_hover_help(cx: &mut Test
         .update(|window, cx| layers::shown_tooltip(window, cx))
         .map(|shown| shown.text.to_string());
     assert_eq!(help, Some(version_help(BUILD_VERSION)));
+}
+
+/// Only a known installation warrants advice to use a second copy. An occupied or uncertain destination
+/// needs an explicit check, and even an empty one might have changed since launch.
+fn assert_location_advice(moved: MovedApp, words: &str) {
+    assert!(words.contains("This copy can’t update here"));
+    assert!(words.contains("Applications in your home folder"));
+    assert!(words.contains("Quit"));
+    match moved {
+        MovedApp::Installed => {
+            assert!(words.contains("another copy") && words.contains("if it’s still there"));
+            assert!(!words.contains("move "));
+        }
+        MovedApp::Vacant | MovedApp::Uncertain => {
+            assert!(
+                words.contains("If there’s no Farhelm.app")
+                    || words.contains("If Farhelm.app isn’t there")
+            );
+            assert!(
+                words.contains("move this copy") && words.contains("as Farhelm.app and reopen it")
+            );
+            assert!(words.contains("Don’t replace anything"));
+            assert_eq!(
+                words.contains("check Applications"),
+                moved == MovedApp::Uncertain
+            );
+        }
+    }
+}
+
+/// A moved copy gets the recovery advice the desktop's launch check supports, both on screen and as a
+/// plain accessible label. At minimum width the words wrap. Even with a full attention list above the
+/// sessions they must leave room to scroll to the last row and reach the rail's controls (R-T6ZEB, R-H5R6G).
+#[test]
+fn a_moved_apps_warning_leaves_the_last_session_and_rail_foot_reachable() {
+    use crate::hosts::tests::{host, hosts};
+    use crate::session_list::host_rail::tests::old_build;
+
+    for moved in [MovedApp::Vacant, MovedApp::Installed, MovedApp::Uncertain] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut fake, _connection) = started(cx);
+            cx.update(|cx| desktop::keep_updater(Some(UpdateSource::Moved(moved)), cx));
+            let mut snapshot = fleet(
+                Some(296),
+                &[
+                    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+                ],
+            );
+            let remotes: Vec<_> = (2..12).map(|id| host(id, "ssh", old_build())).collect();
+            snapshot.push(hosts(&remotes));
+            fake.connect(snapshot);
+            cx.run_until_parked();
+            let (_, cx) = test_support::open_view(cx, MainView::new);
+            cx.simulate_resize(size(px(720.), px(560.)));
+            test_support::settle(cx);
+            let nodes = frame(cx);
+            let sidebar = node(&nodes, "sidebar").bounds;
+            assert_eq!(sidebar.size.width, px(296.));
+            let attention = node(&nodes, "host-attention-list").bounds;
+            assert!(node(&nodes, "host-attention-row-11").bounds.top() >= attention.bottom());
+            let version = node(&nodes, "app-version");
+            assert_eq!(version.role, Some(Role::Label));
+            assert_eq!(test_support::spoken(version), Some(BUILD_VERSION));
+            assert!(nodes.iter().all(|node| !matches!(
+                node.element_id.as_deref(),
+                Some("app-version-check" | "app-version-toggle")
+            )));
+
+            let warning = node(&nodes, "app-location-warning");
+            assert_eq!(warning.role, Some(Role::Label));
+            assert!(warning.focus.is_none() && !warning.flags.click);
+            let words = test_support::spoken(warning).unwrap();
+            assert_location_advice(moved, words);
+            let painted = nodes
+                .iter()
+                .flat_map(|node| &node.texts)
+                .find(|line| line.text.as_ref() == words)
+                .expect("accessible advice is painted");
+            assert!(painted.bounds.size.height > px(32.), "the advice wraps");
+            assert_eq!(painted.bounds, painted.visible_bounds);
+            assert!(painted.bounds.top() >= version.bounds.bottom());
+            assert!(painted.bounds.bottom() <= attention.top());
+
+            // Virtualization draws a few rows outside the viewport. Finding a node alone wouldn't prove
+            // the last session is in view. A second wheel gesture can be necessary after row measurement.
+            let rows = node(&nodes, "session-rows").bounds;
+            assert!(rows.top() >= attention.bottom() && rows.size.height > px(0.));
+            assert!(node(&nodes, "session-row-a").bounds.top() < rows.bottom());
+            assert!(
+                nodes
+                    .iter()
+                    .all(|n| n.element_id.as_deref() != Some("session-row-p"))
+            );
+            let position = rows.center();
+            cx.simulate_mouse_move(position, None, Modifiers::none());
+            test_support::settle(cx);
+            for _ in 0..3 {
+                cx.simulate_event(ScrollEvent {
+                    position,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+                    ..Default::default()
+                });
+                test_support::settle(cx);
+            }
+            let after = frame(cx);
+            let last = node(&after, "session-row-p");
+            assert!(
+                last.bounds.top() >= rows.top() && last.bounds.bottom() <= rows.bottom(),
+                "last session {:?} inside {rows:?}",
+                last.bounds
+            );
+            assert_eq!(node(&after, "app-location-warning").bounds, warning.bounds);
+            for id in [
+                crate::rail_notices::BELL_ID,
+                "hosts-panel-toggle",
+                "app-settings-toggle",
+                "app-help-toggle",
+                "host-rail-toggle",
+            ] {
+                let control = node(&after, id);
+                assert_eq!(control.bounds, control.visible_bounds, "{id}");
+                assert!(
+                    control.bounds.top() >= warning.bounds.bottom()
+                        && control.bounds.bottom() <= sidebar.bottom(),
+                    "{id}"
+                );
+            }
+        });
+    }
 }
 
 /// A window without an updater has no update to promise, so its hover says only which build it is. Specified: a release,

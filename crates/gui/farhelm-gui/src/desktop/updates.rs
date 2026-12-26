@@ -3,11 +3,9 @@
 //! (`farhelm_desktop::updater`); everything here crosses the bootstrap's `Host` as plain values and callbacks, because
 //! the GUI crate runs no threads and reads no clock.
 //!
-//! There is at most one question every update surface asks: does an updater run? It runs only in the installed release
-//! bundle on a Mac (the desktop's `updater::start` decides that), so a devbuild, an agent build and the Linux app
-//! answer no, and show no update surface at all (R-VA304: "where no updater runs the readout is plain text without
-//! it"; Settings → App shows only "in a desktop app whose updater is active", R-AP3N5). Nothing here knows why no
-//! updater runs, so no platform or build check is repeated on this side.
+//! Only the desktop decides whether the installed Mac release can update. A moved release gets a passive warning
+//! instead of an updater (R-K1TMQ in `crates/farhelm-desktop/src/updater/CONTRACT.md`). Like a development build
+//! or the Linux app it has a plain version (R-VA304) and no App section in Settings (R-AP3N5).
 //!
 //! The entry points other areas call are the plain functions below: [`runs`] for whether to draw a control at all,
 //! [`check_now`] for every on-demand route (the version readout, Settings → App, the `?` menu's Check for updates and
@@ -24,6 +22,26 @@ use gpui::{App, AppContext as _, Entity, Global, Task};
 use crate::update_readout::Readout;
 
 pub mod notes;
+
+/// What the desktop found at launch. A moved copy has no feed to follow and no commands to run.
+pub enum UpdateSource {
+    Active(UpdaterHost),
+    Moved(MovedApp),
+}
+
+/// What was at the usual installation path when this other copy opened (R-T6ZEB).
+/// The sidebar can give conditional advice, but the destination may have changed since launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovedApp {
+    /// No entry at the destination.
+    Vacant,
+    /// A complete, readable installation with an Installed version.
+    Installed,
+    /// The destination is occupied by something else or could not be checked.
+    Uncertain,
+}
+
+impl Global for MovedApp {}
 
 /// The next readout the updater publishes: resolves when its state changes, with the readout for the state it has
 /// then (latest wins: changes in between are not reported one by one), or with `None` once the updater has stopped
@@ -81,9 +99,7 @@ struct Kept(Entity<Updater>);
 
 impl Global for Kept {}
 
-/// Keep the updater the host started, if any, and follow its feed for the app's life. With `None` nothing is kept,
-/// and every function below answers as if no updater runs. Called once, before the main window opens, so the window's
-/// first frame already knows whether to offer anything update-related.
+/// Keep the active updater and follow its feed for the app's life. Tests may pass `None` to leave it absent.
 pub(crate) fn keep(host: Option<UpdaterHost>, cx: &mut App) {
     let Some(host) = host else {
         return;
@@ -122,7 +138,7 @@ pub(crate) fn keep(host: Option<UpdaterHost>, cx: &mut App) {
     cx.set_global(Kept(updater));
 }
 
-/// Whether an updater runs: the one question every update surface asks before drawing anything.
+/// Only a running updater enables the controls. A location warning alone leaves them unavailable.
 pub fn runs(cx: &App) -> bool {
     cx.has_global::<Kept>()
 }

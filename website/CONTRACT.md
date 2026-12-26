@@ -90,7 +90,7 @@ parts = ["durability-and-upgrades","session-view","launcher-composer","sessions-
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/install.md"
-parts = ["global","install-local"]
+parts = ["global","install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/uninstall.md"

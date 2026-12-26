@@ -11,9 +11,9 @@
 //! are built.
 //!
 //! The bootstrap's contract with this module is the signatures of the functions below, the names of [`FrameHost`],
-//! [`FrameFollow`], [`UpdaterHost`] and [`Activations`], and the four window options [`dress_window`] may set (and the
+//! [`FrameFollow`], [`UpdateSource`] and [`Activations`], and the four window options [`dress_window`] may set (and the
 //! minimum size it may grow, never shrink, which the migration's coordinator added on 2026-11-14), nothing more: it
-//! passes a `FrameHost`, an `UpdaterHost` and an `Activations` through whole and never reads a field of any of these
+//! passes a `FrameHost`, an `UpdateSource` and an `Activations` through whole and never reads a field of any of these
 //! types, so the area reshapes every type here (the frame host's fields, the follower's contents, the frame value types
 //! the host sees, what the updater and the activation source hold) without touching `bootstrap.rs`. Only a changed
 //! signature, or a window option beyond those four, is a bootstrap change.
@@ -24,8 +24,8 @@
 //! - [`install_menus`] runs last in the bootstrap's install, after every key binding exists, because GPUI's
 //!   `set_menus` reads the shortcuts it shows once, when it runs (R-S2A5M).
 //! - [`keep_licenses`] runs before the window opens, so the notices window can never be asked for text it lacks.
-//! - [`keep_updater`] runs right after it, also before the window opens, so the window's first frame (its version
-//!   readout) already knows whether an updater runs.
+//! - [`keep_updater`] runs right after it, also before the window opens, so the first frame already has the
+//!   updater or the warning for a moved copy.
 //! - [`restore_frame`] runs before the window opens and its answer goes into the window's options, so the window's
 //!   first frame is already at its saved place (an agent run's `--window-size` still wins over it).
 //! - [`dress_window`] fills in the window's options before it opens, so the title band and decorations are chosen at
@@ -124,17 +124,16 @@ pub fn keep_licenses(licenses: fn() -> String, cx: &mut App) {
 
 // ---- The updater ----------------------------------------------------------------------------------------------------
 
-/// The host's updater (`Host::updater`), for the app's update surfaces: its feed of readouts and its commands, as
-/// plain futures and boxed closures rather than the updater's own types, so the GUI crate depends on nothing of the
-/// updater's (`updates` has the fields and the rules). A host passes one only when an updater runs, so whether there is
-/// one is the question every update surface asks first. The bootstrap passes it through whole.
-pub use updates::UpdaterHost;
+pub use updates::{MovedApp, UpdateSource, UpdaterHost};
 
-/// Keep the host's updater for the update surfaces, `None` when no updater runs (`updates`). The bootstrap calls this
-/// once, right after [`keep_licenses`] and before the window opens, so the window's first frame (its version readout)
-/// already knows whether an updater runs.
-pub fn keep_updater(updater: Option<UpdaterHost>, cx: &mut App) {
-    updates::keep(updater, cx);
+/// Keep the host's decision once, before the window opens. A moved copy gets only the facts needed for its
+/// warning (R-K1TMQ in `crates/farhelm-desktop/src/updater/CONTRACT.md`). The version stays plain.
+pub fn keep_updater(updater: Option<UpdateSource>, cx: &mut App) {
+    match updater {
+        Some(UpdateSource::Active(host)) => updates::keep(Some(host), cx),
+        Some(UpdateSource::Moved(moved)) => cx.set_global(moved),
+        None => {}
+    }
 }
 
 // ---- Bringing the window forward: at startup on a Mac, and on a second launch ---------------------------------------

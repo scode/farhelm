@@ -134,7 +134,9 @@ const INSTALL_COMMAND: &str = "curl -fsSL https://get.farhelm.io/install.sh | sh
 pub(super) const REOPENED_ENV: &str = "FARHELM_DESKTOP_REOPENED";
 
 /// The app at `bundle`, read through its folder (record and Installed).
-fn read_installation_at(bundle: &Path) -> Option<farhelm_supervisor::installation::Snapshot> {
+pub(crate) fn read_installation_at(
+    bundle: &Path,
+) -> Option<farhelm_supervisor::installation::Snapshot> {
     let folder = std::fs::File::open(bundle).ok()?;
     use std::os::fd::AsFd;
     Some(farhelm_supervisor::installation::read_installation(

@@ -261,9 +261,8 @@ pub unsafe fn run() -> anyhow::Result<()> {
         announcements_from_bell,
         licenses: licenses_text,
         window_frame: Some(frame_host(frame)),
-        // Only the installed release bundle on a Mac starts one (`updater::start` decides); everywhere else the window
-        // gets none and shows no update surface.
-        updater: updater::start(desktop.state_dir().join(APP_STATE_FILE)).map(updater_host),
+        // A moved release gets advice on the first frame, without a feed or any way to start a check (R-K1TMQ).
+        updater: updater::start(desktop.state_dir().join(APP_STATE_FILE)),
         activations,
         // The platform's status-sound player (`sound`): AppKit on a Mac, PipeWire's `pw-play` on Linux.
         player: sound::player(),

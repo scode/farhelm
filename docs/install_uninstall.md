@@ -68,6 +68,11 @@ includes the one at startup. This applies only to the app installed at `~/Applic
 never updates itself. If you move the app out of `~/Applications` while it runs, a check you ask for fails and says that
 this copy can't be updated.
 
+Keep Farhelm in the Applications folder in your home folder. If you open a release from somewhere else, the sidebar
+explains why that copy can't update. Quit Farhelm and check `~/Applications`. If Farhelm is already installed there,
+open that copy. If the space is empty, move Farhelm.app back and reopen it there. Don't replace anything. If you can't
+tell what's there, check before moving the app.
+
 You can update while Farhelm is open. The running Farhelm keeps working as it was, on the version it started with:
 sessions keep running, new sessions start, and agents' `farhelm` commands and conversation tracking keep working. Quit
 and reopen Farhelm to finish the update; after that, everything, including sessions started before the update, uses the

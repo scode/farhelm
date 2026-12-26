@@ -109,7 +109,9 @@ second clippy run on floating stable is needed.
   sweep runs `test-install-sh.sh` only under the host's GNU userland). Both runs include the installer's scenario-scoped
   request counts and diagnostics for unexpected requests in refused `/latest` cases, plus legacy upgrade-floor refusal,
   dedicated status propagation, preservation of the old app and command files, and a start witness for custom report
-  forwarding after the version claim succeeds. Both check the microphone usage description on fresh install and update.
+  forwarding after the version claim succeeds. Both check the microphone usage description and location advice on fresh
+  install and update. They also check the advice after an older installer succeeds and verify its exit status survives a
+  failed handoff or a broken pipe.
 - `dprint check`
 - `python3 -B deflake/test-deflake.py` (deflake tooling, including state-root ownership and sweep base ancestry). The
   recorder's own tests are listed below.
@@ -289,7 +291,8 @@ crate, its entry test in the CLI, the agent host crate and its entry test, and t
 its host terminal runtime, discovery, the test-state cleanup and the stop command) runs only with
 `gh workflow run ci.yml --ref <branch> -f suite=uninstall-macos`; its Linux side is part of the sweep's workspace
 nextest. The same goes for that job's desktop supervisor record and stop tests and the stop's macOS process-exit check
-(`managed_supervisor::`, `procs::tests::finished_exiting`).
+(`managed_supervisor::`, `procs::tests::finished_exiting`). The job also checks the updater's installed, symlinked and
+moved app cases on macOS. The sweep and rehearsal already include those tests in desktop nextest.
 
 The workspace nextest selection includes `scoped_podman` lifecycle coverage with a real systemd user manager and fake
 Podman and conmon. Read any `SKIPPED` output as missing scope coverage. The ignored `scoped_podman_real` test runs when

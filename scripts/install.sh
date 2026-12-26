@@ -1014,6 +1014,15 @@ PLIST_EOF
       # /latest that changed meanwhile and install a newer release the old way.
       handoff_rc=0
       FARHELM_INSTALL_HANDED_OFF=1 FARHELM_VERSION=$VERSION_TAG /bin/sh "$handoff_script" </dev/null || handoff_rc=$?
+      if [ "$handoff_rc" -eq 0 ]; then
+        # The old installer owns the exit status (R-AZEA4). A closed pipe
+        # can kill even a built-in printf with SIGPIPE, so isolate the write.
+        (
+          printf '\n   %s\n   %s\n' \
+            'Keep Farhelm in Applications in your home folder.' \
+            'Automatic updates work only there and only on versions that support them.'
+        ) || :
+      fi
       exit "$handoff_rc"
     fi
 
@@ -1286,15 +1295,18 @@ EOF
     fi
 
     # 8. Report. The first lines say what to do next: an update is finished
-    # by quitting and reopening Farhelm, a fresh install by opening it. Fresh
-    # installs then invite feedback, before the kept-file notices and the
-    # uninstall command, which every run prints.
+    # by quitting and reopening Farhelm, a fresh install by opening it. Keep
+    # the location advice with those instructions so it reaches returning
+    # users too, even though only new users get the feedback invitation.
     if [ "$updated_installation" -eq 1 ]; then
       printf '✅ %sFarhelm %s is ready.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
       printf '\n   Quit and reopen Farhelm to finish updating. Your sessions keep running.\n'
     else
       printf '✅ %sFarhelm %s is installed.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
       printf '\n   Open Farhelm from Spotlight or ~/Applications.\n'
+    fi
+    printf '   Keep Farhelm in Applications in your home folder for updates.\n'
+    if [ "$updated_installation" -eq 0 ]; then
       # Updates also run unattended inside the app; invite feedback only when
       # someone first installs it, before the kept-file and uninstall notices.
       printf "\n💬 I'd love to hear what you think, even a quick throwaway\n"

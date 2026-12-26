@@ -115,7 +115,8 @@ dialog belong to the GUI's desktop module.
 - R-V4RB9: The updater is native desktop code with no helm endpoint or state; its requests are the app's own reqwest
   calls.
 - R-PVVC8: Active only for a release build running from `~/Applications/Farhelm.app` with `Contents/Versions/`.
-- R-K1TMQ: Outside the updater's gate nothing updater-related is registered in the window's context.
+- R-K1TMQ: Inactive apps get no handle, feed or working update controls. Moved Mac releases show a location warning
+  (R-T6ZEB).
 - R-36BCY: Only an installed Mac app running a stable build provides an upgrade highlights check.
 
 **Published state**
@@ -174,12 +175,13 @@ and never see its own Installed record change.
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::the_updater_runs_only_for_the_installed_release_bundle,
 test:crates/farhelm-desktop/src/updater.rs::a_symlinked_path_to_the_installed_bundle_counts
 
-### R-K1TMQ: No updater, no update surfaces
+### R-K1TMQ: Location advice without update controls
 
-Beyond R-VA304 (where no updater runs the readout is plain text without the refresh glyph): the handle exists only when
-the updater started, which is how every surface knows whether to offer anything update-related at all.
+The handle exists only when the updater started. Its absence keeps the version plain (R-VA304) and makes updater
+commands, settings and upgrade highlights unavailable. The desktop can separately supply the location warning of R-T6ZEB
+without starting an updater. Unavailable controls can still explain why they are unavailable.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_moved_release_hands_the_window_only_location_advice
 
 ### R-36BCY: Who provides the highlights check
 
