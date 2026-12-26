@@ -51,7 +51,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
 - [complete] `checkout-lifetime.md` — Specify how long managed resources last.
 - [complete] `close-restart-screen.md` — Close only the restart screen report.
-- [in-flight af8742] `resize-history.md` — Keep terminal history when resizing.
+- [complete] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [in-flight 517263] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
 - [in-flight 5038fd] `invisible-chars-and-undo.md` — Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
