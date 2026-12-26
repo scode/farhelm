@@ -17,5 +17,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 433b31] `dim-blocked-question-actions.md` — Dim blocked Antigravity question-form action buttons, brighten them after the safety pause, explain open approval dialogs, and share the guard with permission requests.
 - [in-flight a5eb8a] `file-link-refusal-advice.md` — Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
 - [pending] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
-- [pending] `failed-agent-delete-replace-words.md` — Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace confirmation prompts.
+- [in-flight e6b8ae] `failed-agent-delete-replace-words.md` — Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace confirmation prompts.
 - [pending] `launcher-focus-and-custom-id.md` — Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom agent ID into Add custom agent for Restart with….
