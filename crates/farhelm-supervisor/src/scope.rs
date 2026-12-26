@@ -102,7 +102,7 @@ const SYSTEMCTL_OUTPUT_CAP: usize = 1024 * 1024;
 
 /// Total time the availability probe may spend before reporting failure.
 ///
-/// Covers the whole create → show → kill → gone sequence, so a manager that
+/// Covers create → show → kill → gone and the optional property check, so a manager that
 /// accepts a unit and then stops answering cannot stall supervisor startup
 /// (or a first create) indefinitely.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -379,7 +379,13 @@ struct Tools {
     /// is equally safe. Probed rather than version-sniffed — the question is
     /// whether THIS binary takes the flag.
     expand_environment_flag: bool,
+    /// A scope property the manager can accept even on systems without the argv flag.
+    /// A missing answer also leaves this off until the next supervisor start.
+    oom_continue: bool,
 }
+
+/// The throwaway scope must try the exact argument a real launch will use.
+const OOM_CONTINUE: &str = "--property=OOMPolicy=continue";
 
 /// This supervisor's access to a systemd user manager, and its cached
 /// verdict on whether one is usable.
@@ -1069,6 +1075,7 @@ impl ScopeManager {
                         systemd_run: PathBuf::new(),
                         systemctl: PathBuf::new(),
                         expand_environment_flag: false,
+                        oom_continue: false,
                     })),
                     FakeProbe::Absent => ProbeOutcome::Absent,
                     FakeProbe::TimedOut => ProbeOutcome::TimedOut,
@@ -1081,6 +1088,7 @@ impl ScopeManager {
                         systemd_run = %tools.systemd_run.display(),
                         systemctl = %tools.systemctl.display(),
                         expand_environment_flag = tools.expand_environment_flag,
+                        oom_continue = tools.oom_continue,
                         "systemd user manager is usable; launches will run in their own \
                          transient scope, with the process-tree sweep where containment is uncertain"
                     ),
@@ -1118,6 +1126,8 @@ impl ScopeManager {
     ///   would otherwise be the first thing the user sees in their terminal;
     /// - `--expand-environment=no`, where supported, keeps a `$` in a path
     ///   from being expanded away (see [`Tools::expand_environment_flag`]);
+    /// - `OOMPolicy=continue` asks the manager to leave the shell or agent
+    ///   alone when the kernel kills one of its children for lack of memory;
     /// - `--unit` pins the generation-scoped name stop later derives;
     ///   without it systemd invents a random name nothing could find again;
     /// - `--` stops flag parsing before the shim's own argv.
@@ -1146,6 +1156,9 @@ impl ScopeManager {
         ];
         if tools.expand_environment_flag {
             prefix.push("--expand-environment=no".to_string());
+        }
+        if tools.oom_continue {
+            prefix.push(OOM_CONTINUE.to_owned());
         }
         prefix.push(format!("--unit={unit}"));
         prefix.push("--".to_string());
@@ -1532,8 +1545,8 @@ fn resolve_program_in(name: &str, search_path: &std::ffi::OsStr) -> Option<PathB
     None
 }
 
-/// Exercise the whole user-manager interface once and report the tools, or
-/// `None` if any step failed.
+/// Prove the manager can run and clean up a scope before testing optional properties.
+/// Only the proof determines availability. The second scope shares its deadline.
 ///
 /// The sequence is create → show → kill → gone, because those are exactly
 /// the four things a launch and a stop later depend on, and each can fail
@@ -1547,7 +1560,7 @@ fn resolve_program_in(name: &str, search_path: &std::ffi::OsStr) -> Option<PathB
 /// the path — and a safe one here, because this whole module only ever
 /// matters on a host running a systemd user manager.
 ///
-/// A probe that runs out of time, overall or on one `systemctl` query, is
+/// A proof that runs out of time, overall or on one `systemctl` query, is
 /// [`ProbeOutcome::TimedOut`] rather than a negative: the manager may just
 /// have been busy (`crates/farhelm/tests/e2e/harness.rs` records two probes
 /// of one loaded manager reaching different verdicts).
@@ -1557,12 +1570,17 @@ async fn probe_systemd() -> ProbeOutcome {
     else {
         return ProbeOutcome::Absent;
     };
-    match tokio::time::timeout(PROBE_TIMEOUT, probe_round_trip(&systemd_run, &systemctl)).await {
-        Ok(Ok(expand_environment_flag)) => ProbeOutcome::Usable(Arc::new(Tools {
-            systemd_run,
-            systemctl,
-            expand_environment_flag,
-        })),
+    let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
+    match tokio::time::timeout_at(deadline, probe_round_trip(&systemd_run, &systemctl)).await {
+        Ok(Ok(expand_environment_flag)) => {
+            let oom_continue = probe_oom_continue(&systemd_run, deadline).await;
+            ProbeOutcome::Usable(Arc::new(Tools {
+                systemd_run,
+                systemctl,
+                expand_environment_flag,
+                oom_continue,
+            }))
+        }
         Ok(Err(e)) => {
             // warn!, not debug!: until this is fixed nothing can start on
             // this host, and the refusals the user sees say only that the
@@ -1706,6 +1724,30 @@ fn describe_probe_failure(err: &anyhow::Error) -> &'static str {
         (true, _) => "timeout",
         (false, true) => "retry_failed",
         (false, false) => "error",
+    }
+}
+
+/// Try the property on a separate, short-lived scope within the remaining probe budget.
+/// A refusal or timeout here must leave both the manager proof and the argv decision intact.
+/// Trying it first on a real launch would leave us guessing whether it was safe to retry.
+async fn probe_oom_continue(systemd_run: &Path, deadline: tokio::time::Instant) -> bool {
+    let mut command = tokio::process::Command::new(systemd_run);
+    command
+        .args(["--user", "--scope", "--collect", "--quiet", OOM_CONTINUE])
+        .arg(format!(
+            "--unit={UNIT_PREFIX}probe-{}.scope",
+            uuid::Uuid::new_v4()
+        ))
+        .args(["--", "/bin/sh", "-c", "exit 0"]);
+    match tokio::time::timeout_at(deadline, run_with_timeout(&mut command)).await {
+        Ok(Ok(output)) => output.status.success(),
+        result => {
+            tracing::warn!(
+                ?result,
+                "could not check OOMPolicy, omitting it until supervisor restart"
+            );
+            false
+        }
     }
 }
 
@@ -2577,6 +2619,65 @@ mod tests {
         assert_eq!(&prefix[1..5], ["--user", "--scope", "--collect", "--quiet"]);
         assert_eq!(prefix[prefix.len() - 2], "--unit=farhelm-x-0.scope");
         assert_eq!(prefix[prefix.len() - 1], "--");
+    }
+
+    /// A successful bare scope says nothing about OOMPolicy. Have the stand-in accept
+    /// only the property we need, then check a refusal as on an older manager.
+    #[farhelm_testtrace::test]
+    async fn oom_probe_needs_the_property_and_a_successful_exit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = farhelm_teststate::tempdir().unwrap();
+        let run = dir.path().join("systemd-run");
+        std::fs::write(
+            &run,
+            "#!/bin/sh\n[ \"$5\" = --property=OOMPolicy=continue ]\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let deadline = || tokio::time::Instant::now() + PROBE_TIMEOUT;
+        assert!(probe_oom_continue(&run, deadline()).await);
+        std::fs::write(&run, "#!/bin/sh\nexit 1\n").unwrap();
+        assert!(!probe_oom_continue(&run, deadline()).await);
+    }
+
+    /// A missing scope property must not cost the launch its scope or dollar protection.
+    /// Exercise both unit shapes with every combination, including those our host can't produce.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn session_and_tab_scopes_select_optional_settings_independently() {
+        for expand_environment_flag in [false, true] {
+            for oom_continue in [false, true] {
+                let scopes = ScopeManager::for_platform();
+                scopes.cache.lock().unwrap().verdict = Verdict::Usable(Arc::new(Tools {
+                    systemd_run: "/usr/bin/systemd-run".into(),
+                    systemctl: "/usr/bin/systemctl".into(),
+                    expand_environment_flag,
+                    oom_continue,
+                }));
+                for unit in [
+                    unit_name(UUID_A, 1).unwrap(),
+                    tab_unit_name(UUID_A, UUID_A).unwrap(),
+                ] {
+                    let prefix = scopes.launch_prefix(&unit).await.unwrap().unwrap();
+                    let mut expected = vec![
+                        "/usr/bin/systemd-run",
+                        "--user",
+                        "--scope",
+                        "--collect",
+                        "--quiet",
+                    ];
+                    if expand_environment_flag {
+                        expected.push("--expand-environment=no");
+                    }
+                    if oom_continue {
+                        expected.push("--property=OOMPolicy=continue");
+                    }
+                    let name = format!("--unit={unit}");
+                    expected.extend([name.as_str(), "--"]);
+                    assert_eq!(prefix, expected);
+                }
+            }
+        }
     }
 
     /// A dollar sign in an argument must survive the wrapper. systemd ≥254

@@ -84294,3 +84294,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Delete shows the sandbox's origin and last known state and warns about possible use elsewhere.
   Change `uqxnwzrsxyusstlzmxmztpkwomlnuvpz`, bookmark `plan/sandbox-origin/01-outcome`,
   [#6911](https://github.com/scode/farhelm/pull/6911/changes).
+
+## memory-kill-ends-whole-session.md
+
+- Outcome: `fix code`
+- Assessment: Likely. A memory-limited test workload exhibited the behavior. The Linux launch does not request a
+  specific memory policy. Depending on the machine a single memory kill can end the group. The uncapped case was not
+  reproduced. No live reproduction during triage.
+- Decision: On 2026-12-26, for “If Linux kills a build for using too much memory, should Farhelm try to keep the agent
+  running?” the maintainer chose “Keep other programs running — Ask systemd to leave surviving programs alone after
+  Linux kills one for memory. Keep current behavior where systemd lacks this setting. Medium change.” Ask systemd to
+  leave the rest of a session or terminal tab running when Linux kills one process for lack of memory.
+- Completion criteria: Request OOMPolicy=continue for new Linux session and tab scopes where supported. Check support
+  independently of other systemd features and preserve launch behavior without it. Do not promise survival when Linux
+  kills the agent itself or the whole group. No new diagnosis required.
+- Execution: Change `oqymnktsvmwllyoztnompvytryrlunou`, bookmark `plan/linux-survivors/01-outcome`,
+  [#6910](https://github.com/scode/farhelm/pull/6910/changes).
