@@ -131,19 +131,12 @@ pub(crate) enum CheckoutDisposition {
 /// Keep the guard with the hosts it checked. If the main terminal goes
 /// silent before teardown takes its sweep root, only a guard that
 /// allowed stopping the agent can still let Delete proceed, and for a tab
-/// only one whose warning covered the tabs ([`UnreadTabs::under`]).
+/// only one whose warning covered the tabs, provided the host process
+/// is known ([`UnreadTabs::under`], R-9BG71, R-JTD92). This holds for a
+/// matched failed run as well.
 pub(crate) struct GuardedDelete {
     pub(super) guard: farhelm_proto::DeleteGuard,
     pub(super) hosts: SessionHosts,
-    /// Whether the guard's liveness probes ran and passed, so teardown must
-    /// refuse a runtime that went silent since, on the snapshot it takes its
-    /// root from (R-NNGTQ). False for a failed-run Delete whose warning
-    /// covered every tab: it asks only whether a recorded agent host can be
-    /// read, and keeps the recovery of unreadable tabs an unguarded Delete
-    /// has (R-JTD92). It still brings its checked hosts, so it is never
-    /// taken for the unconditional consent that signals an agent host
-    /// nobody could read.
-    pub(super) recheck: bool,
 }
 
 /// Whether a no-tabs Delete can go by other evidence than the main
@@ -400,14 +393,14 @@ impl Supervisor {
         // trusts confirmed containment only; an incomplete tab inventory
         // below keeps the portable sweep even without a live root.
         //
-        // Only a guarded Delete brings settled hosts. When its liveness
-        // probes ran (`GuardedDelete::recheck`), they may have passed just
-        // before the agent or a tab went silent. Check each runtime on the
-        // snapshot we take its root from (R-NNGTQ). A tab the user agreed to
-        // close may go silent in between, as long as we know what to end.
+        // Only a guarded Delete brings settled hosts. Its liveness probes
+        // may have passed just before the agent or a tab went silent.
+        // Check each runtime on the snapshot we take its root from
+        // (R-NNGTQ). A tab the user agreed to close may go silent in
+        // between, as long as we know what to end.
         let unread_tabs = match &found {
-            Some(checked) if checked.recheck => UnreadTabs::under(checked.guard),
-            Some(_) | None => UnreadTabs::End,
+            Some(checked) => UnreadTabs::under(checked.guard),
+            None => UnreadTabs::End,
         };
         // Only an unconditional Delete (and a test's direct teardown)
         // arrives without checked hosts: the one consent that covers ending a
@@ -422,7 +415,6 @@ impl Supervisor {
             Some(host) => {
                 let status = host.status();
                 if let Some(checked) = &found
-                    && checked.recheck
                     && !can_defer_main_probe(checked.guard, host)
                     && let crate::hosts::Liveness::Unavailable { reason, .. } = &status.liveness
                 {

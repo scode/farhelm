@@ -296,9 +296,11 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::a_host_agents_exit_is_recorded_
 
 While a session's host cannot be read (unattributed), nothing durable is recorded, not even a launch sentinel. An
 unsettled session is listed as unknown. Stop, Restart, prompt delivery and guarded Delete refuse, including when the
-host becomes unreadable between checking liveness and taking the kill root. Exception: a guarded Delete whose warning
-covered all tabs ends an unreadable tab host if its handle still holds the process adopted earlier, at both points
-(R-9BG71).
+host becomes unreadable between checking liveness and taking the kill root. A guarded Delete whose warning covered all
+tabs (for an ended agent or a matched failed run) makes an exception for a verified unreadable tab host. It ends the
+process the handle kept from adoption, whether the tab became unreadable before the first check or between the two. For
+a tab no runtime holds, as after a supervisor restart, it ends the verified process at the socket in the tab's launch
+record (R-9BG71, R-JTD92).
 
 An unconditional Delete may end an unreadable terminal host, or a recorded agent host that does not answer usefully,
 under R-JTD92. A direct agent host with a foreign or unreadable tag stays untouched. Every Delete refuses before
@@ -329,6 +331,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ende
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::guarded_delete_refuses_a_tab_lost_before_taking_its_root,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_covered_delete_goes_on_over_a_tab_that_stopped_answering,
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_verified_frozen_tabs,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect

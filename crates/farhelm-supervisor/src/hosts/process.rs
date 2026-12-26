@@ -502,7 +502,14 @@ async fn terminate_within(
 /// "the host"), keeps its one blocking thread until it returns, and makes
 /// every later walk or check fail at once while it is still stuck, so that
 /// retries do not strand a thread each.
-async fn verify_off_worker(host: &HostProcess, socket: &Path) -> Result<bool, TerminateError> {
+///
+/// Callers checking a candidate before teardown must supply the absolute
+/// socket path used at launch. Success here never replaces the check at
+/// signal time. The process may have exited or exec'd in between.
+pub(crate) async fn verify_off_worker(
+    host: &HostProcess,
+    socket: &Path,
+) -> Result<bool, TerminateError> {
     let (pinned, path) = (*host, socket.to_path_buf());
     match WalkGate::process()
         .run(PROCESS_SEARCH_DEADLINE, move || Ok(verify(&pinned, &path)))

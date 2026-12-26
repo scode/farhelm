@@ -86,7 +86,7 @@ use super::launch_artifacts::{
     read_launch_sentinel, sentinel_could_still_apply, stopped_before_start, sweep_launch_dir,
     wrapper_failure_detail,
 };
-use super::session_hosts::UnreadTabs;
+use super::session_hosts::{UnreadTabs, Untold};
 use super::sweep::{
     Reaped, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor, launch_scope_unit,
     reap_process_tree, stop_live_agent,
@@ -15238,11 +15238,10 @@ impl Supervisor {
     /// which has no such process, check what serves its socket now.
     /// Uncertainty about any tab or other recorded host still refuses.
     ///
-    /// A Delete whose warning covered the tabs also ends a tab whose
-    /// runtime lost its host, as long as that runtime's handle still holds
-    /// the process it adopted ([`UnreadTabs::EndAdopted`], R-9BG71). A tab
-    /// this supervisor never reached, a tab the app no longer shows and a
-    /// recorded host that does not answer still refuse.
+    /// A warning covering the tabs lets Delete end a frozen tab by the
+    /// process its runtime adopted or by the known process at its recorded
+    /// socket ([`UnreadTabs::EndKnown`], R-9BG71, R-JTD92). A tab hidden
+    /// while its adopted host may still run refuses even then.
     ///
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
@@ -15254,10 +15253,11 @@ impl Supervisor {
     /// hosts"), is one no runtime holds, which the user cannot see or
     /// reach, so it refuses nothing: the consent covers the displayed run
     /// and the user's tabs, and Delete roots and ends such a leftover run
-    /// like a leftover background job (R-9BG71, R-QNMRT). The host the session's runtime drives is judged
-    /// by the runtime's status, never by a second connection (R-K6QFQ). A
-    /// recorded host that does not answer usefully still refuses, since
-    /// whether a run lives there cannot be told (R-JTD92).
+    /// like a leftover background job (R-9BG71, R-QNMRT). The host the
+    /// session's runtime drives is judged by the runtime's status, never
+    /// by a second connection (R-K6QFQ). A recorded agent host that does
+    /// not answer usefully still refuses, since whether a run lives there
+    /// cannot be told (R-JTD92).
     ///
     /// A direct agent's host whose runtime found its tag is not the
     /// session's refuses every Delete, the unconditional one included,
@@ -15274,12 +15274,13 @@ impl Supervisor {
     /// check is needed, teardown settles the hosts itself.
     ///
     /// `Err` is usually a failed check. The exceptions refuse with a
-    /// [`RequestError`] whose message is whole, way out included, which the
-    /// caller passes on rather than wording it as a reason: a direct agent's
+    /// [`RequestError`] whose message is whole, which the caller passes on
+    /// without adding retry advice. These include a direct agent's
     /// runtime that cannot say whether the agent ended, retrying or refused
-    /// for good ([`direct_agents::unreadable_direct_delete_refusal`]), and a
+    /// for good ([`direct_agents::unreadable_direct_delete_refusal`]), a
     /// host its runtime found is not the session's
-    /// ([`direct_agents::undeletable_direct_host`]).
+    /// ([`direct_agents::undeletable_direct_host`]) and any host check a
+    /// fresh confirmation cannot change ([`Untold::Standing`]).
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
@@ -15314,41 +15315,12 @@ impl Supervisor {
                 // missing host; checking it here keeps that late request
                 // as careful as a fresh one, which the listing would now
                 // send as an ended-agent guard instead (R-9BG71).
-                // Otherwise, if the warning covered all tabs, matching
-                // the run satisfies every condition on what the user saw,
-                // and an unreadable tab is recovered as an ordinary
-                // Delete recovers it (R-JTD92). Another run of the agent
-                // still alive in a recorded host was never shown, so it
-                // refuses nothing and is ended with the session (R-9BG71).
-                // A recorded agent host that cannot be read still refuses:
-                // the hosts stay checked (`recheck: false`) rather than
-                // passing none, because teardown reads "no checked hosts"
-                // as the unconditional consent that signals such a host.
-                let require_ended = super::status::entry_terminal_missing(entry);
-                if !require_ended && !refuse_if_tabs_open {
-                    let hosts = self
-                        .session_hosts(
-                            &entry.info.id,
-                            entry.terminal.as_ref(),
-                            entry.direct.as_ref(),
-                            host_tabs::host_tabs_of(&entry.session.host_tabs),
-                            self.timeouts.delete_host_end,
-                        )
-                        .await
-                        .context("settling this session's recorded hosts")?;
-                    if let Some(unreadable) = hosts.unreadable_agent_host() {
-                        return Ok((Some(unreadable), None));
-                    }
-                    return Ok((
-                        None,
-                        Some(GuardedDelete {
-                            guard,
-                            hosts,
-                            recheck: false,
-                        }),
-                    ));
-                }
-                (require_ended, refuse_if_tabs_open)
+                // Matching the run never relaxes the tab or recorded-host
+                // checks, even when every tab was covered (R-9BG71, R-JTD92).
+                (
+                    super::status::entry_terminal_missing(entry),
+                    refuse_if_tabs_open,
+                )
             }
         };
         if require_ended && terminal_less_launch_may_be_live(entry) {
@@ -15421,47 +15393,39 @@ impl Supervisor {
             .await
             .context("settling this session's recorded hosts")?;
         let unread_tabs = UnreadTabs::under(guard);
-        if let Some(untold) = hosts.untold(unread_tabs) {
-            return Ok((Some(untold), None));
+        // Only a refusal a fresh question or a later retry can change
+        // goes back as a reason. The caller appends retry advice to it.
+        let refusal = |untold| match untold {
+            Some(Untold::Standing(why)) => Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!("{why}, so nothing was deleted."),
+            )),
+            Some(Untold::Retryable(why)) => Ok(Some(why)),
+            None => Ok(None),
+        };
+        if let Some(reason) = refusal(hosts.untold(unread_tabs))? {
+            return Ok((Some(reason), None));
         }
-        if !require_no_tabs {
-            return Ok((
-                None,
-                Some(GuardedDelete {
-                    guard,
-                    hosts,
-                    recheck: true,
-                }),
-            ));
+        if require_no_tabs {
+            if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
+                gate().await;
+            }
+            let live_tabs = hosts.live_tabs();
+            // A running tab can become unreadable after the check above.
+            // Count first, then refuse uncertainty, so it cannot escape
+            // both the earlier check and this count without renewed consent.
+            if let Some(reason) = refusal(hosts.untold(unread_tabs))? {
+                return Ok((Some(reason), None));
+            }
+            if live_tabs > 0 {
+                let tabs = if live_tabs == 1 { "tab" } else { "tabs" };
+                return Ok((
+                    Some(format!("this session has {live_tabs} terminal {tabs} open")),
+                    None,
+                ));
+            }
         }
-        if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
-            gate().await;
-        }
-        let live_tabs = hosts.live_tabs();
-        // A running tab can become unreadable after the check above. Count
-        // first, then refuse uncertainty, so it cannot escape both the
-        // earlier check and this count without renewed consent.
-        if let Some(untold) = hosts.untold(unread_tabs) {
-            return Ok((Some(untold), None));
-        }
-        Ok(match live_tabs {
-            0 => (
-                None,
-                Some(GuardedDelete {
-                    guard,
-                    hosts,
-                    recheck: true,
-                }),
-            ),
-            1 => (
-                Some("this session has 1 terminal tab open".to_string()),
-                None,
-            ),
-            n => (
-                Some(format!("this session has {n} terminal tabs open")),
-                None,
-            ),
-        })
+        Ok((None, Some(GuardedDelete { guard, hosts })))
     }
 
     /// One session's tabs, in the order they were opened: its runtimes for

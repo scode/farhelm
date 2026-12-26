@@ -123,8 +123,9 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   list), identifying each solely by its tag; agent hosts live in a directory of their own that it never scans.
 - R-9Q4QD: Host sockets live in `<state dir>/hosts`, agent host sockets in `<state dir>/agents` (each mode 0700); a
   directory there of any other shape, owner or mode, or a symlink, is refused, never repaired.
-- R-9K9QQ: A missing socket directory means no hosts; a refused directory shape fails scans and blocks every agent-host
-  contact or first-stage fence, leaving the host unavailable (never gone) until the directory passes again (detail).
+- R-9K9QQ: A missing socket directory means no hosts. A refused directory shape fails scans and blocks every agent-host
+  contact or first-stage fence, and Delete's settling of a terminal host no runtime holds, leaving the host unavailable
+  (never gone) until the directory passes again (detail).
 - R-VAAC7: Live hosts answered with a tag this build reads, and the scan's connection becomes their owning connection;
   live means attributable, not adoptable.
 - R-2BWZ4: Unavailable hosts (may run, but cannot be used or attributed) are left alone: never orphans, their sockets
@@ -388,12 +389,16 @@ socket, ending a host, and fencing a recorded first stage. A refusal leaves the 
 runtime keeps retrying and connects once the directory is private again, and cleanup obligations and launch records are
 kept.
 
+A terminal host that no runtime holds, named by a launch record or by a startup placeholder no record names, is held to
+the same check when Delete settles it, before its first stage is fenced or its socket contacted.
+
 Why: a socket others could have placed there may not be the supervisor's own, and the agent host's client cannot tell
 who listens. Reading a refusal as a gone host would show a session as exited, or drop its cleanup, while its agent may
 still run.
 
 enforced_by: test:registry/tests.rs::a_state_directory_without_hosts_has_none,
 test:registry/tests.rs::a_socket_directory_with_wrong_permissions_fails_the_scan,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_terminal_directory_blocks_every_delete_before_contact,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_agent_socket_is_found_only_in_a_private_directory,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_is_refused,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,

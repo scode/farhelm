@@ -1583,6 +1583,13 @@ retired: R-CVE73
   lists the session nor has it open, no message says so (accepted gap, decided on 2026-12-25). Sources: triage outcome
   `replace-yolo-answer-launches-changed-settings.md`, 'Fix all', and the question asked with plan
   `replies-match-session-changes`, 'Leave it unsaid'.
+- 2026-12-25 (R-9BG71): the maintainer revised the 2026-12-24 ruling on a frozen shell tab after a supervisor restart.
+  If the question covered the tabs, Delete and Replace can end one from its launch record and the verified process at
+  its socket. Restarting the agent just to delete the session would use the same evidence. The maintainer confirmed the
+  same rule for an ended agent and a matched failed run, including the refusals when the tab cannot be verified or a
+  recorded agent host is unreadable. Sources include Q1 of
+  `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md` and the planning answers for
+  `close-and-delete-frozen-shell-tabs`.
 
 ## Keyboard focus rulebook
 

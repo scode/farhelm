@@ -2,8 +2,8 @@
 kind: fixed
 ---
 
-Deleting or replacing a session whose agent has ended now also ends a shell tab that stopped responding, once you
-confirm closing its tabs. Before, the Delete was refused because of that tab.
+You can now delete or replace an ended session or a failed chat with a frozen shell tab, even after Farhelm restarts
+on the host. Once you confirm closing the tabs, Farhelm ends the frozen tab if it can verify which program belongs to it.
 
-If Farhelm restarted on the host and hasn't been able to reconnect to the tab since, the Delete is still refused. Then
-restart the agent and delete the session while it runs. Closing only the hung tab is still refused.
+Closing just the frozen tab is still refused. A damaged tab record or an unreadable record of the agent can still
+prevent deletion. Farhelm no longer suggests trying again when that won't help.

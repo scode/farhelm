@@ -953,10 +953,6 @@ consequences.
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
   reason.
 
-- [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
-  (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
-  listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.
-
 - [`automatic-update-logs-host-error-text.md`](automatic-update-logs-host-error-text.md) — `refused`
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
   forbid; no route for a sign-in answer was found (R-9AFPY).
