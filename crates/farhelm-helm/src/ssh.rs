@@ -193,6 +193,8 @@ impl SharedConnection {
     }
 }
 
+#[allow(dead_code)] // Callers opt in as they learn to strip the marker.
+pub(crate) mod startup_banner;
 pub(crate) mod tailscale;
 
 /// How ssh authenticates to a host and checks its host key, as a plain
@@ -586,6 +588,7 @@ pub(crate) fn ssh_stdio_args(
         crate::access::ConnectionPolicy::Shared(SharedConnection::Supervisor),
         access,
         &argv,
+        None,
     )
 }
 

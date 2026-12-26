@@ -2,6 +2,7 @@
 
 use crate::access::{HostAccess, ProcessCommand, RemoteRoute};
 use crate::diagnostic::CommandFailure;
+use crate::ssh::startup_banner::PreNulExcerpt;
 use crate::store::{HelmStore, HostId, HostRow};
 use anyhow::Context as _;
 use std::{
@@ -281,6 +282,7 @@ impl SystemTransport {
                         ),
                         crate::access::RemoteCommand::Argv(&argv),
                         prepared.as_ref(),
+                        None,
                     )
                     .await?;
                 if lowered.program == std::path::Path::new("ssh") {
@@ -564,27 +566,12 @@ struct ProcessChannel {
     _lifetime: Arc<ProcessLifetime>,
 }
 
-/// A wrapper can print a diagnostic on the protocol pipe and exit successfully.
-/// Stop at the first NUL, even after a banner. The frame prefix and ceiling
-/// (R-0V1J5, R-069ZK) make that the latest safe stopping point.
-/// One extra byte lets the display distinguish a full excerpt from a cut one.
+/// A failed handshake may give up the pipe before the wrapper finishes
+/// printing its diagnostic. Keep the excerpt and the handoff together.
 #[derive(Default)]
 struct DialOutput {
-    text: Vec<u8>,
+    text: PreNulExcerpt,
     remaining: Option<tokio::process::ChildStdout>,
-}
-
-impl DialOutput {
-    const LIMIT: usize = 1024 + 1;
-
-    /// Return whether more bytes could still contribute to the excerpt.
-    fn append(&mut self, bytes: &[u8]) -> bool {
-        const _: () = assert!(farhelm_proto::MAX_FRAME_LEN < 1 << 24);
-        let prefix = bytes.split(|b| *b == 0).next().unwrap_or_default();
-        self.text
-            .extend(prefix.iter().take(Self::LIMIT - self.text.len()));
-        prefix.len() == bytes.len() && self.text.len() < Self::LIMIT
-    }
 }
 
 impl Drop for ProcessChannel {
@@ -612,6 +599,7 @@ impl AsyncRead for ProcessChannel {
             let more = capture
                 .lock()
                 .expect("dial stdout")
+                .text
                 .append(&buf.filled()[start..]);
             if !more {
                 self.capture = None;
@@ -941,7 +929,7 @@ impl SshDiagnostics {
             command,
             snapshot.process_route.runs_ssh(),
             status,
-            &output.text,
+            output.text.bytes(),
         );
         Some(if snapshot.earlier_lines_omitted {
             failure.stderr_truncated()
@@ -953,7 +941,13 @@ impl SshDiagnostics {
     /// Text can cause a frame error before the child has finished writing.
     /// Give it the same settle window as EOF without classifying the exit.
     pub(crate) fn unexpected_stdout(&self) -> bool {
-        !self.output.lock().expect("dial stdout").text.is_empty()
+        !self
+            .output
+            .lock()
+            .expect("dial stdout")
+            .text
+            .bytes()
+            .is_empty()
     }
 
     /// Read only after the protocol reader relinquishes the pipe, and
@@ -964,9 +958,16 @@ impl SshDiagnostics {
         let Some(mut stdout) = self.output.lock().expect("dial stdout").remaining.take() else {
             return;
         };
-        let mut buf = [0; DialOutput::LIMIT];
+        let mut buf = [0; PreNulExcerpt::LIMIT];
         while let Ok(n) = stdout.read(&mut buf).await {
-            if n == 0 || !self.output.lock().expect("dial stdout").append(&buf[..n]) {
+            if n == 0
+                || !self
+                    .output
+                    .lock()
+                    .expect("dial stdout")
+                    .text
+                    .append(&buf[..n])
+            {
                 break;
             }
         }
@@ -1437,11 +1438,12 @@ mod tests {
     #[farhelm_testtrace::test]
     fn dial_stdout_stops_at_a_frame_or_the_excerpt_bound() {
         let mut output = DialOutput::default();
-        assert!(!output.append(&[0]));
-        assert!(output.text.is_empty());
+        assert!(!output.text.append(&[0]));
+        assert!(!output.text.append(b"frame contents"));
+        assert!(output.text.bytes().is_empty());
         let mut output = DialOutput::default();
-        assert!(!output.append(&[b'x'; 4096]));
-        assert_eq!(output.text.len(), 1025);
+        assert!(!output.text.append(&[b'x'; 4096]));
+        assert_eq!(output.text.bytes().len(), 1025);
     }
 
     /// argv belongs only in local evidence, including when the executable

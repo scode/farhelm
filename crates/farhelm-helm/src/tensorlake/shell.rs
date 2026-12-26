@@ -137,6 +137,7 @@ pub(crate) fn script_argv(
         crate::access::ConnectionPolicy::OneShot,
         &crate::ssh::SshAccess::Tensorlake(access.clone()),
         &["sh".into(), "-c".into(), script.into()],
+        None,
     )
     .map_err(|error| error.to_string())
 }

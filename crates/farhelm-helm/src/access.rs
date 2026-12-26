@@ -5,6 +5,7 @@
 //! borrow their place's supervisor master, so releasing a container connection
 //! must never close that master's other sessions.
 
+use crate::ssh::startup_banner::StdoutStartMarker;
 use crate::ssh::{SharedConnection, SshAccess, SshAccessKind, shell_quote};
 use crate::store::{HelmStore, HostId, HostKind, HostRow};
 use anyhow::Context as _;
@@ -121,6 +122,7 @@ impl BaseRoute {
         control_dir: &Path,
         connection: SharedConnection,
         payload: RemoteCommand<'_>,
+        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
         match self {
             Self::Local => {
@@ -129,6 +131,7 @@ impl BaseRoute {
                 Ok(ProcessCommand {
                     program: program.into(),
                     args: argv.collect(),
+                    marker: None,
                     scrub_environment: false,
                 })
             }
@@ -141,7 +144,12 @@ impl BaseRoute {
                     destination: destination.clone(),
                     access: *access,
                 }
-                .command(control_dir, ConnectionPolicy::Shared(connection), payload)
+                .command(
+                    control_dir,
+                    ConnectionPolicy::Shared(connection),
+                    payload,
+                    marker,
+                )
                 .await
             }
         }
@@ -218,6 +226,10 @@ impl RemoteCommand<'_> {
 pub(crate) struct ProcessCommand {
     pub(crate) program: PathBuf,
     pub(crate) args: Vec<String>,
+    /// Only the outer SSH login shell emits a marker. Use the lowered command's
+    /// marker for capture so a local route always passes stdout straight through.
+    #[allow(dead_code)] // Until the first caller opts in.
+    pub(crate) marker: Option<StdoutStartMarker>,
     scrub_environment: bool,
 }
 
@@ -318,8 +330,9 @@ impl RemoteRoute {
         control_dir: &Path,
         policy: ConnectionPolicy,
         payload: RemoteCommand<'_>,
+        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
-        self.command_with_access(control_dir, policy, payload, None)
+        self.command_with_access(control_dir, policy, payload, None, marker)
             .await
     }
 
@@ -333,6 +346,7 @@ impl RemoteRoute {
         policy: ConnectionPolicy,
         payload: RemoteCommand<'_>,
         prepared: Option<&SshAccess>,
+        marker: Option<&StdoutStartMarker>,
     ) -> anyhow::Result<ProcessCommand> {
         match self {
             Self::Ssh {
@@ -355,6 +369,7 @@ impl RemoteRoute {
                 };
                 Ok(ProcessCommand {
                     program: "ssh".into(),
+                    marker: marker.cloned(),
                     scrub_environment: false,
                     args: ssh_command_args(
                         destination,
@@ -362,6 +377,7 @@ impl RemoteRoute {
                         policy,
                         access,
                         &payload.argv(),
+                        marker,
                     )?,
                 })
             }
@@ -384,6 +400,7 @@ impl RemoteRoute {
                 match via {
                     BaseRoute::Local => Ok(ProcessCommand {
                         program: podman.clone(),
+                        marker: None,
                         args: argv,
                         scrub_environment: true,
                     }),
@@ -410,12 +427,14 @@ impl RemoteRoute {
                             ConnectionPolicy::Shared(SharedConnection::Supervisor),
                             &access,
                             &remote,
+                            marker,
                         )?;
                         // A quiet user config must not hide a refused mux
                         // session before a failed noninteractive fallback.
                         args.splice(0..0, ["-o".into(), "LogLevel=ERROR".into()]);
                         Ok(ProcessCommand {
                             program: "ssh".into(),
+                            marker: marker.cloned(),
                             args,
                             scrub_environment: true,
                         })
@@ -435,6 +454,7 @@ pub(crate) fn ssh_command_args(
     policy: ConnectionPolicy,
     access: &SshAccess,
     argv: &[String],
+    marker: Option<&StdoutStartMarker>,
 ) -> anyhow::Result<Vec<String>> {
     let mut args = match policy {
         ConnectionPolicy::Shared(connection) => {
@@ -451,7 +471,11 @@ pub(crate) fn ssh_command_args(
             crate::ssh::ssh_oneshot_args(destination, &options)
         }
     };
-    args.push(quote_argv(argv));
+    let mut command = quote_argv(argv);
+    if let Some(marker) = marker {
+        command.insert_str(0, &marker.command_prefix());
+    }
+    args.push(command);
     Ok(args)
 }
 
@@ -686,6 +710,63 @@ mod tests {
         }
     }
 
+    /// Only the SSH login shell can emit the marker. Waiting for it on a
+    /// local pipe would hide the whole reply. Putting it inside the container
+    /// would hide errors from Podman itself.
+    #[farhelm_testtrace::test]
+    async fn only_ssh_routes_mark_the_outer_command() {
+        let marker = StdoutStartMarker::new();
+        let dir = Path::new("/state");
+        let connection = SharedConnection::Supervisor;
+        let policy = ConnectionPolicy::Shared(connection);
+        let script = "printf '%s' \"$HOME\"";
+        let place = BaseRoute::Ssh {
+            destination: "place.example".into(),
+            access: SshAccessKind::UserConfig,
+            name: PlaceName::new("Place box"),
+        };
+        for via in [BaseRoute::Local, place] {
+            let direct = via
+                .command(
+                    dir,
+                    connection,
+                    RemoteCommand::Script(script),
+                    Some(&marker),
+                )
+                .await
+                .unwrap();
+            let nested = container_route(via.clone())
+                .command(dir, policy, RemoteCommand::Script(script), Some(&marker))
+                .await
+                .unwrap();
+            match via {
+                BaseRoute::Local => {
+                    assert!(direct.marker.is_none());
+                    assert_eq!(direct.program, Path::new("sh"));
+                    assert_eq!(direct.args, ["-c", script]);
+                    assert!(nested.marker.is_none());
+                    assert_eq!(nested.args.last().unwrap(), script);
+                }
+                BaseRoute::Ssh { .. } => {
+                    for command in [&direct, &nested] {
+                        assert_eq!(
+                            command.marker.as_ref().unwrap().expected(),
+                            marker.expected()
+                        );
+                        let [.., terminator, destination, remote] = command.args.as_slice() else {
+                            panic!("expected one remote command after the destination");
+                        };
+                        assert_eq!(terminator, "--");
+                        assert_eq!(destination, "place.example");
+                        let argv = remote.strip_prefix(&marker.command_prefix()).unwrap();
+                        assert!(!argv.contains("farhelm-stdout-start-v1"));
+                        assert_eq!(shell_words::split(argv).unwrap().last().unwrap(), script);
+                    }
+                }
+            }
+        }
+    }
+
     /// SSH must reconstruct exactly the same Podman argv the local route
     /// executes. The inner script survives its own shell layer unchanged.
     #[farhelm_testtrace::test]
@@ -696,6 +777,7 @@ mod tests {
                 Path::new("/state"),
                 ConnectionPolicy::Shared(SharedConnection::Provisioning),
                 RemoteCommand::Script(script),
+                None,
             )
             .await
             .unwrap();
@@ -733,6 +815,7 @@ mod tests {
             Path::new("/state"),
             ConnectionPolicy::OneShot,
             RemoteCommand::Script(script),
+            None,
         )
         .await
         .unwrap();
@@ -775,6 +858,7 @@ mod tests {
                 Path::new("/state"),
                 ConnectionPolicy::OneShot,
                 RemoteCommand::Argv(&argv),
+                None,
             )
             .await
             .unwrap();
