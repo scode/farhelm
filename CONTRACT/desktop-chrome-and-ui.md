@@ -125,6 +125,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   match starts selected, and a held Enter picks nothing, here or in the template list.
 - R-N0X7F: Opening a session hidden by the host choice or status filter resets both to All once the open is accepted; a
   refused pick or a visible pick leaves them.
+- R-WEFH2: Picking a session that the helm's pushed listing proves gone opens nothing: the quick switcher stays open,
+  says "That session is no longer available" and drops the row (accepted gap in detail).
 - R-3Q5QY: Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus.
 - R-ZRXNE: The empty quick switcher field shows search and naming examples, and the navigation keys stay visible below
   the results.
@@ -582,6 +584,18 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_held_ent
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_the_filters_hide_resets_both_and_a_shown_pick_keeps_them,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_leaves_the_hosts_panel_and_a_refused_widening_keeps_both_choices
+
+### R-WEFH2: Picking a session that is gone
+
+The open session and the sidebar's filters stay as they are (R-N0X7F). Only a complete, unfiltered listing counts as
+proof here; R-269TH's exception for the open session is not used. Accepted gap: under a filter, past the listing cap or
+after a failed read, the pick goes ahead, so the switcher closes, the filters may reset, and another session may end up
+open.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_of_a_deleted_session_stays_open_and_drops_its_row,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::dropping_a_gone_session_keeps_the_highlight_off_other_rows,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_filtered_listing_does_not_refuse_a_pick
 
 ### R-3Q5QY: Closing the switcher
 

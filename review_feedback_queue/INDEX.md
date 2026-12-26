@@ -1868,10 +1868,6 @@ consequences.
   quick switcher (`session_list/quick_switcher.rs:1587`), Rename (`rename.rs:708`) and the restart wait line
   (`outcome.rs:377`) show an environment's internal resource name instead of '\<recipe> sandbox' (`R-9V9W1`, `R-G5AX6`).
 
-- [`switcher-pick-of-gone-session-is-silent.md`](switcher-pick-of-gone-session-is-silent.md) — `pick`
-  (`session_list/quick_switcher.rs:817`) never checks that the session still exists, so picking a deleted one closes the
-  switcher, reopens the previous session with no message and can reset the sidebar filters (`R-0GZCQ`).
-
 - [`rail-toggle-saves-opposite-of-label.md`](rail-toggle-saves-opposite-of-label.md) — The rail's Expand/Collapse
   handler (`host_rail/expansion.rs:113`) negates the live state at the press instead of using the drawn label, so it can
   save the opposite (`R-DT3YT`; `R-5NHH8` and `R-NX2GG` may accept it).

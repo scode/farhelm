@@ -1292,6 +1292,186 @@ fn a_pick_the_filters_hide_resets_both_and_a_shown_pick_keeps_them(cx: &mut Test
     }
 }
 
+/// R-WEFH2. The switcher searches a listing read when it opened, so it can offer a session deleted since. A pick of one
+/// used to close the switcher and open nothing: the list then selected some other session, and any filters were reset.
+///
+/// Specified, with a open and the switcher listing a, b and c: after b's deletion is pushed, the rows stay as they are
+/// until b is picked, by Enter and by a click alike. The pick keeps the switcher with its text, says "That session is
+/// no longer available", drops b's row and counts one session less; a stays open and no session query is sent. An edit
+/// clears the words. The next Enter opens the row that is highlighted then, c.
+#[gpui::test]
+fn a_pick_of_a_deleted_session_stays_open_and_drops_its_row(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    for clicked in [false, true] {
+        let case = if clicked { "click" } else { "Enter" };
+        main.helm.push(change(
+            listing(
+                &["a", "b", "c"],
+                &[session("a"), session("b"), session("c")],
+            )
+            .meta,
+            &[session("b")],
+            &[],
+        ));
+        settle(main.cx);
+        let read = main.open_switcher();
+        main.answer(read, &[session("a"), session("b"), session("c")], false);
+        let count = |cx: &mut VisualTestContext| -> Vec<String> {
+            texts_within(&frame(cx), "quick-switcher-heading")
+                .into_iter()
+                .map(|text| text.text.to_string())
+                .filter(|text| text.contains("every host"))
+                .collect()
+        };
+        assert_eq!(count(main.cx), ["3 · every host"], "{case}");
+        main.helm.push(change(
+            listing(&["a", "c"], &[session("a"), session("c")]).meta,
+            &[],
+            &["b"],
+        ));
+        settle(main.cx);
+        assert_eq!(
+            listed(main.cx).0,
+            ["a", "b", "c"],
+            "{case}: the switcher's listing does not follow pushes"
+        );
+        main.accept_commands();
+        if clicked {
+            click(main.cx, "quick-switcher-row-b");
+        } else {
+            keys(main.cx, "down enter");
+        }
+        assert!(switcher_drawn(main.cx), "{case}: the switcher stayed");
+        assert_eq!(
+            refusal(main.cx).as_deref(),
+            Some("That session is no longer available"),
+            "{case}"
+        );
+        assert_eq!(drawn_rows(&frame(main.cx)), ["a", "c"], "{case}");
+        assert_eq!(count(main.cx), ["2 · every host"], "{case}");
+        assert_eq!(selected(main.cx).as_deref(), Some("a"), "{case}");
+        assert!(
+            main.accept_commands().is_empty(),
+            "{case}: the filters were not touched"
+        );
+        type_query(main.cx, "c");
+        assert_eq!(refusal(main.cx), None, "{case}: an edit clears the words");
+        if clicked {
+            keys(main.cx, "backspace enter");
+            assert_eq!(selected(main.cx).as_deref(), Some("a"), "{case}");
+        } else {
+            keys(main.cx, "escape");
+        }
+        assert!(!switcher_drawn(main.cx), "{case}: closed");
+    }
+
+    // The next pick after a refused one: the highlight is on the row that moved up, and Enter opens that one.
+    main.helm.push(change(
+        listing(
+            &["a", "b", "c"],
+            &[session("a"), session("b"), session("c")],
+        )
+        .meta,
+        &[session("b")],
+        &[],
+    ));
+    let read = main.open_switcher();
+    main.answer(read, &[session("a"), session("b"), session("c")], false);
+    main.helm.push(change(
+        listing(&["a", "c"], &[session("a"), session("c")]).meta,
+        &[],
+        &["b"],
+    ));
+    settle(main.cx);
+    keys(main.cx, "down enter");
+    assert_eq!(listed(main.cx).1.as_deref(), Some("c"));
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx));
+    assert_eq!(selected(main.cx).as_deref(), Some("c"));
+}
+
+/// R-WEFH2. Dropping a row moves the rows below it, and the highlight is a place, so without care the next Enter would
+/// open another session than the highlighted one, or start a template through the Quick launch row. Specified, with b
+/// deleted since the switcher read its listing:
+///
+/// - listed last and highlighted, b is picked by Enter: the row above it, c, is highlighted, not Quick launch;
+/// - listed between a and c, with c highlighted, b is clicked: c stays highlighted and Enter opens it.
+///
+/// The refused pick also leaves the Hosts panel shown, which an accepted one closes (R-84SW3).
+#[gpui::test]
+fn dropping_a_gone_session_keeps_the_highlight_off_other_rows(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.helm.push(change(
+        listing(&["a", "c"], &[session("a"), session("c")]).meta,
+        &[],
+        &["b"],
+    ));
+    settle(main.cx);
+    click(main.cx, "hosts-panel-toggle");
+    let read = main.open_switcher();
+    main.answer(read, &[session("a"), session("c"), session("b")], false);
+    keys(main.cx, "down down");
+    assert_eq!(
+        listed(main.cx).1.as_deref(),
+        Some("b"),
+        "the premise: the last match is highlighted"
+    );
+    keys(main.cx, "enter");
+    assert_eq!(
+        listed(main.cx),
+        (vec!["a".into(), "c".into()], Some("c".into()))
+    );
+    assert!(
+        node(&frame(main.cx), "hosts-panel").is_some(),
+        "the refused pick left the Hosts panel"
+    );
+    keys(main.cx, "escape");
+
+    let read = main.open_switcher();
+    main.answer(read, &[session("a"), session("b"), session("c")], false);
+    keys(main.cx, "down down");
+    assert_eq!(
+        listed(main.cx).1.as_deref(),
+        Some("c"),
+        "the premise: the row below b is highlighted"
+    );
+    click(main.cx, "quick-switcher-row-b");
+    assert_eq!(
+        listed(main.cx),
+        (vec!["a".into(), "c".into()], Some("c".into()))
+    );
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx));
+    assert_eq!(selected(main.cx).as_deref(), Some("c"));
+}
+
+/// R-WEFH2's accepted gap. A filtered listing leaves out sessions that exist, so a row's absence from it is no proof,
+/// and refusing on it would keep the user from every session the filters hide. Specified: with host 2 and Idle chosen
+/// and c, which they hide, deleted, a pick of c goes ahead as for any hidden session: the switcher closes, and the
+/// query for every session is sent.
+#[gpui::test]
+fn a_filtered_listing_does_not_refuse_a_pick(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, filtered_fleet());
+    main.filter_to_idle_on_host_2();
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[
+            session("a").host(2),
+            session("b").host(2).status(json!({ "state": "idle" })),
+            session("c").host(3).status(json!({ "state": "idle" })),
+        ],
+        false,
+    );
+    main.helm
+        .push(change(carrying(filtered(&["b"], 2, 1), "a"), &[], &[]));
+    settle(main.cx);
+    type_query(main.cx, "c");
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx), "the pick went ahead");
+    assert_eq!(main.accept_commands(), [json!({ "selected": "c" })]);
+}
+
 /// R-269TH lets the open session's absence from a filtered listing mean it was deleted, but only once the helm has
 /// answered a query naming it (decided by the maintainer on 2026-11-15). Until then a pick the filters hide has no row,
 /// so a rule built on absence alone would undo the pick at once and open another session in its place. Specified, with
@@ -1392,9 +1572,9 @@ fn restore_a_hidden_picks_tab(cx: &mut TestAppContext, moved_on: bool) {
     assert!(terminal_focused(main.cx));
 }
 
-/// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick". A pick is never
-/// refused in this app (as at the reference commit), so the refused pick R-N0X7F mentions has no case; what can be
-/// refused is the query that widens the list, and then both choices must come back, as for any refused query.
+/// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick". The pick here is
+/// accepted; one of a session proven gone is refused in the switcher and never reaches the filters (R-WEFH2). What is
+/// refused here is the query that widens the list, and then both choices must come back, as for any refused query.
 /// Specified: with a open, host 2 and Idle chosen and answered and the Hosts panel shown, picking c (hidden by its
 /// host) opens c, shows Sessions again and sends `{"selected": "c"}`; when the helm refuses it, host 2 and Idle are
 /// chosen again, and the query is sent once more as host 2 and Idle naming c, since the helm still serves the query
