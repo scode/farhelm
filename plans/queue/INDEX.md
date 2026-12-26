@@ -64,4 +64,4 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `chat-restart-missing-folder-test.md` — Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
 - [complete] `mac-dictation-activation-modifiers.md` — Ignore modifiers held on Mac activation until released and pressed again for dictation.
 - [pending] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
-- [in-flight f4ce44] `delete-empty-tensorlake-without-key.md` — Let Delete remove a failed Tensorlake entry without a key when no sandbox ID or creation request is recorded, and warn about possible leftovers.
+- [complete] `delete-empty-tensorlake-without-key.md` — Let Delete remove a failed Tensorlake entry without a key when no sandbox ID or creation request is recorded, and warn about possible leftovers.
