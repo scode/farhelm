@@ -4529,8 +4529,10 @@ impl LateReport {
     /// Why `action` did not succeed, in the words a timely reply would have
     /// used, or `None` where the user has nothing to learn: a Delete of a
     /// session that no longer exists has nothing left to delete (R-068V0). A
-    /// Replace whose original is gone did not do what was asked, so it reports
-    /// that like any other failure.
+    /// Replace that no longer finds its original when it reads the host, before
+    /// the create, started nothing, so it reports that like any other failure. An
+    /// original gone by the time of its removal never gets here, since that
+    /// Replace succeeded (R-WBB7X).
     fn problem(
         key: store::SessionKey,
         session_title: String,
@@ -5237,9 +5239,9 @@ pub(crate) struct ReplaceWith {
 /// If the create SUCCEEDS and the delete then fails, the reply names both
 /// ids either way, but what it CLAIMS about the source depends on whether
 /// the delete's own failure is a definite answer or not. An explicit
-/// supervisor refusal, or a delete that never left this process at all
-/// (`SupervisorTransportError::NotSent`), is definite: the source was not
-/// removed, and the reply says both sessions still exist. A delete that
+/// supervisor refusal other than not-found, or a delete that never left this
+/// process at all (`SupervisorTransportError::NotSent`), is definite: the source
+/// was not removed, and the reply says both sessions still exist. A delete that
 /// reached the wire and then lost its answer (`SentUnanswered`, or any
 /// other post-send ending this client cannot interpret) is NOT definite —
 /// the supervisor may have completed it — so the reply says only that the
@@ -5248,6 +5250,13 @@ pub(crate) struct ReplaceWith {
 /// rolls the create back (that would kill an agent the user just asked
 /// for) or claims success (that would hide a session, or an uncertainty,
 /// the user needs to see).
+///
+/// The supervisor's own not-found answer to the delete is no failure. The
+/// source went by another route while the replacement started, so nothing is
+/// left to remove (R-WBB7X). The replacement still gets the group, pin and mute
+/// that the source had when Replace began, although the other Delete cleared
+/// them (R-GBQAC). A source that the host no longer lists when Replace reads it,
+/// before the create, is a failure: that Replace creates nothing and says why.
 ///
 /// ## One connection for the whole operation
 ///
@@ -5431,6 +5440,14 @@ async fn replace_session_inner(
         &claim,
         with.as_ref().and_then(|with| with.expected_incarnation),
     )?;
+    // Before the live read, which then proves that no Delete had cleared any of
+    // it yet. A Delete that is still running on the host is common enough here:
+    // the create below waits for it, and then finds the group, pin and mute gone.
+    let viewer_state = state
+        .store
+        .original_state(key)
+        .await
+        .context("could not read the original's group, pin and mute, so nothing was started")?;
     // Read LIVE from the owning host, exactly as `clone_for_agent` does and
     // for the same reason: the helm's cache is for the stale list, not a
     // serving layer, and a replace built from a cached row could copy a
@@ -5609,7 +5626,13 @@ async fn replace_session_inner(
             ),
         )
     })?;
-    finish_replacement(state, &claim, &client, id, created, guard, bulk).await
+    let original = Original {
+        id,
+        viewer_state,
+        guard,
+        bulk,
+    };
+    finish_replacement(state, &claim, &client, original, created).await
 }
 
 /// A replacement must leave a different session alive. Run this check through
@@ -5649,18 +5672,34 @@ pub(crate) struct ReplacementExists {
     original_unknown: bool,
 }
 
+/// The session that Replace removes once its replacement runs.
+struct Original<'a> {
+    id: &'a str,
+    /// Read before the host confirmed that it had the session, for the case that
+    /// another Delete takes the session before the copy.
+    viewer_state: store::OriginalState,
+    /// What the user agreed to lose with the removal.
+    guard: farhelm_proto::DeleteGuard,
+    /// The removal belongs to a bulk Replace.
+    bulk: bool,
+}
+
 /// Replace's delete half: remove the source only after its replacement has
 /// passed acceptance, carrying the source's viewer state over first, and
 /// report a failed removal as definite or ambiguous (see
-/// [`do_replace_session`]'s doc for the two shapes).
+/// [`do_replace_session`]'s doc for the two shapes). A source that the
+/// supervisor no longer has counts as removed.
 async fn finish_replacement(
     state: &AppState,
     claim: &manager::SessionClaim,
     client: &SupervisorClient,
-    id: &str,
+    Original {
+        id,
+        viewer_state,
+        guard,
+        bulk,
+    }: Original<'_>,
     created: farhelm_proto::SessionInfo,
-    guard: farhelm_proto::DeleteGuard,
-    bulk: bool,
 ) -> anyhow::Result<Replaced> {
     // As for the user's ordinary delete: requests the source has waiting for
     // the user, on their way to a card, or waiting for an environment launch,
@@ -5673,9 +5712,21 @@ async fn finish_replacement(
         let _session_mutation = state.tunnels.mutation.lock().await;
         let source = store::SessionKey::new(claim.host, id);
         let deleting = state.approvals.deny_session(&source, LaunchWaits::End);
+        // The store judges by its own list whether the original is gone. The
+        // sessions of a host without an identity are only in memory.
+        let live = state
+            .manager
+            .status(claim.host)
+            .and_then(|status| status.live_sessions);
+        let before = if live.is_some_and(|live| live.iter().any(|info| info.id == id)) {
+            store::OriginalState::default()
+        } else {
+            viewer_state
+        };
         if state.store.inherit_viewer_state(
             &source,
             &store::SessionKey::new(claim.host, &created.id),
+            before,
         ).await.with_context(|| ReplacementExists {
             message: format!("created replacement session {} but could not copy the original's group, pin or mute; the original {id} was not removed", created.id),
             original_unknown: false,
@@ -5699,17 +5750,19 @@ async fn finish_replacement(
             }
             outcome.notice
         }
-        // In a disposable environment the user's own Delete of the source can
-        // land between Replace's create and this removal: the replacement
-        // was counted there, so that Delete removed only the source
-        // (R-SQ92G). The source is gone and the replacement lives,
-        // which is what Replace set out to do.
+        // Something else, such as a Delete that an agent asked for, can remove the
+        // source between Replace's create and this removal. The source is gone
+        // and the replacement lives, which is what Replace set out to do. In a
+        // disposable environment such a Delete leaves the replacement alone,
+        // because the environment already counted it (R-SQ92G).
+        //
+        // The supervisor's word is enough here (R-R73TB): it answers an ordinary
+        // Delete with not-found only when it has no such session (R-YNYEV). A
+        // not-found that the helm made up itself would say nothing about the
+        // host, so only the supervisor's own reply counts.
         Err(delete_error)
             if crate::error_kind_is_a_supervisor_reply(&delete_error)
-                && crate::error_kind(&delete_error) == ErrorKind::NotFound
-                && crate::hosts::registry_row(state, claim.host)
-                    .await
-                    .is_ok_and(|row| row.is_session_owned()) =>
+                && crate::error_kind(&delete_error) == ErrorKind::NotFound =>
         {
             None
         }
@@ -5717,8 +5770,9 @@ async fn finish_replacement(
             // Two shapes of failure here, and they earn different words because
             // they answer a different question: did the delete happen?
             //
-            // An EXPLICIT refusal — the supervisor received `DeleteSession` and
-            // answered with its own `ControlMsg::Error` (`SupervisorError`), or
+            // An EXPLICIT refusal other than the not-found above — the
+            // supervisor received `DeleteSession` and answered with its own
+            // `ControlMsg::Error` (`SupervisorError`), or
             // the request never reached the wire at all
             // (`SupervisorTransportError::NotSent`) — is a DEFINITE answer: the
             // original was not removed, full stop, and "both sessions still

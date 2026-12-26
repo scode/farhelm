@@ -82702,3 +82702,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: Fixed as decided. Change `mqpxsqptmwut`, bookmark `plan/replies-match-session-changes/01-escaped-logs`,
   [#6712](https://github.com/scode/farhelm/pull/6712/changes).
+
+## replace-says-deleted-source-still-exists.md
+
+- Outcome: `fix spec+code`
+- Assessment: A user replaces a session, and the original disappears by another route before Farhelm removes it. Farhelm
+  says that both sessions still exist, although only the new one does. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/farhelm-helm/src/sessions.rs ~5325-5385 (finish_replacement) treats a
+  not-found answer as success only for sandbox-owned hosts (R-SQ92G, R-JA8WQ); elsewhere it reports that both sessions
+  still exist. The supervisor answers not-found exactly when the session is absent
+  (crates/farhelm-supervisor/src/service/handlers.rs ~1405-1416). R-WBB7X says a refused delete leaves both, which is
+  untrue for this refusal, so the code follows the rule and the rule needs changing too. Not verified: Not executed.
+  Bucket: `other`. 'other' fits: a wrong message, nothing lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-WBB7X.
+- Completion criteria: Treat not-found on the original's removal as success on every host, and add that exception to the
+  rule. About 40 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `yyzoxwsyltzv`, bookmark
+  `plan/replies-match-session-changes/02-replace-source-gone`,
+  [#6713](https://github.com/scode/farhelm/pull/6713/changes).

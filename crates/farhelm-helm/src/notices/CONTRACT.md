@@ -184,9 +184,9 @@ a whole-environment Delete follows R-3575J. A failed or unconfirmed one names th
 unconfirmed when the request was sent, or may have been, and no usable answer came. It never hides a later cleanup
 notice. A newer one for the same session and action replaces it as a new row, so that marking the old one read cannot
 hide the new one (as in R-809DX). A late Delete's answer that the session no longer exists adds nothing; a Replace that
-fails because its source is gone is saved like any other failure. A timely client reply, a failure included, carries its
-own text and adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely
-(R-3SVK0).
+fails because its source was already gone before the replacement was created is saved like any other failure (one gone
+by the time it is removed is no failure: R-WBB7X). A timely client reply, a failure included, carries its own text and
+adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely (R-3SVK0).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
@@ -196,7 +196,10 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_timely_delete_or_replace_failu
 test:crates/farhelm-helm/src/sessions_tests.rs::only_a_request_that_may_have_been_acted_on_is_unconfirmed,
 test:crates/farhelm-helm/src/agent_requests.rs::a_late_environment_delete_that_does_not_succeed_says_why_in_the_bell,
 test:crates/farhelm-helm/src/notices.rs::a_mark_for_an_older_late_failure_leaves_a_newer_one_unread,
-test:crates/farhelm-helm/src/notices.rs::late_problems_and_cleanup_notices_never_hide_each_other, review
+test:crates/farhelm-helm/src/notices.rs::late_problems_and_cleanup_notices_never_hide_each_other,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_replace_of_a_session_gone_by_its_removal_adds_nothing_to_the_feed,
+review
 
 ### R-T383X: Read resolves a late Delete's notice
 

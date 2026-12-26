@@ -1391,10 +1391,6 @@ consequences.
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
 
-- [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
-  `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
-  says 'both sessions still exist', though the source is gone (`R-WBB7X`).
-
 - [`late-stop-drops-unclosed-tab-notice.md`](late-stop-drops-unclosed-tab-notice.md) — `log_late_failure`
   (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could
   not close; it is neither shown nor logged (`R-PHXYW`).

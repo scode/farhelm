@@ -20,8 +20,8 @@ one-time initial prompt, open saved files, clean up staged downloads and keep tu
 - R-QT4W7: Replace reads the source live, copies its launch via `mode_from_source` and uses one `(claim, client)` for
   create and delete. For a direct Error whose agent is not shown ended, the live read must confirm the displayed failed
   run before creation, including on a YOLO answer. The same guard goes to the source Delete.
-- R-JA8WQ: In a session-owned environment, Replace accepts the supervisor's `NotFound` on source removal and reports
-  `Sealed` on create as “being deleted”.
+- R-JA8WQ: Replace accepts the supervisor's `NotFound` on source removal (on every host, R-WBB7X) and, in a
+  session-owned environment, reports `Sealed` on create as “being deleted”.
 - R-D3VHJ: UI and agent deletes share the helm's approval denial, teardown and best-effort local cleanup; Replace shares
   the successful local cleanup after inheriting its pin.
 - R-2MM5W: The initial prompt travels beside the reusable launch through `CreateExtras` and `CreateSession` to the
