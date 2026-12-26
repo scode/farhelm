@@ -46,7 +46,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 3d3dfb] `confirm-old-template.md` — Confirm irreversible template deletion.
 - [in-flight 8ff0c9] `confirm-tensorlake-key.md` — Confirm clearing a saved Tensorlake key.
 - [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
-- [pending] `import-losses.md` — Explain what importing settings replaces.
+- [in-flight b87490] `import-losses.md` — Explain what importing settings replaces.
 - [pending] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
 - [pending] `confirm-takeover.md` — Explain credential removal before Take over.
 - [pending] `forget-host.md` — Explain what removing a host forgets.
