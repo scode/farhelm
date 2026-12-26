@@ -15,9 +15,11 @@ bulk bar and marks in the session-list part.
 
 **What consent covers**
 
-- R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
-  authorizes only the state the screen showed (exceptions: R-7KJS4, R-A4QZ1, R-M5PQW, verified unreachable leftover
-  agent runs on Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
+- R-MSEN9: Deleting a session, including through Replace, covers its temporary prompt attachments without a separate
+  warning or recovery promise (R-A24HN). A destructive confirmation otherwise authorizes only what the prompt on screen
+  at the click said, and a skipped prompt authorizes only the state the screen showed. Both have exceptions (R-7KJS4,
+  R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on Delete or Replace, R-9BG71, and accepted same-text
+  failed-run re-arming in R-G7ACS and R-2PHC8).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
@@ -104,10 +106,15 @@ where a directly integrated agent fails again with the same words on screen: one
 covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop, Delete,
 and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When Skip
 session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
-(R-9BG71). The exceptions are a terminal tab opened too late to be counted where others were shown (R-7KJS4), leftover
-background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after the session read as ended
-(`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent runs (earlier or half-started runs, or
-a run whose runtime was lost, not held by the displayed session) stopped by Delete or Replace (R-9BG71).
+(R-9BG71). The exceptions are temporary prompt attachments removed with their session (R-A24HN), a terminal tab opened
+too late to be counted where others were shown (R-7KJS4), leftover background jobs after the main program exited
+(R-A4QZ1), processes that ignored hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and
+verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime was lost, not held by the
+displayed session) stopped by Delete or Replace (R-9BG71).
+
+A promise to keep checkout files covers the checkout. The session's prompt attachments are temporary copies (R-80P3Q),
+so Delete and Replace need no separate warning or recovery offer for them. Undelivered recordings keep their separate
+protection (R-3J7J9).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,

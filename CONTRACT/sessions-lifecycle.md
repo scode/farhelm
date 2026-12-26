@@ -116,7 +116,7 @@ the environments-sandbox-sessions and environments-containers parts.
 **Replace**
 
 - R-FHFW5: Replace creates a new session (new id, fresh conversation) with the same host, directory and title, then
-  deletes the source.
+  deletes the source, including its temporary prompt attachments (R-A24HN).
 - R-QK6P5: Replace copies the stored launch exactly; on a YOLO question, "Replace as guarded instead" recompiles it; a
   command launch reruns its saved start command.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
@@ -532,7 +532,8 @@ enforced_by: review
 
 ### R-FHFW5: What Replace does
 
-Restart, by contrast, keeps the existing session's id and conversation.
+The source session owns its copies of files, pasted text, images and audio, including dictation. They live outside the
+checkout (R-3N6VC). Stop and Restart keep those copies. Restart keeps the session's id and conversation too.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old
