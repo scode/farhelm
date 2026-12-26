@@ -30,7 +30,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [in-flight fe9047] `grant-reach.md` — Explain where Always allow applies.
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
-- [pending] `settings-consent.md` — Keep explanations separate from consent.
+- [in-flight 3b6db2] `settings-consent.md` — Keep explanations separate from consent.
 - [pending] `interrupt-jobs.md` — Explain which commands Stop can end.
 - [pending] `suspend-limits.md` — Explain what survives a host reboot.
 - [pending] `restart-jobs.md` — Explain which jobs Restart can end.
