@@ -669,9 +669,8 @@ items appears, goes, is renamed, changes places or changes the text under its na
 chooses none of its items. A session or group menu also closes when the title and status above the items take more or
 fewer lines, which moves the items; a host's menu keeps the header it opened with, so the header moves nothing. An item
 that only becomes available or unavailable does not close the menu, unless that changes its text: a longer or shorter
-reason moves the items below. Known gap: the destinations in a session or group menu's Move to group submenu can still
-shift while it is open. Why: the user's click could otherwise land on Delete where Stop was, or on Remove where a host's
-Settings was.
+reason moves the items below. Why: the user's click could otherwise land on Delete where Stop was, or on Remove where a
+host's Settings was.
 
 Two more things close a question the user has not answered. An anchored question closes when its anchor (the control it
 hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes

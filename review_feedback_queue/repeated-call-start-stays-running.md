@@ -21,7 +21,9 @@ itself: a permission request about a step the conversation hasn't seen starts th
 agent then announces the step under the same ID, that is a repeat.
 
 Verify by applying two starts and one finish with the same ID and reading the rows. Fix: let a repeated start amend the
-first row, or hide the earlier copy.
+first row (or hide the earlier copy) and preserve the step's original `ToolKind` when the repeat omits its kind (keeping
+its icon, specific verb label, work-group summary count, and `"exit unknown"` cue on completed commands, including
+across reconnects; per 2026-12-25 council decision on `direct-approvals-show-the-action` Q4).
 
 Suggested bucket: `other`. Confidence: confirmed for the drawing. The unverified premise is that Antigravity sends
 either sequence; one recorded protocol stream around a permission request would settle it.

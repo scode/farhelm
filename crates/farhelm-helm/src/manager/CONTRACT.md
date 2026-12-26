@@ -77,7 +77,9 @@ module promises on top of that product rule.
   when the stored choice changes.
 - R-YBD2Z: The hosts listing carries both appearance choices, and every surface draws them from the pushed store, so a
   change redraws session rows without another read.
-- R-10W5P: Host registry commits survive a process crash but may be lost on an OS crash or power loss (known gap).
+- R-10W5P: Ordinary host registry commits survive a process crash but may be lost on an OS crash or power loss (known
+  gap); host removals, withdrawn permissions and other trust-revoking writes commit at FULL to survive power loss
+  (R-7D4YH).
 
 **Host management verbs**
 
@@ -243,7 +245,9 @@ enforced_by: review
 
 ### R-10W5P: Host registry durability
 
-Ordinary helm commits run in SQLite WAL mode with the NORMAL synchronous level.
+Ordinary helm commits run in SQLite WAL mode with the NORMAL synchronous level; host removals, withdrawn permissions and
+the other trust-revoking writes listed in `crates/farhelm-helm/src/store/CONTRACT.md` (R-7D4YH) commit at FULL so they
+survive an OS crash or power loss.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_ownership_and_preserves_the_cli_exception
 

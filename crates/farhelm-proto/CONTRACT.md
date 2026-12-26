@@ -575,10 +575,12 @@ The supervisor checks the marked session is still eligible at dispatch. Before e
 conversation reports and refuses a resumable or unverifiable source. A directly integrated agent's session listed as
 Error only for a recorded launch error, while its run is still going and hasn't failed, is unverifiable: the agent can
 still name a conversation. It is refused even where the Delete guard allows stopping that run (R-9BG71). So is one whose
-host ended before Farhelm had read the output it knew was there. Before creation the Delete guard must still match (a
-run check whose run has since ended still matches, R-399SH). After creation the original guard limits what Delete can
-stop. A tab closing in the meantime need not leave two sessions. The hello excludes older peers (R-BHMV9) because one
-ignoring these fields could erase a resumable session.
+host ended before Farhelm had read the output it knew was there. Accepted gap (R-XJFA6): a chat session whose agent
+opened a conversation and ended unseen while the supervisor was not running has no recorded conversation or unread
+output and is treated as replaceable. Before creation the Delete guard must still match (a run check whose run has since
+ended still matches, R-399SH). After creation the original guard limits what Delete can stop. A tab closing in the
+meantime need not leave two sessions. The hello excludes older peers (R-BHMV9) because one ignoring these fields could
+erase a resumable session.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_its_output_waits_leaves_it_unread,

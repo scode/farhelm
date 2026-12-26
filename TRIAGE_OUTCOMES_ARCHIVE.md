@@ -83349,3 +83349,14 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   connection, as the queued plan does for the clear command. About 70 lines, tests included.
 - Execution: Fixed as decided. Change `qrvzvswt`, bookmark `plan/stop-first-then-clear/01-stop-names-its-turn`,
   [#6721](https://github.com/scode/farhelm/pull/6721/changes).
+
+## trailing-bulk-replace-loses-unpublished-conversation.md (narrowed remainder)
+
+- Outcome: `accept`
+- Decision: Accepted by the maintainer on 2026-12-25 during landed-plan review of `failed-restart-keeps-conversation`
+  (`product-council/decisions/2026-12-25-failed-restart-keeps-conversation-review.md`, Q1): leave bulk Restart/Replace
+  allowing replacement when a chat session's process ended unseen while Farhelm was not running (including the related
+  ambiguous named-Restart case, since saved conversation IDs are already preserved across Restart with). Plain Restart
+  on an ended agent whose unsaved conversation ID Farhelm saw during catch-up is tracked separately in `TODO.md` under
+  `## Plan follow-ups`.
+- Execution: Queue file and `INDEX.md` entry removed.

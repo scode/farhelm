@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
-  If a direct agent names its first conversation while no supervisor runs and its host ends too, bulk Replace sees no
-  conversation and deletes a resumable session (what is left of a finding fixed otherwise; refusing would refuse every
-  such session after a reboot; `R-XJFA6` may accept it; borderline, elevated from reviewer's `other`).
-
 - [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
   When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
   others, but keeps the text of none of them (`direct_agent/view.rs:3092`).
