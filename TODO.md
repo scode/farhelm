@@ -289,42 +289,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/timed-out-action-line-never-settles.md`. From plan `deletes-finish-or-say-why`. Plan:
   `plans/queue/late-action-bell-notifications.md`.
 
-- **Persist every left-behind checkout notice from Delete and Replace in the Notifications bell.** Save every "checkout
-  was not archived" notice from Delete and Replace in the Notifications bell — whether the reply was timely, late, or
-  requested by an agent — with the host, leftover folder path, and reason, while keeping the inline session-list banner
-  for immediate visibility and avoiding duplicate entries for the same outcome. Dismissing the inline banner must never
-  delete the saved bell copy (mark the matching bell entry read instead so it stays in history without re-alerting).
-  Addresses `review_feedback_queue/delete-notice-band-drops-left-behind-paths.md`. From plan
-  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
-
-- **Post a Notifications bell notice when an approved background sandbox or container launch fails with no waiting
-  requester.** Whenever an approved agent-requested sandbox or container launch fails in the background, no requester is
-  still waiting for the answer (because the asking session was deleted or replaced, its request connection dropped, or
-  the 30-minute wait expired), and cleanup cleanly removed the environment so no failed host entry remains in Hosts,
-  post a notice in the Notifications bell naming the recipe, launch destination, failure reason, and that the
-  environment was removed. Keep failed-cleanup environments listed in Hosts as today. From plan
-  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
-
-- **Record and display the real move error in Checkout Trash when background removal setup fails.** When Delete moves a
-  discarded checkout into Checkout Trash inside a kept sandbox or container and the immediate move aside for background
-  removal fails, record and display the actual failure reason in Checkout Trash and in any trash notice generated for
-  the Notifications bell instead of the generic "background removal is unavailable" text, updating that reason if a
-  later Retry fails. From plan `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
-
-- **Show the 20-second "Delete is still running" notice on slow sandbox and container session Deletes.** Stop discarding
-  the 20-second "still running; Notifications will say why" reply for slow sandbox and container session Deletes
-  (including bulk deletion) so the session row and header keep showing a neutral in-progress notice until the session
-  leaves the list, its host reads as being deleted, or another action starts, rather than snapping back to looking
-  normal and usable. Addresses `review_feedback_queue/slow-environment-session-delete-goes-quiet.md`. From plan
-  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
-
-- **Report late failures of deleting a whole sandbox or whole container in Notifications or Hosts.** When deleting a
-  whole sandbox or container (from a session Delete or from Hosts) fails after the 20-second reply bound before the
-  environment is sealed, surface the failure in the Notifications bell or on the host row in Hosts instead of returning
-  the host to looking ordinary with the reason only in logs, and update the specs that currently accept that log-only
-  gap. Addresses `review_feedback_queue/late-whole-environment-delete-failure-only-logged.md`. From plan
-  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
-
 - **Let Close end a verified unresponsive or frozen shell tab directly.** When a live shell tab stops answering and its
   contact loss is lasting, **Close** currently refuses even when Farhelm still holds the verified terminal-host process
   identity. Let **Close** end an unresponsive or frozen shell tab directly whenever Farhelm can verify which running
@@ -400,13 +364,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   text into it and cause repeated false Grok 2.x refusals on Restart. Keep the strict version parser, size bound,
   exit-status check, and existing timeouts rather than loose regex matching or caching the shell environment. From plan
   `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Add a Copy conversation ID button to the dropped-Claude-conversation bell notification.** Carry the dropped
-  conversation ID explicitly on the session notification and render a keyboard-accessible **Copy conversation ID**
-  button in the bell list so you do not have to transcribe a 36-character ID before opening Restart with… closes the
-  bell. Consider giving the bell's leftover-Podman warning the same copy control for its container IDs
-  (`review_feedback_queue/podman-warning-ids-cannot-be-copied.md`). From plan `restart-finds-the-conversation`. Plan:
-  `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Refuse an ordinary Restart while Farhelm is still retrying a failed read of a newer conversation.** When you press
   ordinary Restart (without picking a specific conversation under Restart with…), refuse before stopping the agent if

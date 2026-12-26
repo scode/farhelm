@@ -324,7 +324,7 @@ pub const PROTOCOL_VERSION: u32 = 119;
 /// refuse that host's database. Bumping it is a store change: it goes with
 /// the matching migration step and the fresh schema's `user_version` in the
 /// store, never on its own.
-pub const SUPERVISOR_SCHEMA_VERSION: i64 = 45;
+pub const SUPERVISOR_SCHEMA_VERSION: i64 = 46;
 
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
 /// one rather than cut it. One short sentence is what the instruction asks for; the cap keeps a runaway reason out of
@@ -1514,18 +1514,12 @@ pub struct SessionInfo {
     #[serde(default)]
     pub working_copy: Option<WorkingCopyInfo>,
     /// The session's most recent notifications, newest first, at most
-    /// [`SESSION_NOTIFICATION_CAP`] of them (R-2S0ZX): problems the
-    /// supervisor noticed with tracking this session's agent conversation,
-    /// each worded for the user.
+    /// [`SESSION_NOTIFICATION_CAP`] of them (R-2S0ZX). Includes warnings
+    /// about conversation tracking and about cleaning up containers.
     ///
-    /// Additive, so no protocol bump was needed: a record from an older
-    /// supervisor decodes to an empty list, and an older helm ignores the
-    /// field and shows no bell. The sequence number,
-    /// time, text and resolved flag travel; what KIND of problem a notification is, and
-    /// which launch it belongs to, stay columns in the supervisor's store, so
-    /// a newer supervisor that adds a kind can never make this record fail to
-    /// decode in an older helm (which drops a session it cannot decode).
-    /// Read and cleared state are not here: the helm keeps those.
+    /// An absent list decodes to an empty one. Keeping the kind off
+    /// the wire lets an older reader decode a new kind of warning
+    /// without losing the session (R-DDMCR). For marks see R-AHHN1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notifications: Vec<SessionNotification>,
 }
@@ -1533,6 +1527,16 @@ pub struct SessionInfo {
 /// How many notifications a session keeps; recording one more drops the
 /// oldest (R-2S0ZX: "each session keeps its 10 most recent").
 pub const SESSION_NOTIFICATION_CAP: usize = 10;
+
+/// Shared limit for the containers the warning names and the IDs
+/// it carries separately (R-1E79V).
+pub const PODMAN_NOTICE_LIMIT: usize = 4;
+
+/// Recognizes a full Podman container ID in either a monitor's argv
+/// or the peer's notification (R-1E79V).
+pub fn is_podman_container_id(id: &[u8]) -> bool {
+    id.len() == 64 && id.iter().all(u8::is_ascii_hexdigit)
+}
 
 /// One session notification as it travels on [`SessionInfo`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1548,6 +1552,14 @@ pub struct SessionNotification {
     /// What happened and what the user can do about it, written by the
     /// supervisor. Peer text: a client renders it escaped.
     pub text: String,
+    /// The conversation Restart gave up. This is peer input for
+    /// [`conversation::copyable_conversation_id`] (R-NEB0H).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_conversation_id: Option<String>,
+    /// Bare IDs in display order, without the container names in the
+    /// text. See [`is_podman_container_id`] and R-1E79V.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub podman_container_ids: Vec<String>,
     /// The problem no longer holds for this launch. Resolved entries remain
     /// history but count as read; a recurrence gets a newer sequence number.
     /// Older readers ignore this additive flag and keep their old display.
@@ -5813,6 +5825,25 @@ mod tests {
             serde_json::from_value::<SessionNotification>(wire).unwrap(),
             notification
         );
+    }
+
+    /// A supervisor that sends only prose must still be readable. Newer
+    /// notifications carry just the IDs for their respective Copy control.
+    #[test]
+    fn notification_ids_are_optional_on_the_wire() {
+        let legacy = serde_json::json!({"seq": 1, "at": 10, "text": "warning"});
+        for extra in [
+            serde_json::json!({}),
+            serde_json::json!({"dropped_conversation_id": "a-b"}),
+            serde_json::json!({"podman_container_ids": ["a".repeat(64), "b".repeat(64)]}),
+        ] {
+            let mut wire = legacy.clone();
+            wire.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let notice: SessionNotification = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(notice).unwrap(), wire);
+        }
     }
 
     /// Existing lookup requests must stay non-mutating when the new refusal

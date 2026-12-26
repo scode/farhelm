@@ -1,6 +1,7 @@
 //! Give Podman first chance to stop containers whose main monitor belongs to
 //! the reaper's scope. A container workload may live outside that scope.
 
+use super::PodmanFailure;
 use crate::container::run_control_until;
 use crate::procs::{ProcessIdentity, read_process_argv};
 use crate::scope::{ScopeManager, ScopeMembers};
@@ -56,7 +57,7 @@ impl Container {
             }
         }
         let id = id?;
-        if id.len() != 64 || !id.iter().all(u8::is_ascii_hexdigit) {
+        if !farhelm_proto::is_podman_container_id(id) {
             return None;
         }
         let (target, invocation) = exit.split_last()?;
@@ -325,14 +326,15 @@ async fn confirm_stop(
 /// Start all discovered stops before signalling the scopes. Each timeout
 /// kills its own command group and leaves the existing reaper as backstop.
 ///
-/// Returns the containers that may still be running, for the caller's
-/// warning. One that stopped but could not be removed is only logged.
+/// Returns the containers that may still be running, sorted by label
+/// so the order in which stops finish cannot change the warning.
+/// One that stopped but could not be removed is only logged.
 pub(super) async fn stop_before_signals(
     scopes: &ScopeManager,
     units: &[&String],
     session_id: &str,
     caller_deadline: Option<Instant>,
-) -> Vec<String> {
+) -> Vec<PodmanFailure> {
     let now = Instant::now();
     let deadline = caller_deadline.map_or(now + BUDGET, |limit| limit.min(now + BUDGET));
     if units.is_empty() || deadline <= now {
@@ -386,11 +388,7 @@ pub(super) async fn stop_before_signals(
                     session = %session_id, container = %container.name, id = %container.id,
                     "Podman could not confirm the container stopped; continuing process cleanup"
                 );
-                if container.name == container.id {
-                    failures.push(container.id);
-                } else {
-                    failures.push(format!("{} ({})", container.name, container.id));
-                }
+                failures.push(PodmanFailure::new(&container.name, container.id));
             }
             Err(error) => warn!(session = %session_id, %error, "Podman stop task did not complete"),
             Ok((container, Outcome::NotRemoved(reason))) => warn!(
@@ -400,7 +398,7 @@ pub(super) async fn stop_before_signals(
             Ok((_, _)) => {}
         }
     }
-    failures.sort_unstable();
+    failures.sort_unstable_by(|a, b| a.label.cmp(&b.label));
     failures
 }
 

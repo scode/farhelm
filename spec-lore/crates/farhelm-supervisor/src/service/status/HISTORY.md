@@ -52,3 +52,10 @@ retired: R-9Q1JR
   the rule's new wording the same day; the exception for an exit from before a restart of the computer was added while
   the change was made (see R-N0Z5E's entry). Source: triage outcome
   `trailing-refused-host-exited-after-supervisor-restart.md`, plan `status-follows-the-agent`.
+
+## IDs in session notifications
+
+- 2026-12-26 (R-DDMCR, R-X3CFR, R-NEB0H, R-1E79V): the maintainer asked to copy a dropped Claude conversation's ID and
+  the IDs of just the containers named in a Podman warning. Supervisor schema 46 keeps them separate from the prose, and
+  the wire fields are optional so older warnings still display. Source: the TODO entry on copying the conversation ID
+  and plan `delete-trash-and-bell-notices`.

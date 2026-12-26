@@ -123,8 +123,9 @@ maps them onto replies.
 
 **Notifications**
 
-- R-DDMCR: The listing carries a session's last 10 notifications as sequence, time, text and an additive `resolved`
-  bool; kind and launch generation never go on the wire.
+- R-DDMCR: The listing carries a session's last 10 notifications as sequence, time, text, an additive `resolved` bool
+  and additive optional IDs to copy (a dropped Claude conversation's, unconfirmed Podman containers'). Kind and launch
+  generation never go on the wire.
 - R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
 - R-8CRM9: For Codex and Grok, Restart records a resume-withdrawn notification only when its exact-target check finds
   missing evidence and commits the withdrawal. Mismatched evidence withdraws silently. A read error leaves the offer
@@ -564,15 +565,18 @@ enforced_by: review
 
 ### R-DDMCR: Notifications on the wire
 
-The listing carries the last 10 on `SessionInfo::notifications` as sequence number, time, text and an additive
-`resolved` bool (false is omitted and is the decode default). Kind and generation stay private to the store and the
-supervisor's in-memory notification snapshot. The field is additive with a decode default, so an older helm shows no
-bell and an older supervisor sends none, with no protocol bump.
+The listing carries the last 10 on `SessionInfo::notifications` as sequence number, time, text, a `resolved` bool (false
+is omitted and is the decode default), and the IDs its text names for the client to offer to copy.
+`dropped_conversation_id` and `podman_container_ids` are omitted when absent and decode by default to no ID and an empty
+list respectively. Kind and generation stay private to the store and the supervisor's in-memory notification snapshot.
+The collection and these extensions are additive with decode defaults. A peer predating notifications sees or sends
+none. One predating only the IDs still sees or sends the text, with no protocol bump.
 
 Why: an enum on `SessionInfo` that a newer supervisor extended would make the whole record fail to decode in an older
 helm, which drops a session it cannot decode.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::notification_resolution_is_an_additive_wire_flag,
+test:crates/farhelm-proto/src/lib.rs::notification_ids_are_optional_on_the_wire,
 test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_launch_and_follow_the_session, review
 
 ### R-XWYAY: A new Podman report gets a new sequence
@@ -582,7 +586,8 @@ the update carries a new sequence number.
 
 Why: so the helm does not hide it behind read or cleared marks on the previous report.
 
-enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close
+enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
+test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning_across_refresh_and_reopen
 
 ### R-8CRM9: The resume-withdrawn kind
 
