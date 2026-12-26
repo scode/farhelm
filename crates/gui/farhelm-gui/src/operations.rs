@@ -175,6 +175,9 @@ pub enum Work {
     /// It waits on the host, so it is unordered: an ordered one would hold up every later command, other hosts'
     /// included (R-AHFM9).
     EnableLingering,
+    /// Dismiss the setup or Update warning the user saw. Its own key
+    /// leaves the host menu, launches and registry changes available.
+    DismissHostWarning,
     /// Removing Farhelm from a remote host (`POST /api/hosts/{id}/uninstall`), under the host's key: first the plan
     /// request without a body, which answers 200 with the one-use plan the user confirms, then the confirming request
     /// naming that plan, which the helm accepts (202) once it has started the run whose progress it pushes
@@ -301,7 +304,7 @@ impl Work {
             Work::UpdateHost => Lane::Unordered,
             Work::SendFeedback => Lane::Ordered,
             Work::TrashDelete => Lane::Unordered,
-            Work::EnableLingering => Lane::Unordered,
+            Work::EnableLingering | Work::DismissHostWarning => Lane::Unordered,
             Work::UninstallHost => Lane::Unordered,
             Work::TabOpen => Lane::Ordered,
             Work::TabClose => Lane::Ordered,
@@ -347,7 +350,7 @@ impl Work {
             Work::UpdateHost => false,
             Work::SendFeedback => false,
             Work::TrashDelete => false,
-            Work::EnableLingering => false,
+            Work::EnableLingering | Work::DismissHostWarning => false,
             Work::UninstallHost => false,
             Work::TabOpen => false,
             Work::TabClose => false,
@@ -393,7 +396,7 @@ impl Work {
             Work::UpdateHost => true,
             Work::SendFeedback => false,
             Work::TrashDelete => false,
-            Work::EnableLingering => false,
+            Work::EnableLingering | Work::DismissHostWarning => false,
             Work::UninstallHost => true,
             Work::TabOpen => false,
             Work::TabClose => false,
@@ -449,6 +452,7 @@ enum Key {
     Lingering(String),
     /// Display only. No work runs on this key.
     LingeringMismatch(String),
+    DismissHostWarning(String),
     /// A named credential of the helm's catalog, by its name, which the helm never changes after creation.
     Credential(String),
     /// Serializes register, edit and delete on the same custom-agent ID.
@@ -544,6 +548,11 @@ impl OpKey {
     /// Both surfaces keep the last identity refusal here until another check finishes (R-8A4M7).
     pub(crate) fn lingering_mismatch(host: &str) -> OpKey {
         OpKey(Key::LingeringMismatch(host.to_owned()))
+    }
+
+    /// A dismissal may fail independently of another action on this host.
+    pub(crate) fn dismiss_host_warning(host: &str) -> OpKey {
+        OpKey(Key::DismissHostWarning(host.to_owned()))
     }
 
     /// A named credential of the helm's catalog, by its name: the key names the resource a save acts on (its creation,
@@ -978,6 +987,9 @@ pub struct Failure {
     /// A lingering mismatch can outlive the warning itself. The next
     /// finished check after this one retires the mismatch on both surfaces.
     pub(crate) lingering_mismatch_at: Option<u64>,
+    /// The undismissed warnings on the host when Dismiss failed. If the
+    /// warning had already gone, Hosts shows the refusal for one visit.
+    pub(crate) dismissal_warnings: Option<Vec<String>>,
 }
 
 /// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
@@ -1228,12 +1240,34 @@ impl Operations {
                     recipe_users: Vec::new(),
                     yolo_allowed_on: None,
                     lingering_mismatch_at: None,
+                    dismissal_warnings: None,
                 },
             );
         }
         Some(Settled {
             outcome,
             user_moved_on: focus::has_moved_on(mark, cx),
+        })
+    }
+
+    /// A refusal can ask the user to review a changed warning. Tie its
+    /// lifetime to the list they can review when the reply arrives.
+    pub(crate) fn note_dismissal_warnings(&mut self, key: &OpKey, warnings: &[String]) {
+        if let Some(failure) = self.failures.get_mut(key) {
+            failure.dismissal_warnings = Some(warnings.to_vec());
+        }
+    }
+
+    /// Let Hosts retire a refused Dismiss even while the panel is closed
+    /// or the host has disappeared from the registry.
+    pub(crate) fn dismissal_failures(
+        &self,
+    ) -> impl Iterator<Item = (&OpKey, &str, Option<&[String]>)> {
+        self.failures.iter().filter_map(|(key, line)| {
+            let Key::DismissHostWarning(host) = &key.0 else {
+                return None;
+            };
+            Some((key, host.as_str(), line.dismissal_warnings.as_deref()))
         })
     }
 
@@ -1427,6 +1461,7 @@ impl Operations {
                 recipe_users: Vec::new(),
                 yolo_allowed_on: None,
                 lingering_mismatch_at: None,
+                dismissal_warnings: None,
             },
         );
         cx.notify();
@@ -1442,13 +1477,14 @@ impl Operations {
             })
     }
 
-    /// Drop the refusal or partial result recorded on `key`, for a feature that has already shown it somewhere else,
-    /// such as a dialog, so that it does not also stay where the store's record is drawn (a host's row, say) and
-    /// report the one refusal twice. Notifies only when there was a record to drop: forgetting a key that has none,
+    /// Drop the refusal or partial result recorded on `key`. A feature that showed a refusal in a dialog, for
+    /// example, can keep the host's row from reporting the same refusal twice.
+    /// Notifies only when there was a record to drop: forgetting a key that has none,
     /// which includes every key of a retired store, changes nothing and redraws nothing.
     ///
-    /// Forgetting is never needed for cleanup, since the key's next [`Operations::start`] clears its failure anyway.
-    /// Forget only a refusal the feature did show. One that arrived after the user moved on
+    /// A warning that goes away takes its retry button with it. Hosts and the lingering controls can then retire
+    /// the refusal by checking the current record against the pushed state. Otherwise, forget only a refusal the
+    /// feature did show. One that arrived after the user moved on
     /// ([`Settled::user_moved_on`]) opened no dialog, so the record is the one place it is shown and must stay. Call it
     /// from the completion that showed the refusal, while the record is still that refusal's: called later, it could
     /// drop the refusal of newer work on the key, which nothing else would show.

@@ -5968,6 +5968,7 @@ mod tests {
             outbound_tunnels: None,
             tunnels: None,
             credential_warning: None,
+            provisioning_warning: None,
         }
     }
 

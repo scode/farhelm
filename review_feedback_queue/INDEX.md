@@ -121,10 +121,6 @@ consequences.
   way to recover hosts on a new Mac, removes the GitHub token and API endpoint credentials the old Farhelm delivered to
   the host; neither the question, the menu, the docs nor any later message says so.
 
-- [`host-setup-warning-hidden-after-success.md`](host-setup-warning-hidden-after-success.md) — A setup or update that
-  ends with a warning, such as that sessions there may end at logout, folds shut and looks like a clean success; no mark
-  or message shows afterwards, so the user can lose running agents without having seen it.
-
 - [`remove-host-hides-lost-settings.md`](remove-host-hides-lost-settings.md) — The Remove question says you can add the
   host again anytime to reconnect, but not that its name, permissions, credentials choice, tunnels, pins, groups and
   mutes are deleted for good.

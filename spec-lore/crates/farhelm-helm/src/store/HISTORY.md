@@ -64,6 +64,10 @@ rule.
   hold it, a file's included, stay inapplicable until they are edited. The maintainer approved the rule's new wording
   the same day; source: triage outcome `import-before-takeover-keeps-remote-entry-trust.md`, plan
   `config-transfer-is-safe`
+- 2026-12-26 (R-WK3VG, R-3Y1Y9, R-YDKKK, R-YQD2C): the maintainer authorized saving setup and Update warnings and their
+  dismissal in `host-setup-update-and-uninstall-follow-ups`. Existing hosts gained no warnings when the column was
+  added. The warnings describe work this helm did, so an export leaves them out and an import ignores any the file
+  contains.
 
 ## Leftover tables
 

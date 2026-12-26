@@ -292,6 +292,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
         .collect();
     let credentials = state.store.host_credentials().await?;
     let outbound_tunnels = state.store.host_tunnels().await?;
+    let mut provisioning_warnings = state.store.provisioning_warnings().await?;
     Ok(state
         .manager
         .snapshots()
@@ -402,6 +403,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                     .provisioning
                     .credential_delivery()
                     .warning(snapshot.id),
+                provisioning_warning: provisioning_warnings.remove(&snapshot.id),
             }
         })
         .collect())
@@ -478,6 +480,42 @@ pub(crate) struct TailscaleSpec {
 #[serde(deny_unknown_fields)]
 pub(crate) struct YoloWithoutAskingSpec {
     pub(crate) yolo_without_asking: bool,
+}
+
+/// The stored warning can change while Hosts is open. Compare it under
+/// the store's write lock so dismissal needn't wait out an entire Update.
+/// The router owns both the write and its announcement.
+pub(crate) async fn dismiss_warning(
+    State(state): State<Arc<AppState>>,
+    AxPath(host): AxPath<HostId>,
+    axum::Json(request): axum::Json<farhelm_proto::provisioning::DismissHostWarning>,
+) -> impl IntoResponse {
+    use axum::http::StatusCode;
+    match state
+        .store
+        .dismiss_provisioning_warning(host, request.warnings)
+        .await
+    {
+        Ok(true) => {
+            state.manager.events().bump();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => {
+            tracing::warn!(host, "refused dismissal of a stale host warning");
+            (
+                StatusCode::CONFLICT,
+                "The warning changed or was already cleared. Check the host's current status.",
+            )
+                .into_response()
+        }
+        Err(error) => {
+            tracing::error!(host, %error, "could not dismiss host warning");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Farhelm couldn't save the dismissal. Check that this computer has free disk space and try again.",
+            ).into_response()
+        }
+    }
 }
 
 /// `POST /api/hosts/{id}/yolo-without-asking` — set whether a host asks before YOLO
@@ -2250,13 +2288,13 @@ pub(crate) async fn adopt_host(
     // `adopt` commits the new identity and then resets the host's status and
     // nudges its actor; the HTTP router owns both so a dropped request cannot
     // stop between them and leave the host stuck on a mismatch it already adopted.
+    let previous = state.provisioning.run_before_adopt(host).await;
     match state.manager.adopt(host, &req.reported).await {
         Ok(()) => {
             // The router owns this last step too, even if the caller left during adoption.
-            state
-                .provisioning
-                .clear_failed_uninstall_on_adopt(host)
-                .await;
+            if let Some(run) = previous {
+                state.provisioning.clear_on_adopt(host, &run).await;
+            }
             axum::Json(serde_json::json!({})).into_response()
         }
         Err(e) => http_error(e),
@@ -4609,6 +4647,58 @@ mod tests {
             .find(|row| row["id"] == host)
             .cloned()
             .unwrap_or_else(|| panic!("host {host} is not listed"))
+    }
+
+    /// A click can race an automatic Update. The old command must not
+    /// dismiss the new one, even when the host id still matches.
+    #[farhelm_testtrace::test]
+    async fn dismiss_warning_compares_the_list_shown_in_hosts() {
+        use serde_json::json;
+        let harness = lone_local_helm().await;
+        let host = add_ssh_host(&harness, "warning.example").await;
+        let path = format!("/api/hosts/{host}/dismiss-warning");
+        harness
+            .store
+            .save_provisioning_warning(
+                host,
+                farhelm_proto::provisioning::ProvisioningOperation::Update,
+                vec!["new command".into()],
+            )
+            .await
+            .unwrap();
+        let row = listed_host(&harness, host).await;
+        let warnings = &row["provisioning_warning"]["warnings"];
+        assert_eq!(*warnings, json!(["new command"]));
+        // A destination edit can correct a typo. It doesn't establish
+        // that the administrator made the change or that the host changed.
+        let (status, edited, text) = call(
+            &harness,
+            "POST",
+            &format!("/api/hosts/{host}/destination"),
+            Some(json!({"ssh": "corrected.example"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(edited["provisioning_warning"], row["provisioning_warning"]);
+        let (status, _, text) = call(
+            &harness,
+            "POST",
+            &path,
+            Some(json!({"warnings": ["old command"]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{text}");
+        assert_eq!(
+            listed_host(&harness, host).await["provisioning_warning"]["dismissed"],
+            false
+        );
+        let (status, _, text) =
+            call(&harness, "POST", &path, Some(json!({"warnings": warnings}))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+        assert_eq!(
+            listed_host(&harness, host).await["provisioning_warning"]["dismissed"],
+            true
+        );
     }
 
     /// A probe can reserve the route between Add's registry commit and its

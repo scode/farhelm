@@ -120,6 +120,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         | Work::TakeOverHost { .. }
         | Work::TrashDelete
         | Work::EnableLingering
+        | Work::DismissHostWarning
         | Work::TabClose
         | Work::ImportConfig
         | Work::Download => None,
@@ -346,6 +347,7 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
         | Work::TakeOverHost { .. }
         | Work::TrashDelete
         | Work::EnableLingering
+        | Work::DismissHostWarning
         | Work::TabOpen
         | Work::TabClose
         | Work::Pin

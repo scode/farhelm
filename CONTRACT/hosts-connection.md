@@ -91,9 +91,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
   one, where there is a safe way to (detail); Farhelm never connects two entries to one machine or resolves this on its
   own.
-- R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking and, on an ordinary SSH host,
-  resets its credential choices to None, clears its credential delivery state, delivery warnings and any
-  failed-uninstall automatic-update pause, and removes its outbound tunnels.
+- R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking, clears any persisted setup or
+  Update warning, and, on an ordinary SSH host, resets its credential choices to None, clears its credential delivery
+  state, delivery warnings and any failed-uninstall automatic-update pause, and removes its outbound tunnels.
 - R-MXNY1: A host entry is one logical host: approvals, settings changes and confirmed operations follow the entry when
   its destination or identity changes, with no installation check (exceptions in detail).
 - R-N4JZD: An agent's host edit or removal is refused if the destination changed while its approval card waited.
@@ -512,7 +512,8 @@ an ordinary SSH host holds under the environments-credentials part. On an ordina
 it recorded as delivered to the old install, and any credential delivery warning about it. This still holds under
 R-MXNY1.
 
-Adoption also clears any automatic-update pause left by a failed uninstall of the replaced installation (R-39HEM).
+Adoption also clears any persisted setup or Update warning in the same transaction (R-3Y1Y9), and any automatic-update
+pause left by a failed uninstall of the replaced installation (R-39HEM).
 
 Why: each permission is a judgment about the install the user knew, and a new identity, whether a reinstall or a
 different machine, is one they have not judged. The credential choices said which tokens to hand that install, and the
@@ -521,6 +522,7 @@ outbound tunnels.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_yolo_launches,
 test:crates/farhelm-helm/src/provisioning.rs::adopt_ends_only_the_failed_uninstall_pause,
+test:crates/farhelm-helm/src/store.rs::provisioning_warnings_survive_reopen_and_clear_on_adoption,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::adopts_help_says_what_adopting_resets_on_this_kind_of_host,
 test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_farhelm_commands,
 test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption,

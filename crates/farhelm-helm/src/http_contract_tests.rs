@@ -160,6 +160,7 @@ fn host_list_body() -> serde_json::Value {
         outbound_tunnels: None,
         tunnels: None,
         credential_warning: None,
+        provisioning_warning: None,
     };
     let mut hosts = vec![
         host(
@@ -353,6 +354,12 @@ fn host_list_body() -> serde_json::Value {
     });
     // Delivery warnings have the same wire field on every host.
     hosts[1].credential_warning = Some("could not install the GitHub token".to_string());
+    // Pin both fields together, including the full text of a dismissed warning.
+    hosts[1].provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: farhelm_proto::provisioning::ProvisioningOperation::Update,
+        warnings: vec!["Lingering was refused".into()],
+        dismissed: true,
+    });
     // Pin both the saved mapping and the connected lease. A disconnected
     // host still has the former, so clients need distinct wire fields.
     let mapping = farhelm_proto::recipes::Tunnel {

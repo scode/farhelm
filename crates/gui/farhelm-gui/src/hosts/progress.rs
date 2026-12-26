@@ -20,7 +20,8 @@
 //! - **The step list** ([`run_section`]) shows under an open row for any retained run, running, failed or completed, as
 //!   the old panel did: each step's number, check or cross on a rail, its name and its result word, the snapshot
 //!   preparation step's explanation of how often that wait comes back ([`PREPARATION_STEP`]), and the step's and the
-//!   run's messages, which carry the helm's reason for a failure.
+//!   run's messages, which carry the helm's reason for a failure. A completed run's advice shows once, on the host
+//!   itself or, if the helm couldn't save it there, on the step.
 //! - **Disclosure** ([`opens_row`]): a running setup or uninstall opens its row by itself until the user folds that run
 //!   with Collapse; success closes it again (a finished uninstall takes the row with it), and a failure keeps it open
 //!   whatever the fold said (the Hosts panel's `disclosed` adds the failure rule for every kind of run). A running
@@ -38,7 +39,7 @@
 //!
 //! The [`Seen`] records live in one app global for the current UI session ([`follow_current`], [`fold_current`],
 //! [`seen_now`]), tagged with the entity id of the operation store they were made under, as [`super::status`] keeps
-//! its warnings, so a reset forgets them. A global rather than a field of the Hosts panel, because the attention list's
+//! unseen failures, so a reset forgets them. A global rather than a field of the Hosts panel, because the attention list's
 //! card counts the same run's elapsed time as the Hosts row does (R-CM77P: hovering the status "opens the same card as
 //! a working host in the attention list"), and the attention list has no handle on the panel. The panel's store
 //! subscription keeps it up to date on every change of the store, whether or not Hosts shows.
@@ -337,6 +338,7 @@ pub(crate) fn status(
         | Work::SendFeedback
         | Work::TrashDelete
         | Work::EnableLingering
+        | Work::DismissHostWarning
         | Work::TabOpen
         | Work::TabClose
         | Work::Pin
@@ -558,7 +560,7 @@ fn look(status: &StepStatus, palette: &Palette) -> Look {
 
 /// Host `id`'s retained `run` under its open row (`.provisioning-run` inside `.provisioning-panel`): "Setup
 /// provisioning" or "Update provisioning" and the run's state, Collapse at the right when `collapse` is given (the user
-/// may fold a running run the row opened for), then every step and the run's own message. The running step's ring is at
+/// may fold a running run the row opened for), then every step and a failure's message. The running step's ring is at
 /// `pulse`'s opacity.
 ///
 /// Drawn under `host-run-<id>`; each step is a list item named "<step>: <result>" under `host-step-<id>-<n>`, the
@@ -568,6 +570,7 @@ fn look(status: &StepStatus, palette: &Palette) -> Look {
 pub(crate) fn run_section(
     id: i64,
     run: &ProvisioningView,
+    stored_warnings: &[String],
     collapse: Option<Button>,
     pulse: f32,
     palette: &Palette,
@@ -597,20 +600,38 @@ pub(crate) fn run_section(
         .child(div().text_color(theme::color(state_ink)).child(state))
         .children(collapse.map(|button| div().ml_auto().child(button)));
     let count = run.steps.len();
-    let steps = run
-        .steps
-        .iter()
-        .enumerate()
-        .map(|(n, step)| step_row(Surface::Panel, id, n, step, n + 1 == count, pulse, palette));
-    let message = run.message.as_deref().map(|message| {
-        div()
-            .pt(px(2.))
-            .text_color(theme::color(palette.fg_dim))
-            .child(
-                HostSentence::new(SharedString::from(format!("host-run-message-{id}")))
-                    .host(&HostText::from_host(message)),
-            )
+    let steps = run.steps.iter().enumerate().map(|(n, step)| {
+        // The host owns the saved advice. Even if something else opens
+        // the row, dismissed advice belongs under Details only. A step
+        // keeps its own copy if saving the warning failed (R-ADE27).
+        let redundant = run.status == RunStatus::Completed
+            && step
+                .message
+                .as_ref()
+                .is_some_and(|text| stored_warnings.contains(text));
+        step_row(
+            Surface::Panel { redundant },
+            id,
+            n,
+            step,
+            n + 1 == count,
+            pulse,
+            palette,
+        )
     });
+    let message = run
+        .message
+        .as_deref()
+        .filter(|_| run.status != RunStatus::Completed)
+        .map(|message| {
+            div()
+                .pt(px(2.))
+                .text_color(theme::color(palette.fg_dim))
+                .child(
+                    HostSentence::new(SharedString::from(format!("host-run-message-{id}")))
+                        .host(&HostText::from_host(message)),
+                )
+        });
     div()
         .id(SharedString::from(format!("host-run-{id}")))
         .mt(px(5.))
@@ -645,8 +666,8 @@ pub(crate) fn run_section(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Surface {
     /// The open row's step list ([`run_section`]): the snapshot preparation step's explanation
-    /// ([`PREPARATION_STEP`]), then the step's message whatever its result, under its name. Ids start `host-step-`.
-    Panel,
+    /// ([`PREPARATION_STEP`]), then its message unless the host has stored it.
+    Panel { redundant: bool },
     /// The progress card ([`card`]): the step's explanation under its name, and its message only for a warning or a
     /// failure (R-CM77P: "every step with its status and explanation, ... and any degraded or failed step's reason");
     /// the running step's name set semibold, the old `.host-progress-step-current`. Ids start `host-card-step-`.
@@ -658,7 +679,7 @@ impl Surface {
     /// once (the card beside the open row), and tests and the agent bridge tell them apart by these.
     fn step_ids(self) -> &'static str {
         match self {
-            Surface::Panel => "host-step",
+            Surface::Panel { .. } => "host-step",
             Surface::Card => "host-card-step",
         }
     }
@@ -667,11 +688,11 @@ impl Surface {
     /// `"message"`, the end of the panel's ids for it): the step's explanation and its message.
     fn lines(self, step: &StepView) -> Vec<(&'static str, &str)> {
         let (explanation, message) = match self {
-            Surface::Panel => (
+            Surface::Panel { redundant } => (
                 step.explanation
                     .as_deref()
                     .filter(|_| step.step == PREPARATION_STEP),
-                step.message.as_deref(),
+                step.message.as_deref().filter(|_| !redundant),
             ),
             Surface::Card => (
                 step.explanation.as_deref(),
@@ -782,7 +803,7 @@ fn step_row(
     let lines = surface.lines(step);
     let messages = lines.iter().enumerate().map(|(k, (what, line))| {
         let id = match surface {
-            Surface::Panel => format!("{ids}-{id}-{n}-{what}"),
+            Surface::Panel { .. } => format!("{ids}-{id}-{n}-{what}"),
             Surface::Card => format!("{ids}-{id}-{n}-line-{k}"),
         };
         div()

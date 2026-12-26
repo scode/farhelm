@@ -1872,6 +1872,10 @@ impl ProvisioningService {
             "prepared sandbox connected"
         );
         self.set_step(host, *index, status, message).await;
+        // A prepared install completes here without going through
+        // execute_actions. Like any clean setup it clears earlier warnings.
+        self.save_provisioning_warning(host, ProvisioningOperation::Add, Vec::new())
+            .await;
         // A plain add ends here: publish that and let go of the host in
         // one step, so a removal the moment the host reads as set up is
         // not refused as busy.

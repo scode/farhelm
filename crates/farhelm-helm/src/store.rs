@@ -81,6 +81,7 @@
 //!
 use crate::aggregate::host_display_name;
 use anyhow::Context;
+use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningWarning};
 use farhelm_proto::recipes::{Tunnel, check_tunnels, decode_tunnels};
 use farhelm_proto::{LaunchSelection, SessionInfo, SessionStatus};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -380,7 +381,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 117;
+pub(crate) const SCHEMA_VERSION: i64 = 118;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -661,6 +662,12 @@ const TENSORLAKE_HOST_COLUMNS: [(&str, &str); 5] = [
 const TENSORLAKE_KEY_COLUMN: (&str, &str) = (
     "tensorlake_key_fingerprint",
     "tensorlake_key_fingerprint TEXT",
+);
+
+/// A host upgraded from before schema 118 has no known warnings.
+const PROVISIONING_WARNING_COLUMN: (&str, &str) = (
+    "provisioning_warning_json",
+    "provisioning_warning_json TEXT CHECK (provisioning_warning_json IS NULL OR json_valid(provisioning_warning_json))",
 );
 
 /// Schema 85's columns on `preferences`, in the order the migration appends
@@ -3489,6 +3496,38 @@ pub enum FirstContactOutcome {
     StaleAttempt { current: DialedAs },
 }
 
+/// A malformed warning shouldn't prevent even that host from being listed.
+/// Both the listing and the two writers select the warning first. Uninstall
+/// never leaves a warning of this kind (R-3Y1Y9).
+fn decode_provisioning_warning(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<Option<ProvisioningWarning>> {
+    Ok(row
+        .get_ref(0)?
+        .as_str()
+        .ok()
+        .and_then(|json| serde_json::from_str::<ProvisioningWarning>(json).ok())
+        .filter(|warning| {
+            warning.operation != ProvisioningOperation::Uninstall && !warning.warnings.is_empty()
+        }))
+}
+
+/// A missing host has nothing to dismiss or carry over. Keep the read
+/// and the caller's decision about the dismissal under one write lock.
+fn read_provisioning_warning(
+    tx: &rusqlite::Transaction<'_>,
+    host: HostId,
+) -> rusqlite::Result<Option<ProvisioningWarning>> {
+    Ok(tx
+        .query_row(
+            "SELECT provisioning_warning_json FROM hosts WHERE id = ?1",
+            [host],
+            decode_provisioning_warning,
+        )
+        .optional()?
+        .flatten())
+}
+
 /// A corrupt tunnel list must prevent a claim but still allow an
 /// identity-checked save to replace it. Keep that failure separate from
 /// errors that would prevent us verifying the host itself.
@@ -3858,6 +3897,7 @@ pub struct HelmStore {
 /// - 116: `hosts.managed_by`, who this helm knows to manage each host. See
 ///   [`MANAGED_BY_COLUMN`] and [`MARK_KNOWN_MANAGERS_SQL`].
 /// - 117: which Tensorlake key reaches each sandbox host, unknown on upgrade. See [`TENSORLAKE_KEY_COLUMN`].
+/// - 118: warnings left by a completed setup or Update, including their dismissal.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4214,7 +4254,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 117;",
+              PRAGMA user_version = 118;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -4245,9 +4285,11 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // After the suspend cause, matching schema 116's migration order.
         add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
             .context("adding who manages each host")?;
-        // Last among the host columns, matching schema 117's migration.
+        // Append these in migration order so upgraded and fresh stores agree.
         add_missing_host_columns(&tx, &[TENSORLAKE_KEY_COLUMN])
             .context("adding the key fingerprint of Tensorlake hosts")?;
+        add_missing_host_columns(&tx, &[PROVISIONING_WARNING_COLUMN])
+            .context("adding host setup warnings")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -6456,6 +6498,13 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 117;")
             .context("migrating helm.db to schema version 117")?;
         version = 117;
+    }
+    if version == 117 {
+        add_missing_host_columns(&tx, &[PROVISIONING_WARNING_COLUMN])
+            .context("adding host setup warnings")?;
+        tx.execute_batch("PRAGMA user_version = 118;")
+            .context("migrating helm.db to schema version 118")?;
+        version = 118;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -10053,6 +10102,91 @@ impl HelmStore {
             .await
     }
 
+    /// Include dismissed warnings. Hosts still shows those under details.
+    pub(crate) async fn provisioning_warnings(
+        &self,
+    ) -> anyhow::Result<std::collections::HashMap<HostId, ProvisioningWarning>> {
+        self.conn.call("list host warnings task panicked", |conn| {
+            let mut statement = conn.prepare(
+                "SELECT provisioning_warning_json, id FROM hosts WHERE provisioning_warning_json IS NOT NULL",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut warnings = std::collections::HashMap::new();
+            while let Some(row) = rows.next()? {
+                if let Some(warning) = decode_provisioning_warning(row)? {
+                    warnings.insert(row.get(1)?, warning);
+                }
+            }
+            Ok(warnings)
+        }).await
+    }
+
+    /// Carry a dismissal across runs (even from setup to Update) only as
+    /// long as the warning text, including any command, stays the same.
+    /// A clean run clears the record. A removed host has nothing to save.
+    pub(crate) async fn save_provisioning_warning(
+        &self,
+        host: HostId,
+        operation: ProvisioningOperation,
+        warnings: Vec<String>,
+    ) -> anyhow::Result<()> {
+        if operation == ProvisioningOperation::Uninstall {
+            return Ok(());
+        }
+        self.conn
+            .call("save host warning task panicked", move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let json = if warnings.is_empty() {
+                    None
+                } else {
+                    let previous = read_provisioning_warning(&tx, host)?;
+                    let dismissed =
+                        previous.is_some_and(|old| old.dismissed && old.warnings == warnings);
+                    Some(serde_json::to_string(&ProvisioningWarning {
+                        operation,
+                        warnings,
+                        dismissed,
+                    })?)
+                };
+                tx.execute(
+                    "UPDATE hosts SET provisioning_warning_json = ?2 WHERE id = ?1",
+                    rusqlite::params![host, json],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// Compare and dismiss in one transaction. A click can race a new
+    /// Update, Adopt or removal, in which case the caller reports a stale
+    /// warning. Dismissing the same list twice is harmless.
+    pub(crate) async fn dismiss_provisioning_warning(
+        &self,
+        host: HostId,
+        warnings: Vec<String>,
+    ) -> anyhow::Result<bool> {
+        self.conn
+            .call("dismiss host warning task panicked", move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let current = read_provisioning_warning(&tx, host)?;
+                let Some(mut warning) = current.filter(|current| current.warnings == warnings)
+                else {
+                    return Ok(false);
+                };
+                warning.dismissed = true;
+                tx.execute(
+                    "UPDATE hosts SET provisioning_warning_json = ?2 WHERE id = ?1",
+                    rusqlite::params![host, serde_json::to_string(&warning)?],
+                )?;
+                tx.commit()?;
+                Ok(true)
+            })
+            .await
+    }
+
     /// Every ordinary SSH host's stored credential choices, by host, for the
     /// host listing. A host that selects nothing is absent from the map.
     ///
@@ -10849,7 +10983,9 @@ impl HelmStore {
     /// every kind of host ([`FORGET_STATE_FILE_STAMPS_SQL`]), because those
     /// describe files written to the install being replaced; the successor
     /// has received nothing. Delivery warnings held in memory are the
-    /// connection manager's to clear on adoption.
+    /// connection manager's to clear on adoption. Setup and Update warnings
+    /// belong to the old installation too. Clear those in the identity write
+    /// so the replacement never inherits the old administrator's command.
     ///
     /// What new containers on this host were set up with does not follow the
     /// entry either. Its container templates lose their place
@@ -10945,7 +11081,7 @@ impl HelmStore {
                             "UPDATE hosts SET host_identity = ?2, cache_truncated = 0, yolo_without_asking = 0, \
                              commands_without_asking = 0, own_sessions_without_asking = 0, links_without_asking = 0, \
                              local_links_without_asking = 0, credentials_json = NULL, tunnels_json = NULL, managed_by = NULL, \
-                             tensorlake_credential_delivery = {FORGET_STATE_FILE_STAMPS_SQL} WHERE id = ?1"
+                             provisioning_warning_json = NULL, tensorlake_credential_delivery = {FORGET_STATE_FILE_STAMPS_SQL} WHERE id = ?1"
                         ),
                         rusqlite::params![host, new],
                     )
@@ -13363,7 +13499,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint; PRAGMA user_version = 116;",
+                "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint; PRAGMA user_version = 116;",
             )
             .unwrap();
         drop(store);
@@ -13377,6 +13514,120 @@ mod tests {
             .collect();
         assert_eq!(forgotten, [key], "premise: the key was recorded before");
         assert_eq!(migrated.list_hosts().await.unwrap(), expected);
+    }
+
+    /// Rebuilding hosts could cascade a delete through the cached sessions.
+    /// An upgrade keeps both rows and adds a NULL warning like a fresh store.
+    #[farhelm_testtrace::test]
+    async fn schema_118_keeps_hosts_and_their_dependents() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "upgrade.example", "old").await;
+        let before = store.list_hosts().await.unwrap();
+        let schema = schema_objects(&store.conn.lock());
+        let cached = |store: &HelmStore| {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT session_id FROM session_cache WHERE host_id = ?1",
+                    [host],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        store.conn.lock().execute_batch(
+            "ALTER TABLE hosts DROP COLUMN provisioning_warning_json; PRAGMA user_version = 117;"
+        ).unwrap();
+        store.conn.lock().execute(
+            "INSERT INTO session_cache (host_id, session_id, created_at, info_json) VALUES (?1, 'cached', 100, '{}')", [host]
+        ).unwrap();
+        assert_eq!(cached(&store), "cached");
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(schema_objects(&store.conn.lock()), schema);
+        assert_eq!(store.list_hosts().await.unwrap(), before);
+        assert_eq!(cached(&store), "cached");
+        assert_eq!(
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT COUNT(*) FROM hosts WHERE provisioning_warning_json IS NOT NULL",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+    }
+
+    /// The administrator's command is what the user dismissed. A later
+    /// Update can repeat it, but a change to even one warning must show up
+    /// again. The old installation's advice never applies after Adopt.
+    #[farhelm_testtrace::test]
+    async fn provisioning_warnings_survive_reopen_and_clear_on_adoption() {
+        use ProvisioningOperation::{Add, Uninstall, Update};
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "warning.example", "old").await;
+        let other = host_with_identity(&store, "other.example", "other").await;
+        store
+            .conn
+            .lock()
+            .execute(
+                "UPDATE hosts SET provisioning_warning_json = '{}' WHERE id = ?1",
+                [other],
+            )
+            .unwrap();
+        let warnings = vec!["first".to_owned(), "command".to_owned()];
+        store
+            .save_provisioning_warning(host, Add, warnings.clone())
+            .await
+            .unwrap();
+        let before = store.provisioning_warnings().await.unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[&host].warnings, warnings);
+        assert!(!before[&host].dismissed);
+        drop(store);
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.provisioning_warnings().await.unwrap(), before);
+        assert!(
+            store
+                .dismiss_provisioning_warning(host, warnings.clone())
+                .await
+                .unwrap()
+        );
+        drop(store);
+        let store = HelmStore::open(&path).await.unwrap();
+        store
+            .save_provisioning_warning(host, Update, warnings.clone())
+            .await
+            .unwrap();
+        let repeated = store.provisioning_warnings().await.unwrap();
+        assert!(repeated[&host].dismissed);
+        assert_eq!(repeated[&host].operation, Update);
+        store
+            .save_provisioning_warning(host, Uninstall, vec![])
+            .await
+            .unwrap();
+        assert_eq!(store.provisioning_warnings().await.unwrap(), repeated);
+        store
+            .save_provisioning_warning(host, Update, vec!["first".into(), "changed".into()])
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .dismiss_provisioning_warning(host, warnings)
+                .await
+                .unwrap()
+        );
+        assert!(!store.provisioning_warnings().await.unwrap()[&host].dismissed);
+        store
+            .adopt_identity(host, &dialed_as(&store, host).await, "old", "new")
+            .await
+            .unwrap();
+        assert!(store.provisioning_warnings().await.unwrap().is_empty());
     }
 
     /// Schema 84 is what the stable release of the time (v0.39.0) created
@@ -20868,7 +21119,8 @@ mod tests {
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
     const REWIND_CONTAINER_PLACE_IDENTITY: &str =
-        "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+        "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+             ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
              ALTER TABLE hosts DROP COLUMN managed_by;
              ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
              ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -20894,7 +21146,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -20955,7 +21208,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -21056,7 +21310,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -21490,6 +21745,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                  ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
@@ -21682,7 +21938,8 @@ mod tests {
         {
             let conn = store.conn.lock();
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
+                "ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
@@ -22412,6 +22669,7 @@ mod tests {
                 .lock()
                 .execute_batch(&format!(
                     "UPDATE hosts SET tensorlake_credential_delivery = '{{}}' WHERE id IN ({used}, {unreached});
+                     ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                      ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                      ALTER TABLE hosts DROP COLUMN managed_by;
                      {rewind}

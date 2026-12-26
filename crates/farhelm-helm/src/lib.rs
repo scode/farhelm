@@ -800,6 +800,10 @@ fn api_router(state: Arc<AppState>) -> Router {
                 .put(checkout_config::put_host_checkout_root),
         )
         .route(
+            "/api/hosts/{id}/dismiss-warning",
+            axum::routing::post(hosts::dismiss_warning),
+        )
+        .route(
             "/api/hosts/{id}/yolo-without-asking",
             axum::routing::post(hosts::set_yolo_without_asking),
         )

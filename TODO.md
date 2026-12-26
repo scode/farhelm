@@ -77,24 +77,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`. Plan:
   `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
-- **Keep host setup and automatic Update warnings visible after the host row closes.** Any host setup or automatic
-  Update that finishes with a warning — not only a refused logout-survival check — should leave a persistent,
-  plain-language warning indicator on the closed host row, flag the host for attention when Hosts is closed, survive
-  restarting Farhelm until fixed or dismissed (without nagging on every later Update once dismissed, while remaining
-  inspectable in Hosts), and show the administrator's command when the row is opened. Also stop repeating the same
-  setup-warning paragraph twice inside an opened host row. Addresses
-  `review_feedback_queue/host-setup-warning-hidden-after-success.md`. From plan `warn-sessions-end-at-logout`. Plan:
-  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
-- **Preserve confirmed container-host logout warnings across unreadable checks and bind "Keep sessions running" to the
-  shown machine and account.** Once Farhelm confirms a container host will end sessions at logout, an unreadable
-  follow-up check must not silently clear the warning — especially after a timeout promising the warning disappears only
-  on success — and should tell the user Farhelm could not verify whether the change took effect (while hosts whose
-  setting has never been readable stay quiet). Also bind **Keep sessions running** to the specific machine and user
-  account whose warning was shown so an unused host entry repointed after the probe cache expires refreshes the warning
-  and asks again instead of changing the replacement account silently. From plan `warn-sessions-end-at-logout`. Plan:
-  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
 - **Keep Codex API credentials intact during a sandbox setup rerun after a failed take-over.** When Farhelm clears its
   delivered-credential record before attempting a take-over, keep remembering that Codex credentials were delivered
   there (forgetting only Claude and GitHub delivery stamps, matching how lost replies and post-update sweeps already
@@ -413,22 +395,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   already-open Save as template panel anchored to the machine identity and folder it captured when it opened. From plan
   `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
-- **Refuse downgrading a stopped host during Setup.** Give both Add host and rerunning a failed setup the same
-  installed-version downgrade check on a stopped host that Update already performs: if a stopped host already has a
-  newer Farhelm installed, change nothing, name both versions, and tell the user to update Farhelm on this computer
-  first. Keep stopped-host owner checks out of Setup, matching Update and `R-QPEP8` (which already accepts that gap).
-  Closes `review_feedback_queue/setup-rerun-downgrades-silent-host.md`. From plan `host-updates-land-safely`. Plan:
-  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
-- **Add the Mac restart step to both manual-removal error messages.** Update both Mac manual-removal refusals—when an
-  installation is too old to update and when the command-line uninstaller cannot safely lock Farhelm's files—to explain
-  that Farhelm's background service keeps running after you quit the app and tell Mac users to restart their Mac (with
-  reopening windows turned off, and without reopening Farhelm until removal is finished) before moving the app to the
-  Trash. Share just that short Mac restart sentence between both messages while keeping the rest of each message
-  tailored to its situation (keeping the restart step in the manual-removal fallback of the "too old" message and
-  keeping the wording `scripts/test-install-sh.sh` checks). From plan `host-updates-land-safely`. Plan:
-  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
 - **Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.** Ignore ordinary text
   printed by a remote host's shell startup files across host setup, updates, container-runtime checks, and ongoing
   session connections (for example by printing a per-invocation start marker before Farhelm's command and skipping a
@@ -440,25 +406,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/startup-file-output-gives-protocol-error.md`, and
   `review_feedback_queue/shell-greeting-reported-as-not-linux.md`. From plan `host-updates-land-safely`. Plan:
   `plans/queue/ignore-remote-shell-startup-banners.md`.
-
-- **Clear the failed-uninstall automatic-update pause on Adopt.** When you choose Adopt to accept a replacement machine
-  at a host's address, clear any automatic-update pause left behind by a failed uninstall on the previous machine. Keep
-  the pause in place if Farhelm merely discovers the old installation is still running. From plan
-  `host-updates-land-safely`. Plan: `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
-- **Refresh host connection state immediately when Update discovers an identity change.** When a user-started Update
-  refuses because the host's machine identity changed, immediately refresh Farhelm's host connection state so Adopt
-  appears in the host's menu right away instead of waiting for the next background probe or Retry. Consider doing the
-  same immediate refresh when a user-started Update or Setup discovers another Farhelm owns the host and advises Take
-  over. Apply only to user-started runs so background automatic updates do not disturb a working connection, and keep
-  Adopt confirming the replacement identity through the host connection itself. From plan `host-updates-land-safely`.
-  Plan: `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
-
-- **Surface failed host uninstalls outside the Hosts panel.** When an uninstall that already started fails while Hosts
-  is closed, show a visible warning or notice leading back to that host's row instead of letting "Uninstalling" vanish
-  silently from the sidebar. Decide at the same time what an uninstall whose outcome is unknown should show. Closes
-  `review_feedback_queue/failed-uninstall-reported-only-in-hosts.md`. From plan `host-updates-land-safely`. Plan:
-  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Fix dangling colons and incomplete consequence wording in bulk confirmation rows and two titleless prompts.**
   Rewrite bulk Restart/Replace, Delete, and Stop confirmation rows together so every row is a complete sentence stating

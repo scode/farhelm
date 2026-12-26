@@ -52,13 +52,13 @@
 //! list's Update rows call [`update::start`] and [`update::start_all`] too.
 //!
 //! What the host rail and the attention list show about each host is [`status`], which draws nothing: the sidebar
-//! reads [`status::host_status`] (the update badge, the work going on and setup, Update or uninstall warnings) and
+//! reads [`status::host_status`] (the update badge, work going on and host warnings) and
 //! [`status::auto_updates_on`] and [`status::auto_update_failed`], redraws on [`status::observe_changes`], and calls
 //! [`update::start`] for one host's Update, [`update::start_all`] for Update all over the hosts it shows,
-//! [`status::always_update`] and [`status::retry_auto_update`]. Opening Hosts acknowledges the marks, so the sidebar calls
+//! [`status::always_update`] and [`status::retry_auto_update`]. Opening Hosts acknowledges failures, so the sidebar calls
 //! [`HostsPanel::shown`] wherever it shows the panel, as it calls [`HostsPanel::hidden`] wherever it hides it. The
 //! attention list's Details shows the panel and then asks it to bring that host's row into view with its menu toggle
-//! focused ([`HostsPanel::reveal`]).
+//! focused ([`HostsPanel::reveal`]). A completed run's warning stays on the host across visits to Hosts.
 //!
 //! [`progress_card`] makes the progress card of a host's running setup, Update or uninstall ([`progress::card`]): the
 //! hover card R-CM77P and R-S21X7 give the Hosts row's inline status and the attention list's working rows alike. Both
@@ -154,11 +154,12 @@ pub(crate) mod tests;
 
 use std::collections::HashMap;
 
-use farhelm_proto::provisioning::ProvisioningView;
+use farhelm_helm_client::{ApiPath, Method};
+use farhelm_proto::provisioning::{DismissHostWarning, ProvisioningView};
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView};
 use gpui::{
     AnyElement, App, Context, Div, EntityId, FocusHandle, FontWeight, Global, InteractiveElement,
-    IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
+    IntoElement, ParentElement, Render, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -175,6 +176,7 @@ use crate::layers::{self, Anchor, LayerId};
 use crate::local_time::{self, Zone};
 use crate::notices::{self, Notice};
 use crate::operations::{Command, Failure, NotStarted, OpKey, Outcome, Work};
+use crate::prompt::ActionFrame;
 use crate::render_count;
 use crate::session::{self, PerSession};
 use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
@@ -285,9 +287,9 @@ pub struct HostsPanel {
 /// progress card counts the same elapsed time.
 #[derive(Default)]
 struct Runs {
-    /// The failure opened from Sessions for this visit to Hosts. Only the choice lives here. Retries can change
-    /// the evidence under it without asking for another scroll or focus move.
-    failure_target: Option<(i64, u64)>,
+    /// Only the choice lives here. Retries can change the evidence under
+    /// it without asking for another scroll or focus move.
+    failure_target: Option<Disclosure>,
     /// The shared pulse's ticks, held exactly while the panel is drawn in an active window and a row shows a run in
     /// progress (a setup or an Update, pending or running).
     pulse: Option<ticker::Pulsing>,
@@ -325,8 +327,7 @@ impl HostsPanel {
     /// also what drops the pulse and the clock as soon as a reset replaces the UI session, whether or not the panel is
     /// drawn. The rail's state ([`status::follow`]), the uninstall's removal notice ([`uninstall::follow`]) and the
     /// window notices that lead to Hosts or its settings ([`status::settle_notices`], [`settle_question_notices`])
-    /// follow the same changes from here, also while Hosts is closed. Retire the disclosure on recovery, removal or a
-    /// different connection.
+    /// follow the same changes from here, also while Hosts is closed.
     fn follow_runs(&mut self, cx: &mut Context<Self>) {
         status::follow(cx);
         uninstall::follow(cx);
@@ -340,21 +341,19 @@ impl HostsPanel {
         }
         // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
         // through that attempt too, so a failure appears as soon as the helm reports it.
-        if let Some((id, incarnation)) = runs.failure_target {
-            let pending = session::current_store(cx).is_some_and(|store| {
-                store
-                    .read(cx)
-                    .collections()
-                    .get::<HostView>(&HostView::key(id))
-                    .is_some_and(|host| {
-                        host.incarnation == incarnation
-                            && !matches!(host.state, HostStateView::Connected { .. })
-                    })
+        runs.failure_target = runs.failure_target.and_then(|mut target| {
+            let store = session::current_store(cx)?;
+            let host = store
+                .read(cx)
+                .collections()
+                .get::<HostView>(&HostView::key(target.id))?;
+            target.failure = target.failure.filter(|incarnation| {
+                host.incarnation == *incarnation
+                    && !matches!(host.state, HostStateView::Connected { .. })
             });
-            if !pending {
-                runs.failure_target = None;
-            }
-        }
+            target.warning &= status::persisted_warning(host).is_some();
+            (target.failure.is_some() || target.warning).then_some(target)
+        });
         progress::follow_current(cx);
     }
 
@@ -378,9 +377,8 @@ impl HostsPanel {
         status::closed(cx);
     }
 
-    /// Acknowledge the rail's setup, Update and uninstall marks while Hosts shows. The rows can still explain them
-    /// during this visit, even if the helm has replaced the run (R-6V03Q, R-JPHQX).
-    /// The sidebar calls it wherever it shows the panel, the attention list's
+    /// Opening Hosts acknowledges failed and uncertain runs. Persisted warnings stay until explicitly dismissed,
+    /// fixed or cleared by Adopt (R-6V03Q). The sidebar calls this wherever it shows the panel, the attention list's
     /// Details included, as it calls [`HostsPanel::hidden`] wherever it hides it; a reset needs no call, since what the
     /// rail's state keeps belongs to one UI session and the sidebar shows Sessions after a reset. Every path that shows
     /// the panel must call it, a test's or a golden scene's included, since the rail's state keeps its own copy of
@@ -391,7 +389,7 @@ impl HostsPanel {
 
     /// Bring `host`'s row into view with its menu toggle focused, for the press that took `mark`: the attention list's
     /// Details and its rows (R-QSNZS: they show "Hosts with that host's row in view and its menu toggle focused"),
-    /// which call it right after showing the panel. Show its failure without opening any other details or menu.
+    /// which call it right after showing the panel. Show its failure and warning without opening other details.
     ///
     /// The panel draws only once shown, and a toggle's focus handle is element state, so the move waits for the frames
     /// that draw the row: the first frame that draws its toggle after this call records where it is, and the frame after
@@ -431,9 +429,17 @@ impl HostsPanel {
         cx.notify();
     }
 
-    /// An explicit choice of which rows to open supersedes the attention list's one-host disclosure.
+    /// A global choice supersedes the connection failure disclosure. A
+    /// warning opened on its own stays open for the rest of this visit
+    /// unless the helm clears or dismisses it.
     fn set_details(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.runs.current(cx).failure_target = None;
+        let target = &mut self.runs.current(cx).failure_target;
+        *target = target
+            .filter(|choice| choice.warning)
+            .map(|choice| Disclosure {
+                failure: None,
+                ..choice
+            });
         self.details = on;
         cx.notify();
     }
@@ -519,6 +525,9 @@ struct RowInput<'a> {
     host: &'a HostView,
     /// The attention list chose this host's failure independently of the global Details switch.
     chosen: bool,
+    warning_chosen: bool,
+    dismissing: bool,
+    dismissal_error: Option<&'a Failure>,
     progress: Option<&'a ProvisioningView>,
     /// Acknowledged warnings whose run is no longer in the progress section.
     detail_warnings: status::Warnings,
@@ -608,12 +617,16 @@ impl Render for HostsPanel {
                     .iter()
                     .enumerate()
                     .map(|(index, host)| {
-                        let chosen = target == Some((host.id, host.incarnation));
-                        if chosen && reveal.is_some() {
+                        let target = target.filter(|target| target.id == host.id);
+                        let chosen =
+                            target.is_some_and(|target| target.failure == Some(host.incarnation));
+                        let warning_chosen = target.is_some_and(|target| target.warning);
+                        if (chosen || warning_chosen) && reveal.is_some() {
                             reveal_failure = Some(index);
                         }
                         let key = HostView::key(host.id);
                         let op_key = OpKey::host(&key);
+                        let dismissal = OpKey::dismiss_host_warning(&key);
                         let progress = collections.get::<ProvisioningView>(&key);
                         let seen = seen.get(&host.id);
                         let in_flight: Option<Work> =
@@ -631,6 +644,12 @@ impl Render for HostsPanel {
                         let input = RowInput {
                             host,
                             chosen,
+                            warning_chosen,
+                            dismissing: operations.is_some_and(|operations| {
+                                operations.in_flight(&dismissal).is_some()
+                            }),
+                            dismissal_error: operations
+                                .and_then(|operations| operations.failure(&dismissal)),
                             progress,
                             detail_warnings: status::detail_warnings(host.id, progress, cx),
                             refusal: operations.and_then(|operations| operations.failure(&op_key)),
@@ -1098,6 +1117,12 @@ impl HostsPanel {
         if !open && let Some(wait) = progress::folded_wait(id, input.progress) {
             lines.push(detail_line(Kind::Evidence, wait, palette));
         }
+        // The warning can open independently of the retained run's steps.
+        let warning = host
+            .provisioning_warning
+            .as_ref()
+            .filter(|warning| self.details || !warning.dismissed)
+            .and_then(|warning| warning_block(input, warning, open, panel, palette));
         // The run's steps under an open row, with Collapse while the row is open for the run alone and the user may
         // fold it (with Details on, the switch holds every row open, so there is nothing to fold).
         let run = progress::shown(input.progress).filter(|_| open).map(|run| {
@@ -1110,18 +1135,29 @@ impl HostsPanel {
                         let _ = panel.update(cx, |panel, cx| panel.fold(id, &run_id, cx));
                     })
                 });
-            progress::run_section(id, run, collapse, pulse, palette)
+            let warnings = host
+                .provisioning_warning
+                .as_ref()
+                .map_or(&[][..], |warning| warning.warnings.as_slice());
+            progress::run_section(id, run, warnings, collapse, pulse, palette)
         });
-        let refusal = input.refusal.map(|refusal| {
-            div()
-                .pt(px(ERROR_PAD_TOP))
-                .px(px(DETAIL_PAD_X))
-                .text_size(metrics::TEXT_SM)
-                .text_color(theme::color(palette.danger))
-                .child(
-                    HostSentence::new(SharedString::from(format!("host-error-{id}")))
-                        .host(&refusal.message),
-                )
+        let refusals = [
+            ("host-error", input.refusal),
+            ("host-dismiss-error", input.dismissal_error),
+        ];
+        let refusal = refusals.into_iter().filter_map(|(prefix, failure)| {
+            let refusal = failure?;
+            Some(
+                div()
+                    .pt(px(ERROR_PAD_TOP))
+                    .px(px(DETAIL_PAD_X))
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.danger))
+                    .child(
+                        HostSentence::new(SharedString::from(format!("{prefix}-{id}")))
+                            .host(&refusal.message),
+                    ),
+            )
         });
         // Keep the failure first. Even when Details is on, lengthy provisioning or tunnel reports shouldn't
         // push the reason the user opened Hosts out of view. A setup opening its own steps doesn't authorize
@@ -1164,7 +1200,11 @@ impl HostsPanel {
                     )
                     .child(detail_line(Kind::Evidence, line, palette))
             });
-        let under = (!lines.is_empty() || refusal.is_some() || run.is_some()).then(|| {
+        let under = (!lines.is_empty()
+            || input.refusal.is_some()
+            || input.dismissal_error.is_some()
+            || run.is_some())
+        .then(|| {
             div()
                 .pb(px(DETAILS_PAD_BOTTOM))
                 .children(lines)
@@ -1183,6 +1223,7 @@ impl HostsPanel {
             .hover(|row| row.bg(theme::color(palette.bg_2)))
             .child(main)
             .children(failure)
+            .children(warning)
             .children(under)
             .into_any_element()
     }
@@ -1246,16 +1287,201 @@ fn add_button(focus: &FocusHandle) -> AnyElement {
     .into_any_element()
 }
 
-/// Bind the disclosure to the failed connection. A press about a host with no failure must not expose a
-/// later error, even on the same row.
-fn failure_target(id: i64, cx: &App) -> Option<(i64, u64)> {
+/// A single row can have both. The failure belongs to one connection,
+/// whereas the warning belongs to the installation and survives reconnects.
+#[derive(Clone, Copy)]
+struct Disclosure {
+    id: i64,
+    failure: Option<u64>,
+    warning: bool,
+}
+
+/// A press about a host without a failure must not expose a later error,
+/// even on the same row. Likewise for a warning that arrives afterwards.
+fn failure_target(id: i64, cx: &App) -> Option<Disclosure> {
     let store = session::current_store(cx)?;
     let host = store
         .read(cx)
         .collections()
         .get::<HostView>(&HostView::key(id))?;
-    (host.connection_failure.is_some() || host.state == HostStateView::SignInNeeded)
-        .then_some((id, host.incarnation))
+    let failure = (host.connection_failure.is_some() || host.state == HostStateView::SignInNeeded)
+        .then_some(host.incarnation);
+    let warning = status::persisted_warning(host).is_some();
+    (failure.is_some() || warning).then_some(Disclosure {
+        id,
+        failure,
+        warning,
+    })
+}
+
+/// Keep the administrator's command in one place regardless of whether
+/// the helm still has the run. Only the global Details switch brings back
+/// a dismissed warning, even when a different run opens the row.
+fn warning_block(
+    input: &RowInput,
+    warning: &farhelm_proto::provisioning::ProvisioningWarning,
+    open: bool,
+    panel: &WeakEntity<HostsPanel>,
+    palette: &Palette,
+) -> Option<AnyElement> {
+    let host = input.host;
+    let id = host.id;
+    let label = status::persisted_warning(host);
+    let block = div()
+        .px(px(DETAIL_PAD_X))
+        .py(px(DETAIL_PAD_TOP))
+        .flex()
+        .flex_col()
+        .items_start()
+        .text_size(metrics::TEXT_SM);
+    if !open && !input.warning_chosen {
+        let words = label?;
+        let panel = panel.clone();
+        let indicator = Button::new(
+            format!("host-warning-open-{id}"),
+            words,
+            HoverHelp::tooltip("Show the warning and what to do about it"),
+            Role::Button,
+        )
+        .compact()
+        .accessible_name(
+            identity::row_name(host)
+                .prepend_text(format!("{words} on "))
+                .accessible_name(),
+        )
+        .content(
+            div()
+                .text_color(theme::color(palette.warn_bright))
+                .child(words),
+        )
+        .on_click(move |_, window, cx| {
+            let mark = Mark::take(cx);
+            let _ = panel.update(cx, |panel, cx| panel.reveal(id, &mark, window, cx));
+        });
+        return Some(block.child(indicator).into_any_element());
+    }
+    let dismiss = label.map(|_| DismissWarning {
+        host: id,
+        name: identity::row_name(host)
+            .prepend_text("Dismiss warning for ")
+            .accessible_name(),
+        busy: input.dismissing,
+        request: DismissHostWarning {
+            warnings: warning.warnings.clone(),
+        },
+    });
+    // The status belongs to the same accessible label as the advice.
+    // Only the app supplies line breaks between the escaped messages.
+    let mut advice = HostSentence::new(SharedString::from(format!("host-warning-{id}")))
+        .text(label.unwrap_or("Dismissed warning"));
+    for message in &warning.warnings {
+        advice = advice
+            .text("\n")
+            .host(&HostText::from_host(message.as_str()));
+    }
+    Some(
+        block
+            .text_color(theme::color(if warning.dismissed {
+                palette.fg_dim
+            } else {
+                palette.warn_bright
+            }))
+            .child(advice)
+            .children(dismiss)
+            .into_any_element(),
+    )
+}
+
+/// A press can span an automatic Update, or a redraw can move another
+/// host's button under the pointer before the user sees it. The helm
+/// can only compare the list we send, so send it only for a button
+/// already shown here with that list when the press began.
+#[derive(IntoElement)]
+struct DismissWarning {
+    host: i64,
+    name: SharedString,
+    busy: bool,
+    request: DismissHostWarning,
+}
+
+impl RenderOnce for DismissWarning {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from(format!("host-warning-dismiss-{}", self.host));
+        let frame = window.use_keyed_state(
+            (gpui::ElementId::from(id.clone()), "dismiss"),
+            cx,
+            |_, _| ActionFrame::<DismissHostWarning, (bool, gpui::Bounds<gpui::Pixels>)>::default(),
+        );
+        let drawn = frame.clone();
+        let button = Button::new(
+            id,
+            "Dismiss",
+            HoverHelp::tooltip("Hide this warning. You can still read it under Details."),
+            Role::Button,
+        )
+        .accessible_name(self.name)
+        .tier(Tier::Neutral)
+        .compact()
+        .busy(self.busy)
+        .on_click(move |_, _, cx| {
+            if let Some(action) = frame.read(cx).current()
+                && let Some(request) = action.shown_before_press(cx)
+            {
+                dismiss_warning(self.host, request, cx);
+            }
+        });
+        div()
+            .flex_none()
+            .child(button)
+            .on_children_prepainted(move |bounds, window, cx| {
+                let clip = window.content_mask().bounds;
+                drawn.update(cx, |frame, _| {
+                    if let Some(button) = bounds.first().filter(|button| button.intersects(&clip)) {
+                        frame.capture(
+                            self.request.clone(),
+                            (self.busy, button.intersect(&clip)),
+                            window,
+                        );
+                    } else {
+                        frame.clear();
+                    }
+                });
+            })
+    }
+}
+
+/// Only the pushed host can remove the indicator. A refusal stays on
+/// this action's own key, with a notice if the user has left Hosts.
+fn dismiss_warning(id: i64, request: &DismissHostWarning, cx: &mut App) {
+    let Some(operations) = session::current_operations(cx) else {
+        return;
+    };
+    let host = HostView::key(id);
+    let Ok(path) = ApiPath::api(&["hosts", &host, "dismiss-warning"]) else {
+        return;
+    };
+    let command = Command::new(
+        Work::DismissHostWarning,
+        Method::Post,
+        path,
+        Some(serde_json::json!(request)),
+        "POST /api/hosts/[host]/dismiss-warning",
+    );
+    let started = operations.update(cx, |operations, cx| {
+        operations.start(
+            &OpKey::dismiss_host_warning(&host),
+            command,
+            cx,
+            move |settled, cx| {
+                if matches!(settled.outcome, Outcome::Refused(_)) {
+                    status::dismissal_refused(id, cx);
+                }
+            },
+        )
+    });
+    if let Err(reason) = started {
+        tracing::debug!(host, ?reason, "host warning dismissal did not start");
+    }
 }
 
 /// Host `host` as the registry lists it now, or `None` when the window is inert or it is not listed: how this module's

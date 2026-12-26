@@ -3447,11 +3447,46 @@ impl ProvisioningService {
         }
     }
 
-    /// A failed uninstall protects the installation the user tried to remove.
-    /// Only a successful Adopt establishes that the entry now names a different one.
-    /// Recheck under the progress lock in case another run has already taken its place.
-    pub(crate) async fn clear_failed_uninstall_on_adopt(&self, host: HostId) {
+    /// A new run can start on the replacement before Adopt returns.
+    /// Remember which run belongs to the old installation without
+    /// holding the progress lock across the identity change.
+    pub(crate) async fn run_before_adopt(&self, host: HostId) -> Option<String> {
+        self.memory.lock().await.runs.get(&host)?.run_id.clone()
+    }
+
+    /// A failed uninstall protects only the installation the user tried to
+    /// remove. A completed install can also name the old account in its
+    /// degraded steps and summary. Once Adopt clears the stored warning,
+    /// Details would show that advice again from the steps. Keep the rest
+    /// of the run intact, including unrelated diagnostics.
+    pub(crate) async fn clear_on_adopt(&self, host: HostId, previous: &str) {
         let mut memory = self.memory.lock().await;
+        let Some(run) = memory
+            .runs
+            .get_mut(&host)
+            .filter(|run| run.run_id.as_deref() == Some(previous))
+        else {
+            return;
+        };
+        if run.status == RunStatus::Completed
+            && matches!(
+                run.operation,
+                Some(ProvisioningOperation::Add | ProvisioningOperation::Update)
+            )
+        {
+            let mut changed = false;
+            for step in &mut run.steps {
+                if step.status == StepStatus::Degraded {
+                    changed |= step.message.take().is_some();
+                }
+            }
+            if changed {
+                // execute_actions builds the summary from just those messages.
+                run.message = None;
+                self.manager.events().bump();
+            }
+            return;
+        }
         if memory.failed_uninstall(host) {
             memory.runs.remove(&host);
             self.manager.events().bump();
@@ -4443,10 +4478,8 @@ impl ProvisioningService {
         prepared: Option<PreparedPayload>,
         host_write: Option<ProvisionLockGuard>,
     ) {
-        // A completed run can still carry warnings, and the run's own message
-        // repeats them under its last step. Each degraded
-        // step adds what it means for the host, so two degraded steps are
-        // both named and neither speaks for the other.
+        // Only degraded steps contribute to the persisted warning. These
+        // carry Farhelm's own advice, never SSH output or failure text.
         let mut warnings = Vec::new();
         for (index, action) in plan.actions.iter().enumerate() {
             let index = offset + index;
@@ -4469,13 +4502,34 @@ impl ProvisioningService {
             };
             self.set_step(host, index, status, message).await;
         }
+        let message = (!warnings.is_empty()).then(|| warnings.join("; "));
+        self.save_provisioning_warning(host, plan.operation, warnings)
+            .await;
         self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Completed;
-                run.message = (!warnings.is_empty()).then(|| warnings.join("; "));
+                run.message = message;
             }
         })
         .await;
+    }
+
+    /// Save before publishing completion so a client that sees the finished
+    /// run can already read its warning. A failed write cannot undo the
+    /// installation. The individual steps still carry the advice (R-ADE27).
+    async fn save_provisioning_warning(
+        &self,
+        host: HostId,
+        operation: ProvisioningOperation,
+        warnings: Vec<String>,
+    ) {
+        if let Err(error) = self
+            .store
+            .save_provisioning_warning(host, operation, warnings)
+            .await
+        {
+            tracing::warn!(host, ?operation, %error, "could not save host setup warnings");
+        }
     }
 
     /// Resolve and stage the plan's payload before the first plan action

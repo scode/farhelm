@@ -411,6 +411,8 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     // What this helm learned by connecting. The importing one has connected
     // to none of these hosts.
     ("managed_by", Reset("NULL")),
+    // An administrator's command applies only to the original installation.
+    ("provisioning_warning_json", Reset("NULL")),
 ];
 
 /// The shared preference row's columns. The `Reset` ones are per-install or
@@ -2281,6 +2283,7 @@ fn host_view_frame(alias: Option<&str>, icon: Option<&str>, color: Option<&str>)
         wake_outcome: None,
         credentials: None,
         credential_warning: None,
+        provisioning_warning: None,
         outbound_tunnels: None,
         tunnels: None,
     }
@@ -3295,7 +3298,8 @@ const LOCAL_HOST_UPDATE: &str = "UPDATE hosts SET alias = ?2, icon = ?3, color =
 /// Leaves `managed_by` out, so it starts NULL whatever the bundle's own copy
 /// says: an older bundle passes through the schema step that fills that
 /// column on its temporary database, and this helm hasn't reached the host
-/// yet (R-F3K7T).
+/// yet (R-F3K7T). Likewise, a warning about an installation belongs to the
+/// helm that set it up, even if a crafted bundle supplies one (R-3Y1Y9).
 const SSH_HOST_INSERT: &str = concat!(
     "INSERT INTO hosts (kind, destination, remote_farhelm, remote_state_dir, host_identity, alias, \
      icon, color, yolo_without_asking, commands_without_asking, links_without_asking, \
@@ -4541,6 +4545,54 @@ mod tests {
             leftovers.is_empty(),
             "scratch directories left: {leftovers:?}"
         );
+    }
+
+    /// A warning may contain an account name and a command. Export must
+    /// discard it, and import must ignore one planted in a bundle.
+    #[farhelm_testtrace::test]
+    async fn provisioning_warnings_never_travel() {
+        let (_dir, source) = store().await;
+        let ids = populate_source(&source);
+        let query =
+            "SELECT provisioning_warning_json FROM hosts WHERE destination = 'dev@build.example'";
+        source
+            .save_provisioning_warning(
+                ids.ssh,
+                farhelm_proto::provisioning::ProvisioningOperation::Add,
+                vec!["private command".into()],
+            )
+            .await
+            .unwrap();
+        let original = one::<String>(&source, query);
+        assert!(original.contains("private command"));
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest {
+                include_credentials: true,
+                include_ssh_host_tunnels: true,
+            })
+            .await
+            .unwrap();
+        let (_scratch, conn, _) = open_bundle(&bundle.bytes);
+        assert_eq!(
+            conn.query_row(query, [], |row| row.get::<_, Option<String>>(0))
+                .unwrap(),
+            None
+        );
+        drop(conn);
+        let bytes = rewrite(&bundle.bytes, |conn, _| {
+            assert_eq!(
+                conn.execute(
+                    "UPDATE hosts SET provisioning_warning_json = ?1 WHERE kind = 'ssh'",
+                    [original]
+                )
+                .unwrap(),
+                1
+            );
+        });
+        let (_dest_dir, dest) = store().await;
+        identify(&dest);
+        import(&dest, &bytes).await;
+        assert_eq!(one::<Option<String>>(&dest, query), None);
     }
 
     /// Moving a credential doesn't authorize access to local services.
@@ -6083,6 +6135,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                  ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;

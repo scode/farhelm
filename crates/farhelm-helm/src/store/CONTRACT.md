@@ -80,6 +80,11 @@ what it holds, and how durable a write is once it returns.
 - R-F3K7T: One nullable `hosts` column records what this helm knows about who manages the host: nothing (NULL), this
   helm since it connected, or another helm's tag. Writes match the dialed configuration; a change of the connection
   settings (see detail for paths that Update fills in), adoption and import clear it; exports leave it out.
+- R-3Y1Y9: `hosts.provisioning_warning_json`, appended without rebuilding `hosts`, holds a host's setup or Update
+  warnings and whether they were dismissed, as valid JSON or NULL. An unreadable value lists as absent, adoption clears
+  it, and exports and imports never carry it. Dismiss applies only if the stored list still matches the one shown.
+  Saving the same list keeps dismissal. A changed list resets it. See detail for clean runs, connection edits, sync
+  levels and allowed warning text.
 
 **Configuration bundles**
 
@@ -104,8 +109,8 @@ cache (which survives helm restarts), the `web_token` and `device_sessions` sign
 client preference row every client shares (list order, last-selected session, compact rows, host setup and removal
 confirmation choices, and more fields: `farhelm_proto::ui_channel::Preferences` lists them). It also holds composer,
 launch, folder and environment history, launch templates, checkout configuration, credentials, ordinary SSH hosts'
-credential choices and outbound tunnels, ntfy alerts, the viewer-state tables (seen stamps, notification marks, pins,
-mutes, blocked marks, groups), and the Tensorlake account and recipes.
+credential choices and outbound tunnels, persisted host setup and Update warnings, ntfy alerts, the viewer-state tables
+(seen stamps, notification marks, pins, mutes, blocked marks, groups), and the Tensorlake account and recipes.
 
 enforced_by: review
 
@@ -227,6 +232,18 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated
 test:crates/farhelm-helm/src/provisioning.rs::a_failed_first_update_keeps_who_manages_the_host,
 test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it, review
 
+### R-3Y1Y9: Setup and Update warnings
+
+Upgrade leaves the column NULL on every row. Saving the same list of warnings keeps `dismissed`. Different warnings
+reset it. A clean setup or Update clears the column (R-ADE27). Editing the host's connection settings keeps it. A
+dismissal applies only while the stored warnings are the ones the user saw. Ordinary writes use NORMAL sync in WAL mode
+(R-ZVRRD). Adoption clears the column in its FULL-sync transaction (R-7D4YH, R-NQMYN). It holds only Farhelm's own
+warning text, never SSH error output (R-9AFPY).
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::schema_118_keeps_hosts_and_their_dependents,
+test:crates/farhelm-helm/src/store.rs::provisioning_warnings_survive_reopen_and_clear_on_adoption,
+test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never_travel, review
+
 ### R-YDKKK: What a configuration bundle holds
 
 The manifest names the format (`farhelm-config-bundle`, layout version 1), the exporting build's version, the schema
@@ -236,12 +253,12 @@ exporting machine's own host. Both members are regular files at mode 0600.
 Never exported: the registry namespace, the creation build, entry UUIDs, the exporting machine's own host identity and
 permission grants, credential incarnations, sign-in, session, viewer-state, launch, folder and environment history,
 Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, what this
-helm knows about who manages each host, and the per-install preferences (last selection, visit history, last container
-host, What's new baseline, welcome, the retired workspace-trust memory, pinned voice input device and tunnel consent).
-SSH hosts keep their identities, so the importing helm verifies each and offers Take over. A template bound to an
-environment host is bound to the unmatchable `host-not-exported`. App-level files and the Tensorlake SSH key are never
-part of a bundle. An export this version could not import again is refused: one over the import caps, or one whose
-scrubbed copy fails the import's own checks (R-XQSR9).
+helm knows about who manages each host, persisted host setup and Update warnings, and the per-install preferences (last
+selection, visit history, last container host, What's new baseline, welcome, the retired workspace-trust memory, pinned
+voice input device and tunnel consent). SSH hosts keep their identities, so the importing helm verifies each and offers
+Take over. A template bound to an environment host is bound to the unmatchable `host-not-exported`. App-level files and
+the Tensorlake SSH key are never part of a bundle. An export this version could not import again is refused: one over
+the import caps, or one whose scrubbed copy fails the import's own checks (R-XQSR9).
 
 Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
 This leaves the mappings in recipes alone.
@@ -256,6 +273,7 @@ Why: a moved configuration must not make two installations look alike, and the f
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never_travel,
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_without_credentials_carries_no_secret_or_identity_bytes,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_with_credentials_carries_secrets_but_no_identity,
@@ -324,6 +342,8 @@ inapplicable (R-RHA5A). Credentials get new incarnations at revision 1; a bundle
 destination's. Recipe state starts empty, the checkout revision moves past the destination's, tunnel consent is reset,
 and the waiting-alert cache is updated in the same database call.
 
+Imported SSH hosts arrive with no persisted setup or Update warning, even if a bundle carried one (R-3Y1Y9).
+
 Imported ordinary SSH hosts that do not collide with this machine's identity take the bundle's validated tunnel lists
 (R-GTD84); a colliding row installs none. A bundle with no installable SSH host tunnels clears the destination's
 ordinary SSH host tunnels. The counts for inspection and import come from the lists that will actually be installed,
@@ -338,6 +358,7 @@ user's explicit acceptance. The result names what the running helm must reconcil
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
+test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never_travel,
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_unset_remote_update_choice_keeps_the_destinations_saved_one,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,

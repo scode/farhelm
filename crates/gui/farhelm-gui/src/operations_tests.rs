@@ -139,6 +139,7 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
         ("stop-and-suspend", Work::StopAndSuspend, Lane::Unordered),
         ("trash-delete", Work::TrashDelete, Lane::Unordered),
         ("enable-lingering", Work::EnableLingering, Lane::Unordered),
+        ("dismiss-warning", Work::DismissHostWarning, Lane::Unordered),
         ("retry", Work::RetryHost, Lane::Unordered),
         ("probe", Work::Probe, Lane::Unordered),
         ("update-host", Work::UpdateHost, Lane::Unordered),
@@ -550,6 +551,7 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
             recipe_users: Vec::new(),
             yolo_allowed_on: None,
             lingering_mismatch_at: None,
+            dismissal_warnings: None,
         }),
         "the later note is what the row shows"
     );

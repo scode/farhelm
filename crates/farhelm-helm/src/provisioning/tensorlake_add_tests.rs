@@ -3134,8 +3134,35 @@ async fn prepared_create_recovers_its_exact_install_facts_after_restart() {
             "recovering the chosen clone must not promise renewal of the now-stale recipe cache"
         );
         assert!(!steps.steps.iter().any(|step| step.id == "set-up-farhelm"));
+        // This clean recovery bypasses the ordinary install plan. It still
+        // has to retire advice from the previous installation.
+        f.harness
+            .store
+            .save_provisioning_warning(
+                host,
+                ProvisioningOperation::Update,
+                vec!["old command".into()],
+            )
+            .await
+            .unwrap();
+        assert!(
+            f.harness
+                .store
+                .provisioning_warnings()
+                .await
+                .unwrap()
+                .contains_key(&host)
+        );
         f.service.start_add(answered(probe_id)).await.unwrap();
         let completed = f.finish(host).await;
+        assert!(
+            !f.harness
+                .store
+                .provisioning_warnings()
+                .await
+                .unwrap()
+                .contains_key(&host)
+        );
         assert_eq!(
             completed.status,
             RunStatus::Completed,

@@ -22,7 +22,7 @@
 //!   over a progress bar, with no button; **update rows** offer Update with the host's name for assistive technology.
 //!   A required update says sessions stay unreachable until it is updated. Details, or a press anywhere on a row
 //!   outside its button, shows Hosts through
-//!   [`SessionList::show_hosts`] (which acknowledges the hosts' warnings) and asks the panel to bring that host's row
+//!   [`SessionList::show_hosts`] (which acknowledges failures) and asks the panel to bring that host's row
 //!   into view with its menu toggle focused ([`crate::hosts::HostsPanel::reveal`]); the session filter stays as it is.
 //! - **The header** counts the rows ("N hosts need attention") and offers Update all only while more than one row
 //!   offers Update, Always update while "Update remote hosts automatically" reads off and some row offers Update, and
@@ -175,6 +175,7 @@ enum CueReason {
     RetrySignIn,
     Identity,
     SetupOrUpdateFailed,
+    FinishedWithWarning,
     UninstallFailed,
     UninstallUnknown,
 }
@@ -191,6 +192,7 @@ fn warning_reasons(warnings: Warnings) -> impl Iterator<Item = CueReason> {
         warnings
             .setup_or_update
             .then_some(CueReason::SetupOrUpdateFailed),
+        warnings.persisted.map(|_| CueReason::FinishedWithWarning),
     ]
     .into_iter()
     .flatten()
