@@ -112,3 +112,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`template-mode-help`](reports/template-mode-help.report.md) landed 2026-12-26 in #6927: Explain what leaving Approvals unchecked does.
 - [`shared-job-lifetime`](reports/shared-job-lifetime.report.md) landed 2026-12-26 in #6925: Explain when closing a session can end shared programs.
 - [`confirm-batch-replace`](reports/confirm-batch-replace.report.md) landed 2026-12-26 in #6937: Name sessions that Restart/Replace will replace.
+- [`visible-template-undo`](reports/visible-template-undo.report.md) landed 2026-12-26 in #6947: Keep Undo visible after template deletion.
