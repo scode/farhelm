@@ -32,3 +32,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 - 2026-12-23 (R-QDXYX): maintainer decision: the undo history lost when a field turns read-only for a save is accepted,
   rather than overriding GPUI Kit to keep it; source: the upgrade to GPUI Kit 1.1.0
+- 2026-12-24 (R-51HMW, R-H800G, R-Z9VG6, R-KG94Z): the maintainer decided on one principle: a control may show its own
+  pending choice until the save's reply, and an unsaved choice never applies outside that control. This replaces the
+  2026-12-08 decision, which allowed only the sidebar width and the terminal text size to show early; many switches and
+  the list's queued preferences contradicted it. The plan kept the layout values that the app applies at once on purpose
+  (sidebar width, terminal text size, Compact, a group's collapse, the host rail's expansion) as named exceptions, as
+  the finding asked; source: triage outcome `unsaved-setting-rules-disagree.md`.

@@ -104,8 +104,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 - R-PQZHY: The store is fed only by the UI channel.
 - R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
   state (exceptions in detail).
-- R-51HMW: Besides the sidebar width while the user moves it and the terminal text size after a step, no view keeps a
-  copy of a value ahead of the store.
+- R-51HMW: A control may show its own pending choice until the save's reply, and an unsaved choice never applies outside
+  that control, except the layout values named in detail.
 - R-NY4Y2: Shared GUI state changes only through store methods that notify.
 - R-KDK16: A view is cached only through the cache wrapper, which computes its inputs from the store and redraws only
   when they differ.
@@ -265,19 +265,27 @@ test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a
 ### R-H800G: No private copies of shared state
 
 The exceptions: a session terminal's grid (R-WZMRH), a directly integrated agent's transcript, which its surface builds
-from its own stream as a terminal builds its grid (R-CZFGC), and the values a view shows ahead of the store until its
-write's reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z). A direct agent's prompt draft is the
-user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's. A host's open menu keeps
-the name, address, build and connection state it opened with, so that its header cannot move its commands (R-2805S).
+from its own stream as a terminal builds its grid (R-CZFGC), and a choice the user just made. A control may show its own
+pending choice until the save's reply, and an unsaved choice never applies outside that control, apart from the layout
+values R-51HMW names. A direct agent's prompt draft is the user's, never pushed, so keeping it (`drafts::PromptDrafts`)
+copies nothing of the store's. A host's open menu keeps the name, address, build and connection state it opened with, so
+that its header cannot move its commands (R-2805S).
 
 enforced_by: review
 
 ### R-51HMW: Values held ahead of the store
 
-The sidebar width is shown ahead of the store while the user moves it and until its write's reply (R-Z9VG6), and the
-terminal text size is held the same way from a step until the helm replies to the latest write (R-KG94Z). No other view
-keeps such a copy. The two holds are separate code on purpose, and one shared mechanism waits until a third such value
-needs it.
+A control that saves at once, such as a switch in Settings, may show the choice that waits to be sent or is being saved.
+Everything else uses the value in the store, so a failed save leaves nothing to undo elsewhere. The open session is not
+such a choice: it is this window's own state and opens at once, and saving it as the last selection only serves later
+picks (R-D9AFP).
+
+Some layout values apply at once, before they are saved. The sidebar width is shown ahead of the store while the user
+moves it and until its write's reply (R-Z9VG6), and the terminal text size is held the same way from a step until the
+helm replies to the latest write (R-KG94Z). These two holds are separate code on purpose. The list's Compact choice, a
+group's collapse (R-KBJZH) and the host rail's expansion are saved through
+`crates/gui/farhelm-gui/src/session_list/queued_preference.rs` and show the newest choice until the reply to its save.
+The list's order is saved the same way, but only its title and menu show the pending order.
 
 enforced_by: review
 

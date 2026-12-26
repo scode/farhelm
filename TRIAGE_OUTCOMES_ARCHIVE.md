@@ -81257,3 +81257,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `svuqtnynnlyy`, bookmark
   `plan/rules-sessions-and-launching/08-late-tab`,
   [#6645](https://github.com/scode/farhelm/pull/6645/changes).
+
+## unsaved-setting-rules-disagree.md
+
+- Outcome: `fix spec`
+- Assessment: Nothing goes wrong in the app today. The rules say in one place that only two settings may show a new
+  value before it is saved, while many switches do so on purpose, and in another place describe undoing a choice that
+  had already taken effect everywhere. Someone changing Settings later could make an unsaved choice take effect.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-51HMW ('No other view keeps such a
+  copy'), R-898GY ('two exceptions') and R-H800G name only the sidebar width and terminal text size, as does R-Z9VG6.
+  session_list/queued_preference.rs module docs say the list's order, Compact and the rail's expansion show a queued or
+  in-flight choice first, and R-KBJZH says a group's collapse does the same. settings/tests.rs:2244-2260 pins that a
+  switch shows its pending value during a save. On the other side R-MX3GK ('Mounted terminals and later actions cannot
+  keep using a failed save') and R-P8E54 presuppose an unsaved value in use elsewhere, which R-8WHZV denies for trust
+  hints. R-MX3GK now also lists the voice shortcut and microphone choice. Not verified: Whether the newer voice shortcut
+  and microphone choices really apply app-wide before they are saved; R-MX3GK must keep that part if they do. Bucket:
+  `other`. `other` is right: no effect on users today.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-51HMW, R-H800G, R-898GY, R-Z9VG6, R-MX3GK, R-P8E54.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State one
+  principle in R-H800G, R-51HMW and R-898GY: a control may show its own pending choice until the save's reply, and an
+  unsaved choice never applies outside that control. Then align R-Z9VG6, R-MX3GK and R-P8E54 with it. No code change.
+- Execution: Fixed as decided. Change `skyllolklnok`, bookmark
+  `plan/rules-sessions-and-launching/09-unsaved-settings`,
+  [#6646](https://github.com/scode/farhelm/pull/6646/changes).

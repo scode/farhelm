@@ -3,7 +3,7 @@ summary = "A session terminal: the uncached renderer owning its grid model, the 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/session_list","crates/farhelm-supervisor/src/grid"]
 implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents","security"]
-implements_rules = ["R-VQKYV","R-B37QE","R-SD8RV","R-G048R","R-ZAXXN","R-9VCZC","R-WTXW1","R-6VHWT","R-EF4P7","R-2P4J5","R-MC1DX","R-D30DP","R-4MQ7F","R-3N5WK","R-8XZ82","R-A2RY0","R-3J7J9","R-KAMR0","R-27FD6"]
+implements_rules = ["R-VQKYV","R-B37QE","R-SD8RV","R-G048R","R-ZAXXN","R-9VCZC","R-WTXW1","R-6VHWT","R-EF4P7","R-2P4J5","R-MC1DX","R-D30DP","R-4MQ7F","R-3N5WK","R-8XZ82","R-A2RY0","R-3J7J9","R-KAMR0","R-27FD6","R-MX3GK"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/terminal.rs"
@@ -287,7 +287,7 @@ A step, from the session pane's text size buttons or a held shortcut, writes `te
 terminal shows the new size at once. The GUI holds the stepped size ahead of the store until the helm replies to the
 latest `terminal_text_size` write; then the terminals show the size the helm stores, so a refused write falls back to
 it. A reset of the UI session (a broken channel) forgets an unanswered step, as it forgets the sidebar's width hold
-(R-TH7YZ). It is the second value held this way, beside the sidebar width (R-Z9VG6, R-51HMW).
+(R-TH7YZ). R-51HMW names every value that applies before it is saved.
 
 Why: falling back for the round trip would refit every terminal twice per step, and a held chord would step from a stale
 size.

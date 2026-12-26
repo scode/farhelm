@@ -45,3 +45,7 @@ retired: R-EDHH3
 - 2026-12-24 (R-YBFYG): the maintainer decided that an import also resets the shared choices that save at once, so that
   a message goes away with what it is about, and that no import counter is added for reads that answer late. Source:
   triage outcome `trailing-config-replaced-stale-refusals.md`, plan `settings-pages-keep-edits`.
+- 2026-12-24 (R-8WHZV): the hint band's own Don't show again hides it while its save is out, as the app already did and
+  tested. The 2026-12-08 entry said that only the stored dismissal shows; that holds for a choice made in Settings. The
+  maintainer's principle that a control may show its own pending choice covers the band's button; source: triage outcome
+  `unsaved-setting-rules-disagree.md`.

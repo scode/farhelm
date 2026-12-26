@@ -17,6 +17,9 @@ nothing here is a current rule.
   per-agent preferences; source: I0390.4.
 - undated (R-HZ6W7, R-MN0BY): protocol 91 removed the supervisor's repository search request and reply; the repository
   list is served from the helm's own history since; source: I0466.3.
+- 2026-12-24 (R-RPWDP): the rule described the previous app's save order and its preference queue, which showed a
+  pending dismissal. The current app uses neither for these saves: it sends one at a time and refuses another meanwhile
+  (R-8WHZV). No behavior changed; source: triage outcome `unsaved-setting-rules-disagree.md`.
 
 ## Launch compilation
 

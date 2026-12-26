@@ -35,8 +35,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   the supervisor takes trust from the launch.
 - R-YW7E3: The Claude trust setting does not bump the checkout preview revision; its writes publish ordinary
   invalidation hints.
-- R-RPWDP: Trust switch writes go through the configuration save-order funnel; dismissals use the sparse per-field
-  preference queue, with its pending-write overlays on fresh reads.
+- R-RPWDP: Trust switches save through their own configuration routes and hint dismissals as sparse preference writes;
+  the GUI queues neither, and a pending dismissal shows only as R-8WHZV says.
 
 **Workspace trust in a compiled launch**
 

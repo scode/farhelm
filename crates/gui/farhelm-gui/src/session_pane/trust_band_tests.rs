@@ -609,11 +609,12 @@ fn dont_show_again_stores_the_shared_dismissal(cx: &mut TestAppContext) {
 }
 
 /// The band and Settings save the same field under the preference row's key, which admits one save at a time, and the
-/// band shows only what the helm stores: the old band had to discard a Settings choice the helm then refused (the old
-/// `claude-trust.spec.ts`, "Claude trust band discards a newer Settings overlay after its origin closes"; a press of
-/// the switch while the band's save is out is the operation store's and Settings' own tests'). Specified: with the
-/// band's dismissal stored, Settings' hint switch saves "show"; Close waits for that save (R-NR1D5), and
-/// the helm refusing it keeps Settings open; after Settings closes, the band stays away with no failure line.
+/// band shows only what the helm stores and its own pending Don't show again (R-P8E54): the old band had to discard a
+/// Settings choice the helm then refused (the old `claude-trust.spec.ts`, "Claude trust band discards a newer Settings
+/// overlay after its origin closes"; a press of the switch while the band's save is out is the operation store's and
+/// Settings' own tests'). Specified: with the band's dismissal stored, Settings' hint switch saves "show"; Close waits
+/// for that save (R-NR1D5), and the helm refusing it keeps Settings open; after Settings closes, the band stays away
+/// with no failure line.
 #[gpui::test]
 fn the_band_follows_only_the_stored_dismissal(cx: &mut TestAppContext) {
     let mut trust = open(cx);

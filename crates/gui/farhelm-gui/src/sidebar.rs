@@ -24,11 +24,9 @@
 //!   until the helm replies to it, by which time the store holds it (the helm pushes a command's changes before its
 //!   reply); a second press meanwhile steps from the held width, not the stale one. Only the latest write's reply drops
 //!   the hold, so an earlier reply cannot pull the sidebar back. A refused write drops it too, and the sidebar shows
-//!   what the helm stores. This hold is one of the two exceptions to the store rule that views keep no copy of shared
-//!   state (R-H800G, R-Z9VG6, decided by the migration's orchestrator on 2026-11-14; the
-//!   terminal text size's step is the other, held the same way), and it must stay that narrow: only the width the user
-//!   is moving, only until its write's reply. The helm refuses a width outside the range rather than clamping it, which
-//!   is why every width is clamped before it is sent.
+//!   what the helm stores. R-51HMW allows this hold (R-Z9VG6, decided by the migration's orchestrator on 2026-11-14),
+//!   and it must stay that narrow: only the width the user is moving, only until its write's reply. The helm refuses a
+//!   width outside the range rather than clamping it, which is why every width is clamped before it is sent.
 //!
 //! - **Expanding the rail widens what is shown, never what is stored.** While the host rail is expanded
 //!   ([`SessionList::rail_expanded`]), the sidebar shows its width plus the expanded rail's extra 164 pixels, taken from
@@ -145,8 +143,8 @@ pub struct Sidebar {
 struct Current {
     /// The drag in progress, if one is.
     drag: Option<Drag>,
-    /// The width this window last sent and the number it was sent under, shown until the helm replies to it: the store
-    /// rule's one exception (R-Z9VG6).
+    /// The width this window last sent and the number it was sent under, shown until the helm replies to it, ahead of
+    /// the store as R-51HMW allows.
     held: Option<(u64, u32)>,
     /// How many widths this UI session sent; the last one's number.
     sent: u64,
@@ -262,12 +260,12 @@ impl Sidebar {
         self.write(default_width(), cx);
     }
 
-    /// Send `width` as the helm's `sidebar_width` preference and hold it on screen until the helm replies (the store
-    /// rule's one exception; see the module docs). The write is a keyless one ([`operations::send`]): nothing draws it
-    /// busy and no refusal is kept for it. Any reply ends the hold if it is to the latest write, a refusal and a
-    /// command the channel lost included, so the sidebar then shows what the helm stores; a failure is logged, never
-    /// shown. A reset drops the reply, and the hold goes with the UI session's state. While the window is inert
-    /// nothing is sent: the sidebar is not drawn then, so nothing calls this.
+    /// Send `width` as the helm's `sidebar_width` preference and hold it on screen until the helm replies (R-51HMW; see
+    /// the module docs). The write is a keyless one ([`operations::send`]): nothing draws it busy and no refusal is
+    /// kept for it. Any reply ends the hold if it is to the latest write, a refusal and a command the channel lost
+    /// included, so the sidebar then shows what the helm stores; a failure is logged, never shown. A reset drops the
+    /// reply, and the hold goes with the UI session's state. While the window is inert nothing is sent: the sidebar is
+    /// not drawn then, so nothing calls this.
     fn write(&mut self, width: u32, cx: &mut Context<Self>) {
         let path = match ApiPath::api(&["preferences"]) {
             Ok(path) => path,

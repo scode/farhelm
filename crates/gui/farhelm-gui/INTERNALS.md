@@ -118,9 +118,9 @@ enforced_by: review
 ### R-Z9VG6: The sidebar shows the width the user is moving
 
 The sidebar (`crates/gui/farhelm-gui/src/sidebar.rs`) shows its width ahead of the store, an exception to the store's
-rule that views keep no copy of shared state (R-H800G; the terminal text size is the one other such value, R-51HMW). The
-hold covers only the width the user is moving, and only until its write's reply: during a drag, and from each divider
-write until the helm replies to it.
+rule that an unsaved choice applies nowhere outside its control (R-H800G; R-51HMW names the other layout values like
+it). The hold covers only the width the user is moving, and only until its write's reply: during a drag, and from each
+divider write until the helm replies to it.
 
 Why: falling back to the stored width for the round trip would snap the sidebar back and resize the terminal twice, and
 a second arrow press would step from the stale width.
