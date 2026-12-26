@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`restored-backup-keeps-newer-work`](reports/restored-backup-keeps-newer-work.report.md) landed 2026-12-25 in #6181, #6182, #6183: After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
 - [`card-presses-hit-their-target`](reports/card-presses-hit-their-target.report.md) landed 2026-12-25 in #6184, #6192, #6219: Pause approval answers whenever they move, keep focus off Delete after an answer, and stop a screen reader's press from hitting whatever covers a button.
 - [`deletes-finish-or-say-why`](reports/deletes-finish-or-say-why.report.md) landed 2026-12-25 in #6208, #6209, #6210, #6211, #6212, #6213, #6214, #6215, #6216: Let a confirmed Delete finish past hung tabs and sandbox launches, and report late failures and everything left behind.
 - [`folders-stay-with-their-machine`](reports/folders-stay-with-their-machine.report.md) landed 2026-12-25 in #6222, #6223, #6224, #6225, #6226, #6227, #6228, #6229: Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
