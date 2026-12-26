@@ -689,15 +689,16 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **Viewers and other agents**
 
-- R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, only while connected to the host (refused
-  before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone, and refused
-  to retry while a cleared conversation or a queue removal awaits its checkpoint); detach viewers on re-adoption, a host
-  refused for good or gone, Restart, or transcript replacement. Phase, queue, pending-change and turn uncertainty
-  changes are live only. The snapshot supplies all four, including lost continuity even without a retained gap. Keep the
-  uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
-  or once the protocol stream closed or was given up on with an Error (ordering in detail). In snapshots and live
-  metadata, drop context before it costs any other data. Omit it from both and skip usage-only updates unless the full
-  metadata fits a live update with the largest pair (detail).
+- R-ZE9PQ: Take the snapshot under the attachments lock that replaces the old viewer. Attach serves one snapshot,
+  `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise, with the
+  link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
+  conversation or a queue removal awaits its checkpoint); detach viewers on re-adoption, a host refused for good or
+  gone, Restart, or transcript replacement. Phase, queue, pending-change and turn uncertainty changes are live only. The
+  snapshot supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for
+  identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream
+  closed or was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it
+  costs any other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with
+  the largest pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint (a retraction from one does nothing, silently); runtime
   refusals go to that viewer alone without closing, naming the prompt, the question and attempt, or the clear when it
@@ -1861,17 +1862,20 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_
 
 ### R-ZE9PQ: Serving viewers
 
-The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
-than the runtime's backlog behind, whose runtime re-adopts its host, whose host goes away or becomes unusable for good,
-whose transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, is detached (and attaches again
-when the host can still serve). A Restart detaches the viewers before it closes the runtime they watch, so no attachment
-outlives the run its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no runtime
-here drives, is refused as not found, with the way out, like an attach to a missing terminal; one whose host is
-disconnected, reconnecting, still being caught up with or unusable is refused as unavailable, with the link's reason. So
-is one while the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME) or a removal from
-the queue (R-650Q4): the snapshot would already show what a reconnect could still undo, and the attach succeeds once the
-host accepts that checkpoint, one round trip later. The agent exiting ends no attachment. Takeover, pause and stall work
-as for a terminal's attachment (R-CQ5K5).
+The snapshot and the live events after it are taken together, so nothing falls between them. The snapshot is taken in
+the same hold of the attachments lock that ends the attachment it replaces (R-HCKBW), so input on the old attachment
+either reaches the runtime before the snapshot or never reaches it.
+
+A viewer that falls more than the runtime's backlog behind, whose runtime re-adopts its host, whose host goes away or
+becomes unusable for good, whose transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, is
+detached (and attaches again when the host can still serve). A Restart detaches the viewers before it closes the runtime
+they watch, so no attachment outlives the run its snapshot named (R-6A50T). An attach to a session whose agent host has
+ended, or that no runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal;
+one whose host is disconnected, reconnecting, still being caught up with or unusable is refused as unavailable, with the
+link's reason. So is one while the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME) or
+a removal from the queue (R-650Q4): the snapshot would already show what a reconnect could still undo, and the attach
+succeeds once the host accepts that checkpoint, one round trip later. The agent exiting ends no attachment. Takeover,
+pause and stall work as for a terminal's attachment (R-CQ5K5).
 
 When lost output makes the open turn uncertain (R-2G0T3), send `TurnUncertain` live and set `ActiveTurn.uncertain` on
 attach (R-6A50T). Mark the warning as `OutputLost` so a snapshot preserves where continuity broke, even for a dropped
@@ -1940,6 +1944,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_change_sent_during_a_turn_is_pending_once_the_turn_is_over,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reattach_sees_input_accepted_while_waiting_to_take_over,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,

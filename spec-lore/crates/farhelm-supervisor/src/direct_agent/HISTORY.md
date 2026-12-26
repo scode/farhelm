@@ -613,3 +613,9 @@ cited rule; nothing here is a current rule.
   plan `stop-first-then-clear`.
 - 2026-12-24 (R-HCKBW): a refused clear reaches its sender as an event of its own, since the app has emptied the message
   box by then and has to know that the command should come back. Source: plan `stop-first-then-clear`.
+
+## Input during a reconnect
+
+- 2026-12-24 (R-ZE9PQ, `trailing-reattach-snapshot-before-old-link-removed.md`): A reconnect must account for input
+  accepted on the old link. Otherwise a message could come back as unsent and still run, or a take-back could lose the
+  message.

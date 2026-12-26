@@ -1760,9 +1760,8 @@ fn host_attach_refusal(host: &crate::hosts::HostTerminal) -> Option<String> {
     }
 }
 
-/// What an attach streams, resolved before it takes anything over: a
-/// terminal's grid, or a directly integrated agent's events with the
-/// runtime's catch-up already taken (`super::direct_stream`, "Attach").
+/// What an attach streams. Only the grid can be prepared outside
+/// the takeover lock (`super::direct_stream`, "Attach").
 enum AttachTarget {
     Grid(crate::hosts::HostTerminal),
     Direct {
@@ -1906,45 +1905,19 @@ async fn handle_attach(
     // does not exist can never cost this session's current client its
     // attachments.
     //
-    // A directly integrated agent's session has no terminal for its agent:
-    // its attach is served by the session's runtime
-    // (`super::direct_stream`), whose catch-up is taken here for the same
-    // reason, so an attach the runtime cannot serve yet is refused before
-    // it takes anything over.
-    let target = if expected == farhelm_proto::StreamKind::DirectAgent {
-        // No runtime, or a host that has ended, is gone for good: refused
-        // as a missing terminal is, with the way out. A host still being
-        // adopted or that cannot be read right now stays a retryable
-        // refusal, below.
-        let Some(handle) = entry
+    // A directly integrated agent has no terminal. Its runtime's
+    // snapshot has to wait until input on the old link is fenced out.
+    let grid = if expected == farhelm_proto::StreamKind::DirectAgent {
+        if entry
             .direct
-            .clone()
-            .filter(|handle| !handle.status().host_missing())
-        else {
+            .as_ref()
+            .is_none_or(|h| h.status().host_missing())
+        {
             let error = missing_agent_host(&entry);
             reply_error(tx, req_id, error.kind, error.message).await;
             return;
-        };
-        match handle.attach() {
-            Ok((snapshot, events, core)) => AttachTarget::Direct {
-                handle,
-                snapshot: Box::new(snapshot),
-                events,
-                core,
-            },
-            // The host can go between the check above and the attach;
-            // a gone host is refused as not found, with the way out, like
-            // one found gone before (R-ZE9PQ), not as one to retry.
-            Err(_) if handle.status().host_missing() => {
-                let error = missing_agent_host(&entry);
-                reply_error(tx, req_id, error.kind, error.message).await;
-                return;
-            }
-            Err(refusal) => {
-                reply_error(tx, req_id, ErrorKind::Unavailable, refusal.0).await;
-                return;
-            }
         }
+        None
     } else {
         let terminal = match resolve_terminal(sup, &entry, &terminal_id).await {
             Ok(terminal) => terminal,
@@ -1964,7 +1937,7 @@ async fn handle_attach(
             reply_error(tx, req_id, ErrorKind::Unavailable, refusal).await;
             return;
         }
-        AttachTarget::Grid(terminal)
+        Some(terminal)
     };
     let key = AttachmentKey::new(&session_id, terminal_id);
 
@@ -2097,6 +2070,36 @@ async fn handle_attach(
         ));
         return;
     }
+    // Take the snapshot under the same lock route_input holds through
+    // delivery (R-ZE9PQ). Otherwise a send or take-back on the old
+    // connection can miss the snapshot while we wait for a writer slot.
+    // Do this before removing anyone, since the runtime can still refuse.
+    let target = if let Some(terminal) = grid {
+        AttachTarget::Grid(terminal)
+    } else {
+        let handle = entry
+            .direct
+            .clone()
+            .expect("direct runtime revalidated above");
+        match handle.attach() {
+            Ok((snapshot, events, core)) => AttachTarget::Direct {
+                handle,
+                snapshot: Box::new(snapshot),
+                events,
+                core,
+            },
+            Err(refusal) => {
+                drop(attachments);
+                if handle.status().host_missing() {
+                    let error = missing_agent_host(&entry);
+                    permit.send(error_frame(req_id, error.kind, error.message));
+                } else {
+                    permit.send(error_frame(req_id, ErrorKind::Unavailable, refusal.0));
+                }
+                return;
+            }
+        }
+    };
     let displaced: Vec<(AttachmentKey, ActiveAttach)> = attachments
         .extract_if(|k, a| displaced_by_attach(k, &a.lease, &session_id, &lease))
         .collect();
