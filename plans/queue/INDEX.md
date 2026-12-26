@@ -48,7 +48,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
 - [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
 - [complete] `voice-send.md` — Wait for Send when recording times out.
-- [in-flight 12b15d] `claude-endpoint.md` — Use the Claude Code connection you chose.
+- [complete] `claude-endpoint.md` — Use the Claude Code connection you chose.
 - [pending] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
 - [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
 - [pending] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
