@@ -2082,10 +2082,6 @@ consequences.
   send `?filename=` but ignore the name the peer receives (`uploads.rs:470`), so a helm that dropped every name would
   pass.
 
-- [`ssh-sign-in-collections-round-trip-untested.md`](ssh-sign-in-collections-round-trip-untested.md) — Test gap:
-  `every_pushed_collection_round_trips_through_its_proto_type` (`ui_channel_tests.rs:3698`) omits `SshQuestions` and
-  `SshSignInCompletions`, and no channel test pushes a sign-in completion.
-
 - [`retry-rules-misstate-respawn-and-writes.md`](retry-rules-misstate-respawn-and-writes.md) — Spec text: `R-2K0SM` says
   only Retry respawns a retired actor, but `sync_registry` (`manager.rs:2246`) does too, and `R-VW8VG` says Retry writes
   nothing, but it clears the saved sign-in freeze (`:3874`).

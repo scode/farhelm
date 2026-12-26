@@ -3,7 +3,7 @@ summary = "The desktop app's connection to its helm: UI channel client (heartbea
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
-implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ","R-RSRBF","R-48MNQ","R-58N4A"]
+implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ","R-RSRBF","R-48MNQ","R-58N4A","R-9AFPY"]
 
 [[allowance]]
 file = "CONTRACT.md"

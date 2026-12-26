@@ -207,8 +207,9 @@ fn open(endpoint: HelmEndpoint) -> (HelmConnection, Gui) {
 /// each reply. This pins both against the real helm: every pushed collection arrives on open, whatever entries a fresh
 /// helm holds in them decode as the client's types (a snapshot entry that does not decode breaks the channel before
 /// `Connected`), and a command's effect is already in the GUI's collections when its reply resolves, with no refetch. A
-/// fresh helm has no templates, custom agents, notices, provisioning runs or recipes (so no recipe places either), so
-/// their entry shapes are pinned by the helm's `every_pushed_collection_round_trips_through_its_proto_type`, not here.
+/// fresh helm has no SSH sign-in questions or results, templates, custom agents, notices, provisioning runs or recipes
+/// (so no recipe places either), so their entry shapes are pinned by the helm's
+/// `every_pushed_collection_round_trips_through_its_proto_type`, not here.
 #[test]
 fn a_command_s_changes_are_applied_before_its_reply_resolves() {
     let helm = Helm::start();

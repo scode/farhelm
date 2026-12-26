@@ -4516,24 +4516,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-connections.md`
 
-## ssh-sign-in-collections-round-trip-untested.md
-
-- Outcome: `fix code`
-- Assessment: When a host needs an SSH sign-in, the app learns about the question and its outcome through live updates.
-  If the two sides stopped agreeing on their format, a finished sign-in might not show, and no test would notice.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The round-trip test in
-  crates/farhelm-helm/src/ui_channel_tests.rs:3694-3876 omits both sign-in collections. Partly covered: questions are
-  exercised by ssh_answers_reach_only_the_waiting_attempt (about 2695). Completions appear only as an empty collection
-  (1590, 1631), or in HTTP-only tests (provisioning.rs, about 7130; automatic_sign_in.rs:273). The app's tests build
-  their own keys. R-SHJD9 and R-ZE775 name the round-trip test. Bucket: `other`. Other fits.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add one sign-in question and one completion to the existing round-trip test. About 40 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-helm-connections.md`
-
 ## retry-rules-misstate-respawn-and-writes.md
 
 - Outcome: `fix spec`
