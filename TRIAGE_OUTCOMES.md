@@ -566,32 +566,6 @@
   first. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## host-command-refusal-hidden-from-rail.md
-
-- Outcome: `fix code`
-- Assessment: While a session is starting, which can take minutes for a new sandbox or container, you right-click a host
-  in the sidebar and choose Update, Uninstall, Remove, Retry or Re-run. The menu closes and nothing happens. The reason
-  is written only in the Hosts view, which isn't open. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. hosts.rs:1316-1321 (launch_in_flight) covers whole environment creates. offers.rs:657-678 does not consult
-  it, so the items stay enabled; menu.rs (about 357-370) disables only Suspend and Resume for a launch, with the reason.
-  Each command then writes a line and returns: update.rs, start_as; setup.rs, rerun (765-772) and refuse_during_launch;
-  uninstall.rs:156-178; remedies.rs, send (about 227-237); remove.rs, start_shown (161-162) and not_started. Only
-  HostsPanel draws those lines (hosts.rs:732-742). host_rail.rs:268 opens the same menu over Sessions. The routes
-  without a launch hold too: setup.rs note_rerun(RERUN_MOVED_ON) and lifecycle.rs:241-252 write only under the host's
-  row, and remove.rs submits with no dialog when removal questions are off (its own TODO says so). Not verified: Read
-  from source, not run. I did not follow the result handling of every remedy after the user moved on. Bucket: `high`.
-  Borderline; `high` holds because new sandboxes make the wait minutes long. The late routes alone would be `other`.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Disable these menu items during a launch, with the launch as their explanation, as Suspend and
-  Resume already do. That covers most routes. For the late ones (moved on, or removal questions off), show the refusal
-  as a notice or as the host's warning mark; that can be a second step. About 100 lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
 ## clone-and-browse-folders-not-tied-to-machine.md
 
 - Outcome: `fix spec`

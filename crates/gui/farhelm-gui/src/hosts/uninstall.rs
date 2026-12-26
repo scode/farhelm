@@ -26,9 +26,10 @@
 //!   elsewhere, a symlinked lib directory, or any other reason the helm gives) opens the host
 //!   refusal dialog ([`super::refusal`], "Uninstall Farhelm · <name>") through the press's mark, with Remove when the
 //!   helm marks the refusal "remove instead"; a refused confirmation opens it through the mark of the Uninstall answer.
-//!   Either one that opened no dialog (the user moved on) stays under the row, the store's record under the host's key;
-//!   one the dialog showed is dropped from that record, as Update's is. The helm's words are the reason; nothing here
-//!   decides which refusals offer Remove.
+//!   Either one that opened no dialog (the user moved on) stays under the row, the store's record under the host's key,
+//!   with a window notice while Hosts is closed, as every message this module puts there has
+//!   ([`super::status::announce`]); one the dialog showed is dropped from that record, as Update's is. The helm's words
+//!   are the reason; nothing here decides which refusals offer Remove.
 //! - **The removal notice** ([`notice`]). The helm keeps no result for a host it forgot, so the window that confirmed
 //!   builds its notice from the plan it holds: confirming owes the host a notice ("Removed from <name> · data kept",
 //!   hovering naming the kept data directory, Copy copying that path, and × dismissing it), which shows at the top of
@@ -65,6 +66,7 @@ use super::listed;
 use super::refusal;
 use super::setup::PlanBody;
 use super::setup_sign_in;
+use super::status::{self, About};
 use crate::assets::Icon;
 use crate::components::{HoverHelp, IconButton, StatusMark, Tier, copy_button};
 use crate::focus::Mark;
@@ -162,7 +164,7 @@ fn refuse_during_launch(view: &HostView, cx: &mut App) {
         .text("Uninstall ")
         .host(&display_name(view))
         .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-    super::setup::not_started(super::status::About::ListedHosts, line, cx);
+    super::setup::not_started(About::Host(view.id), line, cx);
 }
 
 // ---- Planning --------------------------------------------------------------------------------------------------------
@@ -176,6 +178,7 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
     let Some(view) = listed(host, cx) else {
         return;
     };
+    status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {
         refuse_during_launch(&view, cx);
         return;
@@ -188,7 +191,6 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
         }
     };
     let key = OpKey::host(&HostView::key(host));
-    let planned = key.clone();
     let handle = window.window_handle();
     let started = setup_sign_in::plan(
         key,
@@ -201,7 +203,7 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
             let settled = match result {
                 Ok(settled) => settled,
                 Err(reason) => {
-                    note(&planned, reason, cx);
+                    note(host, reason, cx);
                     return;
                 }
             };
@@ -210,13 +212,11 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
                 // host-wait bound can have passed since the press.
                 Outcome::Done(body) => {
                     let view = listed(host, cx).unwrap_or(view);
-                    offer(view, &planned, body.clone(), mark, handle, cx)
+                    offer(view, body.clone(), mark, handle, cx)
                 }
                 Outcome::Refused(refusal) => {
                     let view = listed(host, cx).unwrap_or(view);
-                    if refused(&view, refusal, mark, handle, cx) {
-                        forget(&planned, cx);
-                    }
+                    refused(&view, refusal, mark, handle, cx);
                 }
                 // The pending reply has already been handled by the sign-in continuation.
                 Outcome::Accepted(_) => {}
@@ -235,17 +235,16 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
 /// lists gets neither: it has no row, and there is nothing left to uninstall from this window.
 fn offer(
     view: HostView,
-    key: &OpKey,
     body: Option<serde_json::Value>,
     mark: Mark,
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
+    let host = view.id;
     let reply = match operations::decode::<Reply>(Ok(body), SHOWN) {
         Ok(reply) => reply,
-        Err(problem) => return note(key, problem, cx),
+        Err(problem) => return note(host, problem, cx),
     };
-    let host = view.id;
     let plan = Plan {
         view,
         probe_id: reply.probe_id,
@@ -258,38 +257,36 @@ fn offer(
         .ok()
         .flatten();
     if opened.is_none() && listed(host, cx).is_some() {
-        note(key, HostText::from_host(MOVED_ON), cx);
+        note(host, HostText::from_host(MOVED_ON), cx);
     }
 }
 
-/// Record `message` under `key`, where the row shows it: from the plan request's completion, so no later work on the
-/// key is running yet.
-fn note(key: &OpKey, message: HostText, cx: &mut App) {
+/// Record `message` under `host`'s key, where the row shows it, and announce it while Hosts is closed: from the plan
+/// request's completion, so no later work on the key is running yet.
+fn note(host: i64, message: HostText, cx: &mut App) {
     if let Some(operations) = session::current_operations(cx) {
+        let key = OpKey::host(&HostView::key(host));
         operations.update(cx, |operations, cx| {
-            operations.note(key, Work::UninstallHost, message, cx)
+            operations.note(&key, Work::UninstallHost, message, cx)
         });
+        status::announce(About::Host(host), cx);
     }
 }
 
-/// Drop the store's record of a refusal under `key`, which the refusal dialog showed, so the row neither shows it again
-/// nor opens for it.
-fn forget(key: &OpKey, cx: &mut App) {
-    if let Some(operations) = session::current_operations(cx) {
-        operations.update(cx, |operations, cx| operations.forget(key, cx));
-    }
-}
-
-/// Show the helm's `refusal` of an uninstall of `view` in the host refusal dialog, through `mark`; whether it opened.
-/// With the helm's "remove instead" marker the dialog offers Remove.
+/// Show the helm's `refusal` of an uninstall of `view` in the host refusal dialog, through `mark`, and drop the store's
+/// record of it, so the row neither shows it again nor opens for it. With the helm's "remove instead" marker the dialog
+/// offers Remove. When it doesn't open, the record stays under the row and is announced while Hosts is closed.
+///
+/// Unlike [`refusal::show_and_forget`] it takes the host's entry, so the dialog can still say which host it is about
+/// after the registry stopped listing it.
 fn refused(
     view: &HostView,
     refusal: &operations::Refusal,
     mark: Mark,
     window: AnyWindowHandle,
     cx: &mut App,
-) -> bool {
-    window
+) {
+    let shown = window
         .update(cx, |_, window, cx| {
             refusal::open(
                 refusal::Refusal::of(ACTION, view, refusal),
@@ -300,7 +297,13 @@ fn refused(
         })
         .ok()
         .flatten()
-        .is_some()
+        .is_some();
+    if !shown {
+        status::announce(About::Host(view.id), cx);
+    } else if let Some(operations) = session::current_operations(cx) {
+        let key = OpKey::host(&HostView::key(view.id));
+        operations.update(cx, |operations, cx| operations.forget(&key, cx));
+    }
 }
 
 // ---- The confirmation ------------------------------------------------------------------------------------------------
@@ -386,7 +389,6 @@ fn submit(plan: Plan, mark: Mark, window: &mut Window, cx: &mut App) {
     };
     owe(&plan, cx);
     let key = OpKey::host(&HostView::key(host));
-    let confirmed = key.clone();
     let view = plan.view;
     let window = window.window_handle();
     let started = operations.update(cx, |operations, cx| {
@@ -394,9 +396,7 @@ fn submit(plan: Plan, mark: Mark, window: &mut Window, cx: &mut App) {
             if let Outcome::Refused(refusal) = &settled.outcome {
                 withdraw(host, cx);
                 let view = listed(host, cx).unwrap_or(view);
-                if refused(&view, refusal, mark, window, cx) {
-                    forget(&confirmed, cx);
-                }
+                refused(&view, refusal, mark, window, cx);
             } else {
                 setup_sign_in::accepted(&settled.outcome, false, mark, window, cx);
             }

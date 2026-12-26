@@ -25,14 +25,15 @@
 //!   dropped, and the pushed hosts list shows the deletion and how it ends.
 //! - **A refusal** opens the host refusal dialog ([`super::refusal`], "Retry host" or "Adopt host") through the mark of
 //!   the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
-//!   moved on) stays under the row, which opens for it.
+//!   moved on) stays under the row, which opens for it, and gets a window notice while Hosts is closed.
 //! - **During a launch.** Both refuse to start while a session launch is in flight ([`super::launch_in_flight`]),
 //!   saying "Retry <name>: not started, …" or "Adopt <name>: not started, …" on the Hosts panel's line, as the old
 //!   app's page-wide lock held both. Adopt changes the registry's entry, which every host registry change waits for;
 //!   Retry changes none, but on a connected host it drops the connection, which can cut short a launch's create still
 //!   waiting on that host (decided by the migration's settings-and-hosts area on 2026-11-15). The line is the latest
 //!   remedy refused; it ends when that remedy starts on any host, when the other is refused in its place, when Add host
-//!   opens, or on a reset, and other host work starting leaves it standing.
+//!   opens, or on a reset, and other host work starting leaves it standing. While Hosts is closed a window notice leads
+//!   to it.
 
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ use serde_json::json;
 use super::identity::display_name;
 use super::listed;
 use super::refusal;
+use super::status::{self, About};
 use crate::focus::Mark;
 use crate::host_text::HostSentence;
 use crate::operations::{Command, OpKey, Outcome, Work};
@@ -245,13 +247,14 @@ pub(super) fn take_over(
 /// menu offers both only on an idle host, so only a press racing a frame gets there. True means the request was
 /// queued, so a caller may wait for this host's sign-in question.
 fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut App) -> bool {
+    status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {
         if let Some(view) = listed(host, cx) {
             let line = HostSentence::new(remedy.line_id())
                 .text(format!("{} ", remedy.verb()))
                 .host(&display_name(&view))
                 .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-            super::setup::remedy_not_started(remedy.kind(), line, cx);
+            super::setup::remedy_not_started(remedy.kind(), host, line, cx);
         }
         return false;
     }
@@ -283,7 +286,7 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
                 }
                 return;
             }
-            refusal::show_and_forget(
+            if !refusal::show_and_forget(
                 host,
                 remedy.action(),
                 refusal,
@@ -291,7 +294,9 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
                 &mark,
                 window,
                 cx,
-            );
+            ) {
+                status::announce(About::Host(host), cx);
+            }
         })
     });
     match started {

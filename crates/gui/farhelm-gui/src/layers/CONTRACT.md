@@ -206,8 +206,9 @@ bell, the host rail's notices panel, status sounds).
 
 - R-48FS7: The notice center alone decides when approval cards, banners and its own notices are posted and withdrawn.
 - R-M97AP: Notice surfaces keep today's look; a new notice is added only where the product requires one.
-- R-V5WP6: The banners for an interrupted upload, for a download that reports in a notice (R-9XT34) and for a refused
-  tab close carry host text as `HostText` drawn in a `HostSentence`.
+- R-V5WP6: The banners for an interrupted upload, for a download that reports in a notice (R-9XT34), for a refused tab
+  close and for a host command (R-1AZV3) carry host text as `HostText`, or as a `HostSentence` already built from it,
+  and draw it in a `HostSentence`.
 - R-53H0K: The banners for an interrupted upload, for a download that reports in a notice (R-9XT34) and for a refused
   tab close stay posted across resets until dismissed.
 - R-HNHN8: Each upload interruption, each download that reports in a notice (R-9XT34) and each refused tab close has its
@@ -969,12 +970,14 @@ enforced_by: review
 Notices can carry data as well as fixed text. An interrupted upload carries the host-supplied names as `HostText`; a
 batch uses the first nonempty session title captured when its files were offered. A download's banner carries the file
 name, the session title captured at the click, and the saved path or the failure's reason the same way. A refused tab
-close carries the session's title and the host's message so too. The banner draws the host text with the app's words in
-a `HostSentence`.
+close carries the session's title and the host's message so too. A host command's notice carries the host's name as its
+row in Hosts shows it, which is a `HostSentence`, because a session-owned environment's label mixes the app's words with
+host text (R-3YMM2). The banner draws the host text with the app's words in a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row
 
 ### R-53H0K: These banners survive resets
 

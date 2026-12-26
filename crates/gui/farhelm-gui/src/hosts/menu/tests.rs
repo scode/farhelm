@@ -1289,7 +1289,7 @@ fn main_view(
 
 /// Open a host's menu from its rail avatar, drawn under `avatar` (`host-rail-host-<id>`), with a right press, as a
 /// secondary click delivers it, and check that it opened.
-fn open_from_avatar(cx: &mut VisualTestContext, avatar: &'static str) {
+pub(in crate::hosts) fn open_from_avatar(cx: &mut VisualTestContext, avatar: &'static str) {
     let avatar = bounds(cx, avatar);
     cx.simulate_mouse_down(
         avatar.center(),

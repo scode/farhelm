@@ -32,8 +32,11 @@
 //!   refuses because another preference save is in flight is a failed save too: nothing was saved.
 //!
 //! - **The notice for a message only Hosts shows** (R-1AZV3): a new host's setup that didn't start has no row and no
-//!   avatar to mark, so while Hosts is closed a window notice says that there is something to read there
-//!   ([`announce_new_host`]). It goes when Hosts opens or when that message goes ([`settle_notices`]).
+//!   avatar to mark, and the mark of a listed host stands for a setup or an Update, so it would be untrue for a refused
+//!   Suspend or Remove. While Hosts is closed a window notice says that there is something to read there
+//!   ([`announce`]). It goes when Hosts opens, when the message goes ([`settle_notices`]) or when the user chooses
+//!   another command on that host ([`command_chosen`]). A result that raises the warning posts no notice, and a warning
+//!   that already shows holds none back.
 //!
 //! ## What is kept, and for how long
 //!
@@ -68,17 +71,20 @@
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
 use farhelm_proto::ui_channel::{Collection, HostView, PREFERENCES_KEY, Preferences};
 use gpui::{App, Context, Subscription, Window};
 
+use super::identity::row_name;
 use super::progress;
 use super::update;
 pub use super::update::Urgency;
+use super::{remove, setup};
 use crate::focus::Mark;
 use crate::host_text::HostText;
-use crate::notices::{self, Notice};
+use crate::notices::{self, HostCommand, Notice};
 use crate::operations::{NotStarted, OpKey, Outcome, Work};
 use crate::session;
 
@@ -470,11 +476,11 @@ pub(crate) fn failed(host: i64, action: Action, cx: &mut App) {
     change(cx, |state| state.raise(host, action));
 }
 
-/// Hosts shows now: acknowledge every warning, and warn of nothing while it shows. The notice that a message waits
-/// there has done its work. The Hosts panel's `shown`.
+/// Hosts shows now: acknowledge every warning, and warn of nothing while it shows. The notices that a message waits
+/// there have done their work. The Hosts panel's `shown`.
 pub(super) fn opened(cx: &mut App) {
     change(cx, State::opened);
-    notices::withdraw(Notice::HostSetupNotStarted, cx);
+    withdraw_where(|_, _| true, cx);
 }
 
 /// Whether Hosts shows now, so that a line drawn there is where the user sees it. `false` while the window is inert.
@@ -487,33 +493,88 @@ pub(super) fn closed(cx: &mut App) {
     change(cx, |state| state.open = false);
 }
 
-// ---- The notice for a message only Hosts shows ----------------------------------------------------------------------
+// ---- The notices for a message only Hosts shows ---------------------------------------------------------------------
 
-/// What a line at the top of Hosts about work not started concerns, which decides whether a window notice leads to it.
+/// What a message in Hosts concerns, which decides the window notice that leads to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum About {
-    /// A host or sandbox that Hosts doesn't list yet, so nothing but the line can say that adding it stopped.
+    /// A host or sandbox that Hosts doesn't list yet, so nothing but the line at the top can say that adding it
+    /// stopped.
     NewHost,
-    /// One or more hosts that Hosts lists.
-    ListedHosts,
+    /// The registered host with this id. The message is a line at the top or stands under the host's row.
+    Host(i64),
+    /// Update all, which is about no one host.
+    AllHosts,
 }
 
-/// The line at the top of Hosts now says why a new host or sandbox was not set up ([`setup::panel_lines`]): post the
-/// notice that leads there, unless Hosts shows. Call it after writing the line, since a notice without a line is
-/// withdrawn ([`settle_notices`]).
-///
-/// [`setup::panel_lines`]: super::setup::panel_lines
-pub(super) fn announce_new_host(cx: &mut App) {
-    if !hosts_show(cx) {
-        notices::post(Notice::HostSetupNotStarted, cx);
+impl About {
+    /// What `notice` leads to in Hosts, or `None` for a notice that isn't one of these.
+    fn of(notice: &Notice) -> Option<About> {
+        match notice {
+            Notice::HostSetupNotStarted => Some(About::NewHost),
+            Notice::HostCommand(command) => Some(About::Host(command.host())),
+            Notice::UpdateAllNotStarted => Some(About::AllHosts),
+            _ => None,
+        }
+    }
+
+    /// Whether Hosts has a message about it now: one of the lines at the top, or for a listed host the operation
+    /// store's record under its key, which its row shows. Any work that starts on the host clears that record. A host
+    /// that is no longer listed has no row to lead to, so a line that still names it doesn't count.
+    fn has_message(self, cx: &App) -> bool {
+        let under_the_row = match self {
+            About::NewHost | About::AllHosts => false,
+            About::Host(host) => {
+                if super::listed(host, cx).is_none() {
+                    return false;
+                }
+                let key = OpKey::host(&HostView::key(host));
+                session::current_operations(cx)
+                    .is_some_and(|operations| operations.read(cx).failure(&key).is_some())
+            }
+        };
+        under_the_row || setup::has_line(self, cx) || remove::has_line(self, cx)
     }
 }
 
-/// Withdraw the notice once Hosts no longer has the message it leads to. Called wherever such a line changes, and on
-/// every change of the store, which covers a reset: it drops the lines along with everything else from the helm.
+/// Hosts has a new message about `about` that shows nowhere else: post the notice that leads there, unless Hosts shows
+/// or no longer lists the host. Call it after writing the message, since a notice without one is withdrawn
+/// ([`settle_notices`]), and not for a result that raises the host's warning ([`failed`]), which announces itself.
+pub(super) fn announce(about: About, cx: &mut App) {
+    if hosts_show(cx) {
+        return;
+    }
+    let notice = match about {
+        About::NewHost => Notice::HostSetupNotStarted,
+        About::AllHosts => Notice::UpdateAllNotStarted,
+        About::Host(host) => match super::listed(host, cx) {
+            Some(view) => Notice::HostCommand(Rc::new(HostCommand::new(host, row_name(&view)))),
+            None => return,
+        },
+    };
+    notices::post(notice, cx);
+}
+
+/// Withdraw each notice once Hosts no longer has a message about what it is about. Called wherever a line at the top of
+/// Hosts changes, on every change of the operation store, and on every change of the pushed store, which covers a host
+/// that leaves the list and a reset: that drops the messages along with everything else from the helm.
 pub(super) fn settle_notices(cx: &mut App) {
-    if !super::setup::new_host_waits(cx) {
-        notices::withdraw(Notice::HostSetupNotStarted, cx);
+    withdraw_where(|about, cx| !about.has_message(cx), cx);
+}
+
+/// The user chose a command on `host`, from any surface: a notice about an earlier one has nothing left to say. Every
+/// command calls it before it can refuse, so that its own refusal posts afresh. The menu's Settings doesn't, since it
+/// starts nothing on the host.
+pub(super) fn command_chosen(host: i64, cx: &mut App) {
+    withdraw_where(|about, _| about == About::Host(host), cx);
+}
+
+/// Withdraw the notices that lead to Hosts and are about something `goes` picks.
+fn withdraw_where(goes: impl Fn(About, &App) -> bool, cx: &mut App) {
+    for notice in notices::posted(cx) {
+        if About::of(&notice).is_some_and(|about| goes(about, cx)) {
+            notices::withdraw(notice, cx);
+        }
     }
 }
 

@@ -6,8 +6,8 @@
 //! helm to check the machine. Here's the TLDR of what the user can rely on:
 //!
 //! - **Remove is refused at once.** The check is a request of its own ([`check_after_refusal`]) because a machine that
-//!   is gone takes seconds to not answer. It has no key in the operation store: the refusal under the host's row stays,
-//!   and the host is not busy meanwhile. Nothing shows while it runs, since the refusal already says that Farhelm is
+//!   is gone takes seconds to not answer. It has no key in the operation store: the refusal stays where it shows, and
+//!   the host is not busy meanwhile. Nothing shows while it runs, since the refusal already says that Farhelm is
 //!   checking and what to do if no question comes.
 //! - **The question opens only for a user who is still waiting for it.** Any key or click since they pressed Remove
 //!   means they are doing something else (R-V4P1S, R-8E0C9), and the check's answer is then dropped.
@@ -16,8 +16,8 @@
 //! - **The answer covers what was listed.** It carries the offer back ([`ForgetHostOffer::request`]), and the helm
 //!   refuses if anything differs or the machine answers again. That refusal shows inside the question, which stays as
 //!   it was asked. To see the new list the user cancels and chooses Remove again.
-//! - **It lies over the Remove question**, when there is one. Cancel goes back there, and a host that was forgotten
-//!   takes both with it.
+//! - **It lies over what shows the refusal**, the Remove question or, for a Remove that asked nothing, the host refusal
+//!   dialog. Cancel goes back there, and a host that was forgotten takes both with it.
 //!
 //! Both requests travel on the unordered lane: either can wait for a machine that never answers, and a command for
 //! another host must not wait with it (R-AHFM9).
@@ -156,7 +156,7 @@ pub(crate) fn ask(
         .scroll_stop("What Farhelm would forget")
         .keeps_focus_on_empty_click();
     // A host that was forgotten leaves the pushed list before the helm's reply, which is what closes this question and
-    // the Remove question under it.
+    // the Remove question or refusal dialog under it.
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
     prompt::ask_fallible(
         question,

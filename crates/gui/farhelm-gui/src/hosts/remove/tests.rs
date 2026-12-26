@@ -556,19 +556,31 @@ fn the_helms_success_closes_the_question_without_a_host_list(cx: &mut TestAppCon
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
 }
 
-/// With "Remove hosts without asking" on there is no question to hold a refusal, so the store's record under the
-/// host's row stays the place to report it. The old app used a short refusal dialog. With the preference on, a 409
-/// to Remove shows its reason under `build-box` and leaves no dialog open.
+/// R-1AZV3: with "Remove hosts without asking" on there is no question to hold a refusal, and Remove is offered in the
+/// rail's menu too, where a message under the host's row in Hosts would go unseen. The short refusal dialog that the
+/// host's other commands use says it to a user who is still waiting.
+///
+/// Specified: a 409 to Remove opens "Remove host · build-box" with the helm's words, without Remove as the way on (the
+/// helm didn't mark it so). Nothing shows under the row, then or after Close, which returns focus to the row's toggle.
 #[gpui::test]
-fn without_asking_a_refused_removal_shows_under_the_hosts_row(cx: &mut TestAppContext) {
+fn without_asking_a_refused_removal_opens_the_refusal_dialog(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(true)]);
     press_remove(cx);
     let commands = helm.commands();
     assert_eq!(commands.len(), 1, "the premise: the removal went out");
     helm.reply(commands[0].id, 409, Some(json!(BUSY)));
     settle(cx);
-    assert_eq!(label(cx, "host-error-2").as_deref(), Some(BUSY));
+    assert_eq!(
+        label(cx, "host-refusal-title").as_deref(),
+        Some("Remove host · build-box")
+    );
+    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(BUSY));
+    assert_eq!(label(cx, "host-refusal-remove"), None);
+    assert_eq!(label(cx, "host-error-2"), None);
+    click(cx, "host-refusal-done");
     assert!(!any_open(cx));
+    assert_eq!(label(cx, "host-error-2"), None, "after Close");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
 }
 
 /// An SSH host's removal can outlast the helm's reply bound too. Its question has nothing left to ask then and closes,

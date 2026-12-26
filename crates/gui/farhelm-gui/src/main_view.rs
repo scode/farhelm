@@ -586,6 +586,8 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::HostSetupNotStarted
+        | Notice::HostCommand(_)
+        | Notice::UpdateAllNotStarted
         | Notice::HostQuestionStays(_)
         | Notice::VoiceInputFailed(_)
         | Notice::MicrophoneNotChanged(..)
@@ -715,8 +717,25 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             Link::WhatsNew,
             "Open the setting that turns off What's new popups",
         ),
-        Notice::HostSetupNotStarted => {
+        Notice::HostSetupNotStarted | Notice::UpdateAllNotStarted => {
             open_hosts_banner(&notice, "Open Hosts to see why it didn't start")
+        }
+        // As above, but the message can be under the host's row, so the button leads there.
+        Notice::HostCommand(command) => {
+            let host = command.host();
+            Banner::new(command.sentence())
+                .flush_wrapped_actions()
+                .lead_action(
+                    Button::new(
+                        SharedString::from(format!("notice-open-host-{host}")),
+                        "Open Hosts",
+                        HoverHelp::tooltip("Show this host in Hosts"),
+                        Role::Button,
+                    )
+                    .on_click(move |_, window, cx| {
+                        crate::session_list::open_host(host, Mark::take(cx), window, cx);
+                    }),
+                )
         }
         Notice::HostQuestionStays(question) => open_settings_banner(
             &notice,
@@ -783,6 +802,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::TabCloseRefused(refused) => {
             format!("notice-dismiss-refused-tab-close-{}", refused.key())
         }
+        Notice::HostCommand(command) => format!("notice-dismiss-host-{}", command.host()),
         _ => format!("notice-dismiss-{notice:?}"),
     };
     banner

@@ -184,7 +184,7 @@ fn work(cx: &mut VisualTestContext, id: &str) -> Option<Work> {
 }
 
 /// The helm's Tensorlake creation plan for `gpubox`'s rerun, under the one-use id `probe_id`.
-fn plan(probe_id: &str) -> Value {
+pub(super) fn plan(probe_id: &str) -> Value {
     json!({
         "result": "tensorlake-provisionable",
         "probe_id": probe_id,
@@ -209,7 +209,7 @@ fn plan(probe_id: &str) -> Value {
 
 /// The Tensorlake account as `GET /api/tensorlake` answers it, with "Create Tensorlake sandboxes without asking" set to
 /// `skips`.
-fn account(skips: bool) -> Value {
+pub(super) fn account(skips: bool) -> Value {
     json!({ "api_key_set": true, "create_without_asking": skips, "helm_tag": "fixture",
             "ssh_key": { "state": "not_created" } })
 }

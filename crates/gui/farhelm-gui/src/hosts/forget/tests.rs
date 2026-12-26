@@ -238,18 +238,24 @@ fn the_question_says_only_what_the_check_found(cx: &mut TestAppContext) {
 }
 
 /// "Remove hosts without asking" covers entries that adding the host again brings back. Specified: with it on, the
-/// refusal shows under the row, and the offer still asks and sends nothing by itself.
+/// refusal shows in the host refusal dialog, and the offer still asks, over that dialog, and sends nothing by itself.
+/// Cancel goes back to the dialog, and once the host has left the list the dialog closes too, since what it says is
+/// settled.
 #[gpui::test]
 fn removing_without_asking_still_asks_before_forgetting(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(true)]);
     press_remove(cx);
     let check = refuse_remove(&mut helm, cx);
-    assert_eq!(label(cx, "host-error-2").as_deref(), Some(IN_USE));
+    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(IN_USE));
     answer(&mut helm, cx, check, offer());
     assert_eq!(title(cx).as_deref(), Some(TITLE));
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(helm.commands().is_empty());
-    assert_eq!(label(cx, "host-error-2").as_deref(), Some(IN_USE));
+    click(cx, "prompt-cancel");
+    assert_eq!(title(cx), None);
+    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(IN_USE));
+    push_removed(&mut helm, cx);
+    assert!(!any_open(cx), "the refusal went with its host");
 }
 
 /// R-V4P1S and R-8E0C9: the check can take ten seconds, and a question that opens over whatever the user is doing by
@@ -263,7 +269,8 @@ fn a_late_offer_opens_nothing_for_a_user_who_moved_on(cx: &mut TestAppContext) {
     let check = refuse_remove(&mut helm, cx);
     keys(cx, "tab");
     answer(&mut helm, cx, check, offer());
-    assert!(!any_open(cx), "a key was pressed since");
+    assert_eq!(title(cx), None, "a key was pressed since");
+    click(cx, "host-refusal-done");
 
     for reply in [
         (200, json!({ "offer": null })),
@@ -273,8 +280,9 @@ fn a_late_offer_opens_nothing_for_a_user_who_moved_on(cx: &mut TestAppContext) {
         let check = refuse_remove(&mut helm, cx);
         helm.reply(check, reply.0, Some(reply.1));
         settle(cx);
-        assert!(!any_open(cx));
-        assert_eq!(label(cx, "host-error-2").as_deref(), Some(IN_USE));
+        assert_eq!(title(cx), None);
+        assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(IN_USE));
+        click(cx, "host-refusal-done");
     }
 
     press_remove(cx);

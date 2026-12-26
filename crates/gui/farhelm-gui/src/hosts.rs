@@ -34,8 +34,9 @@
 //! ([`remove`]). A removal asked through the confirmation reports a refusal inside it, which stays up through the
 //! request, and so does one that was not started at all (the host busy, a session launch in flight). A removal the helm
 //! says carries on closes the question: a machine's row shows the deletion, and an SSH host's row keeps the helm's
-//! words, whether or not the removal asked. Only a Remove that asked nothing reports outside a question: a refusal
-//! under its row, like any refused work on a host, and a Remove not started at the top of the panel.
+//! words, whether or not the removal asked. Only a Remove that asked nothing reports outside a question: a refusal in
+//! the host refusal dialog ([`refusal`]), or under its row once the user has moved on, and a Remove not started at the
+//! top of the panel. While Hosts is closed, a window notice leads to each message that only Hosts shows (R-1AZV3).
 //!
 //! The menu's Uninstall removes Farhelm from an SSH host ([`uninstall`]): it asks the helm for a plan, shows it for
 //! confirmation, and shows the run in the host's row like a setup's. Once the run has forgotten the host, a one-line
@@ -146,6 +147,8 @@ pub(crate) use settings::{
 
 #[cfg(test)]
 mod environment_tests;
+#[cfg(test)]
+mod notice_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -272,10 +275,10 @@ pub struct HostsPanel {
     _following: session::ObservingCurrent,
 }
 
-/// The panel's hold on the ticker for one UI session, dropped with that session: a reset lets go of the pulse and the
-/// one-second clock, which the next draw takes again if it needs them. What the UI keeps about each run (its first
-/// sight and fold, [`progress::Seen`]) is not here but in `progress`'s app global, since the attention list's progress
-/// card counts the same elapsed time.
+/// What the panel holds for one UI session, mostly the ticker, dropped with that session: a reset lets go of the pulse
+/// and the one-second clock, which the next draw takes again if it needs them. What the UI keeps about each run (its
+/// first sight and fold, [`progress::Seen`]) is not here but in `progress`'s app global, since the attention list's
+/// progress card counts the same elapsed time.
 #[derive(Default)]
 struct Runs {
     /// The failure opened from Sessions for this visit to Hosts. Only the choice lives here. Retries can change
@@ -288,6 +291,10 @@ struct Runs {
     /// (`progress`'s module docs say why it is this clock and not the pulse). It redraws the panel once a second,
     /// whatever the window's activity and the reduced-motion setting.
     clock: Option<ticker::Clock>,
+    /// Settles the window notices that lead to Hosts whenever the session's operation store changes, since the message
+    /// under a host's row is that store's. [`session::observe_current`] follows the pushed store only. Made with the
+    /// panel's first look at the session and dropped with it, so a retired store is never observed.
+    operations: Option<Subscription>,
 }
 
 impl HostsPanel {
@@ -322,6 +329,11 @@ impl HostsPanel {
         status::settle_notices(cx);
         settle_question_notices(cx);
         let runs = self.runs.current(cx);
+        if runs.operations.is_none()
+            && let Some(operations) = session::current_operations(cx)
+        {
+            runs.operations = Some(cx.observe(&operations, |_, _, cx| status::settle_notices(cx)));
+        }
         // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
         // through that attempt too, so a failure appears as soon as the helm reports it.
         if let Some((id, incarnation)) = runs.failure_target {
