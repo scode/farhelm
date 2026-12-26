@@ -87,3 +87,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`suspend-limits`](reports/suspend-limits.report.md) landed 2026-12-26 in #6885: Explain what survives a host reboot.
 - [`restart-jobs`](reports/restart-jobs.report.md) landed 2026-12-26 in #6886: Explain which jobs Restart can end.
 - [`tab-job-lifetime`](reports/tab-job-lifetime.report.md) landed 2026-12-26 in #6891: Explain what happens to jobs when a shell exits.
+- [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
