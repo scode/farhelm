@@ -1009,6 +1009,7 @@ pub(crate) fn late_problem(
         action,
         outcome,
         session_id: Some(session.to_owned()),
+        tab_id: None,
         session_title: "same title".into(),
     };
     KeyedEntry {

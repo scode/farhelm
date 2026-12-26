@@ -3,7 +3,7 @@ summary = "Session routes and per-session byte paths: owner routing with uniform
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
-implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-H4WEE","R-9BKQW"]
+implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-H4WEE","R-9BKQW","R-Z6GFB"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -58,10 +58,10 @@ The merged list and the viewer marks are the session list module's.
 
 **Waiting on the host**
 
-- R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace and ordinary create wait at most 20 s for the host,
-  then reply 504 with `HelmMarker::HostReplyBound` while the helm keeps waiting. An ordinary create, Replace's included,
-  whose answer is lost or unusable after it was sent gets 504 without the marker. That request has ended, though a
-  session may still start.
+- R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace, ordinary create, New terminal and closing a terminal
+  tab wait at most 20 s for the host, then reply 504 with `HelmMarker::HostReplyBound` while the helm keeps waiting. An
+  ordinary create, Replace's included, whose answer is lost or unusable after it was sent gets 504 without the marker.
+  That request has ended, though a session may still start.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
@@ -224,6 +224,7 @@ marker (R-6EA17, R-BN33Z). Stop and suspend has its own (R-F4FQM).
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::stalled_tab_requests_reply_before_the_ui_watchdog,
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
 test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
@@ -311,6 +312,7 @@ list contradicting the answer the caller just got.
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_here_is_routable_before_any_refresh,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity_less_host_is_routable_at_once,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves, review
 
 ### R-TD4PH: Recording is best effort

@@ -52,7 +52,6 @@
 //! The HTTP router owns these mutations through their recording, cleanup and
 //! event tails (R-S6GA7). A handler answering at the host reply bound
 //! gives the work its own task so it can outlive the reply (R-448M9).
-//! Tab operations remain explicitly cancellable at their registrations.
 //! Shared operation helpers also serve the agent relay, whose caller
 //! supplies its own ownership.
 
@@ -4086,9 +4085,9 @@ pub(crate) async fn rename_session(
     .await
 }
 
-/// How long the GUI's ordinary DELETE, rename, Stop, Restart and Replace of a
-/// session wait for the host before answering that it did not answer in time.
-/// A create waits the same, and so do the launcher's host reads (see
+/// How long the GUI's session and terminal tab actions wait for the host
+/// before answering that it did not answer in time (R-JEEEJ).
+/// The launcher's host reads wait as long (see
 /// [`within_host_read_bound`]). The host management routes that can wait as
 /// long use the same bound: a host probe, an Update's plan, an uninstall's
 /// plan, and a destination or alias change (see
@@ -4186,8 +4185,9 @@ pub(crate) async fn rename_session(
 pub(crate) const HOST_REPLY_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The reply and the two optional pieces the helm publishes only if late
-/// (R-CN3XF). A partial Stop supplies both a report and a success key. A successful removal
-/// or create supplies neither, since the list itself shows the change.
+/// (R-CN3XF). A partial Stop supplies both a report and a success key.
+/// A successful removal, tab close or create supplies neither, since
+/// the list itself shows the change.
 pub(crate) type ActionReply = (
     axum::response::Response,
     Option<LateReport>,
@@ -4307,13 +4307,11 @@ async fn within_host_reply_bound_marked(
     await_host_reply(tokio::spawn(work), timed_out, Some(marker)).await
 }
 
-/// A tab request polls here inline, so it is still cancellable until a timeout
-/// commits the helm to finishing it. Other callers already own their tasks.
+/// Only the deadline reply gets the caller's marker. Session and tab actions
+/// need the expiry decision for late notices too, so they use
+/// [`await_session_action`] instead.
 async fn await_host_reply(
-    task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>
-    + Send
-    + Unpin
-    + 'static,
+    task: tokio::task::JoinHandle<axum::response::Response>,
     timed_out: String,
     timeout_marker: Option<HelmMarker>,
 ) -> axum::response::Response {
@@ -4336,11 +4334,7 @@ async fn await_host_reply(
 /// Choose the text only at expiry so host removal can use what it learned
 /// about the host under the provisioning lock.
 pub(crate) async fn await_reply_or_expiry(
-    mut task: impl std::future::Future<
-        Output = Result<axum::response::Response, tokio::task::JoinError>,
-    > + Send
-    + Unpin
-    + 'static,
+    mut task: tokio::task::JoinHandle<axum::response::Response>,
     timed_out: impl FnOnce() -> String,
 ) -> (axum::response::Response, bool) {
     match tokio::time::timeout(HOST_REPLY_BOUND, &mut task).await {
@@ -4373,9 +4367,7 @@ fn log_excerpt(text: &str) -> String {
 /// The caller already has its reply, so for most work the helm's log is the
 /// only place that gets the reason. See R-3575J for whole environments
 /// and [`await_session_action`] for session actions (R-068V0).
-async fn log_late_failure(
-    task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>,
-) {
+async fn log_late_failure(task: tokio::task::JoinHandle<axum::response::Response>) {
     let response = match task.await {
         Ok(response) => response,
         Err(join) => {
@@ -4609,20 +4601,25 @@ pub(crate) async fn delete_session(
 /// the host is still working or the answer was lost (R-JEEEJ).
 fn still_running_text(action: LateAction) -> String {
     let checkout = " If the checkout is left behind, look for its location there.";
-    let (action, extra) = match action {
-        LateAction::Delete => ("Delete", checkout),
-        LateAction::Replace => ("Replace", checkout),
+    let list = "The session list";
+    let tabs = "The session's tabs";
+    let (action, where_to_look, extra) = match action {
+        LateAction::Delete => ("Delete", list, checkout),
+        LateAction::Replace => ("Replace", list, checkout),
         LateAction::Stop => (
             "Stop",
+            list,
             " Check there for any terminal tabs that couldn't be closed.",
         ),
-        LateAction::Restart => ("Restart", ""),
-        LateAction::Rename => ("Rename", ""),
-        LateAction::Create => ("the launch", ""),
+        LateAction::Restart => ("Restart", list, ""),
+        LateAction::Rename => ("Rename", list, ""),
+        LateAction::Create => ("the launch", list, ""),
+        LateAction::OpenTab => ("opening the new terminal tab", tabs, ""),
+        LateAction::CloseTab => ("closing the tab", tabs, ""),
     };
     format!(
         "The host didn't answer within {} seconds. Farhelm is still waiting for a reply. \
-         The session list will show the result. If {action} fails or can't be confirmed, \
+         {where_to_look} will show the result. If {action} fails or can't be confirmed, \
          Notifications will say why.{extra}",
         HOST_REPLY_BOUND.as_secs()
     )
@@ -4683,14 +4680,15 @@ impl LateReport {
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
                 session_id: Some(id),
+                tab_id: None,
                 session_title,
             },
         }
     }
 
     /// Why `action` did not succeed, in the words a timely reply would have
-    /// used, or `None` where the user has nothing to learn: a Delete of a
-    /// session that no longer exists has nothing left to delete (R-068V0). A
+    /// used, or `None` where the user has nothing to learn. Delete and tab
+    /// close have nothing left to remove on NotFound (R-068V0, R-W9PAV). A
     /// Replace that no longer finds its original when it reads the host, before
     /// the create, started nothing, so it reports that like any other failure. An
     /// original gone by the time of its removal never gets here, since that
@@ -4698,11 +4696,14 @@ impl LateReport {
     fn problem(
         key: store::SessionKey,
         session_id: Option<String>,
+        tab_id: Option<String>,
         session_title: String,
         action: LateAction,
         error: &anyhow::Error,
     ) -> Option<Self> {
-        if action == LateAction::Delete && crate::error_kind(error) == ErrorKind::NotFound {
+        if matches!(action, LateAction::Delete | LateAction::CloseTab)
+            && crate::error_kind(error) == ErrorKind::NotFound
+        {
             return None;
         }
         let outcome = if outcome_is_unconfirmed(error) {
@@ -4717,6 +4718,7 @@ impl LateReport {
                 action,
                 outcome,
                 session_id,
+                tab_id,
                 session_title,
             },
         })
@@ -4726,7 +4728,8 @@ impl LateReport {
 /// Keep the typed cause until the notice has distinguished a refusal from
 /// a lost answer. The HTTP status alone can't tell them apart (R-068V0).
 /// `id` is the full reference validated by [`resolve_session_ref`], which
-/// survives removal of the entry. A create has no such reference.
+/// survives removal of the entry. A create has no such reference. A tab
+/// close also needs its tab ID and calls [`LateReport::problem`] directly.
 fn action_failure(
     key: store::SessionKey,
     id: Option<String>,
@@ -4734,7 +4737,7 @@ fn action_failure(
     action: LateAction,
     error: anyhow::Error,
 ) -> ActionReply {
-    let report = LateReport::problem(key, id, title, action, &error);
+    let report = LateReport::problem(key, id, None, title, action, &error);
     (http_error(error), report, None)
 }
 
@@ -6160,8 +6163,9 @@ fn replace_reply(
 /// be read, a shell dead by reply time) reaches the client through the
 /// usual error mapping before the host reply bound.
 ///
-/// The new tab is in the recorded session, and so in the pushed list, before
-/// the reply goes out (R-86HKJ).
+/// Record the tab before returning it (R-86HKJ). If the deadline reply
+/// already went out, the session row carries the late success and the
+/// bell carries a failure or lost answer (R-Z6GFB).
 pub(crate) async fn open_tab(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -6174,28 +6178,28 @@ pub(crate) async fn open_tab(
         Ok(routed) => routed,
         Err(e) => return http_error(e),
     };
-    await_host_reply(
-        Box::pin(async move {
-            // The same future moves to the server's task on timeout.
-            let _mutation = state.manager.activity().mutation(key.host);
-            Ok(match client.open_tab(&key.session_id).await {
-                Ok(tab) => {
-                    record_change(&state, &claim, &key.session_id, |session| {
-                        // A listing that started after the tab opened may
-                        // already have brought it.
-                        if !session.tabs.iter().any(|known| known.id == tab.id) {
-                            session.tabs.push(tab.clone());
-                        }
-                    })
-                    .await;
-                    axum::Json(serde_json::json!({ "tab": tab })).into_response()
-                }
-                Err(e) => http_error(e),
-            })
-        }),
-        "the host did not answer in time and the request to open the tab is still being carried out".into(),
-        None,
-    )
+    await_session_action(Arc::clone(&state), LateAction::OpenTab, false, async move {
+        let _mutation = state.manager.activity().mutation(key.host);
+        let title = listed_title(&state, &key).await;
+        match client.open_tab(&key.session_id).await {
+            Ok(tab) => {
+                record_change(&state, &claim, &key.session_id, |session| {
+                    // A listing that started after the tab opened may
+                    // already have brought it.
+                    if !session.tabs.iter().any(|known| known.id == tab.id) {
+                        session.tabs.push(tab.clone());
+                    }
+                })
+                .await;
+                (
+                    axum::Json(serde_json::json!({ "tab": tab })).into_response(),
+                    None,
+                    Some(key),
+                )
+            }
+            Err(error) => action_failure(key, Some(id), title, LateAction::OpenTab, error),
+        }
+    })
     .await
 }
 
@@ -6207,8 +6211,9 @@ pub(crate) async fn open_tab(
 /// closes successfully — `close_tab`'s own idempotency, passed straight
 /// through.
 ///
-/// A confirmed close leaves the recorded session before the reply goes out
-/// (R-86HKJ). Any error records nothing, since the tab may still be there.
+/// A confirmed close removes the tab from the recorded session (R-86HKJ).
+/// That's also how the app sees a late success. On error leave the list
+/// alone, since the tab may still be there (R-W9PAV).
 pub(crate) async fn close_tab(
     State(state): State<Arc<AppState>>,
     AxPath((id, tab_id)): AxPath<(String, String)>,
@@ -6221,22 +6226,40 @@ pub(crate) async fn close_tab(
         Ok(routed) => routed,
         Err(e) => return http_error(e),
     };
-    await_host_reply(
-        Box::pin(async move {
+    await_session_action(
+        Arc::clone(&state),
+        LateAction::CloseTab,
+        false,
+        async move {
             let _mutation = state.manager.activity().mutation(key.host);
-            Ok(match client.close_tab(&key.session_id, &tab_id).await {
+            let title = listed_title(&state, &key).await;
+            match client.close_tab(&key.session_id, &tab_id).await {
                 Ok(()) => {
                     record_change(&state, &claim, &key.session_id, |session| {
                         session.tabs.retain(|known| known.id != tab_id);
                     })
                     .await;
-                    axum::Json(serde_json::json!({})).into_response()
+                    (
+                        axum::Json(serde_json::json!({})).into_response(),
+                        None,
+                        None,
+                    )
                 }
-                Err(e) => http_error(e),
-            })
-        }),
-        "the host did not answer in time and the request to close the tab is still being carried out".into(),
-        None,
+                Err(error) => {
+                    // Two closes on the same session can be waiting at once.
+                    // Only this tab's waiting line should go when its notice lands.
+                    let report = LateReport::problem(
+                        key,
+                        Some(id),
+                        Some(tab_id),
+                        title,
+                        LateAction::CloseTab,
+                        &error,
+                    );
+                    (http_error(error), report, None)
+                }
+            }
+        },
     )
     .await
 }

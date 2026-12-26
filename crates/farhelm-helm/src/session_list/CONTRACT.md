@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts","harness-grok","sessions-restart"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V","R-Z6GFB"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -149,9 +149,9 @@ to a supervisor.
   ownership preamble and publish only after a committed change.
 - R-MXQDN: Viewer-state store APIs take the (host_id, session_id) pair from the caller's resolved host; equal bare ids
   on different entries never share viewer state.
-- R-CN3XF: For the app's plain Stop, Restart and Rename, a session row carries a number per action that rises only on
-  success after the 20-second reply bound. The helm keeps these numbers in memory, omits the field when empty and drops
-  the numbers with the session, its host or the host's old identity.
+- R-CN3XF: For the app's plain Stop, Restart, Rename and New terminal, a session row carries a number per action that
+  rises only on success after the 20-second reply bound. The helm keeps these numbers in memory, omits the field when
+  empty and drops the numbers with the session, its host or the host's old identity.
 
 **Seen, mute and attention routes**
 
@@ -487,6 +487,8 @@ number never drops the entry being recorded.
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
 test:crates/farhelm-helm/src/sessions_tests.rs::only_the_action_that_succeeded_late_advances,
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_successes_follow_cached_and_identity_less_rows,
 test:crates/farhelm-helm/src/sessions_tests.rs::an_empty_list_before_refresh_cannot_retire_a_late_success,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_drops_viewer_state,

@@ -1601,6 +1601,7 @@ async fn late_rename_keeps_the_last_submitted_save_in_either_reply_order() {
 /// A supervisor that holds a tab reply must leave the channel responsive.
 /// Each request reaches the peer, the channel replies before the desktop's
 /// 30-second watchdog, and later commands can still use the same channel.
+/// The marker is how the window knows to wait for a listing or a notice.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn stalled_tab_requests_reply_before_the_ui_watchdog() {
     use farhelm_proto::ControlMsg;
@@ -1642,7 +1643,13 @@ async fn stalled_tab_requests_reply_before_the_ui_watchdog() {
         assert!(tokio::time::Instant::now() < watchdog);
         assert_eq!((reply.id, reply.status), (id, 504));
         let body = reply.body.as_ref().and_then(Value::as_str).unwrap();
-        assert!(body.contains("still being carried out"));
+        assert_eq!(reply.markers, [HelmMarker::HostReplyBound]);
+        assert!(
+            body.contains("still waiting")
+                && body.contains("tabs")
+                && body.contains("Notifications"),
+            "{method}: {body}"
+        );
     }
 }
 

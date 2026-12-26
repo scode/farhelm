@@ -139,7 +139,12 @@ pub(crate) fn current_line(key: &str, cx: &App) -> Option<Failure> {
 
 /// Compare against what the window knew when it sent this session's request (R-0AM7N).
 /// This only clears the shared line. The Rename editor needs proof about one specific Save (R-XRY0V).
-fn is_settled(wait: &mut ReplyBound, key: &str, collections: &Collections) -> bool {
+fn is_settled(
+    wait: &mut ReplyBound,
+    key: &str,
+    tab: Option<&str>,
+    collections: &Collections,
+) -> bool {
     for notice in collections.ordered::<Notice>() {
         if notice.id > wait.newest_notice
             && let NoticeContent::LateDelete {
@@ -148,11 +153,20 @@ fn is_settled(wait: &mut ReplyBound, key: &str, collections: &Collections) -> bo
             } = &notice.content
             && problem.action == wait.action
             && problem.session_id.as_deref() == Some(key)
+            && problem.tab_id.as_deref() == tab
         {
             return true;
         }
     }
 
+    if let Some(id) = tab {
+        // A filtered-out session says nothing about its tabs. A listed session has the whole roster.
+        let gone = match collections.get::<SessionRow>(key) {
+            Some(row) => !row.info.tabs.iter().any(|tab| tab.id == id),
+            None => session::listing_proves_gone(collections, key),
+        };
+        return gone;
+    }
     if matches!(wait.action, LateAction::Delete | LateAction::Replace) {
         return session::listing_proves_gone(collections, key);
     }
@@ -308,7 +322,7 @@ pub(crate) fn pane_line(key: &str, cx: &App) -> Option<Div> {
 }
 
 /// A notice is explanatory. A failure needs attention. On the selected row the fill's ink gives both enough contrast.
-fn outcome_ink(tone: Tone, selected: bool, palette: &theme::Palette) -> theme::Token {
+pub(crate) fn outcome_ink(tone: Tone, selected: bool, palette: &theme::Palette) -> theme::Token {
     if selected {
         palette.on_fill
     } else {

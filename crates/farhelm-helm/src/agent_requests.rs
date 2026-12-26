@@ -23453,6 +23453,7 @@ mod tests {
                         action: LateAction::Delete,
                         outcome,
                         session_id: Some(h.session_ref(owned, "one")),
+                        tab_id: None,
                         session_title: "Fix the build".into(),
                     }),
                     "{end:?}: {detail}"

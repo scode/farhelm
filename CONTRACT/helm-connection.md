@@ -221,6 +221,8 @@ window reset before the bound. A failure or unconfirmed outcome within the bound
 generic notice.
 
 enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_close_cut_off_by_reset_reports_only_in_the_bell,
 test:crates/gui/farhelm-gui/src/session_tests.rs::a_command_lost_in_a_break_reports_nothing_and_the_notice_covers_it,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal
 

@@ -19,6 +19,7 @@ use farhelm_helm_client::terminal::TerminalAttach;
 use farhelm_helm_client::transfers::Transfers;
 use farhelm_proto::DetachCode;
 use farhelm_proto::grid::{GridInput, GridOutput};
+use farhelm_proto::notices::{LateAction, LateOutcome};
 use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
 use gpui::{
     Bounds, Entity, FocusHandle, Modifiers, Pixels, Point, SharedString, TestAppContext,
@@ -32,8 +33,10 @@ use super::{
 use crate::focus::Mark;
 use crate::main_view::MainView;
 use crate::notices::{self, Notice};
+use crate::operations::HelmMarker;
 use crate::session::Connection;
 use crate::session_list::host_rail::tests::{answer_everything, filtered, one_query};
+use crate::session_list::lifecycle_tests::late_problem;
 use crate::session_list::tests::{change, listing_meta, painted, preferences, selected, session};
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::{AttachedTerminal, STATUS_RECONNECT_ID};
@@ -294,10 +297,15 @@ impl Window<'_> {
 
     /// Push session a's row listing `tabs`, as the helm does when its tabs change.
     fn push_tabs(&mut self, tabs: &[&str]) {
+        self.push_row(row("a", tabs));
+    }
+
+    /// Keep the other session and the listing order unchanged when the helm updates a's row.
+    fn push_row(&mut self, entry: KeyedEntry) {
         self.helm.push(CollectionChanges {
             collection: Collection::Sessions,
             meta: listing_meta(&["a", "b"], 2, false),
-            upsert: vec![row("a", tabs)],
+            upsert: vec![entry],
             remove: Vec::new(),
         });
         settle(self.cx);
@@ -5239,7 +5247,8 @@ fn notice_texts(window: &mut Window<'_>) -> Vec<String> {
 /// was never told that something may still run (R-W9PAV, R-A2RY0). The helm answers before it refreshes the list, but
 /// the push can win. Specified: t1's close refused with a 500 while the row still lists t1 shows the reason under the
 /// strip and posts nothing; the push that drops t1 then posts one notice naming session a and the reason. t2, dropped
-/// by a push before its refusal comes, gets one notice as the refusal comes.
+/// by a push before its refusal comes, gets one notice even for a 504. Without the helm's marker that's a
+/// final answer from the host and no report will follow in Notifications.
 #[gpui::test]
 fn a_refused_close_leaves_one_notice_in_either_order(cx: &mut TestAppContext) {
     let mut window = open(cx, skipping(&["t1", "t2"]));
@@ -5259,7 +5268,7 @@ fn a_refused_close_leaves_one_notice_in_either_order(cx: &mut TestAppContext) {
         std::slice::from_ref(&first),
         "no answer yet"
     );
-    refuse_close(&mut window, close, 500, "could not confirm t2");
+    refuse_close(&mut window, close, 504, "could not confirm t2");
     assert_eq!(
         notice_texts(&mut window),
         [
@@ -5517,6 +5526,175 @@ fn a_refused_closes_notice_outlives_a_reset(cx: &mut TestAppContext) {
     assert_eq!(refused(&mut window), before);
     let painted = painted(&test_support::frame(window.cx)).join(" ");
     assert!(painted.contains("then the break"), "{painted}");
+}
+
+// ---- Tab actions past the host reply bound -------------------------------------------------------------------------
+
+/// The store ignores pushes for collections absent from the connection's initial snapshot.
+/// Install an empty bell on each connection so a late problem is the first notice.
+fn with_empty_bell(tabs: &[&str]) -> Vec<CollectionState> {
+    let mut state = skipping(tabs);
+    state.push(CollectionState {
+        collection: Collection::Notices,
+        meta: test_support::meta(&[]),
+        entries: vec![],
+    });
+    state
+}
+
+/// The marker is what distinguishes this wait from a supervisor's own 504 (R-0AM7N).
+fn still_waiting(window: &mut Window<'_>, request: u64) {
+    window.helm.reply_marked(
+        request,
+        504,
+        vec![HelmMarker::HostReplyBound],
+        Some(json!("Waiting for the host.")),
+    );
+    settle(window.cx);
+}
+
+/// A late close names its tab even if the shell is still running. A session reference alone is ambiguous.
+fn push_late_close(window: &mut Window<'_>) {
+    let mut entry = late_problem(
+        1,
+        "a",
+        LateAction::CloseTab,
+        LateOutcome::Failed,
+        "Still running.",
+    );
+    entry.value["content"]["problem"]["tab_id"] = json!("t1");
+    window.helm.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["1"]),
+        upsert: vec![entry],
+        remove: vec![],
+    });
+    settle(window.cx);
+}
+
+/// Even with no intervening input, a late open only adds the shell to the strip. Typing still goes to the
+/// agent. The roster alone could have come from another open, so only the success number clears the line.
+#[gpui::test]
+fn a_tab_that_opens_late_leaves_focus_and_selection_alone(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent");
+    keys(window.cx, "x");
+    assert!(window.typed_into(agent));
+    tab_requests(&mut window.helm);
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs");
+    still_waiting(&mut window, sent[0].0);
+    window.push_tabs(&["t1"]);
+    let header = "session-header-outcome-a";
+    assert_eq!(
+        test_support::label(window.cx, header).as_deref(),
+        Some("Waiting for the host.")
+    );
+    let mut updated = row("a", &["t1"]);
+    updated.value["late_successes"] = json!({"open_tab": 1});
+    window.push_row(updated);
+    assert_eq!(test_support::label(window.cx, header), None);
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 1"]);
+    assert_eq!(window.chosen(), None);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    keys(window.cx, "y");
+    assert!(window.typed_into(agent));
+    assert!(!window.typed_into(shell));
+}
+
+/// A close belongs to one tab, but New terminal belongs to the session. Settle one close through a problem,
+/// the other through removal and the open through a lost answer. None may turn into a window notice (R-W9PAV).
+#[gpui::test]
+fn timed_out_closes_and_a_session_action_settle_independently(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_empty_bell(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    let first = press_close(&mut window, "t1");
+    let second = press_close(&mut window, "t2");
+    click(window.cx, super::ADD_ID);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs");
+    for request in [first, second, sent[0].0] {
+        still_waiting(&mut window, request);
+    }
+    let t1 = "session-terminal-close-refusal-t1";
+    let t2 = "session-terminal-close-refusal-t2";
+    let header = "session-header-outcome-a";
+    for line in [t1, t2, header] {
+        assert_eq!(
+            test_support::label(window.cx, line).as_deref(),
+            Some("Waiting for the host."),
+            "{line}"
+        );
+    }
+    push_late_close(&mut window);
+    assert_eq!(test_support::label(window.cx, t1), None);
+    assert!(test_support::label(window.cx, t2).is_some());
+    window.push_tabs(&["t1"]);
+    // No line could draw on a missing tab. Check that the operation store itself let go of it.
+    window.cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).unwrap();
+        assert!(
+            operations
+                .read(cx)
+                .failure(&super::OpKey::tab("a", "t2"))
+                .is_none()
+        );
+    });
+    assert!(test_support::label(window.cx, header).is_some());
+    window.helm.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["2", "1"]),
+        upsert: vec![late_problem(
+            2,
+            "a",
+            LateAction::OpenTab,
+            LateOutcome::Unconfirmed,
+            "Lost reply.",
+        )],
+        remove: vec![],
+    });
+    settle(window.cx);
+    assert_eq!(test_support::label(window.cx, header), None);
+    window.push_tabs(&[]);
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// A reset before the bound drops the window's pending close. The helm can still publish a late failure on
+/// the new connection. It should appear once in the bell with no local refusal on the strip or in a banner.
+#[gpui::test]
+fn a_tab_close_cut_off_by_reset_reports_only_in_the_bell(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_empty_bell(&["t1"]));
+    tab_requests(&mut window.helm);
+    press_close(&mut window, "t1");
+    window.helm.break_channel();
+    settle(window.cx);
+    window.helm.connect(with_empty_bell(&["t1"]));
+    settle(window.cx);
+    let bell = crate::rail_notices::BELL_ID;
+    assert_eq!(
+        test_support::label(window.cx, bell).as_deref(),
+        Some("Notifications: 0 unread")
+    );
+    push_late_close(&mut window);
+    assert_eq!(
+        test_support::label(window.cx, bell).as_deref(),
+        Some("Notifications: 1 unread")
+    );
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 1"]);
+    assert!(!drawn(window.cx, "session-terminal-close-refusal-t1"));
+    window.push_tabs(&[]);
+    assert!(
+        window
+            .cx
+            .update(|_, cx| notices::posted(cx))
+            .iter()
+            .all(|notice| !matches!(notice, Notice::TabCloseRefused(_)))
+    );
 }
 
 // ---- Closing without a question ------------------------------------------------------------------------------------

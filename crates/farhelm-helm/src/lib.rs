@@ -671,9 +671,17 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/sessions/{id}/replace",
             axum::routing::post(sessions::replace_session),
         )
-        // Stop runs on a task of its own, but this handler still has work once
-        // the reply bound has passed: it saves a late notice (R-068V0). It has
-        // to outlive a window whose channel resets while the host is slow.
+        // Tab actions need the same ownership as Stop (R-068V0). Even if
+        // the window disconnects before the reply bound, the route has to
+        // decide whether the answer was late and save any late problem.
+        .route(
+            "/api/sessions/{id}/tabs",
+            axum::routing::post(sessions::open_tab),
+        )
+        .route(
+            "/api/sessions/{id}/tabs/{tab_id}",
+            axum::routing::delete(sessions::close_tab),
+        )
         .route(
             "/api/sessions/{id}/stop",
             axum::routing::post(sessions::stop_session),
@@ -1039,16 +1047,6 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/ssh-questions/{id}",
             axum::routing::post(askpass::reply)
                 .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
-        )
-        // Tabs issue one host request with no local follow-through; #1404
-        // deliberately retained their cancellable request lifetime.
-        .route(
-            "/api/sessions/{id}/tabs",
-            axum::routing::post(sessions::open_tab),
-        )
-        .route(
-            "/api/sessions/{id}/tabs/{tab_id}",
-            axum::routing::delete(sessions::close_tab),
         )
         // Retry's lookup is cancellable; once dispatch mutates the actor map,
         // its start gate and event bump complete without another await.

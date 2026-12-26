@@ -56,6 +56,8 @@
 //!   comes just before the push that drops the tab: the host confirmed the shell ended, and hides the tab, but not what
 //!   it left running. So a refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes
 //!   a window notice that stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
+//!   At the helm's deadline both operations instead leave a neutral line until the pushed result. A late open
+//!   has no reply naming the new tab, so it never selects or focuses it (R-Z6GFB).
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -151,7 +153,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::notices::{self, Notice, RefusedTabClose};
-use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::operations::{Command, OpKey, Outcome, Tone, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
 use crate::session::{self, UiSession};
 use crate::theme;
@@ -3273,8 +3275,8 @@ impl TerminalSet {
     /// Close shell tab `id` (its × and, unless skipped, its question), under the tab's own key, so siblings close side by
     /// side. Its terminal goes when the pushed row stops listing it. A successful close remembers the fallback
     /// immediately so that terminal receives carried notices and another close can use the surviving strip.
-    /// A refusal shows under the strip until the tab's next close, and in a window notice when the strip cannot show it
-    /// ([`Self::remember_refused_close`]).
+    /// Only a timely refusal goes from the strip to a window notice ([`Self::remember_refused_close`]).
+    /// Past the deadline the helm reports any problem in Notifications, even across a reset (R-W9PAV).
     fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         let (Some(operations), Ok(path)) = (
             session::current_operations(cx),
@@ -3318,6 +3320,7 @@ impl TerminalSet {
                     // (After a host is removed the tab may still run there, as everything on a forgotten host does,
                     // R-NJ35R.) This holds for a tab's Close only, not for a 404 to any other request (R-R73TB).
                     Outcome::Refused(refusal) if refusal.status == 404 => {}
+                    Outcome::Refused(refusal) if refusal.waiting_for_host() => {}
                     Outcome::Refused(refusal) => {
                         let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
                             title,
@@ -3388,8 +3391,8 @@ impl TerminalSet {
         }
     }
 
-    /// One line per listed tab whose close the helm refused, in the strip's order, as the old `.tab-error` lines under
-    /// the strip. They stand above the shown terminal, or above the recovery card ([`Self::beside_card`]).
+    /// One line per listed tab whose close was refused or is still waiting, in the strip's order.
+    /// They stand above the shown terminal, or above the recovery card ([`Self::beside_card`]).
     fn refusals(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let operations = session::current_operations(cx);
@@ -3404,9 +3407,13 @@ impl TerminalSet {
                 let id = close_refusal_id(&tab.id);
                 // One sentence in a plain block, as the session's own failure line is: it wraps in the pane, since the
                 // host's words put the cause last, and a screen reader reads it.
-                let line = HostSentence::new(SharedString::from(id.clone()))
-                    .text("Close tab: ")
-                    .host(&failure.message);
+                let line = HostSentence::new(SharedString::from(id.clone()));
+                let ink = crate::session_list::outcome::outcome_ink(failure.tone, false, palette);
+                let line = if matches!(failure.tone, Tone::ReplyBound(_)) {
+                    line
+                } else {
+                    line.text("Close tab: ")
+                };
                 Some(
                     div()
                         .debug_selector(move || id.clone())
@@ -3414,8 +3421,8 @@ impl TerminalSet {
                         .py(px(REFUSAL_PAD.0))
                         .px(px(REFUSAL_PAD.1))
                         .text_size(theme::metrics::TEXT_SM)
-                        .text_color(theme::color(palette.danger))
-                        .child(line)
+                        .text_color(theme::color(ink))
+                        .child(line.host(&failure.message))
                         .into_any_element(),
                 )
             })

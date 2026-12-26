@@ -745,7 +745,8 @@ impl HelmStore {
     /// A newer problem for the same action on the same session replaces the older as a new row. Closing a panel
     /// that showed the old one marks the old ID read, which must not acknowledge the new one. Keep cleanup notices
     /// separate ([`Self::record_late_delete`]). A failed create may have no session at all, so only the host in
-    /// `key` matters and each attempt gets its own notice.
+    /// `key` matters and each attempt gets its own notice. Two tabs can be closing at once, so each close
+    /// needs its own slot within the session (R-W9PAV).
     pub(crate) async fn record_late_problem(
         &self,
         key: crate::store::SessionKey,
@@ -761,6 +762,16 @@ impl HelmStore {
             LateAction::Restart => format!("restart-problem:{id}"),
             LateAction::Rename => format!("rename-problem:{id}"),
             LateAction::Create => format!("create-problem:{}", uuid::Uuid::new_v4()),
+            LateAction::OpenTab => format!("open-tab-problem:{id}"),
+            LateAction::CloseTab => {
+                let tab = problem
+                    .tab_id
+                    .as_deref()
+                    .context("missing tab ID for late close")?;
+                // Both IDs are opaque. The byte length keeps a colon in
+                // either ID from moving the boundary between them.
+                format!("close-tab-problem:{}:{id}:{tab}", id.len())
+            }
         };
         // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
         // saved whole, like the supervisor's cleanup text.
@@ -1401,12 +1412,72 @@ pub(crate) mod tests {
                     action,
                     outcome,
                     session_id: None,
+                    tab_id: None,
                     session_title: format!("Title of {id}"),
                 },
                 Arc::clone(harness.manager.events()),
             )
             .await
             .unwrap();
+    }
+
+    /// A second failure closing one tab must leave the other tab's explanation in the bell.
+    /// Otherwise only one of the two waiting lines could settle (R-068V0).
+    /// The same applies across sessions even when both pairs spell s:a:b.
+    #[farhelm_testtrace::test]
+    async fn late_closes_replace_only_the_same_tabs_problem() {
+        let harness = FleetBuilder::new().await.start().await;
+        let host = rest_harness::local_id(&harness.store).await;
+        for (session, tab, reason) in [
+            ("s", "a:b", "first"),
+            ("s", "b", "second"),
+            ("s:a", "b", "other session"),
+            ("s", "a:b", "third"),
+        ] {
+            harness
+                .store
+                .record_late_problem(
+                    crate::store::SessionKey::new(host, session),
+                    reason.into(),
+                    LateProblem {
+                        action: LateAction::CloseTab,
+                        outcome: LateOutcome::Failed,
+                        session_id: Some(session.into()),
+                        tab_id: Some(tab.into()),
+                        session_title: "Session".into(),
+                    },
+                    Arc::clone(harness.manager.events()),
+                )
+                .await
+                .unwrap();
+        }
+        let mut reasons = harness
+            .store
+            .notices()
+            .await
+            .unwrap()
+            .notices
+            .into_iter()
+            .map(|notice| {
+                let NoticeContent::LateDelete {
+                    detail,
+                    problem: Some(problem),
+                } = notice.content
+                else {
+                    panic!("expected a late close");
+                };
+                (problem.session_id.unwrap(), problem.tab_id.unwrap(), detail)
+            })
+            .collect::<Vec<_>>();
+        reasons.sort();
+        assert_eq!(
+            reasons,
+            [
+                ("s".into(), "a:b".into(), "third".into()),
+                ("s".into(), "b".into(), "second".into()),
+                ("s:a".into(), "b".into(), "other session".into()),
+            ]
+        );
     }
 
     /// The panel marks what it showed as read when it closes. If the same action on the same session failed again
@@ -1422,6 +1493,7 @@ pub(crate) mod tests {
             ((LateAction::Stop, LateOutcome::Partial), true),
             ((LateAction::Rename, LateOutcome::Failed), true),
             ((LateAction::Restart, LateOutcome::Unconfirmed), false),
+            ((LateAction::OpenTab, LateOutcome::Failed), true),
         ] {
             let harness = FleetBuilder::new().await.start().await;
             let host = rest_harness::local_id(&harness.store).await;

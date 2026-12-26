@@ -35,6 +35,6 @@ are honest, and the extra session is visible and can be deleted.
 Possible cover: the module docs of `launch.rs` call a duplicate after the timeout "an accepted risk like the one around
 a lost connection (R-DEQC2)". That rule accepts a duplicate only around a lost connection to the helm, and R-VQ08N
 allows no other case. The plan `launch-answers-tell-the-truth` rewords this notice, but does not make it end when the
-session arrives. `late-restart-launch-failure-only-logged.md` is the case where the late launch fails.
+session arrives. R-RY0KN covers a late launch that fails.
 
 Found by the whole-product user-experience review. Source reading only; nothing was run.

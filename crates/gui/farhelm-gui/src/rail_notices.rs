@@ -747,6 +747,20 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
             "Could not confirm session launch on "
         }
         Some((LateAction::Create, LateOutcome::Partial)) => "Session launch incomplete on ",
+        Some((LateAction::OpenTab, LateOutcome::Failed)) => "Failed to open a terminal tab on ",
+        Some((LateAction::OpenTab, LateOutcome::Unconfirmed)) => {
+            "Could not confirm that a terminal tab opened on "
+        }
+        Some((LateAction::OpenTab, LateOutcome::Partial)) => {
+            "Could not finish opening a terminal tab on "
+        }
+        Some((LateAction::CloseTab, LateOutcome::Failed)) => "Failed to close a terminal tab on ",
+        Some((LateAction::CloseTab, LateOutcome::Unconfirmed)) => {
+            "Could not confirm that a terminal tab closed on "
+        }
+        Some((LateAction::CloseTab, LateOutcome::Partial)) => {
+            "Could not finish closing a terminal tab on "
+        }
     }
 }
 

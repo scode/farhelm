@@ -17,6 +17,10 @@ pub struct LateProblem {
     /// session yet, and notices saved before this field was added omit it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Only a close names a tab. Two closes in one session can be waiting
+    /// independently, so the session ID alone can't identify the request (R-RY5HT).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
     /// Host text captured at dispatch, since the session may be gone or renamed
     /// by the time the notice is read. A create carries its intended name.
     /// An existing session without a listed title falls back to its ID.
@@ -37,6 +41,8 @@ pub enum LateAction {
     Rename,
     /// New, Clone or quick launch on an existing host.
     Create,
+    OpenTab,
+    CloseTab,
 }
 
 /// How a [`LateProblem`]'s operation ended. They are never merged: calling an unknown outcome a failure would tell the

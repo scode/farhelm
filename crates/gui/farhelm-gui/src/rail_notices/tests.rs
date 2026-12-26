@@ -375,8 +375,8 @@ fn session_limit_notices_explain_the_two_lists_and_open_feedback(cx: &mut TestAp
 }
 
 /// Each late problem names the action, host and intended session and gives the reason.
-/// Calling an unconfirmed launch a failure could invite a duplicate. A Stop that
-/// left tabs open and a Delete cleanup notice also need their own wording (R-PHXYW, R-BBMQG).
+/// Saying a session or tab failed to open when the answer was lost could invite a duplicate.
+/// A Stop that left tabs open and a Delete cleanup notice also need their own wording (R-PHXYW, R-BBMQG).
 #[gpui::test]
 fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
     cx: &mut TestAppContext,
@@ -387,6 +387,14 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
             content["problem"] = json!({
                 "action": action, "outcome": outcome, "session_title": format!("Fix build {id}")
             });
+            // Keep the older Delete and Replace fixtures without IDs. Notices
+            // from before the helm saved them still have to display.
+            if matches!(action, "open_tab" | "close_tab") {
+                content["problem"]["session_id"] = json!("00000000-0000-0000-0000-000000000002:s");
+            }
+            if action == "close_tab" {
+                content["problem"]["tab_id"] = json!("tab-1");
+            }
         }
         json!({
             "id": id, "host": 2, "raised_at": id, "read": false, "resolved": false,
@@ -451,6 +459,26 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
             14,
             Some(("create", "unconfirmed")),
             "Could not confirm session launch on build-box",
+        ),
+        (
+            15,
+            Some(("open_tab", "failed")),
+            "Failed to open a terminal tab on build-box",
+        ),
+        (
+            16,
+            Some(("open_tab", "unconfirmed")),
+            "Could not confirm that a terminal tab opened on build-box",
+        ),
+        (
+            17,
+            Some(("close_tab", "failed")),
+            "Failed to close a terminal tab on build-box",
+        ),
+        (
+            18,
+            Some(("close_tab", "unconfirmed")),
+            "Could not confirm that a terminal tab closed on build-box",
         ),
     ] {
         // One at a time, so none is scrolled out of the panel.

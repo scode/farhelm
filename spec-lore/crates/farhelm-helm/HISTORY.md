@@ -6,6 +6,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - undated (R-T9M0P, R-08Y9D): the removed browser UI also called the helm's HTTP API; once it was gone only the GUI did,
   so a route converted to the accepted form keeps no blocking mode for it; source: I0047.1, I0047.2.
+- 2026-12-26 (R-TPNGF): #1404 kept tab requests cancellable because the helm had nothing left to do locally if the
+  caller disconnected. The helm now has to report late failures even when the window disconnects before the reply
+  deadline. See plan `late-action-bell-notifications`, the TODO "Report late failures and unconfirmed outcomes of Stop,
+  Restart, Rename, and session creation in the Notifications bell." See also the council's recommendation in
+  `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, question 2.
 
 ## Loopback guard
 
