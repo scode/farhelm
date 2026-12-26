@@ -964,7 +964,7 @@ pub(super) fn forget_settled_notices(cx: &mut App) {
         .filter(|&(key, work, host)| match work {
             Work::EnvironmentDelete => delete_settled(collections, key, host),
             Work::StopAndSuspend => suspend_settled(collections, host),
-            // Other work has no push-driven ending. Leave its line for the next start or reset.
+            // No other host-scoped line ends on a push. outcome::forget_settled handles session waits.
             _ => false,
         })
         .map(|(key, _, _)| OpKey::session(key))

@@ -11,9 +11,8 @@
 //! own [`Command`] constructor, and nothing here validates it. The save runs as an operation ([`crate::operations`]),
 //! so it outlives the editor's view, and [`save`] settles the draft before the editor's own completion runs, so no
 //! editor can forget to. A failed save is reported and never retried or treated as saved: the draft keeps its text
-//! and its touched mark, and holds the refusal for the editor to show. That is the Rename editor's rule (R-XRY0V: "a
-//! refusal leaves the draft and error visible for correction"). A compare-on-save editor discards the refused edit
-//! and loads the stored value again, keeping the refusal visible.
+//! and its touched mark, and holds the refusal for the editor to show. That is the Rename editor's rule (R-XRY0V).
+//! A compare-on-save editor discards the refused edit and loads the stored value again, keeping the refusal visible.
 //!
 //! An untouched draft holds the raw value it was loaded with, so saving it untouched sends back the helm's own bytes,
 //! hidden characters included; an escaped presentation never becomes a saved value (R-3K9DF).
@@ -31,8 +30,9 @@
 //! The editor still reads its own value from the store (each editor knows where its field's value lives) and hands
 //! every push to [`DraftInput::follow`], for as long as it is open.
 //!
-//! What the Rename editor does when its save settles is in [`Settled::user_moved_on`]'s docs: a successful save closes
-//! the editor even when the user moved on, and focus goes back to the opener only if it is still inside the editor.
+//! A successful Rename closes its editor even when the user moved on ([`Settled::user_moved_on`]). Past the
+//! helm's reply bound the field is editable again. The editor checks [`DraftInput::edit_revision`] before
+//! closing on a late success so a new edit survives (R-XRY0V).
 //!
 //! Extension points (`docs/gpui/foundation-ownership.md`): a new editor holds a [`Draft`] per field and saves through
 //! [`save`], or a [`DraftInput`] per text field and saves through [`DraftInput::save`]. A field whose save must not

@@ -405,7 +405,7 @@ fn reconcile_condition(
 /// A provider or supervisor can return an arbitrarily long failure.
 /// Keep both ends. A failed Replace, for instance, names its two sessions
 /// at the start and says what to do about them at the end.
-fn bounded_late_text(text: &str) -> String {
+pub(crate) fn bounded_late_text(text: &str) -> String {
     /// Kept at each end: ample for two session IDs and the words around them.
     const EDGE: usize = 1000;
     let length = text.chars().count();

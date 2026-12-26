@@ -151,6 +151,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   actions in detail).
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
   at dispatch.
+- R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete and Replace, only a 504 with `HelmMarker::HostReplyBound`
+  draws as a neutral waiting line. An unmarked 504 stays a failure. Late success or a matching late notice clears the
+  line. A bulk action that skips the session leaves it in place. Environment actions and an environment session's Delete
+  keep their own handling (R-VFSWX, R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
@@ -495,6 +499,27 @@ test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation,
 test:environment_tests.rs::a_centered_stop_is_sent_after_a_filter_hid_its_row,
 test:environment_tests.rs::a_centered_stop_that_cannot_be_sent_stays_up_and_says_why,
 test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
+
+### R-0AM7N: When to clear a waiting line
+
+The app notes the row's success number for this action (R-CN3XF) and the newest notice ID before sending the request.
+The push that settles the action can arrive before the 504. A higher number or a newer late problem for the same session
+and action (R-W9SPS) clears the line. Compare full session references (R-C8037).
+
+A row without a number counts as zero. With no row at all, the first value the app sees becomes the baseline and clears
+nothing. A filter can hide a queued bulk target before dispatch (R-7VQSH), and the returning row can carry an older
+success. A Delete's or Replace's line also goes when the listing proves the session gone.
+
+The session's next operation and a reset clear the waiting line. A bulk action that skips the session starts nothing on
+it, so the reason appears beside the line. R-FYHV7 lists the accepted gaps.
+
+enforced_by: test:lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
+test:lifecycle_tests.rs::a_late_stop_can_settle_before_the_timeout_reply,
+test:lifecycle_tests.rs::only_a_new_problem_for_this_stop_clears_its_line,
+test:lifecycle_tests.rs::a_timed_out_replace_says_nothing_about_the_setting,
+test:bulk_tests.rs::a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns,
+test:bulk_tests.rs::a_skipped_bulk_stop_keeps_the_waiting_line,
+test:outcome.rs::a_notice_uses_neutral_ink_off_the_selection_fill
 
 ### R-VFSWX: A failed Suspend can itself be a timeout
 

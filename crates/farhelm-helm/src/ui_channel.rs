@@ -70,8 +70,8 @@ use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::IntoResponse;
 use farhelm_proto::ui_channel::{
     ANNOUNCEMENTS_KEY, Availability, ClientMessage, Collection, CollectionChanges, CollectionMeta,
-    CollectionState, Command, HelmMarker, KeyedEntry, Lane, ListCounts, PREFERENCES_KEY, Reply,
-    SESSION_QUERY_PATH, ServerMessage, SessionQuery,
+    CollectionState, Command, HelmMarker, KeyedEntry, Lane, LateRename, ListCounts,
+    PREFERENCES_KEY, Reply, SESSION_QUERY_PATH, ServerMessage, SessionQuery,
 };
 // `Method` alone is axum's, the router's method; this is the command's.
 use farhelm_proto::ui_channel::Method as WireMethod;
@@ -478,7 +478,7 @@ pub(crate) struct Sent {
 
 /// Compare a fresh read with what was last sent, and say what to send.
 ///
-/// A failed read changes only the availability: the entries, order and
+/// A failed read can still report a failed Save. The entries, order and
 /// counts the GUI holds stay as they were, because a read that failed is no
 /// evidence that anything was deleted. `None` means nothing changed.
 ///
@@ -492,6 +492,7 @@ pub(crate) fn diff(
     collection: Collection,
     previous: Sent,
     read: Result<Projected, String>,
+    late_rename: Option<LateRename>,
 ) -> (Option<CollectionChanges>, Sent) {
     let Sent {
         meta: previous_meta,
@@ -500,9 +501,14 @@ pub(crate) fn diff(
     let (meta, meta_changed, upsert, remove, entries) = match read {
         Err(error) => {
             let availability = Availability::Unavailable { error };
-            let meta_changed = previous_meta.availability != availability;
+            // The editor checks the current title on success. Withhold
+            // that result until we can read the rows that go with it.
+            let late_rename = late_rename.filter(|result| result.problem.is_some());
+            let meta_changed = previous_meta.availability != availability
+                || previous_meta.late_rename != late_rename;
             let meta = CollectionMeta {
                 availability,
+                late_rename,
                 ..previous_meta
             };
             (meta, meta_changed, Vec::new(), Vec::new(), previous_entries)
@@ -537,6 +543,7 @@ pub(crate) fn diff(
                 session_groups: projected.session_groups,
                 selected_outside_query: outside,
                 selected_cut: projected.selected_cut,
+                late_rename,
             };
             let meta_changed = meta != previous_meta;
             (meta, meta_changed, upsert, remove, entries)
@@ -558,6 +565,53 @@ pub(crate) fn diff(
 // ---------------------------------------------------------------------------
 // The channel
 // ---------------------------------------------------------------------------
+
+/// Only one Rename editor can be open. Its latest Save past the bound
+/// needs an answer even if the session leaves the list (R-XRY0V).
+#[derive(Default)]
+enum RenameSlot {
+    #[default]
+    Empty,
+    Waiting(u64),
+    Finished(LateRename),
+}
+
+/// The channel passes its command ID to the Rename handler in process.
+/// A reset gives the next channel a fresh slot, so a late completion
+/// cannot answer a Save there even if the IDs coincide.
+#[derive(Clone)]
+pub(crate) struct RenameReply {
+    request: u64,
+    slot: Arc<Mutex<RenameSlot>>,
+}
+
+impl RenameReply {
+    /// The GUI sends Rename in the ordered lane (R-17MA0). Reserving
+    /// before the timeout reply therefore orders reservations by Save,
+    /// without relying on the numerical order of command IDs.
+    /// The caller wakes the feed after each change to the slot.
+    pub(crate) fn reserve(&self) {
+        *self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = RenameSlot::Waiting(self.request);
+    }
+
+    /// A superseded Save still reports through the row or Notifications,
+    /// but must never replace the answer the editor is waiting for.
+    pub(crate) fn finish(&self, problem: Option<String>) {
+        let mut slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*slot, RenameSlot::Waiting(id) if id == self.request) {
+            *slot = RenameSlot::Finished(LateRename {
+                request: self.request,
+                problem,
+            });
+        }
+    }
+}
 
 /// One channel's state: how it reaches the router, what it pushes, and what
 /// it last pushed.
@@ -582,6 +636,7 @@ pub(crate) struct Channel {
     /// the GUI has sent any query.
     sort_follows_preference: bool,
     sent: BTreeMap<Collection, Sent>,
+    rename: Arc<Mutex<RenameSlot>>,
 }
 
 /// The list order a channel uses when the helm has none stored, or has one
@@ -624,6 +679,7 @@ impl Channel {
             query: SessionQuery::default(),
             sort_follows_preference: true,
             sent: BTreeMap::new(),
+            rename: Arc::default(),
         }
     }
 
@@ -648,6 +704,23 @@ impl Channel {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(body.to_string())),
             None => builder.body(Body::empty()),
+        }
+    }
+
+    /// Sample before either session GET. Otherwise a Save that finishes
+    /// during the read could arrive beside the previous title. Its feed
+    /// bump will cause another read if it misses this one.
+    fn late_rename(&self, collection: Collection) -> Option<LateRename> {
+        if collection != Collection::Sessions {
+            return None;
+        }
+        match &*self
+            .rename
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            RenameSlot::Finished(result) => Some(result.clone()),
+            RenameSlot::Empty | RenameSlot::Waiting(_) => None,
         }
     }
 
@@ -796,6 +869,7 @@ impl Channel {
         self.follow_stored_order().await;
         let mut collections = Vec::new();
         for spec in self.collections.clone() {
+            let late_rename = self.late_rename(spec.collection);
             let read = self.read(&spec, &self.query).await;
             let empty = Sent {
                 meta: CollectionMeta {
@@ -805,10 +879,11 @@ impl Channel {
                     session_groups: Vec::new(),
                     selected_outside_query: None,
                     selected_cut: false,
+                    late_rename: None,
                 },
                 entries: BTreeMap::new(),
             };
-            let (_, sent) = diff(spec.collection, empty, read);
+            let (_, sent) = diff(spec.collection, empty, read, late_rename);
             let entries = sent
                 .meta
                 .order
@@ -836,6 +911,7 @@ impl Channel {
         self.follow_stored_order().await;
         let mut messages = Vec::new();
         for spec in self.collections.clone() {
+            let late_rename = self.late_rename(spec.collection);
             let read = self.read(&spec, &self.query).await;
             // Taken out of the record, not copied (see `diff`). Nothing
             // between this take and the insert below awaits or can fail, so
@@ -849,10 +925,11 @@ impl Channel {
                     session_groups: Vec::new(),
                     selected_outside_query: None,
                     selected_cut: false,
+                    late_rename: None,
                 },
                 entries: BTreeMap::new(),
             });
-            let (changes, sent) = diff(spec.collection, previous, read);
+            let (changes, sent) = diff(spec.collection, previous, read, late_rename);
             self.sent.insert(spec.collection, sent);
             messages.extend(changes.map(ServerMessage::Changes));
         }
@@ -881,10 +958,16 @@ impl Channel {
         if command.path.encodes_a_separator() {
             return refused("a command path may not encode a slash or backslash".to_string());
         }
-        let request = match self.request(method, command.path.as_str(), command.body.as_ref()) {
+        let mut request = match self.request(method, command.path.as_str(), command.body.as_ref()) {
             Ok(request) => request,
             Err(error) => return refused(format!("the command cannot be sent: {error}")),
         };
+        // Let the router decide whether this is a Rename. Only that
+        // handler extracts the extension, and only expiry claims the slot.
+        request.extensions_mut().insert(RenameReply {
+            request: id,
+            slot: Arc::clone(&self.rename),
+        });
         let router = self.router.clone();
         Box::pin(async move { route(router, request).await.reply(id) })
     }

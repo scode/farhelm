@@ -152,7 +152,9 @@ fn waiting(kind: LaunchNotice) -> Notice {
 #[test]
 fn waiting_notices_explain_the_next_step() {
     use LaunchAction::{Replace, Restart, Start};
-    use LaunchNotice::{EnvironmentUnknown, MayStillStart, NotStarted, ReplacementStarted};
+    use LaunchNotice::{
+        EnvironmentUnknown, MayStillStart, NotStarted, ReplacementStarted, StillWaiting,
+    };
     use WaitingReason::{MoreChoices, Question, Refused};
 
     for (kind, action, reason, named, unnamed, help) in [
@@ -237,6 +239,30 @@ fn waiting_notices_explain_the_next_step() {
             "see what happened",
         ),
         (
+            StillWaiting,
+            Start,
+            Refused,
+            "Farhelm is still waiting for the host to confirm that “build” started.",
+            "Farhelm is still waiting for the host to confirm that the session started.",
+            "see what happened",
+        ),
+        (
+            StillWaiting,
+            Replace,
+            Refused,
+            "Farhelm is still waiting for the host to confirm that “build” was replaced.",
+            "Farhelm is still waiting for the host to confirm that the session was replaced.",
+            "see what happened",
+        ),
+        (
+            StillWaiting,
+            Restart,
+            Refused,
+            "Farhelm is still waiting for the host to confirm that “build” restarted.",
+            "Farhelm is still waiting for the host to confirm that the session restarted.",
+            "see what happened",
+        ),
+        (
             ReplacementStarted,
             Replace,
             Refused,
@@ -264,7 +290,19 @@ fn waiting_notices_explain_the_next_step() {
             assert!(launch.help().ends_with(help), "{launch:?}");
             let words = Notice::WaitingLaunch(launch.into()).text();
             assert!(words.contains(expected), "{words}");
-            if kind == MayStillStart {
+            let subject = match action {
+                Start => "the launch",
+                Replace => "Replace",
+                Restart => "Restart",
+            };
+            assert_eq!(
+                words.contains(&format!(
+                    "If {subject} fails or can't be confirmed, Notifications will say why"
+                )),
+                kind == StillWaiting,
+                "{words}"
+            );
+            if matches!(kind, MayStillStart | StillWaiting) {
                 assert!(
                     words.contains("Check the session list before trying again"),
                     "{words}"
@@ -306,6 +344,7 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
         Notice::ConnectionLost,
         waiting(LaunchNotice::NotStarted),
         waiting(LaunchNotice::MayStillStart),
+        waiting(LaunchNotice::StillWaiting),
         waiting(LaunchNotice::ReplacementStarted),
         waiting(LaunchNotice::EnvironmentUnknown),
         Notice::UpgradeHighlightsOptOutFailed,

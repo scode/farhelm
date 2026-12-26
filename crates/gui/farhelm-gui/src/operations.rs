@@ -41,23 +41,25 @@
 //! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user pressed a key or
 //!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
-//!   successful Rename closes its editor either way, as the field's docs say.
+//!   successful Rename can close its editor either way, subject to the draft check in R-XRY0V.
 //! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's words or the
-//!   completion's more specific explanation until the next operation on that key starts (R-FYHV7). A
-//!   partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
+//!   completion's more specific explanation until the next operation on that key starts. A waiting line can also
+//!   go when a pushed row or notice settles the action (R-FYHV7, R-0AM7N).
+//!   A partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
 //!   refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
 //!   A lingering identity refusal moves to a display key because a retry may finish without checking the host again
 //!   (`Operations::note_lingering_mismatch`).
 //! - A refusal is more than words. Its completion gets a [`Refusal`]: the words, the reply's status and the helm-only
 //!   markers the reply carried ([`HelmMarker`]), so a feature tells a refusal it answers (a YOLO launch to confirm, a
 //!   host busy with another operation, a timeout whose work goes on) from one it only shows, without reading the
-//!   words, which can quote a supervisor. The key keeps the words and any typed metadata the completion attaches, such
+//!   words, which can quote a supervisor. The store recognizes the helm's own reply bound (R-4NHYT) and keeps the
+//!   command ID and the baselines it sampled before sending. It also keeps the words and typed metadata attached, such
 //!   as a Stop and suspend's host ([`Tone`]) or the hosts that refused a recipe Delete ([`Failure::recipe_users`]), but
 //!   not the status or the markers (R-4NHYT).
 //!
 //! A reset retires the store with its UI session ([`crate::session`]): every task, and with it every completion
 //! callback, is dropped, as are the recorded failures. A completion that was already on its way reaches nobody, and
-//! the generic connection-lost notice is the only report (R-XC6EG, R-B403W).
+//! the generic connection-lost notice is the window's only report. The helm can still post a late problem (R-2N7QS).
 //!
 //! Extension points (`docs/gpui/foundation-ownership.md`): a [`Work`] variant for a new kind of work, which also
 //! decides its channel lane, whether it creates a session, and whether it changes the host registry
@@ -75,12 +77,15 @@
 
 use std::collections::HashMap;
 
-use farhelm_helm_client::{ApiPath, ChannelHandle, CommandError, Lane, Method, PathError};
+use farhelm_helm_client::{
+    ApiPath, ChannelHandle, Collections, CommandError, Lane, Method, PathError,
+};
 use farhelm_proto::DeleteGuard;
+use farhelm_proto::notices::{LateAction, Notice};
 use farhelm_proto::recipes::RecipeHost;
 /// Re-exported so a feature that branches on a refusal names its markers from the module that hands them over.
 pub use farhelm_proto::ui_channel::HelmMarker;
-use farhelm_proto::ui_channel::Reply;
+use farhelm_proto::ui_channel::{Reply, SessionRow};
 use gpui::{App, Context, Task};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -273,6 +278,48 @@ pub enum Work {
 /// `operations_tests.rs` is not an extension point, and its table covers only the kinds of work that existed when
 /// these methods were added.
 impl Work {
+    /// Which actions can leave a waiting line on an existing session (R-0AM7N).
+    /// A launch has no row yet. The launcher handles its timeout on the form.
+    fn late_action(self) -> Option<LateAction> {
+        match self {
+            Self::Stop => Some(LateAction::Stop),
+            Self::Restart => Some(LateAction::Restart),
+            Self::Rename => Some(LateAction::Rename),
+            Self::Delete(_) => Some(LateAction::Delete),
+            Self::Replace => Some(LateAction::Replace),
+            Self::Save
+            | Self::Seen { .. }
+            | Self::Probe
+            | Self::Setup
+            | Self::TunnelOpen
+            | Self::TunnelClose
+            | Self::Launch
+            | Self::RemoveHost
+            | Self::Answer
+            | Self::UpdateHost
+            | Self::SendFeedback
+            | Self::TrashDelete
+            | Self::EnableLingering
+            | Self::DismissHostWarning
+            | Self::UninstallHost
+            | Self::TabOpen
+            | Self::TabClose
+            | Self::RetryHost
+            | Self::AdoptHost
+            | Self::TakeOverHost { .. }
+            | Self::Pin
+            | Self::Mute
+            | Self::MovePin
+            | Self::SessionGroup
+            | Self::Suspend
+            | Self::Resume
+            | Self::StopAndSuspend
+            | Self::EnvironmentDelete
+            | Self::ImportConfig
+            | Self::ForgetHost => None,
+        }
+    }
+
     /// Use the unordered lane only when this command can run before earlier unanswered commands and after
     /// later commands. Any effects that need to precede another command, or are needed from an earlier command,
     /// must be fenced by this operation's own key.
@@ -709,8 +756,8 @@ pub enum Outcome {
 ///
 /// The words alone used to be all a refusal carried, which left a feature that must answer a refusal (ask the YOLO
 /// question, wait for a busy host, keep a launch's draft after a timeout) matching prose that the helm writes for
-/// people and that can quote a supervisor verbatim. The status and markers are the reply's own, unchanged; nothing
-/// here interprets them.
+/// people and that can quote a supervisor verbatim. The status and markers reach the completion unchanged,
+/// even when the store uses them to recognize a waiting line (R-4NHYT).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     /// The helm's own words, which may quote host values (a supervisor's refusal names the title it refused), so they
@@ -936,9 +983,9 @@ pub struct Settled {
     /// (R-V4P1S).
     ///
     /// A completion that closes its own subject still closes it. The Rename editor's rule, decided for the GPUI port:
-    /// a successful save closes the editor whether or not the user moved on (R-XRY0V: "A successful rename closes the
-    /// editor"), and focus goes back to the editor's opener only if focus is still inside the editor; otherwise it
-    /// stays where the user put it (an agent approval card, say). The old app did the same (`on_rename_submit` at
+    /// a successful save closes the editor whether or not the user moved on. A late success leaves a draft edited
+    /// since submission open (R-XRY0V). Focus goes back to the editor's opener only if focus is still inside it.
+    /// Otherwise it stays where the user put it (an agent approval card, say). The old app did the same (`on_rename_submit` at
     /// reference commit `24bc0580` returned focus only while the dialog owned it).
     pub user_moved_on: bool,
 }
@@ -953,7 +1000,7 @@ pub struct Failure {
     /// uses the same isolation for the ID of a missing registration.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
-    /// A skip starts nothing. Keep its explanation beside a slow Delete or Stop and suspend outcome
+    /// A skip starts nothing. Keep its explanation beside a waiting line or host outcome
     /// so it goes away with the outcome and never changes its tone or remedy.
     pub(crate) bulk_skip: Option<String>,
     /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
@@ -971,11 +1018,12 @@ pub struct Failure {
     pub(crate) dismissal_warnings: Option<Vec<String>>,
 }
 
-/// Host-scoped lines keep the request's host even when a filter hides the session.
-/// The session list uses the work to decide which pushes settle them (R-QNYE5, R-CCZG5, R-1CJK0).
+/// The line's presentation and what a push must show to retire it. Environment outcomes follow the original
+/// host even when a filter hides the session (R-QNYE5, R-CCZG5, R-1CJK0). Other waits follow the action (R-0AM7N).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Danger,
+    ReplyBound(ReplyBound),
     /// A late cleanup warning or a skip naming the combined action. Neither is a
     /// failed Stop, so the usual Stop prefix would misidentify what happened.
     UnprefixedDanger,
@@ -993,8 +1041,60 @@ impl Tone {
     fn host(self) -> Option<i64> {
         match self {
             Self::Notice { host } | Self::RecoverSuspend { host } => Some(host),
-            Self::Danger | Self::UnprefixedDanger => None,
+            Self::Danger | Self::UnprefixedDanger | Self::ReplyBound(_) => None,
         }
+    }
+
+    /// These outcomes can still change while a queued action waits its turn or is skipped.
+    fn follows_pushes(self) -> bool {
+        self.host().is_some() || matches!(self, Self::ReplyBound(_))
+    }
+}
+
+/// The shared line uses the evidence sampled at dispatch (R-0AM7N). The Rename editor
+/// also needs the channel command ID from the reply to distinguish repeated Saves (R-XRY0V).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyBound {
+    pub(crate) request: u64,
+    pub(crate) action: LateAction,
+    pub(crate) seen: Option<u64>,
+    pub(crate) newest_notice: i64,
+}
+
+/// Only the baseline is known before dispatch. A late result can reach the store before the 504 does.
+struct Baseline {
+    action: LateAction,
+    seen: Option<u64>,
+    newest_notice: i64,
+}
+
+impl Baseline {
+    /// Sample at send time, even for a request held since bulk confirmation. The filter may have changed since.
+    fn capture(key: &OpKey, work: Work, cx: &App) -> Option<Self> {
+        let Key::Session(id) = &key.0 else {
+            return None;
+        };
+        let action = work.late_action()?;
+        let store = crate::session::current_store(cx)?;
+        let collections = store.read(cx).collections();
+        Some(Self {
+            action,
+            seen: ReplyBound::success(collections, id, action),
+            newest_notice: collections
+                .ordered::<Notice>()
+                .into_iter()
+                .map(|notice| notice.id)
+                .max()
+                .unwrap_or_default(),
+        })
+    }
+}
+
+impl ReplyBound {
+    /// An omitted number on a present row means zero. Without the row even that is unknown (R-CN3XF).
+    pub(crate) fn success(collections: &Collections, id: &str, action: LateAction) -> Option<u64> {
+        let row = collections.get::<SessionRow>(id)?;
+        Some(row.late_successes.get(&action).copied().unwrap_or_default())
     }
 }
 
@@ -1040,6 +1140,8 @@ impl NotStarted {
 /// with it the completion, but never the helm's work.
 struct InFlight {
     work: Work,
+    /// Only carried into the line if the helm replies that it is still waiting.
+    baseline: Option<Baseline>,
     /// The task waiting for the request's reply, or `None` for a hold ([`Operations::hold`]): a key held for work
     /// that is not sent yet, with nothing to wait for. Read through [`InFlight::is_held`].
     _task: Option<Task<()>>,
@@ -1102,8 +1204,7 @@ impl Operations {
     }
 
     /// The last refusal, partial result or notice for `key`, until the next operation on it starts or a feature forgets
-    /// it ([`Operations::forget`]). A key whose subject is gone (a deleted session) keeps its entry until the UI
-    /// session resets; nothing draws it, since nothing asks.
+    /// it ([`Operations::forget`]). Pushed results can retire waiting lines earlier (R-0AM7N).
     pub fn failure(&self, key: &OpKey) -> Option<&Failure> {
         self.failures.get(key)
     }
@@ -1113,7 +1214,8 @@ impl Operations {
     /// moved-on mark is taken.
     ///
     /// Starting supersedes the key's previous outcome, including any notice that survived a
-    /// queued row's hold ([`Operations::hold`]).
+    /// queued row's hold ([`Operations::hold`]). Sample the row and notices before sending so a result
+    /// pushed ahead of the timeout reply still counts.
     ///
     /// `on_settled` runs after the store has recorded the outcome and notified, outside the store's update, so it may
     /// read the store. It is never called for a command the reset lost.
@@ -1143,13 +1245,14 @@ impl Operations {
             body,
             shown,
         } = command;
+        let baseline = Baseline::capture(key, work, cx);
         let reply = self.handle.command_in_lane(work.lane(), method, path, body);
         let settling = key.clone();
         let task = cx.spawn(async move |operations, cx| {
             let result = reply.await;
             cx.update(|cx| {
                 let settled = operations.update(cx, |operations, cx| {
-                    operations.settle(&settling, work, result, &shown, &mark, cx)
+                    operations.settle(&settling, result, &shown, &mark, cx)
                 });
                 if let Ok(Some(settled)) = settled {
                     on_settled(&settled, cx);
@@ -1160,6 +1263,7 @@ impl Operations {
             key.clone(),
             InFlight {
                 work,
+                baseline,
                 _task: Some(task),
                 setup_sign_in,
             },
@@ -1185,7 +1289,6 @@ impl Operations {
     fn settle(
         &mut self,
         key: &OpKey,
-        work: Work,
         result: Result<Reply, CommandError>,
         shown: &str,
         mark: &Mark,
@@ -1194,22 +1297,27 @@ impl Operations {
         // This drops the handle of the very task that is running this code. That is safe, and the completion after it
         // still runs: dropping a running task's handle cancels only its next poll, and this poll is its last. Moving
         // the removal after the completion would let the completion see its own key as still busy.
-        if let Some(work) = self
-            .in_flight
-            .remove(key)
-            .and_then(|entry| entry.setup_sign_in)
-        {
+        let InFlight {
+            work,
+            baseline,
+            setup_sign_in,
+            ..
+        } = self.in_flight.remove(key)?;
+        if let Some(work) = setup_sign_in {
             self.in_flight.insert(
                 key.clone(),
                 InFlight {
                     work,
+                    baseline: None,
                     _task: None,
                     setup_sign_in: Some(work),
                 },
             );
         }
         cx.notify();
-        let outcome = Outcome::from_reply(result.ok()?, shown);
+        let reply = result.ok()?;
+        let request = reply.id;
+        let outcome = Outcome::from_reply(reply, shown);
         if let Outcome::Refused(refusal) = &outcome {
             self.failures.insert(
                 key.clone(),
@@ -1217,7 +1325,18 @@ impl Operations {
                     work,
                     message: refusal.words.clone(),
                     detail: None,
-                    tone: Tone::Danger,
+                    tone: baseline
+                        .filter(|_| {
+                            refusal.status == 504 && refusal.has(HelmMarker::HostReplyBound)
+                        })
+                        .map_or(Tone::Danger, |baseline| {
+                            Tone::ReplyBound(ReplyBound {
+                                request,
+                                action: baseline.action,
+                                seen: baseline.seen,
+                                newest_notice: baseline.newest_notice,
+                            })
+                        }),
                     bulk_skip: None,
                     recipe_users: Vec::new(),
                     yolo_allowed_on: None,
@@ -1337,7 +1456,7 @@ impl Operations {
         }
     }
 
-    /// An excluded session has started no new work. Retain its Delete or Stop and suspend notice or Suspend remedy and
+    /// An excluded session has started no new work. Retain its waiting line, host notice or Suspend remedy and
     /// replace just the explanation of the skip. Other rows get the usual stand-alone refusal.
     pub(crate) fn skipped(
         &mut self,
@@ -1351,7 +1470,7 @@ impl Operations {
             return;
         }
         if let Some(line) = self.failures.get_mut(key)
-            && matches!(line.tone, Tone::Notice { .. } | Tone::RecoverSuspend { .. })
+            && line.tone.follows_pushes()
         {
             line.bulk_skip = Some(beside_outcome);
             cx.notify();
@@ -1443,7 +1562,29 @@ impl Operations {
         cx.notify();
     }
 
-    /// Session, work and original host for each line a session or host push can retire.
+    /// Let the list compare waiting lines against one snapshot of the pushed state. Learning an unknown baseline
+    /// changes no text, but removing a settled line must redraw every surface that shows it.
+    pub(crate) fn forget_settled(
+        &mut self,
+        mut settled: impl FnMut(&mut ReplyBound, &str, &Collections) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = crate::session::current_store(cx) else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        let count = self.failures.len();
+        self.failures
+            .retain(|key, line| match (&key.0, &mut line.tone) {
+                (Key::Session(id), Tone::ReplyBound(wait)) => !settled(wait, id, collections),
+                _ => true,
+            });
+        if self.failures.len() != count {
+            cx.notify();
+        }
+    }
+
+    /// Session, work and original host for each line a host push can retire.
     /// A filter can hide the row, so the listing alone can't supply the host.
     pub(crate) fn host_notices(&self) -> impl Iterator<Item = (&str, Work, i64)> {
         self.failures.iter().filter_map(|(key, line)| {
@@ -1479,7 +1620,7 @@ impl Operations {
     /// stay pending until done", and the old app reserved every admitted row at acceptance.
     /// While held, the key reads as `work` in flight ([`Operations::in_flight`], [`Operations::any_in_flight`]), so
     /// every view draws it pending and every other start on it is refused, but nothing is sent and nothing settles.
-    /// Holding clears ordinary failures. Leave host notices and recovery offers in place so a push
+    /// Holding clears ordinary failures. Leave waiting lines, host notices and recovery offers in place so a push
     /// during the hold can retire them, even if the host changes back before the queue advances.
     /// A skipped row keeps the surviving line. A grouped command must clear it on each sibling
     /// when the owner starts, since the siblings won't get a start of their own.
@@ -1507,7 +1648,7 @@ impl Operations {
         self.hold_work(key, work, Some(work), cx)
     }
 
-    /// A reservation may end in a skip. Keep host-scoped outcomes visible to the session list
+    /// A reservation may end in a skip. Keep outcomes that follow pushes visible to the session list
     /// for the whole reservation so a release never needs to reconstruct an earlier outcome.
     fn hold_work(
         &mut self,
@@ -1520,7 +1661,7 @@ impl Operations {
         if self
             .failures
             .get(key)
-            .is_some_and(|line| line.tone.host().is_none())
+            .is_some_and(|line| !line.tone.follows_pushes())
         {
             self.failures.remove(key);
         }
@@ -1528,6 +1669,7 @@ impl Operations {
             key.clone(),
             InFlight {
                 work,
+                baseline: None,
                 _task: None,
                 setup_sign_in,
             },
@@ -1588,6 +1730,7 @@ impl Operations {
             key.clone(),
             InFlight {
                 work,
+                baseline: None,
                 _task: Some(task),
                 setup_sign_in: None,
             },

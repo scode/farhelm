@@ -1,9 +1,9 @@
 +++
 summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), the download store, operation stores and drafts for work that finishes later."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -95,8 +95,9 @@ helm-connection part.
   preferences, so they come back with the new snapshot after a reset.
 - R-J76YW: The store holds only helm state; half-typed drafts, open dialogs and menus do not survive a reset, and going
   inert closes every layer.
-- R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports for commands,
-  except that Trash says when it couldn't confirm a delete and lets a later report or listing settle that (R-77RVK).
+- R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports of its own
+  for commands, except messages about work that may still be going on (detail). None adds a retry, read or poll. The
+  helm supplies the unconfirmed outcomes in Notifications (R-W9SPS).
 - R-30C28: A displaced window is the reset's inert state with the takeover message, no automatic reconnect and a Take
   back control that runs the ordinary connect.
 - R-XBJDM: Displacement tears down the window's terminal attachments and their reconnect workers; none restarts until
@@ -140,8 +141,8 @@ helm-connection part.
   different kinds never collide.
 - R-SFGWP: The feature that sends a command builds it with its route's API semantics; the store knows no routes.
 - R-JXQ38: A reply settles as done, refused or accepted (202); for accepted work the store keeps no result.
-- R-4NHYT: A refusal reaches its completion with the reply's status and helm markers, and features branch on those,
-  never on words written for people.
+- R-4NHYT: A refusal reaches its completion with the reply's status and helm markers. Features and, for
+  `HostReplyBound`, the operation store itself branch on those, never on words written for people.
 - R-B756T: A read is not work on a key: no busy state, no refusal on a key; it goes through the store's one read helper,
   which words a refusal as an operation's is worded.
 - R-8X47Y: Keyless writes go through the store's keyless send: nothing draws them busy and no refusal is recorded, with
@@ -238,16 +239,26 @@ review
 ### R-B403W: No lost-reply machinery in the GUI
 
 Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
-or outcome-unknown reports for commands, and no tests for them. An upload cut off by a reset is not a command: the reset
-abandons its request, its outcome cannot be told, and the session's restored surface or a window notice reports it
-(R-6YTCT). Retrying is up to the user. A dictated recording's upload is abandoned the same way, but the recording is
-kept and says itself that the upload may have arrived (R-MC1DX). A configuration import is not a command either: it is
-the helm client's file transfer, which the operation store only waits on (`Operations::run`), and when its answer leaves
-it unknown whether the import committed, Settings says the configuration may have been replaced (R-5YFKT).
+or outcome-unknown reports for commands, and no tests for them, except for the messages below.
 
-One command is an exception: a trash delete whose answer is not a cleanup report leaves a notice in Trash, and a later
-delete report or listing settles it (R-77RVK). It adds no retry and no read of its own, and the notice ends with a reset
-like the rest of the window's state (R-J76YW).
+An upload cut off by a reset is not a command. The reset abandons its request, its outcome cannot be told, and the
+session's restored surface or a window notice reports it (R-6YTCT). Retrying is up to the user. A dictated recording's
+upload is abandoned the same way, but the recording is kept and says itself that the upload may have arrived (R-MC1DX).
+A configuration import is not a command either: it is the helm client's file transfer, which the operation store only
+waits on (`Operations::run`), and when its answer leaves it unknown whether the import committed, Settings says the
+configuration may have been replaced (R-5YFKT).
+
+Within one UI session the following messages can outlast a command's reply.
+
+- A trash delete without a cleanup report leaves a notice in Trash until a later report or listing settles it (R-77RVK).
+- A pushed row or notice settles a waiting line past the helm's 20-second host reply bound (R-0AM7N). A Rename editor
+  kept open by it matches the reply's command ID against the result on the Sessions collection (R-W9HNJ, R-XRY0V).
+- Pushed state also settles the separate notices of Stop and suspend and an environment session's Delete past that bound
+  (R-VFSWX, R-P529B).
+- The launcher's messages that a session may still start or the outcome is unknown stay with the waiting draft
+  (R-Q8HQG).
+
+None of these retries the command, reads or polls on its own. A reset drops them all (R-J76YW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
@@ -463,14 +474,15 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::an_accepted_reply_ends_the_
 
 ### R-4NHYT: Refusals carry status and markers
 
-Features that answer a refusal include the YOLO question, a wait for a busy host, and a launch whose host timed out
-while the work goes on. The key keeps the words and any typed presentation or recovery metadata the completion attaches,
-such as the host for a Stop and suspend deadline notice or a post-Stop Suspend button. Never infer the outcome by
-parsing error text.
+Features that answer a refusal include the YOLO question, a wait for a busy host, and a launch for which the helm is
+still waiting. The key keeps the words and any typed presentation or recovery metadata the completion attaches, such as
+the host for a Stop and suspend deadline notice or a post-Stop Suspend button. For session actions the store reads one
+marker itself. It records a 504 with `HelmMarker::HostReplyBound` as a waiting line with the baselines it took before
+sending the request, so every such line settles the same way (R-0AM7N). Never infer the outcome by parsing error text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_refused_operation_keeps_its_status_and_markers_beside_its_words,
-review
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart, review
 
 ### R-B756T: Reads
 

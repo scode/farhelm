@@ -361,8 +361,7 @@ fn independent_work_on_two_sessions_keeps_its_own_completion(cx: &mut TestAppCon
 /// marked for confirmation, and keeps a launch's draft on a 504 whose work goes on. Words alone cannot carry that (they
 /// are written for people and can quote a supervisor), and the store used to hand a completion nothing else. Specified:
 /// a refused operation's completion gets the reply's status and its helm markers, as sent, beside its words; the key
-/// records the words alone, as it always has; and a refusal without markers says so, so a 504 is told from a 409 by its
-/// status alone.
+/// records the words. Only a 504 with the helm's reply-bound marker starts a wait (R-4NHYT).
 #[gpui::test]
 fn a_refused_operation_keeps_its_status_and_markers_beside_its_words(cx: &mut TestAppContext) {
     let (mut fake, _connection) = connected(&["a", "b"], cx);
@@ -433,6 +432,36 @@ fn a_refused_operation_keeps_its_status_and_markers_beside_its_words(cx: &mut Te
         Some(HostText::from_host("confirm YOLO")),
         "the key keeps the words"
     );
+    // Exercise status and marker independently. Even a stray marker on a refusal with another status
+    // can't turn it into a waiting line.
+    for (status, markers, waiting) in [
+        (504, vec![], false),
+        (409, vec![HelmMarker::HostReplyBound], false),
+        (504, vec![HelmMarker::HostReplyBound], true),
+    ] {
+        start(
+            &operations,
+            ("a", rename("a", "x")),
+            "retry",
+            &delivered,
+            cx,
+        )
+        .unwrap();
+        cx.run_until_parked();
+        let [sent] = &fake.commands()[..] else {
+            panic!("one Rename was sent")
+        };
+        fake.reply_marked(sent.id, status, markers, Some(json!("same words")));
+        cx.run_until_parked();
+        let tone = cx.update(|cx| {
+            operations
+                .read(cx)
+                .failure(&OpKey::session("a"))
+                .unwrap()
+                .tone
+        });
+        assert_eq!(matches!(tone, Tone::ReplyBound(_)), waiting);
+    }
 }
 
 /// Why this matters: while a Delete runs, its row says what is happening ("stopping the agent", "stopping its terminal

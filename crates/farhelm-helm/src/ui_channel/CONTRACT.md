@@ -2,7 +2,7 @@
 summary = "The helm's side of the UI channel: the seat (one UI per helm, displacement), pushed collections and how changes are found by re-running GETs, re-diff before each reply, the session-list query state."
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 implements = ["helm-connection","session-list","session-identity","terminal-core","session-view","settings-and-preferences"]
-implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY"]
+implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY","R-XRY0V"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ui_channel_tests.rs"
@@ -56,7 +56,9 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 - R-DZ3NE: The helm reads and pushes the session list before the host list, so a host's first successful list does not
   reach the window ahead of the sessions it brought (R-J5VZS has the accepted exception).
 - R-9V3WW: The snapshot sent when a UI channel opens never waits on a remote host.
-- R-W9HNJ: Pushed collections carry their metadata: completeness or unavailability, counts and order.
+- R-W9HNJ: Pushed collections carry their metadata: completeness or unavailability, counts and order. Sessions also
+  carries the result of this channel's latest Rename past the reply bound, even when a filter hides the row. An
+  unavailable list still carries a failure or unconfirmed outcome but withholds success until the next successful read.
 - R-EH422: Changes are sent per collection, keyed by id, and an entry is always replaced whole; there are no field-level
   patches.
 - R-YAEY1: Only successful, comparable projections are diffed: a failed or partial read is never an empty collection or
@@ -192,7 +194,18 @@ enforced_by: review
 
 ### R-W9HNJ: Collections carry their metadata
 
+Two Saves can have the same title, and the earlier one can answer last, replacing the later one's notice before a push.
+A channel has one Rename editor at a time (R-XRY0V). When its Save passes the reply bound, reserve that command ID
+before replying. Only its answer can fill the reservation. Keep the result in memory on this channel alone, separate
+from the success numbers and the bell.
+
+The Sessions metadata pairs the ID with success or the bounded reason for failure or an unconfirmed outcome. Sample
+before reading the list and the selected session so a new success cannot arrive with an older title. A failed list read
+still carries a new failure reason. It cannot establish a fresh title for a success.
+
 enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::late_rename_keeps_the_last_submitted_save_in_either_reply_order,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::an_unavailable_list_can_report_only_a_failed_rename,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_failed_read_marks_the_collection_unavailable_without_removing_anything,
 review
 

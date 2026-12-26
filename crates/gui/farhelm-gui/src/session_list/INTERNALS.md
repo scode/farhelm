@@ -1,8 +1,6 @@
 # Session list: internals
 
-Rules for changing the session list: how it and the session pane follow the store, row virtualization, the checkout
-trash reads and deletes (`crates/gui/farhelm-gui/src/trash.rs` and `crates/gui/farhelm-gui/src/trash/`, claimed here),
-pins and drags under the display hold, the attention list, and the quick switcher and naming dialogs.
+Rules for the list, session pane and checkout trash (`../trash.rs` and `../trash/`).
 
 ## Summary
 
@@ -73,7 +71,8 @@ pins and drags under the display hold, the attention list, and the quick switche
 - R-Q7T27: Session Rename reads its context line from the current store row, with the host's name completed from the
   host registry, and draws it in the header's detail slot.
 - R-NNG26: A naming dialog's body appears only for an escaped current title (when escaping changes it), unavailability,
-  sessions that New group will leave out (R-YF39B), or a refusal, and scrolls that content.
+  sessions that New group will leave out (R-YF39B), a refusal, or the waiting message or late result of a rename past
+  the 20-second host reply bound. The body scrolls that content.
 - R-4THBT: A naming dialog opened before its session row arrives shows the supplied draft at once and adds the context
   line when the row arrives.
 
@@ -321,11 +320,12 @@ session's own sandbox or container, its label (R-9V9W1, R-G5AX6).
 enforced_by: test:rename/tests.rs::rename_names_the_local_host_as_the_rest_of_the_app_does,
 test:environment_tests.rs::a_wait_and_rename_name_an_environment_as_its_row_does, review
 
-### R-NNG26: A naming dialog's body is only for an escaped title, unavailability, left-out sessions or a refusal
+### R-NNG26: A naming dialog's body is only for an escaped title, unavailability, left-out sessions, a refusal or a slow rename
 
 Refines R-HT9A2.
 
 enforced_by: test:rename/tests.rs::a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped,
+test:rename/tests.rs::a_same_title_save_waits_for_its_own_result,
 test:rename/tests.rs::a_title_with_hidden_characters_is_also_shown_escaped,
 test:rename/tests.rs::an_ordinary_title_gets_no_escaped_line_or_body,
 test:groups_tests.rs::new_group_leaves_out_a_session_that_went_while_it_was_open

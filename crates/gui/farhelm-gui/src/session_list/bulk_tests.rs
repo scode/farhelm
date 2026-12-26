@@ -13,6 +13,7 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::collections::decode_changes;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ProviderKind;
+use farhelm_proto::notices::{LateAction, LateOutcome};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionMeta, CollectionState, HostView,
     Preferences, SessionRow,
@@ -30,6 +31,7 @@ use super::environment_tests::{
 };
 use super::groups_tests::group;
 use super::host_rail::tests::{filtered, hover_help};
+use super::lifecycle_tests::late_problem;
 use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
 use super::marking_tests::{
     click_with, count, ctrl, ctrl_click_before_redraw, fleet, requests, rows, start_rename, stored,
@@ -551,6 +553,112 @@ fn a_queued_row_is_pending_until_its_turn_and_free_after_it(cx: &mut TestAppCont
     assert_eq!(owned(&fake.commands()), [stop("b")], "b is free again");
 }
 
+/// A filter may hide a queued row before its request goes out (R-7VQSH). The first number when it returns
+/// could be from an earlier Stop. A later increase or the new Stop's own notice must still clear the wait.
+#[gpui::test]
+fn a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut state = fleet(&["a", "b"]);
+        state.push(CollectionState {
+            collection: Collection::Notices,
+            meta: test_support::meta(&[]),
+            entries: vec![],
+        });
+        let (mut fake, _list, cx) = open_list(cx, state);
+        requests(&mut fake);
+        toggle(cx, &["session-row-a", "session-row-b"]);
+        test_support::click(cx, STOP_ID);
+        test_support::settle(cx);
+        let first = fake.commands();
+        assert_eq!(owned(&first), [stop("a")]);
+        assert_eq!(in_flight(cx, "b"), Some(Work::Stop));
+        fake.push(change(filtered(&["a"], 2, 1), &[], &["b"]));
+        test_support::settle(cx);
+        assert!(!drawn(cx, "session-row-b"));
+        done(&mut fake, &first[0]);
+        test_support::settle(cx);
+        let next = fake.commands();
+        assert_eq!(owned(&next), [stop("b")]);
+        fake.reply_marked(
+            next[0].id,
+            504,
+            vec![HelmMarker::HostReplyBound],
+            Some(json!("Waiting.")),
+        );
+        test_support::settle(cx);
+        let mut returned = change(listing_meta(&["a", "b"], 2, false), &[session("b")], &[]);
+        returned.upsert[0].value["late_successes"] = json!({"stop": 4});
+        fake.push(returned.clone());
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, "session-outcome-b").as_deref(),
+            Some("Waiting.")
+        );
+        if failed {
+            fake.push(CollectionChanges {
+                collection: Collection::Notices,
+                meta: test_support::meta(&["1"]),
+                upsert: vec![late_problem(
+                    1,
+                    "b",
+                    LateAction::Stop,
+                    LateOutcome::Failed,
+                    "refused",
+                )],
+                remove: vec![],
+            });
+        } else {
+            returned.upsert[0].value["late_successes"]["stop"] = json!(5);
+            fake.push(returned);
+        }
+        test_support::settle(cx);
+        assert!(drawn(cx, "session-row-b"));
+        assert_eq!(label_of(cx, "session-outcome-b"), None);
+    }
+}
+
+/// Reserving b behind a isn't a second Stop. If the host check at dispatch prevents that Stop, keep
+/// the first one's waiting line and put the reason beside it (R-87FAP).
+#[gpui::test]
+fn a_skipped_bulk_stop_keeps_the_waiting_line(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    host.is_session_owned = false;
+    let (mut fake, cx) = open_environment(cx, &[(session("a"), 0), (session("b"), 0)], true, &host);
+    toggle(cx, &["session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    let sent = fake.commands();
+    assert_eq!(owned(&sent), [stop("b")]);
+    fake.reply_marked(
+        sent[0].id,
+        504,
+        vec![HelmMarker::HostReplyBound],
+        Some(json!("Waiting.")),
+    );
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-b").as_deref(),
+        Some("Waiting.")
+    );
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    let first = fake.commands();
+    assert_eq!(owned(&first), [stop("a")]);
+    assert_eq!(in_flight(cx, "b"), Some(Work::Stop));
+    host.is_session_owned = true;
+    host.environment = None;
+    push_host(&mut fake, &host, cx);
+    done(&mut fake, &first[0]);
+    test_support::settle(cx);
+    assert!(fake.commands().is_empty());
+    assert_eq!(in_flight(cx, "b"), None);
+    assert_eq!(
+        label_of(cx, "session-outcome-b").as_deref(),
+        Some("Waiting. · Bulk Stop skipped this session because Farhelm can't verify its host.")
+    );
+}
+
 /// Why this matters: the old spec's "Stop reports an engaged row and runs its sibling" pressed the bar's Stop while a
 /// row's own Delete question was open, through a scripted click that left the question open. In the app a press on the
 /// bar closes that anchored question first (a press outside it is its Cancel), so the row is no longer engaged and the
@@ -823,8 +931,17 @@ fn b_times_out(
         [delete("/api/sessions/b?only_if_nothing_alive=true")]
     );
     assert!(queries.is_empty(), "a is still listed and open");
-    fake.reply(second[0].id, 504, Some(json!(STILL_DELETING)));
+    fake.reply_marked(
+        second[0].id,
+        504,
+        vec![HelmMarker::HostReplyBound],
+        Some(json!(STILL_DELETING)),
+    );
     test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-b").as_deref(),
+        Some(STILL_DELETING)
+    );
     (fake, list, cx)
 }
 

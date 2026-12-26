@@ -26,9 +26,10 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
   or Clone on it is refused; opening it stays possible, even while its Delete is pending.
 - R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
-  source row and at the top when reopened. Past the reply deadline, failures and unconfirmed outcomes of plain Stop,
-  Restart, Rename, Replace and one session's Delete show in the notices bell instead, as do tabs a plain Stop could not
-  close. Farhelm always saves Delete and Replace cleanup notices there too.
+  source row and at the top when reopened. Past the 20-second host reply bound, a neutral waiting line shows there until
+  the action settles (exceptions in detail). Failures and unconfirmed outcomes of plain Stop, Restart, Rename, Replace
+  and one session's Delete then show in the notices bell instead, as do tabs a plain Stop could not close. Farhelm
+  always saves Delete and Replace cleanup notices there too.
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -38,13 +39,16 @@ the environments-sandbox-sessions and environments-containers parts.
 
 - R-W077Z: A list rename opens in a list-owned modal editor whose draft, selection, composition and source identity
   survive listing updates.
-- R-XRY0V: A successful rename closes the editor; a refusal leaves the draft and error visible for correction.
+- R-XRY0V: A successful rename closes the editor. A refusal, late failure or unconfirmed outcome leaves the draft and
+  reason visible for correction. At the 20-second host reply bound the editor stays open with a neutral message. Late
+  success closes it only for that Save, with the draft unchanged and a non-stale session row showing the submitted
+  title.
 - R-SPGRC: Rename disables submission on the basis of a missing source only when a complete, authoritative listing omits
   it, and keeps the draft.
 - R-HT9A2: The rename editor's header has the title field with Close (×) on its right. When the row is available, a line
   below the field shows the agent, host, directory and status with their marks. A body appears for an escaped view of
-  the current title when escaping changes it, for unavailability, or for a refusal. The footer shows "Rename session",
-  Cancel and Save.
+  the current title when escaping changes it, for unavailability, for a refusal, or for the waiting message or late
+  result of a rename past the 20-second host reply bound. The footer shows "Rename session", Cancel and Save.
 - R-SA17S: Rename editor Tab order is Close, title, the body when it shows, Cancel, Save; focus starts in the title
   field; Close behaves like Cancel.
 
@@ -61,7 +65,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
   has not been settled as failed, and that has no main terminal.
 - R-2VNK1: A Stop shows a spinner and "Stopping…" on the session's row and at the top of the open session until it
-  finishes.
+  finishes or reaches the 20-second host reply bound, when the waiting line takes over (R-FYHV7).
 - R-VZ9N7: Stop, Stop and suspend, and the teardown in Delete and Replace send Bash or Zsh a hangup so the shell can
   save its history.
 
@@ -199,13 +203,22 @@ review
 Switching to another session does not cancel or lose a lifecycle action or its result. The bell reports late failures
 and unconfirmed outcomes of plain Stop, Restart, Rename, Replace and one session's Delete (R-W9SPS), and tabs a plain
 Stop could not close (R-PHXYW). Delete and Replace cleanup notices, such as a checkout left behind, reach the bell even
-after a timely reply (R-74JV4, R-CP3RF). The row keeps the message that Farhelm is waiting for the host's answer until
-the session's next operation, a window reset, or the row goes. The Delete of one session in an environment keeps its own
-notice and drops it also once the environment is being deleted or is gone (R-1CJK0). A whole-environment Delete leaves
-no such message (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+after a timely reply (R-74JV4, R-CP3RF).
+
+While Farhelm waits for the host's answer past the bound, the row and the open session's header show a neutral line. It
+goes on success, when the action's late notice arrives, on the session's next operation, on a window reset or when the
+session is gone. The Delete of one session in an environment keeps its own notice (even on late failure) and drops it
+also once the environment is being deleted or is gone (R-1CJK0). A whole-environment Delete leaves no such message
+(`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+
+The line can stay until the session's next operation or a reset if the helm couldn't save the late notice or the action
+succeeded while the window didn't have the row. If the user repeats an outstanding action, the first result can clear
+the second waiting line early. A late failure of the second action still reaches the bell.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_a_new_problem_for_this_stop_clears_its_line,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone,
 review
 
@@ -234,7 +247,29 @@ review
 
 ### R-XRY0V: Rename success and refusal
 
-enforced_by:
+The title may already have matched when the user pressed Save. Two saves can also ask for the same title. Check the
+result of the editor's own Save (R-W9HNJ), even if the row's waiting line has already cleared (R-0AM7N). If that Save
+succeeds but the title differs, an available list omits the row or marks it stale, or the user has edited the draft
+since pressing Save, clear only the waiting message. An earlier Save settling never closes the editor or prevents it
+from showing the current Save's failure.
+
+While the editor is open, a matching late failure or unconfirmed outcome replaces the waiting message with the reason
+and leaves the editor open.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_same_title_save_waits_for_its_own_result,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_repeated_save_ignores_an_earlier_success,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_reopened_editor_ignores_an_earlier_failure,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_newer_failure_survives_an_older_completion_in_the_same_push,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_rename_failure_can_settle_without_a_row,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_success_without_a_row_clears_only_the_editor_wait,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_late_success_waits_for_an_available_listing,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::success_after_a_draft_edit_clears_the_wait_even_on_a_stale_row,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_unavailable_listing_still_reports_a_rename_failure,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::late_rename_keeps_the_last_submitted_save_in_either_reply_order,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_late_success_can_arrive_before_the_waiting_reply,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_late_success_keeps_a_retyped_draft,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_late_success_with_a_different_title_only_clears_the_message,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_supervisor_timeout_stays_a_refusal,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_untouched_save_sends_the_raw_title_and_success_closes_the_editor,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped
 
@@ -253,10 +288,10 @@ test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_listing_that_pro
 The title field is in the header with Close (×) on its right. When the session's row is available, a line below the
 field shows the session's agent, host, directory and status with their marks. A body appears when escaping the current
 session title changes it (showing the current title with invisible and direction-changing characters made visible, per
-R-07RYQ, so ordinary titles stay uncluttered), for unavailability, or for a refusal. The footer shows "Rename session",
-Cancel and Save.
+R-07RYQ, so ordinary titles stay uncluttered), for unavailability, for a refusal, or for the waiting message or late
+result of a rename past the 20-second host reply bound. The footer shows "Rename session", Cancel and Save.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_same_title_save_waits_for_its_own_result,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_title_with_hidden_characters_is_also_shown_escaped,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_ordinary_title_gets_no_escaped_line_or_body, review
 
@@ -326,6 +361,7 @@ test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start
 ### R-2VNK1: Stop shows its progress
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_late_stop_can_settle_before_the_timeout_reply,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions,
 review
 

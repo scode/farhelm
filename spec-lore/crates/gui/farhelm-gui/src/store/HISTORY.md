@@ -41,6 +41,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-B403W): the rule now names Trash's notice for a delete it couldn't confirm as an exception. The notice
   is older than the exception, which the rule had never mentioned; letting a later listing settle it came with the
   triage outcome `trash-delete-warning-never-clears.md`; source: the `trash-counts-and-warnings` plan.
+- 2026-12-26 (R-B403W): The exceptions now include a session action's waiting line and the Rename editor that stays open
+  for its result. The rule also names the existing notices for Stop and suspend and an environment session's Delete, and
+  the launcher's warnings about uncertain outcomes. None tracks a command across a window reset. Source was plan
+  `late-action-bell-notifications` for the TODO "Report late failures and unconfirmed outcomes of Stop, Restart, Rename,
+  and session creation in the Notifications bell." See also the council's recommendation in
+  `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, question 2.
 - 2026-12-26 (R-51HMW, R-H800G): the maintainer's request to keep the open session read while its automatic mark is in
   flight adds one exception to the 2026-12-24 decision alongside the layout values. Source was the `TODO.md` entry for
   plan `sidebar-width-drag-and-read-state`.

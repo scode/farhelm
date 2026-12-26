@@ -566,11 +566,14 @@ impl SessionList {
 
     /// Apply the selection rules to the state as it is now: select (and remember) or clear, send the list's query again
     /// when it does not yet name the session now open ([`Self::name_open_session`]), and send the open session's seen
-    /// mark when one is due. Nothing happens while the window is inert.
+    /// mark when one is due. Retire waiting lines here too so a hidden window still follows their results.
+    /// Nothing happens while the window is inert.
     fn settle(&mut self, cx: &mut Context<Self>) {
         // A "stays" count in the Delete notice band goes once the hosts read shows its environment gone or going.
         delete_notice::follow_hosts(cx);
         environment::forget_settled_notices(cx);
+        // Both a 504 and a push run this observer. Either one can reach the window first (R-0AM7N).
+        outcome::forget_settled(cx);
         // A bulk Delete's rows not sent yet are held in the store as Deletes (`bulk`'s module docs), so they count here
         // as the Deletes in flight do, and the selection never opens one of them before its request goes out. An
         // environment session's Delete is a Delete here too.

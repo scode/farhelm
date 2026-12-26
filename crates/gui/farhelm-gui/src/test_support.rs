@@ -693,6 +693,7 @@ pub(crate) fn meta(order: &[&str]) -> CollectionMeta {
         selected_outside_query: None,
         selected_cut: false,
         session_groups: Vec::new(),
+        late_rename: None,
     }
 }
 

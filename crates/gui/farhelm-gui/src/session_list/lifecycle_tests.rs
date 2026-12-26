@@ -15,7 +15,10 @@ use std::time::Duration;
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::DeleteGuard;
-use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
+use farhelm_proto::ui_channel::{
+    Collection, CollectionChanges, CollectionState, KeyedEntry, SessionRow,
+};
 use gpui::{AppContext as _, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
 use gpui_component::Root;
 use serde_json::{Value, json};
@@ -34,7 +37,7 @@ use super::tests::{
 use crate::focus::Mark;
 use crate::hosts::identity::LOCAL_NAME;
 use crate::main_view::MainView;
-use crate::operations::{HelmMarker, OpKey, Work};
+use crate::operations::{HelmMarker, OpKey, Tone, Work};
 use crate::test_support::{focused_id, frame, started, terminal_focused};
 use crate::{layers, session, test_support};
 
@@ -992,6 +995,164 @@ fn a_refusal_shows_on_the_row_and_in_its_menu_until_the_next_operation(cx: &mut 
     );
 }
 
+// ---- Results that outlive the reply ---------------------------------------------------------------------------------
+
+/// The bell uses the same title for every session here. Only the full session key identifies the action's row.
+pub(crate) fn late_problem(
+    id: i64,
+    session: &str,
+    action: LateAction,
+    outcome: LateOutcome,
+    detail: &str,
+) -> KeyedEntry {
+    let problem = LateProblem {
+        action,
+        outcome,
+        session_id: Some(session.to_owned()),
+        session_title: "same title".into(),
+    };
+    KeyedEntry {
+        key: id.to_string(),
+        value: json!({
+            "id": id, "host": 2, "raised_at": 100, "read": false, "resolved": false,
+            "content": {"kind": "late_delete", "detail": detail, "problem": problem}
+        }),
+    }
+}
+
+/// Use identical words for both 504s. Only the helm's marker distinguishes the ongoing request.
+const WAIT: &str = "Waiting for buildbox.";
+
+/// The row and header must agree on a supervisor timeout and a wait at the helm. A live-to-live Restart
+/// can leave the whole row unchanged except for its late-success number (R-S3ZQR).
+#[gpui::test]
+fn only_the_helms_timeout_waits_for_a_late_restart(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
+    pending(&mut fake);
+    for marked in [false, true] {
+        test_support::click(cx, "session-header-restart");
+        let sent = fake.commands();
+        let restart = sent
+            .iter()
+            .find(|command| command.path == "/api/sessions/a/restart")
+            .expect("Restart sent");
+        let markers = if marked {
+            vec![HelmMarker::HostReplyBound]
+        } else {
+            vec![]
+        };
+        fake.reply_marked(restart.id, 504, markers, Some(json!(WAIT)));
+        test_support::settle(cx);
+        let tone = cx
+            .update(|_, cx| super::outcome::current_line("a", cx))
+            .unwrap()
+            .tone;
+        let expected = if marked {
+            assert!(matches!(tone, Tone::ReplyBound(_)));
+            WAIT.to_owned()
+        } else {
+            assert_eq!(tone, Tone::Danger);
+            format!("Restart: {WAIT}")
+        };
+        for id in ["session-outcome-a", "session-header-outcome-a"] {
+            assert_eq!(label_of(cx, id).as_deref(), Some(expected.as_str()));
+        }
+    }
+    let mut updates = change(listing_meta(&["a"], 1, false), &[session("a")], &[]);
+    updates.upsert[0].value["late_successes"] = json!({"stop": 7});
+    fake.push(updates.clone());
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(WAIT));
+    updates.upsert[0].value["late_successes"]["restart"] = json!(8);
+    fake.push(updates);
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
+}
+
+/// The channel may push a success between the deadline and the reply. Waiting for one more push would
+/// leave a finished Stop on screen indefinitely (R-6XCCZ).
+#[gpui::test]
+fn a_late_stop_can_settle_before_the_timeout_reply(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Stop was sent")
+    };
+    let mut updates = change(listing_meta(&["a"], 1, false), &[ended("a")], &[]);
+    updates.upsert[0].value["late_successes"] = json!({"stop": 1});
+    fake.push(updates);
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-stop-progress-a").as_deref(),
+        Some("Stopping…")
+    );
+    fake.reply_marked(id, 504, vec![HelmMarker::HostReplyBound], Some(json!(WAIT)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-stop-progress-a"), None);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
+/// Old failures can still be in Notifications when Stop is tried again. A fresh one must match both the
+/// action and the session. The reason stays in Notifications even when the outcome is unconfirmed.
+#[gpui::test]
+fn only_a_new_problem_for_this_stop_clears_its_line(cx: &mut TestAppContext) {
+    let mut state = snapshot(&[(session("a"), 0), (session("b"), 0)], true);
+    state.push(CollectionState {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["1"]),
+        entries: vec![late_problem(
+            1,
+            "a",
+            LateAction::Stop,
+            LateOutcome::Failed,
+            "old",
+        )],
+    });
+    let (mut fake, cx) = open_main(cx, state);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Stop was sent")
+    };
+    fake.reply_marked(id, 504, vec![HelmMarker::HostReplyBound], Some(json!(WAIT)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(WAIT));
+    fake.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["3", "2", "1"]),
+        upsert: vec![
+            late_problem(2, "a", LateAction::Rename, LateOutcome::Failed, "rename"),
+            late_problem(
+                3,
+                "b",
+                LateAction::Stop,
+                LateOutcome::Failed,
+                "other session",
+            ),
+        ],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(WAIT));
+    fake.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["4", "3", "2"]),
+        upsert: vec![late_problem(
+            4,
+            "a",
+            LateAction::Stop,
+            LateOutcome::Unconfirmed,
+            "lost reply",
+        )],
+        remove: vec!["1".into()],
+    });
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
+}
+
 /// Choose Stop from the menu of the row whose menu button is `button`, and answer the one Stop that sends with
 /// `status` and `reply`.
 fn stop_answered(
@@ -1845,7 +2006,7 @@ fn a_session_busy_again_after_the_setting_was_saved_says_both(cx: &mut TestAppCo
 /// they are. Every other failure has ended the Replace, also one with the same status: the helm answers 504 for a
 /// create whose answer was lost, and the user must then learn that the next Replace won't ask
 /// (`an_unanswered_create_after_the_setting_was_saved_says_both`). Specified: the setting is saved and the Replace is
-/// answered 504 with the helm's marker; a's row shows the helm's words alone.
+/// answered 504 with the helm's marker. The row keeps the helm's words alone until the listing proves it gone.
 #[gpui::test]
 fn a_timed_out_replace_says_nothing_about_the_setting(cx: &mut TestAppContext) {
     const LATE: &str = "buildbox did not answer in time";
@@ -1862,9 +2023,18 @@ fn a_timed_out_replace_says_nothing_about_the_setting(cx: &mut TestAppContext) {
         Some(json!(LATE)),
     );
     test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(LATE));
+    fake.push(change(filtered(&["b"], 2, 1), &[], &["a"]));
+    test_support::settle(cx);
+    assert!(
+        cx.update(|_, cx| super::outcome::current_line("a", cx))
+            .is_some()
+    );
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &[]));
+    test_support::settle(cx);
     assert_eq!(
-        label_of(cx, "session-outcome-a"),
-        Some(format!("Replace: {LATE}"))
+        cx.update(|_, cx| super::outcome::current_line("a", cx)),
+        None
     );
 }
 

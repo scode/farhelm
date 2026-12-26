@@ -1381,11 +1381,8 @@ fn cancelling_replace_with_sends_nothing(cx: &mut TestAppContext) {
 
 // ---- A timeout, and a refusal before sending ---------------------------------------------------------------------------
 
-/// A Replace with whose reply is the host's timeout may still replace its source: its row says so once the reply
-/// comes, even with the launcher out of sight, and the launcher, brought back from its notice, shows the helm's words
-/// without "Not launched." (nonblocking-launch.spec's "Replace with settles its unknown before its launcher can return").
-/// Specified: a key press after Launch, then a 504 with the bounded route's words: no launcher opens, and the store's
-/// line for a is a Replace with those words; Open launcher brings the launcher back showing them alone.
+/// A Replace with can succeed after the helm's deadline. Its source row shows the wait even while the launcher
+/// is hidden, and reopening from the notice mustn't invite a second launch by saying "Not launched."
 #[gpui::test]
 fn a_timed_out_replace_with_settles_its_row_before_the_launcher_returns(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
@@ -1955,6 +1952,21 @@ fn open_launcher_takes_the_newest_waiting_form_first(cx: &mut TestAppContext) {
     assert_waiting_form(cx, "a");
 }
 
+/// The kinds of the window's launch notices, in order. Any other notice breaks the callers' premise.
+fn kinds(cx: &mut VisualTestContext) -> Vec<crate::notices::LaunchNotice> {
+    cx.update(|_, cx| {
+        crate::notices::posted(cx)
+            .into_iter()
+            .map(|notice| {
+                let crate::notices::Notice::WaitingLaunch(launch) = notice else {
+                    panic!("unexpected notice: {notice:?}")
+                };
+                launch.kind
+            })
+            .collect()
+    })
+}
+
 /// A refused launch and one that may still start have different notices, so two can be up together, each with its own
 /// Open launcher. Each order below guards something else: the second button must work beside the first, and the first
 /// must open the older form, which is not the newest one waiting. Specified: with a's Replace refused and e's timed out
@@ -1963,19 +1975,6 @@ fn open_launcher_takes_the_newest_waiting_form_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) {
     use crate::notices::LaunchNotice::{MayStillStart, NotStarted};
-    let kinds = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            crate::notices::posted(cx)
-                .into_iter()
-                .map(|notice| {
-                    let crate::notices::Notice::WaitingLaunch(launch) = notice else {
-                        panic!("unexpected notice: {notice:?}")
-                    };
-                    launch.kind
-                })
-                .collect::<Vec<_>>()
-        })
-    };
     let (mut helm, cx) = window_with(cx, Some("a"));
     let time_out_e = |cx: &mut VisualTestContext, helm: &mut FakeHelm| {
         assert!(replace_with(cx, "e"));
@@ -2001,6 +2000,42 @@ fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) 
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert_waiting_form(cx, "a");
     assert_eq!(kinds(cx), [MayStillStart], "e's form still waits");
+}
+
+/// Both replies are 504s. Only the launch still waiting can report a late failure. Open its older draft first
+/// to catch a button that opens the newest draft regardless of notice (R-G2CDR).
+#[gpui::test]
+fn only_the_launch_still_waiting_points_to_notifications(cx: &mut TestAppContext) {
+    use crate::notices::LaunchNotice::{MayStillStart, StillWaiting};
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let a = pressed(&mut helm, cx);
+    keys(cx, "x");
+    super::launch_tests::reply_at_bound(&mut helm, a.id);
+    settle(cx);
+
+    assert!(replace_with(cx, "e"));
+    let e = pressed(&mut helm, cx);
+    keys(cx, "x");
+    helm.reply(e.id, 504, Some(json!("Lost the answer for e.")));
+    settle(cx);
+    assert_eq!(kinds(cx), [StillWaiting, MayStillStart]);
+    let words = cx.update(|_, cx| crate::notices::posted(cx));
+    assert!(words[0].text().contains("Notifications"), "{words:?}");
+    assert!(!words[1].text().contains("Notifications"), "{words:?}");
+
+    test_support::click(cx, "notice-open-launcher-LaunchStillWaiting");
+    assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "a".into() });
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(super::launch_tests::TIMED_OUT)
+    );
+    keys(cx, "escape");
+    assert_eq!(kinds(cx), [MayStillStart]);
+    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
+    assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "e".into() });
+    assert_eq!(shown_refusal(cx).as_deref(), Some("Lost the answer for e."));
+    assert!(kinds(cx).is_empty());
 }
 
 /// Dismissing the notice says "not now", not "throw my draft away" (R-G2CDR). It must not leave New or quick launches

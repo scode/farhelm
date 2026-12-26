@@ -324,6 +324,7 @@ mod tests {
                 selected_outside_query: None,
                 selected_cut: false,
                 session_groups: Vec::new(),
+                late_rename: None,
             },
             upsert: vec![],
             remove: vec![],
