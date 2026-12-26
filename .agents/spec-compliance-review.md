@@ -1,8 +1,8 @@
 # Spec-compliance review
 
-NOTE: This is not a code review. It checks one thing: whether a planned change or a diff agrees with the rules in the
-module spec tree, and whether the spec tree still tells the truth after the change. Bugs, design and style belong to the
-ordinary reviews, which keep running beside this one.
+Check whether the plan or diff agrees with the module spec tree and whether the tree still tells the truth after the
+change. Ordinary code reviews still run separately. At landing the lead also looks for concrete bugs in the change,
+including ones the rules don't cover.
 
 The rules live in the module spec tree: each module's CONTRACT and INTERNALS, the product parts in the root `CONTRACT/`,
 and the shared contracts in `SHARED/` directories. `scripts/spec-for` says which of them apply to a set of paths, a diff
@@ -23,16 +23,16 @@ calling flow, which routes them (the planning questions page, the block path, or
   costs a paragraph; caught during execution it costs a rebuilt stack.
 - **Execution**: once on the whole stack before delivery, never per PR (`plans/.agents/executing.md`, "Executing one
   plan", step 11). The exception there for #6855 defers that review to landing when execution follows the plan.
-- **Landing**: once per plan after its careful rebase, reviewing the whole rebased stack plus what `main` gained and the
-  round's other plans, unless skipped on a clean bookkeeping-only rebase (`plans/.agents/landing.md`, "A landing round",
-  step 2).
+- **Landing**: after careful rebase, use "Choosing the landing review" below. Keep the independent cross-plan review
+  even when the plan itself qualifies for the bookkeeping skip.
 - **Any other change** that edits a spec file or changes behavior a rule describes, when its task asks for this review
   (an interactive PR, a triage outcome, a trailing-review fix).
 
 It runs as a fresh-context sub-agent at the calling session's own model, given this file in full, writing its findings
 to a file the caller names. When the routing splits the rules into shards, one such reviewer runs per shard ("Fan-out
-over shards"). Whether fixing findings requires another review pass is governed by "Repeating a review" below: one
-complete pass per unchanged set of premises, never repeated for wording polish alone.
+over shards"), except for the scoped second look under "Choosing the landing review". Whether fixing findings requires
+another review pass is governed by "Repeating a review" below: one complete pass per unchanged set of premises, never
+repeated for wording polish alone.
 
 ## Inputs
 
@@ -112,9 +112,12 @@ version of a file than the one under review).
 
 ## Fan-out over shards
 
-When a routing command's must-read set is over one reviewer's target (about 45,000 tokens), `scripts/spec-for` warns,
-splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is a
-component and the product parts and shared contracts most of its code serves, so the rules about one piece of the
+This section describes full coverage. For `single` and `targeted` only, "Choosing the landing review" overrides which
+shards run, who leads, and which rules get a second verdict. Every assigned shard is still read in full.
+
+When a routing command's must-read set is over one reviewer's target (normally about 45,000 tokens), `scripts/spec-for`
+warns, splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is
+a component and the product parts and shared contracts most of its code serves, so the rules about one piece of the
 product reach one reviewer; every shard also carries the root files. There is no fallback to reading less: the caller
 runs one reviewer per shard, at the same model, each given this file, every input above and its own routing command with
 `--shard N` added, so each reads its whole shard. Each routing command shards on its own. At planning, with several
@@ -414,13 +417,14 @@ Open the findings with one outcome, and tag every finding with the one it needs:
   where the right answer is not obvious from what is settled) with no approval covering it; a change that depends on the
   disputed part of an `open-question:` rule that no supplied decision settles; ambiguous intent or a disagreement the
   change depends on whose answer is a decision only the maintainer can make. Say why each qualifies.
-- **fix in this work**: violations, stale or missing rules that do not need the maintainer (including feature-level
-  product-part updates, mechanical checklist or internal-tooling updates, and wording alignments that obviously reflect
-  settled or approved behavior), ambiguous intent the author can settle within the decisions already made, rule defects
-  in wording or stale mechanism in rules the change edits, relies on or makes false, not-routed flags (fixed in the
-  manifest), manifest-honesty, blast-radius (excluding user-facing docs prose under `website/src/content/docs/` other
-  than `custom-agent-contract.md`), spec-edit (on rules the change edits, relies on or makes false) and comment-scope
-  findings. They are fixed in the plan or the stack before delivery or landing.
+- **fix in this work**: concrete bugs with a failing case at landing (even absent a rule), violations, stale or missing
+  rules that do not need the maintainer (including feature-level product-part updates, mechanical checklist or
+  internal-tooling updates, and wording alignments that obviously reflect settled or approved behavior), ambiguous
+  intent the author can settle within the decisions already made, rule defects in wording or stale mechanism in rules
+  the change edits, relies on or makes false, not-routed flags (fixed in the manifest), manifest-honesty, blast-radius
+  (excluding user-facing docs prose under `website/src/content/docs/` other than `custom-agent-contract.md`), spec-edit
+  (on rules the change edits, relies on or makes false) and comment-scope findings. They are fixed in the plan or the
+  stack before delivery or landing.
 - **record only**: complies verdicts, pre-existing disagreements the change does not depend on, rule defects in
   unrelated pre-existing rules (including in a file whose manifest or another rule was edited), user-facing docs pages
   made stale by a code or spec change (for a dedicated docs refresh, or an optional `website/docs-notes.d/` note),
@@ -439,6 +443,49 @@ For a `violates` finding on a rule enforced only by `review` that has been viola
 feedback queue or a findings file you were given shows it), propose a deterministic test, lint or check and the rule's
 new `enforced_by` (`test:<path>::<name>`, `lint:<path>::<name>` or `check:<script> [args]`), or say what prevents one.
 For a first occurrence, propose one when it would add useful coverage.
+
+## Choosing the landing review
+
+Landing still wants an independent reader who can spot a bug everybody missed, even one unrelated to the rebase. Keep
+the independent cross-plan review in `plans/.agents/landing.md`, "A landing round", separate. In every landing pass the
+lead traces the changed behavior through unchanged callers, state transitions, races and recovery paths within the
+pass's scope. Report concrete bugs even where the rules are silent.
+
+1. Verify the delivered base, tip, goal and Decisions against the executor's step 11 report and plan log. Require
+   whole-stack coverage through the delivered tip, including disposition of all later edits. Token records never prove
+   coverage. For deferred (including #6855), missing, incomplete or uncertain coverage, run the ordinary full review. If
+   verified and all four skip conditions in `plans/.agents/landing.md`, "A landing round", step 2 hold, skip.
+2. Compare delivered and rebased net diffs. Run the ordinary full review for a changed goal or a substantive change to
+   the patch (including conflict repairs or renumbering, excluding mechanical preservation of both sides in shared
+   bookkeeping). Also use full review for a root spec edit, a change affecting categories 1 or 2 of "Rules that need the
+   maintainer", or unclear impact. Check both the plan and relevant changes on main and in the round.
+3. Route the rebased stack as usual. If it fits one default shard, run that ordinary review. Otherwise choose the shard
+   whose concerns cover the main behavior of the plan (`--json`, `shards[].concerns`). Give one fresh blind reader
+   (`single`) that `--shard N` command and **all lead duties**. Use full review if no clear choice, the shard plus
+   legacy reading exceeds 240,000 bytes, or the diff and required investigations look too large for one reader. Never
+   raise the landing shard target.
+4. This second look replaces the all-shard fan-out only at initial landing after verified delivery. Read the whole
+   rebased diff including tests, the goal, the entire assigned shard and the details behind **all** the plan's
+   must-honor and must-change entries, rule edits, new obligations and interacting rules, wherever routed. Check both
+   revisions of every edited spec and its blast radius. Use the other ranges' `--diff` listings to identify intersecting
+   rule and routing changes and expand those, without rereading unrelated rules from those ranges. Report which coverage
+   relies on delivery. The other shards' unaffected rules need no second verdict or untouched list. An incomplete read
+   of required material is a gap. Fall back to full review if the scope proved too big.
+5. For a concrete interaction changing a caller, invariant or contract this plan relies on, add a blind specialist
+   (`targeted`) for the affected behavior. Route both interacting git ranges with `--diff` so moves, deletions and
+   changed-line triggers count. Assign the relevant shards, read those in full and check both sides together at the
+   combined round tip from `landing.py stack` (rebased tip for main alone). Supply each range's own head checkout for
+   routing. Apply lead duties within this scope. Use ordinary full review instead if the boundary is unclear or the
+   combined assignment count would reach the ordinary shard count. Full reviews need no extra specialist.
+6. Audit the first single-reader plan and every tenth one thereafter. Keep the running count and selected slugs in the
+   monitor log across rounds and resumes, counting each slug once. On the same inputs run an independent full review
+   (`audit`) in parallel. Keep readers blind to each other's findings. Compare by failed case and record misses in the
+   round record. If only the audit caught a mandatory issue, describe it in the landing notes and use full reviews for
+   that class of change going forward, recording the reason in the monitor log.
+
+Record the choice and evidence in the round record. Reconcile all assignments before editing. Missing coverage, approval
+issues and mandatory fixes from any reader count. Reassess on changed inputs. Apply "Repeating a review" to subsequent
+fixes. Tier 2 always uses ordinary full coverage.
 
 ## Repeating a review
 
@@ -490,12 +537,18 @@ check its own follow-up.
    - narrow code-behavior fixes (a guard, default, failure branch, ordering edge, test fix or behavior-changing
      code-review fix confined to the touched module's delta scope).
 
+   For a small interdiff (at most five files and 100 added plus deleted lines in `git diff --numstat <prev>..<head>`, no
+   binary or unknown sizes), check the delta command with `--json`. When it would split, `newly_routed` is empty,
+   `must_read_bytes` plus `legacy_bytes` is at most 240,000 and there is room for the investigation, add
+   `--shard-target 60000` and use one reviewer (`packed`). Verify the new listing fits one shard. Keep that flag on
+   every read of this listing. Otherwise keep the default split. Never trim the rule indexes or drop lead duties.
+
    Give the delta reviewer(s) both `<base>..<head>` and the interdiff `<prev>..<head>` as git commit IDs and the exact
-   `scripts/spec-for --diff <base>..<head> --since <prev>` command. Each delta reviewer reads its delta must-read set in
-   full, checks `<prev>..<head>` against its delta rules, checks `<base>..<head>` against every file marked
-   `(newly routed since <prev>)`, and verifies manifest honesty and `HISTORY.md` accuracy for the touched files. If
-   `<prev>` no longer resolves in git (for example, an unpushed rewritten commit after a cross-host handoff), fall back
-   to item 5.
+   `scripts/spec-for --diff <base>..<head> --since <prev>` command including any target override. Each delta reviewer
+   reads its delta must-read set in full, checks `<prev>..<head>` against its delta rules, checks `<base>..<head>`
+   against every file marked `(newly routed since <prev>)`, and verifies manifest honesty and `HISTORY.md` accuracy for
+   the touched files. If `<prev>` no longer resolves in git (for example, an unpushed rewritten commit after a
+   cross-host handoff), fall back to item 5.
 5. **Tier 2 — Full fresh blind all-shard rerun (`scripts/spec-for --diff <base>..<head>`).** Require a full rerun over
    the whole candidate whenever:
    - `<prev>..<head>` edits a root spec (`INTERNALS.md`, `CONTRACT/global.md`) or changes the meaning of a category 1 or
@@ -524,6 +577,8 @@ reports, distinguish "reviewed clean at this revision", "reviewed, then verified
 corrected locally".
 
 ## Output
+
+At landing include "Bugs outside the rules" with the failing case, evidence, impact and smallest fix for each such bug.
 
 Write the findings file in this order: the outcome and a one-paragraph reason; the reviewed range (`base..head`, plus
 interdiff `prev..head` for a `--since` delta review), intent revision (or draft path at planning), scope, commands run

@@ -235,16 +235,18 @@ Blocked question it writes.
 
 The spec-compliance review (`.agents/spec-compliance-review.md`) normally runs at all three stages, as a fresh-context,
 read-only sub-agent on the calling session's own model (one per shard when the routing splits the rules into shards,
-that file's "Fan-out over shards"), exempt and not routed through galaxy-brain like the checks above: the planner runs
-it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the executor on the
-whole stack before delivery (`plans/.agents/executing.md`, "Executing one plan", step 11), and the monitor on each plan
-after its careful rebase (`plans/.agents/landing.md`, "A landing round", step 2, unless skipped on a clean
-bookkeeping-only rebase). `.agents/spec-compliance-review.md`, "Repeating a review", defines when each pass is finished
-and whether follow-up fixes close locally, run as a scoped `--since` delta review, or require a full rerun, including
-for older goal files that say "repeat as required". A plan's goal file cannot waive the review or override that repeat
-rule. For the 59 outcomes recorded in #6855, the maintainer deferred the executor's review to landing whenever execution
-follows the plan (`plans/.agents/executing.md`, "Executing one plan"). A deferred review never qualifies for the
-clean-rebase skip.
+except for the scoped second look at landing per that file's "Choosing the landing review"), exempt and not routed
+through galaxy-brain like the checks above: the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The
+spec-compliance review at planning"), the executor on the whole stack before delivery (`plans/.agents/executing.md`,
+"Executing one plan", step 11), and the monitor on each plan after its careful rebase (`plans/.agents/landing.md`, "A
+landing round", step 2, unless skipped on a clean bookkeeping-only rebase). `.agents/spec-compliance-review.md`,
+"Repeating a review", defines when each pass is finished and whether follow-up fixes close locally, run as a scoped
+`--since` delta review, or require a full rerun, including for older goal files that say "repeat as required". A plan's
+goal file cannot waive the review or override that repeat rule. For the 59 outcomes recorded in #6855, the maintainer
+deferred the executor's review to landing whenever execution follows the plan (`plans/.agents/executing.md`, "Executing
+one plan"). A deferred review never qualifies for the clean-rebase skip. At landing use
+`.agents/spec-compliance-review.md`, "Choosing the landing review", for the single-reader assignment, targeted
+interaction checks, full reviews and sampled audits.
 
 Before commissioning reviews, the planner, executor and landing monitor read `.agents/spec-review-measurement.md`.
 Record every spec pass, including skips, and the round's independent cross-plan review. Measurement never gates work.
