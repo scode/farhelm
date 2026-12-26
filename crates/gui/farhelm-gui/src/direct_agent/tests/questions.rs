@@ -2786,10 +2786,13 @@ fn a_cover_cancels_a_form_still_waiting_for_presentation(cx: &mut TestAppContext
     assert!(h.whole(&third));
     h.remount();
     h.fake().attach();
-    h.fake().output(asking(
-        snapshot(Vec::new(), turn_one(), Vec::new()),
-        vec![export_batch("q1")],
-    ));
+    deliver(
+        &mut h.fake(),
+        asking(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            vec![export_batch("q1")],
+        ),
+    );
     h.fake().replay_complete();
     h.choose();
     assert!(!h.whole(&third));

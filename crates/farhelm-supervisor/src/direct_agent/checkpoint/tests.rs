@@ -912,7 +912,18 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         )
         .expect("view JSON");
         let (snapshot, status) = restored(&golden);
-        let expected: DirectAgentOutput = serde_json::from_value(view["snapshot"].clone())
+        // The frozen views predate the two required wire fields. Only
+        // format 10 recorded the conversation count. Of these fixtures
+        // only clear-configuring has passed the opening step.
+        let mut expected = view["snapshot"].clone();
+        if format <= FORMAT_V10 {
+            let named = name == "clear-configuring";
+            expected["conversation"] = json!(u64::from(named && format == FORMAT_V10));
+            if matches!(name, "clear-opening" | "clear-configuring") {
+                expected["pending"]["kind"]["named"] = json!(named);
+            }
+        }
+        let expected: DirectAgentOutput = serde_json::from_value(expected)
             .unwrap_or_else(|error| panic!("{name}'s view holds a snapshot: {error}"));
         assert_eq!(snapshot, expected, "{name} restores differently");
         assert!(
@@ -2005,7 +2016,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     // A snapshot that is valid on its own, so that it is the transcript's
     // rule against snapshots that turns it into a notice, not a decode error.
-    let snapshot = json!({ "t": "snapshot", "phase": "starting", "run": "unknown", "meta": {} });
+    let snapshot = json!({ "t": "snapshot", "phase": "starting", "run": "unknown", "conversation": 0, "meta": {} });
     let decoded: DirectAgentOutput =
         serde_json::from_value(snapshot.clone()).expect("the snapshot decodes on its own");
     decoded

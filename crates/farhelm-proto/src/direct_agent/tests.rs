@@ -337,6 +337,22 @@ fn every_event() -> Vec<DirectAgentOutput> {
 /// snapshot's transcript, so [`snapshot`] cannot carry them the way it carries [`every_event`].
 fn live_only_events() -> Vec<DirectAgentOutput> {
     vec![
+        DirectAgentOutput::Prompts {
+            ledger: "session".into(),
+            accepted: 2,
+            record: vec![PromptEntry {
+                prompt_id: "prompt-2".into(),
+                state: PromptState::Waiting,
+                read: false,
+                saved: false,
+            }],
+            undelivered: vec![],
+            last: true,
+        },
+        DirectAgentOutput::PromptsSaved {
+            prompt_ids: vec!["prompt-2".into()],
+            accepted: 2,
+        },
         DirectAgentOutput::TurnUncertain { turn: 1 },
         DirectAgentOutput::PhaseChanged {
             phase: DirectAgentPhase::SessionLost,
@@ -354,7 +370,10 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
         DirectAgentOutput::PendingChanged {
             pending: Some(PendingChange {
                 id: 12,
-                kind: PendingKind::Clear { can_give_up: true },
+                kind: PendingKind::Clear {
+                    can_give_up: true,
+                    named: false,
+                },
             }),
         },
         DirectAgentOutput::PromptRefused {
@@ -380,6 +399,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
 /// A snapshot holding every transcript event in its transcript, a pending permission and a pending question.
 pub(super) fn snapshot() -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        conversation: 0,
         phase: DirectAgentPhase::Ready,
         run: FailedRun::Id([0x5a; 16]),
         meta: meta(),
@@ -488,8 +508,10 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 25] = [
+const OUTPUT_TAGS: [&str; 27] = [
     "snapshot",
+    "prompts",
+    "prompts_saved",
     "user_prompt",
     "assistant_text_delta",
     "thought_delta",
@@ -531,6 +553,8 @@ fn every_output_variant_is_covered() {
     for event in &events {
         let tag = match event {
             DirectAgentOutput::Snapshot(_) => "snapshot",
+            DirectAgentOutput::Prompts { .. } => "prompts",
+            DirectAgentOutput::PromptsSaved { .. } => "prompts_saved",
             DirectAgentOutput::UserPrompt { .. } => "user_prompt",
             DirectAgentOutput::AssistantTextDelta { .. } => "assistant_text_delta",
             DirectAgentOutput::ThoughtDelta { .. } => "thought_delta",
@@ -646,9 +670,12 @@ fn json_shape_is_pinned() {
         (
             Some(PendingChange {
                 id: 9,
-                kind: PendingKind::Clear { can_give_up: false },
+                kind: PendingKind::Clear {
+                    can_give_up: false,
+                    named: false,
+                },
             }),
-            r#"{"t":"pending_changed","pending":{"id":9,"kind":{"t":"clear","can_give_up":false}}}"#,
+            r#"{"t":"pending_changed","pending":{"id":9,"kind":{"t":"clear","can_give_up":false,"named":false}}}"#,
         ),
     ] {
         let event = DirectAgentOutput::PendingChanged { pending };
@@ -943,6 +970,7 @@ fn the_phase_is_pinned_and_required() {
         );
     }
     let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        conversation: 0,
         phase: DirectAgentPhase::Starting,
         run: FailedRun::Unknown,
         meta: SessionMeta::default(),
@@ -957,9 +985,14 @@ fn the_phase_is_pinned_and_required() {
     });
     assert_eq!(
         String::from_utf8(snapshot.encode().unwrap()).unwrap(),
-        r#"{"t":"snapshot","phase":"starting","run":"unknown","meta":{}}"#
+        r#"{"t":"snapshot","phase":"starting","run":"unknown","conversation":0,"meta":{}}"#
     );
-    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","run":"unknown","meta":{}}"#).is_err());
+    assert!(
+        DirectAgentOutput::decode(
+            br#"{"t":"snapshot","run":"unknown","conversation":0,"meta":{}}"#
+        )
+        .is_err()
+    );
 }
 
 /// The run a snapshot shows is pinned on the wire and required.
@@ -976,6 +1009,7 @@ fn the_phase_is_pinned_and_required() {
 fn the_snapshot_run_is_pinned_and_required() {
     let run = FailedRun::Id(std::array::from_fn(|i| i as u8));
     let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        conversation: 0,
         phase: DirectAgentPhase::Ready,
         run,
         meta: SessionMeta::default(),
@@ -988,20 +1022,174 @@ fn the_snapshot_run_is_pinned_and_required() {
         transcript: vec![],
         earlier_omitted: false,
     });
-    let wire =
-        r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","meta":{}}"#;
+    let wire = r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","conversation":0,"meta":{}}"#;
     assert_eq!(String::from_utf8(snapshot.encode().unwrap()).unwrap(), wire);
     assert_eq!(
         DirectAgentOutput::decode(wire.as_bytes()).unwrap(),
         snapshot
     );
-    assert!(DirectAgentOutput::decode(br#"{"t":"snapshot","phase":"ready","meta":{}}"#).is_err());
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","phase":"ready","run":"restart-2","meta":{}}"#
+            br#"{"t":"snapshot","phase":"ready","conversation":0,"meta":{}}"#
         )
         .is_err()
     );
+    assert!(
+        DirectAgentOutput::decode(
+            br#"{"t":"snapshot","phase":"ready","run":"restart-2","conversation":0,"meta":{}}"#
+        )
+        .is_err()
+    );
+}
+
+/// A viewer cannot guess which conversation a held draft would enter. An older peer that omits
+/// either piece of evidence must fail decode before that viewer can release the draft.
+#[test]
+fn a_clear_names_the_conversation_boundary() {
+    let mut wire = serde_json::to_value(snapshot()).unwrap();
+    wire["conversation"] = 2.into();
+    wire["pending"] =
+        serde_json::json!({"id":1,"kind":{"t":"clear","can_give_up":true,"named":true}});
+    let decode =
+        |wire: &serde_json::Value| DirectAgentOutput::decode(&serde_json::to_vec(wire).unwrap());
+    let DirectAgentOutput::Snapshot(s) = decode(&wire).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(s.conversation, 2);
+    assert_eq!(
+        s.pending.unwrap().kind,
+        PendingKind::Clear {
+            can_give_up: true,
+            named: true
+        }
+    );
+    let mut no_counter = wire.clone();
+    no_counter.as_object_mut().unwrap().remove("conversation");
+    assert!(decode(&no_counter).is_err());
+    wire["pending"]["kind"]
+        .as_object_mut()
+        .unwrap()
+        .remove("named");
+    assert!(decode(&wire).is_err());
+}
+
+/// A migrated record can outgrow a single frame without a single prompt waiting. Spend the
+/// identifier bound on JSON escapes, fill the undelivered list too, and recover both in order.
+#[test]
+fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
+    let record: Vec<_> = (0..DIRECT_AGENT_MAX_PROMPT_RECORD)
+        .map(|i| PromptEntry {
+            prompt_id: format!("{i:0>4}{}", "\"".repeat(DIRECT_AGENT_MAX_ID_BYTES - 4)),
+            state: PromptState::Sent,
+            read: i < DIRECT_AGENT_SETTLED_PROMPTS,
+            saved: true,
+        })
+        .collect();
+    let mut kept: Vec<_> = (0..DIRECT_AGENT_MAX_UNDELIVERED)
+        .map(|i| Undelivered {
+            missing_files: 0,
+            prompt_id: format!("held-{i}"),
+            text: Some("x".repeat(7500)),
+            attachments: vec!["/file".into()],
+            uncertain: true,
+            after: After::Prompt(record[i].prompt_id.clone()),
+        })
+        .collect();
+    // Fill the actual JSON budget, including the anchors. A full list needs room for an envelope too.
+    let spare = DIRECT_AGENT_MAX_UNDELIVERED_BYTES - serde_json::to_vec(&kept).unwrap().len();
+    kept[0].text.as_mut().unwrap().push_str(&"x".repeat(spare));
+    assert_eq!(
+        serde_json::to_vec(&kept).unwrap().len(),
+        DIRECT_AGENT_MAX_UNDELIVERED_BYTES
+    );
+    let ledger = "\\".repeat(DIRECT_AGENT_MAX_ID_BYTES);
+    let parts = prompt_messages(&ledger, u64::MAX, record.clone(), kept.clone()).unwrap();
+    assert!(parts.len() > 1);
+    let mut seen = Vec::new();
+    let mut listed = Vec::new();
+    let mut bytes = 0;
+    for (i, part) in parts.iter().enumerate() {
+        let encoded = part.encode().unwrap();
+        bytes += encoded.len();
+        let DirectAgentOutput::Prompts {
+            ledger: id,
+            accepted,
+            record,
+            undelivered,
+            last,
+        } = DirectAgentOutput::decode(&encoded).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(id, ledger);
+        assert_eq!(accepted, u64::MAX);
+        assert_eq!(last, i + 1 == parts.len());
+        seen.extend(record);
+        listed.extend(undelivered);
+    }
+    assert_eq!(seen, record);
+    assert_eq!(listed, kept);
+    assert!(bytes + DIRECT_AGENT_MAX_OUTPUT_MESSAGE <= 16 * 1024 * 1024);
+    kept[0].text.as_mut().unwrap().push('x');
+    assert!(prompt_messages(&ledger, 1, vec![], kept).is_err());
+}
+
+/// An empty record still closes catch-up. Replaying an old save from history could tell the
+/// editor to drop a draft whose only copy is local, so neither message belongs in the transcript.
+#[test]
+fn prompt_settlement_is_outside_the_transcript() {
+    let empty = prompt_messages("session", 0, vec![], vec![]).unwrap();
+    assert!(matches!(
+        empty.as_slice(),
+        [DirectAgentOutput::Prompts { last: true, .. }]
+    ));
+    for event in live_only_events() {
+        let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+            unreachable!()
+        };
+        inner.transcript.push(event);
+        let bytes = serde_json::to_vec(&DirectAgentOutput::Snapshot(inner)).unwrap();
+        assert!(DirectAgentOutput::decode(&bytes).is_err());
+    }
+}
+
+/// Prompt state can release the editor's only copy. Check the nested IDs, paths and list
+/// bounds before using them, including those supplied in an update after catch-up.
+#[test]
+fn prompt_updates_obey_the_same_bounds_as_catch_up() {
+    let update = |id: &str, path: &str| DirectAgentOutput::Prompts {
+        ledger: "session".into(),
+        accepted: 1,
+        record: vec![],
+        last: true,
+        undelivered: vec![Undelivered {
+            missing_files: 0,
+            prompt_id: "p".into(),
+            text: None,
+            attachments: vec![path.into()],
+            uncertain: false,
+            after: After::Prompt(id.into()),
+        }],
+    };
+    let decode = |event| DirectAgentOutput::decode(&serde_json::to_vec(&event).unwrap());
+    let valid = update("old", "/file");
+    assert_eq!(decode(valid.clone()).unwrap(), valid);
+    assert!(decode(update("", "/file")).is_err());
+    assert!(decode(update("old", "relative")).is_err());
+    assert!(
+        decode(DirectAgentOutput::PromptsSaved {
+            prompt_ids: vec!["bad\nid".into()],
+            accepted: 1
+        })
+        .is_err()
+    );
+    let entry = PromptEntry {
+        prompt_id: "x".into(),
+        state: PromptState::Sent,
+        read: false,
+        saved: false,
+    };
+    assert!(check_prompt_record(&vec![entry; DIRECT_AGENT_MAX_PROMPT_RECORD + 1], &[]).is_err());
 }
 
 /// An unknown field is tolerated, as the grid stream tolerates one.
@@ -1411,7 +1599,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
     );
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","phase":"ready","run":"unknown","meta":{},"queued_prompts":[{"text":"next","checkpoint_bytes":32}]}"#
+            br#"{"t":"snapshot","phase":"ready","run":"unknown","conversation":0,"meta":{},"queued_prompts":[{"text":"next","checkpoint_bytes":32}]}"#
         )
         .is_err()
     );

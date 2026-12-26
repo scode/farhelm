@@ -148,7 +148,7 @@ supervisor use the protocol; they live here because both ends must agree on them
   only at EOF); relays forward short reads at once.
 - R-1RGP7: Grid messages target 32 KiB and may need a larger frame for one row; terminals and direct-agent streams use
   pause and resume, not transfer credit; a direct-agent stream never drops the agent's events to relieve backpressure
-  (refusals of a viewer's own input are bounded, detail).
+  and detaches a viewer whose input refusals fill its backlog.
 - R-NVBSA: Terminal output toward the helm deliberately outranks downloads and tunnel data, which can slow or stall
   under heavy output; upload/tunnel credit toward the host outranks output (accepted gap).
 - R-A265B: On either writer, 60 s without byte progress ends the whole connection and its channels; progress rearms it
@@ -504,13 +504,13 @@ test:crates/farhelm/tests/e2e/tcp_relays.rs::short_http_request_receives_respons
 Pause and resume is the grid stream's (`src/grid`). A direct-agent stream (`src/direct_agent`) rides the same attachment
 machinery, so it pauses and resumes the same way and never drops the agent's events to relieve backpressure: a viewer
 that cannot keep up is detached instead, as one paused past the stall timeout is (R-HXE7S), and a new attach starts from
-a fresh snapshot. The supervisor's refusals of a viewer's own input are not the agent's events: an attachment holds a
-few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their reason;
-the viewer already has refusals waiting. A dropped refusal of a prompt is settled later (R-A70GF). A dropped
-question-response refusal settles when the question resolves or the viewer reconnects. A refused clear is named to its
-sender too. If that refusal is dropped, the conversation stays as it is and the command is not given back.
+a fresh snapshot. An attachment holds a few refusals of the viewer's own input. If another refusal won't fit, the
+supervisor detaches that viewer with `other` so it reattaches automatically. The snapshot and the prompt record that
+follows it settle the viewer's outstanding prompts (R-A70GF). Otherwise a viewer could wait forever for an answer.
 
-enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
+enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_full_refusal_backlog_detaches_for_a_new_snapshot,
+review
 
 ### R-NVBSA: Terminal output outranks transfers toward the helm
 

@@ -9,6 +9,8 @@
 //!
 //! Its parts:
 //!
+//! - **The outbox** (`outbox`): the user's submitted messages across attachments and runs.
+//!   A saved ID and a visible echo answer different questions.
 //! - **The transcript model** (`transcript`): a pure model of what the stream's events add up to, and the flat rows
 //!   it lays them out as. No GPUI, so its folding, layout and escaping boundaries are tested without a window.
 //! - **The tables** (`table`): where a reply's pipe tables and their cells are, read from the reply's text alone. How
@@ -31,6 +33,7 @@ mod columns;
 mod geometry;
 mod grid;
 mod links;
+mod outbox;
 mod pan;
 pub(crate) mod question;
 mod slash;

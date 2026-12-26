@@ -734,4 +734,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   to be named even when the prompt still waited. It also replaces the wait for the launch turn's number in the
   2026-12-24 stop-first-then-clear decision.
 
+- 2026-12-24 (R-A70GF, R-CZFGC, R-F8PMQ, R-DBDAA, R-F20D9, R-48NJ4, R-51AQN): The maintainer chose to keep each prompt
+  in the app until the host accounts for it by ID. A reconnect waits for the whole record. A later prompt's echo no
+  longer counts as a refusal of an earlier one, superseding the 2026-12-14 inference. A take-back keeps its own copy
+  until answered. A prompt held while `/clear` opens a conversation can be taken back locally. These copies outlive a
+  view, and one note accounts for the prompts that came back, including those that may have been delivered. This
+  supersedes the 2026-12-23 choice to keep no text in the app when a run ends. The maintainer accepted losing unsaved
+  prompts on app close or UI reset and seeing a possibly delivered prompt twice under Up after a replay. See plan
+  `keep-typed-messages` and triage outcomes `trailing-bind-run-clears-retracting-on-replacement.md`,
+  `trailing-multiple-before-clear-in-flight-dropped.md`, `trailing-cutoff-prompt-note-claims-not-received.md`,
+  `trailing-retracting-missing-before-clear.md` and `trailing-closed-run-cutoff-retraction-maybe-sent.md`.
+
 retired: R-89Q4W

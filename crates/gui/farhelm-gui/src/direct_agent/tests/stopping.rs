@@ -42,7 +42,10 @@ fn pending(kind: Option<PendingKind>) -> Event {
 fn clear_step(id: u64) -> PendingChange {
     PendingChange {
         id,
-        kind: PendingKind::Clear { can_give_up: false },
+        kind: PendingKind::Clear {
+            can_give_up: false,
+            named: true,
+        },
     }
 }
 
@@ -205,7 +208,10 @@ fn escape_reaches_idle(cx: &mut TestAppContext, draft: Draft) {
             }
             Waits::Permission => h.send(Event::PermissionRequested(three_way_ask("r1", None))),
             Waits::Setting => h.send(pending(Some(PendingKind::Settings))),
-            Waits::Clear => h.send(pending(Some(PendingKind::Clear { can_give_up: true }))),
+            Waits::Clear => h.send(pending(Some(PendingKind::Clear {
+                can_give_up: true,
+                named: false,
+            }))),
         }
         if matches!(waits, Waits::Setting | Waits::Clear) {
             h.present();
@@ -674,7 +680,10 @@ fn a_change_shows_and_can_be_given_up_after_a_second(cx: &mut TestAppContext) {
             "Waiting for the agent to confirm a setting",
         ),
         (
-            PendingKind::Clear { can_give_up: true },
+            PendingKind::Clear {
+                can_give_up: true,
+                named: false,
+            },
             "Starting a new conversation",
         ),
     ] {
@@ -720,7 +729,10 @@ fn a_clear_that_cannot_be_given_up_names_the_way_out(cx: &mut TestAppContext) {
         let mut h = harness(&mut app);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
         h.choose();
-        h.send(pending(Some(PendingKind::Clear { can_give_up: true })));
+        h.send(pending(Some(PendingKind::Clear {
+            can_give_up: true,
+            named: false,
+        })));
         h.present();
         advance(h.cx, Duration::from_secs(3));
         h.fake().drop_proven_link();
@@ -754,7 +766,7 @@ fn a_clear_that_cannot_be_given_up_names_the_way_out(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-A70GF's accepted gap, R-ATSYP. A prompt whose refusal was lost shows as on its way until the next reattach.
+/// Why: R-ATSYP. A prompt can still be on its way when the user asks to stop twice.
 /// If every press named it again, a setting or a `/clear` the agent never answers would hold `/clear` back for good,
 /// and `Stopping` would hide it.
 ///
@@ -762,7 +774,7 @@ fn a_clear_that_cannot_be_given_up_names_the_way_out(cx: &mut TestAppContext) {
 /// Escape names `mine`. The line then names the setting, and the second Escape gives it up. With the setting gone, the
 /// line says `Stopping` for `mine` again.
 #[gpui::test]
-fn a_lost_refusal_holds_no_unanswered_change_back(cx: &mut TestAppContext) {
+fn an_unconfirmed_send_holds_no_unanswered_change_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(idle_snapshot());
     h.choose();
@@ -822,11 +834,17 @@ fn a_narrow_line_keeps_the_way_out() {
         for (kind, words) in [
             (None, "Restart ends it"),
             (
-                Some(PendingKind::Clear { can_give_up: false }),
+                Some(PendingKind::Clear {
+                    can_give_up: false,
+                    named: true,
+                }),
                 "Restart if stuck",
             ),
             (
-                Some(PendingKind::Clear { can_give_up: true }),
+                Some(PendingKind::Clear {
+                    can_give_up: true,
+                    named: false,
+                }),
                 "New conversation…",
             ),
             (Some(PendingKind::Settings), "Setting unconfirmed"),

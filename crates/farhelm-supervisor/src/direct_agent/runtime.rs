@@ -35,10 +35,10 @@
 //! which lets a clear waiting on it go on where R-BWGME allows that), and
 //! one lost to a broken stdin is shown to the user as a notice, and handed
 //! to the driver to settle what waited for its answer (a clear, R-BWGME).
-//! Input changes that never made it into an accepted checkpoint can be
-//! lost, including a take-back with no outbound message. Only a live
-//! replacement has the old core to warn from
-//! ([`Core::warn_about_lost_input`]).
+//! For the viewer to settle its copy (R-A70GF), publish `PromptsSaved` for the accepted sends.
+//! Reconnecting viewers get the record as it stands, including prompts
+//! the supervisor accepted while the checkpoint was in flight. A
+//! take-back reaches them only after the removal is saved (below).
 //!
 //! ## Adoption
 //!
@@ -119,10 +119,9 @@
 //! (`Core::queue_change_unsaved`); a new attach is refused meanwhile, since
 //! its snapshot would already show the removal. Once accepted, a rebuilt
 //! core holds the queue as the user left it. A connection lost first
-//! takes the withheld events with the core, so nobody was shown a removal
-//! that did not hold; the replacement then warns that removed prompts may
-//! still be sent (`Core::warn_about_lost_input`), since nothing else would
-//! tell the user the removal was undone.
+//! takes the withheld events with the core. The next snapshot shows
+//! the stored queue and record, so a viewer can ask for the prompt
+//! back again if it still waits.
 //!
 //! ## Deferring the agent's output (R-PS4ZX)
 //!
@@ -176,8 +175,8 @@ use super::prompts::{MAX_UNREAD, PromptRecord, PromptState, UndeliveredList};
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange, QueuedPrompt,
-    StopTarget,
+    DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange, PendingKind,
+    QueuedPrompt, StopTarget,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
@@ -314,6 +313,16 @@ const VIEWER_BACKLOG: usize = 4096;
 /// step before it looks at anything else. It changes nothing on the wire:
 /// each event is still its own data frame.
 pub(crate) type DirectEventBatch = Arc<[DirectAgentOutput]>;
+
+/// A viewer gets the snapshot and all its prompt
+/// messages before the first batch from the receiver. Its inputs name the
+/// installation both were taken from.
+type Attachment = (
+    DirectAgentOutput,
+    broadcast::Receiver<DirectEventBatch>,
+    CoreInstall,
+    Vec<DirectAgentOutput>,
+);
 
 // ---- The core ------------------------------------------------------------------
 
@@ -665,15 +674,12 @@ pub(crate) struct Core {
     /// that no checkpoint the host accepted holds yet. Its checkpoint
     /// covers all earlier ones too. Until then nothing reaches viewers and
     /// an attach is refused (module docs, "Publishing a removal from the
-    /// queue"), and a core replaced meanwhile makes its replacement warn
-    /// that the removed prompts may still be sent. Not checkpointed: a core
-    /// rebuilt from a checkpoint holding the removal has it saved.
+    /// queue"). The restored queue itself says which removals stuck.
     unsaved_queue_change: Option<u64>,
     /// The recovery warnings this core was given when it replaced a live
-    /// one ([`Self::warn_about_lost_input`], R-650Q4): each lost message,
-    /// each queued prompt the stored checkpoint missed, and the risk that a
-    /// retracted prompt is sent after all. They went into the transcript
-    /// the checkpoint restored, so if an opening inherited on adoption then
+    /// one ([`Self::warn_about_lost_input`], R-650Q4) for each lost
+    /// message and each queued prompt the stored checkpoint missed.
+    /// They went into the restored transcript. If an inherited clear
     /// replaces that transcript (its answer replayed from the journal, or
     /// still to come), each is issued again in the new one, or no viewer
     /// would ever see it (`CONTRACT.md`, R-BWGME). A new opening here ends
@@ -1791,6 +1797,24 @@ impl Core {
         Ok(())
     }
 
+    /// A prompt typed for a new conversation must never reach the
+    /// previous one if the clear fails. Another agent's prompt goes
+    /// through [`Self::on_input`] directly and waits for either outcome.
+    fn on_viewer_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
+        if matches!(input, DirectAgentInput::SendPrompt { .. })
+            && matches!(
+                self.driver.pending_change(&self.plan),
+                Some(PendingChange {
+                    kind: PendingKind::Clear { named: false, .. },
+                    ..
+                })
+            )
+        {
+            return Err("The agent has not opened the new conversation yet.".to_string());
+        }
+        self.on_input(input, now_ms)
+    }
+
     /// Whether a checkpoint must go out now, clearing the request.
     pub(crate) fn take_urgent(&mut self) -> bool {
         std::mem::take(&mut self.urgent)
@@ -1865,20 +1889,20 @@ impl Core {
                     .to_string(),
             );
         }
-        // An older checkpoint can put a retracted prompt back in the queue. Viewers were never shown the removal (it
-        // waited for a checkpoint), but the user asked for it, and the prompt may now be sent: the user needs this
-        // warning even if replay immediately sends the prompt into a fresh conversation.
-        if old.unsaved_queue_change.is_some() {
-            warnings.push(
-                "The connection to the agent's host was lost. Prompts taken back from the queue \
-                 may still be sent. Check the current queue."
-                    .to_string(),
-            );
-        }
         for warning in &warnings {
             self.notice(NoticeKind::Warning, warning.clone());
         }
         self.repeat_recovery_warnings = warnings;
+    }
+
+    /// A live acceptance reaches viewers under the same lock as the
+    /// checkpoint mark. A new attach can then see either the saved
+    /// entries in its record or the notification on its receiver.
+    fn checkpoint_accepted(&mut self, mark: u64, saved: Option<DirectAgentOutput>) {
+        self.recorded_through(mark);
+        if let Some(saved) = saved {
+            self.fresh.push(saved);
+        }
     }
 
     /// The host accepted the checkpoint taken at [`Self::input_mark`].
@@ -2634,6 +2658,7 @@ impl Core {
         let view = self.driver.view();
         snapshot(
             DirectAgentSnapshot {
+                conversation: self.conversation,
                 phase: self.direct_agent_phase(),
                 run: self.run_id.unwrap_or(FailedRun::Unknown),
                 meta: view.meta,
@@ -3107,8 +3132,10 @@ struct Shared {
     socket: PathBuf,
 }
 
-/// Which of a runtime's cores an attachment's snapshot came from: how many
-/// the runtime had installed by then ([`DirectAgentHandle::attach`]).
+/// Which core and conversation a viewer saw. Both installing another
+/// core and opening a new conversation invalidate earlier input. A
+/// clear can switch before the checkpoint that ends the old receivers,
+/// so the count advances as soon as the driver names the conversation.
 ///
 /// Every adoption of the host installs a core rebuilt from the stored
 /// checkpoint, which can be older than what viewers of the previous core
@@ -3125,10 +3152,10 @@ struct Shared {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CoreInstall(pub(crate) u64);
 
-/// Why input from an attachment made before the last adoption was refused.
+/// Why input from before a re-adoption or conversation switch was refused.
 /// Its viewer attaches again to get the new state, so the words point at what
 /// the session shows then.
-const SENT_BEFORE_READOPTION: &str = "Farhelm reconnected to the agent before your view updated, so \
+const SENT_BEFORE_READOPTION: &str = "The session changed before your view updated, so \
      nothing was sent. Check what the session shows now and try again.";
 
 /// A conversation an agent's run named, with how far into its host's output
@@ -3162,9 +3189,8 @@ fn last_named(kept: Option<NamedConversation>, core: &Core) -> Option<NamedConve
 
 struct SharedState {
     core: Option<Core>,
-    /// Which installation of a core this is, counted from none. Raised in
-    /// the same hold of the lock that installs one, so an attach always
-    /// pairs a snapshot with the installation it came from.
+    /// Advance under the lock that installs a core or switches the
+    /// conversation. A viewer can act only on the state it saw.
     install: CoreInstall,
     viewers: broadcast::Sender<DirectEventBatch>,
     closed: bool,
@@ -3754,7 +3780,7 @@ impl DirectAgentHandle {
         self.shared.status.subscribe()
     }
 
-    /// A viewer's catch-up snapshot, the live events after it, in batches
+    /// A viewer's snapshot and prompt record, the live events after them in batches
     /// of whole runtime steps ([`DirectEventBatch`]), and which core both
     /// are from, for the viewer's input to carry back
     /// ([`Self::viewer_input`]). Refused unless the runtime is connected to
@@ -3765,16 +3791,7 @@ impl DirectAgentHandle {
     /// runtime closure; reattach for the current transcript and queue. A
     /// change to the queue arrives on it as a live queue update instead
     /// (R-ZE9PQ).
-    pub(crate) fn attach(
-        &self,
-    ) -> Result<
-        (
-            DirectAgentOutput,
-            broadcast::Receiver<DirectEventBatch>,
-            CoreInstall,
-        ),
-        NotServing,
-    > {
+    pub(crate) fn attach(&self) -> Result<Attachment, NotServing> {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
         if state.closed {
@@ -3808,7 +3825,17 @@ impl DirectAgentHandle {
                 "the agent's prompt queue change is not saved yet; attach again shortly"
                     .to_string(),
             )),
-            Some(core) => Ok((core.snapshot(), state.viewers.subscribe(), state.install)),
+            Some(core) => {
+                let messages = core.record.messages(&core.undelivered).map_err(|error| {
+                    NotServing(format!("cannot show the agent's prompts: {error}"))
+                })?;
+                Ok((
+                    core.snapshot(),
+                    state.viewers.subscribe(),
+                    state.install,
+                    messages,
+                ))
+            }
             None => Err(NotServing(unserved_link(&link))),
         }
     }
@@ -3817,8 +3844,8 @@ impl DirectAgentHandle {
     /// attachment came from ([`Self::attach`]). Refused with a reason the
     /// viewer is shown.
     ///
-    /// Input over an earlier core is refused whatever it is (R-HCKBW): the
-    /// runtime has rebuilt its state since, so the request an answer names,
+    /// Input from before a rebuild or clear is refused (R-HCKBW).
+    /// The request an answer names,
     /// the turn a stop names or the conversation a prompt continues may no
     /// longer be what the viewer was looking at. Taking a queued prompt back
     /// is the exception. It is dropped without a word, like any retraction
@@ -3888,6 +3915,7 @@ impl DirectAgentHandle {
                 );
             }
             match state.core.as_mut() {
+                Some(core) if seen.is_some() => core.on_viewer_input(input, now_ms()),
                 Some(core) => core.on_input(input, now_ms()),
                 None => Err("the agent's host is not adopted yet".to_string()),
             }
@@ -5194,7 +5222,15 @@ fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> 
         state.unread |= matches!(event, AgentEvent::Output { .. } | AgentEvent::Gap { .. });
         return Some(Ended::Closed);
     }
-    apply_event(state.core.as_mut(), event, last_seq, now)
+    // Only a live host event can name a new conversation in an
+    // installed core. Replay into a replacement core is fenced by the
+    // installation itself. One output frame can hold several steps.
+    let previous = state.core.as_ref().map(|core| core.conversation);
+    let ended = apply_event(state.core.as_mut(), event, last_seq, now);
+    if previous != state.core.as_ref().map(|core| core.conversation) {
+        state.install.0 += 1;
+    }
+    ended
 }
 
 /// Feed one host event to `core`: the runtime's, or one `serve` is still
@@ -5375,6 +5411,7 @@ async fn publish_checkpoint(
     }) else {
         return Ok(0);
     };
+    let saved = body.runtime.record.acknowledgement();
     let blob = tokio::task::spawn_blocking(move || checkpoint::encode(body))
         .await
         .map_err(|join| Ended::Lost(format!("encoding a checkpoint failed: {join}")))?;
@@ -5386,7 +5423,7 @@ async fn publish_checkpoint(
     match reply {
         Ok(CheckpointReply::Accepted { seq, .. }) => {
             *last_seq = seq;
-            with_core(shared, |core| core.recorded_through(mark));
+            with_core(shared, |core| core.checkpoint_accepted(mark, saved));
             shared
                 .state
                 .lock()

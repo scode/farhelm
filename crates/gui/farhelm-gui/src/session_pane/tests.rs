@@ -3095,6 +3095,7 @@ mod voice {
         };
 
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            conversation: 0,
             phase: DirectAgentPhase::Ready,
             run: farhelm_proto::FailedRun::Id([7; 16]),
             meta: Default::default(),
@@ -3166,7 +3167,7 @@ mod voice {
         let (main, cx) = test_support::open_view(cx, MainView::new);
         let mut agent = stream.borrow_mut().take().unwrap();
         agent.attach();
-        agent.output(ready_snapshot(pending_permissions));
+        crate::direct_agent::tests::deliver(&mut agent, ready_snapshot(pending_permissions));
         agent.replay_complete();
         settle(cx);
         let view = cx.update(|_, cx| {
@@ -3875,7 +3876,7 @@ mod voice {
         agent.drop_proven_link();
         settle(cx);
         agent.attach();
-        agent.output(ready_snapshot(vec![]));
+        crate::direct_agent::tests::deliver(agent, ready_snapshot(vec![]));
         agent.replay_complete();
         settle(cx);
     }
@@ -3963,10 +3964,50 @@ mod voice {
             assert_eq!(bytes, voice::wav(&[1, 2]));
             answer.answer(Ok("/srv/voice.wav".into()));
             settle(cx);
-            assert_eq!(dictated_prompts(&mut agent), ["/srv/voice.wav"]);
+            let mut sent = agent.received();
+            let Some(FakeDirectAgentRequest::Input {
+                input:
+                    DirectAgentInput::SendPrompt {
+                        text,
+                        attachments,
+                        recordings,
+                        prompt_id,
+                    },
+                delivered: true,
+            }) = sent.pop()
+            else {
+                panic!("the recording should have gone out as a prompt")
+            };
+            assert!(sent.is_empty(), "{sent:?}");
+            assert_eq!(attachments, ["/srv/voice.wav"]);
             assert!(test_support::label(cx, "voice-kept-status").is_none());
-            // `/clear` goes past a prompt on its way only once Escape has asked to stop it.
-            keys(cx, "escape");
+            // The agent has to get this prompt before the next round. A reattach whose record
+            // lacks it would put it back in the editor (R-A70GF), and a recording only sends
+            // itself from an empty one.
+            crate::direct_agent::tests::deliver(
+                &mut agent,
+                farhelm_proto::direct_agent::DirectAgentOutput::UserPrompt {
+                    text,
+                    attachments,
+                    recordings,
+                    prompt_id: Some(prompt_id),
+                },
+            );
+            // `/clear` also waits for the turn that prompt began.
+            for output in [
+                farhelm_proto::direct_agent::DirectAgentOutput::TurnStarted {
+                    turn: 1,
+                    started_at_ms: 0,
+                },
+                farhelm_proto::direct_agent::DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    stop_reason: farhelm_proto::direct_agent::StopReason::EndTurn,
+                    finished_at_ms: Some(1),
+                },
+            ] {
+                agent.output(output);
+            }
+            settle(cx);
         }
     }
 

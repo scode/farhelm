@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (22)
 - [Launcher](#launcher) (51)
 - [Notifications and feedback](#notifications-and-feedback) (14)
-- [Prompts and forms](#prompts-and-forms) (30)
+- [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
 - [Sessions and window controls](#sessions-and-window-controls) (75)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (17)
@@ -1459,10 +1459,6 @@
 - [`up-in-wrapped-prompt-swaps-draft.md`](up-in-wrapped-prompt-swaps-draft.md) — In a prompt that wraps over several
   rows without line breaks, Up swaps the whole draft for an earlier prompt when the user only meant to move the caret up
   a row.
-
-- [`unconfirmed-prompt-note-omits-up.md`](unconfirmed-prompt-note-omits-up.md) — After a dropped connection or a
-  restart, the note beside a draft reads "Connection dropped before confirmation" and a quote, without saying the prompt
-  may have run or that Up recalls it.
 
 - [`too-long-refusal-names-no-limit.md`](too-long-refusal-names-no-limit.md) — Pasting a long log into an Antigravity
   (Farhelm) prompt gives "This prompt is too long to send. Shorten it and try again.", without the limit, the size, or

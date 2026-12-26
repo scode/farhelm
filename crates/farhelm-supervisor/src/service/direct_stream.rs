@@ -19,15 +19,11 @@
 //! or a cleared conversation not yet saved on it) is refused without
 //! costing the current viewer anything. It holds the attachments lock
 //! from that point through replacement, so the old connection cannot
-//! deliver input after the snapshot (R-ZE9PQ). The catch-up is a snapshot and a
-//! receiver of every event after it, paired under the
-//! runtime's lock, so nothing falls between them. The [`DirectSender`] then
-//! sends the snapshot, the `ReplayComplete` marker every attachment sends,
-//! and the live events.
-//!
-//! The stream has no tail of replayed events beyond the snapshot: the
-//! snapshot carries the most recent transcript that fits one message, and
-//! everything after it arrives live.
+//! deliver input after the snapshot (R-ZE9PQ). The runtime takes the
+//! snapshot, the prompt record and the receiver of every event after
+//! them together. The [`DirectSender`] sends the snapshot and every
+//! part of the record before `ReplayComplete` or any live event. A
+//! viewer needs the whole record to tell which messages arrived.
 //!
 //! Live events arrive in batches, one or more whole runtime steps each
 //! (`crate::direct_agent::runtime::DirectEventBatch`). The sender writes a
@@ -62,16 +58,16 @@
 //! input is a notice of its own kind (`NoticeKind::InputRefused`), so the
 //! app can tell it from the warnings the conversation keeps.
 //!
-//! The runtime also refuses input made over a state it has since rebuilt
-//! from the host's checkpoint, since the viewer acted on what the earlier
+//! The runtime refuses input from before a rebuild or a conversation
+//! switch, since the viewer acted on what the earlier
 //! state showed (R-HCKBW). Such an attachment is ending ("Ends"), but a
 //! sender parked for a paused viewer notices that only when the pause ends,
 //! so its input can still arrive. [`DirectInput`] keeps which state its
 //! snapshot came from for this.
 //!
-//! Refusals are held for the sender up to [`REFUSAL_BACKLOG`]; while that
-//! many wait to be shown, later ones are dropped, whatever their reason
-//! (R-1RGP7).
+//! If a refusal cannot reach its viewer, end the attachment. Another
+//! snapshot settles the prompts a viewer would otherwise wait for
+//! indefinitely (R-1RGP7).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,11 +86,8 @@ use super::core::Supervisor;
 use super::terminals::{AttachInput, AttachmentKey, InputRoute, join_forwarder};
 use crate::direct_agent::{CoreInstall, DirectAgentHandle, DirectEventBatch};
 
-/// How many refusals one attachment holds for its sender before
-/// dropping more (R-1RGP7). A refusal answers one input message; a viewer
-/// that sends faster than its sender can show them loses the later ones,
-/// whatever their reason, while it already has refusals waiting. A prompt
-/// whose refusal was dropped is settled by the app later (R-A70GF).
+/// A burst of refusals can wait for the sender. Past that, detach so
+/// the viewer can settle its prompts by ID on a new attachment.
 const REFUSAL_BACKLOG: usize = 16;
 
 /// One refused input, on its way from [`DirectInput`] to the
@@ -191,6 +184,8 @@ pub(crate) struct DirectSender {
     pub(crate) tx: mpsc::Sender<Frame>,
     /// The runtime's snapshot, taken with `events`.
     pub(crate) snapshot: DirectAgentOutput,
+    /// The snapshot and its last prompt message delimit the catch-up.
+    pub(crate) prompts: Vec<DirectAgentOutput>,
     /// Every event after `snapshot`, one batch per publish of whole runtime
     /// steps.
     pub(crate) events: broadcast::Receiver<DirectEventBatch>,
@@ -241,6 +236,11 @@ impl DirectSender {
             return end;
         }
         drop(snapshot);
+        let prompts = std::mem::take(&mut self.prompts);
+        if let Err(end) = self.send_batch(&prompts).await {
+            return end;
+        }
+        drop(prompts);
         if let Err(end) = self.send_replay_complete().await {
             return end;
         }
@@ -359,9 +359,8 @@ impl DirectInput {
         )
     }
 
-    /// Hand one data frame to the runtime. `Err` is a frame no viewer may
-    /// send, which ends the attachment; a refusal by the runtime is the
-    /// viewer's to see and is not an error here.
+    /// Bad input and an undeliverable refusal both end the attachment.
+    /// A refusal that fits in the backlog goes only to its sender.
     fn send(&self, body: &[u8]) -> Result<(), String> {
         let input = DirectAgentInput::decode(body).map_err(|error| match error {
             // The reader's own words quote the value it could not take,
@@ -380,12 +379,14 @@ impl DirectInput {
         // the reason to give.
         let of = Refused::naming(&input);
         if let Err(reason) = self.handle.viewer_input(self.core, input) {
-            // Full means this viewer already has a backlog of refusals
-            // waiting to be shown, so this refusal is dropped, whatever
-            // its reason (R-1RGP7); closed means the attachment is ending
-            // and nobody is left to show it. The input itself was refused
-            // either way.
-            let _ = self.refusals.try_send(Refusal { reason, of });
+            // A closed receiver is already detaching. On overflow use
+            // the same teardown as malformed input, including Other so
+            // the app can reattach without waiting for the user.
+            if let Err(mpsc::error::TrySendError::Full(_)) =
+                self.refusals.try_send(Refusal { reason, of })
+            {
+                return Err("too many rejected requests are waiting to be shown".to_string());
+            }
         }
         Ok(())
     }
@@ -516,6 +517,7 @@ mod tests {
                 channel: 1,
                 tx,
                 snapshot: DirectAgentOutput::OutputGap { omitted: None },
+                prompts: Vec::new(),
                 events,
                 refusals,
                 pause_rx,
@@ -802,14 +804,14 @@ mod tests {
     /// Specified: with an input side made over another core than the
     /// runtime has now, a take-back shows the viewer nothing, a prompt comes
     /// back refused by its ID, a `/clear` as a refused clear, and an Allow and
-    /// a stop each come back as an input refusal, all naming the reconnect. The attachment stays up. The
+    /// a stop each say the session changed. The attachment stays up. The
     /// refusals arriving in that order, with none before the prompt's, is
     /// what shows that the take-back gave none.
     #[tokio::test]
     async fn input_over_an_earlier_core_is_refused_and_a_take_back_is_silent() {
         let mut harness = Harness::start().await;
         harness.input.core = CoreInstall(CoreInstall::default().0 + 1);
-        let stale = "Farhelm reconnected to the agent before your view updated, so nothing was \
+        let stale = "The session changed before your view updated, so nothing was \
                      sent. Check what the session shows now and try again.";
         for input in [
             crate::direct_agent::take_back("first"),

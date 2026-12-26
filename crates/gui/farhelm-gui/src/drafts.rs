@@ -62,6 +62,9 @@
 //! Up can also reach text that neither the draft nor the transcript holds. The same store keeps those entries
 //! ([`Kept`]) so dropping a view on a session switch never loses the only copy of the user's words.
 //!
+//! A submitted prompt needs the same lifetime. The outbox holds the whole submission while the
+//! host can still refuse it or lose its checkpoint, and while the editor accounts for a return.
+//!
 //! The store also keeps, per session, the agent command name each recent prompt the editor sent went out under, or that
 //! it went out as typed ([`note_sent`]). A prompt that comes back to the editor (a history walk, a put-back) is read
 //! by it, so the editor knows where the command name ends without guessing from the text, and what follows the name,
@@ -469,6 +472,8 @@ pub(crate) struct PromptDrafts {
     drafts: HashMap<String, PromptDraft>,
     /// Oldest first. Unlike the records in `sent`, these entries can be the only copy of the text.
     history: HashMap<String, Vec<Kept>>,
+    /// Like the draft, a submitted message can outlive the view that owns the connection.
+    outboxes: HashMap<String, crate::direct_agent::view::SessionOutbox>,
     /// Per session, the prompts the editor sent, oldest first, each with the raw agent command name it went out under
     /// (`None`: sent as typed); at most [`SENT_KEPT`] each, one entry per text.
     sent: HashMap<String, VecDeque<(String, Option<String>)>>,
@@ -506,6 +511,16 @@ fn current(cx: &mut App) -> &mut PromptDrafts {
         };
     }
     drafts
+}
+
+/// Share one outbox with whichever surface currently has this session attached. Resetting
+/// the UI forgets the map. A retiring view can only reach its own UI session's copy.
+pub(crate) fn outbox(session: &str, cx: &mut App) -> crate::direct_agent::view::SessionOutbox {
+    current(cx)
+        .outboxes
+        .entry(session.to_owned())
+        .or_default()
+        .clone()
 }
 
 /// The session's local history, including drafts left behind even when the editor itself is empty.

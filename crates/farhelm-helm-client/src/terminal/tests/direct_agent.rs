@@ -28,6 +28,7 @@ fn agent_attach(session: &str) -> DirectAgentAttach {
 /// one attachment's snapshot from another's.
 fn snapshot(reply: &str) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        conversation: 0,
         phase: DirectAgentPhase::Ready,
         run: farhelm_proto::FailedRun::Unknown,
         meta: SessionMeta::default(),
@@ -66,9 +67,21 @@ async fn send_output(socket: &mut WebSocketStream<TcpStream>, output: &DirectAge
     socket.send(Message::binary(frame)).await.unwrap();
 }
 
-/// Play a direct-agent catch-up: the snapshot, then the supervisor's end-of-replay marker.
+/// Even a fresh session with no prompts has a final record message before the marker.
+fn prompts() -> DirectAgentOutput {
+    DirectAgentOutput::Prompts {
+        ledger: "session".into(),
+        accepted: 0,
+        record: Vec::new(),
+        undelivered: Vec::new(),
+        last: true,
+    }
+}
+
+/// Deliver the complete catch-up in the order a real supervisor uses.
 async fn agent_replay(socket: &mut WebSocketStream<TcpStream>, reply: &str) {
     send_output(socket, &snapshot(reply)).await;
+    send_output(socket, &prompts()).await;
     socket
         .send(Message::text(r#"{"type":"replay_complete"}"#))
         .await
@@ -147,7 +160,7 @@ async fn agent_attached(
 ///
 /// Spec: the first attach and a reconnect after a drop both ask for `/api/sessions/<id>/term?lease=<lease>&stream=
 /// direct_agent`, with the session id kept to one segment and no `cols`, `rows` or `tab`. The catch-up arrives as
-/// `Attached`, the snapshot, the replayed events after it, then `ReplayComplete`, then live events; a prompt sent once
+/// `Attached`, the snapshot, the prompt record, then `ReplayComplete`, then live events. A prompt sent once
 /// live reaches the helm as one binary frame that decodes as the same `SendPrompt`.
 #[tokio::test]
 async fn a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order() {
@@ -172,18 +185,12 @@ async fn a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order
 
         let mut first = accepted.recv().await.unwrap();
         assert_eq!(first.uri, expected_uri);
-        send_output(&mut first.socket, &snapshot("earlier")).await;
-        send_output(&mut first.socket, &delta("replayed")).await;
-        first
-            .socket
-            .send(Message::text(r#"{"type":"replay_complete"}"#))
-            .await
-            .unwrap();
+        agent_replay(&mut first.socket, "earlier").await;
         send_output(&mut first.socket, &delta("live")).await;
         let expected = [
             DirectAgentEvent::State(StreamState::Attached(Attachment(1))),
             DirectAgentEvent::Output(snapshot("earlier")),
-            DirectAgentEvent::Output(delta("replayed")),
+            DirectAgentEvent::Output(prompts()),
             DirectAgentEvent::ReplayComplete,
             DirectAgentEvent::Output(delta("live")),
         ];
@@ -207,35 +214,73 @@ async fn a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order
     .expect("the stream test finished in time");
 }
 
-/// Why: a snapshot is the one message a fresh attach is sure to send, and an attach whose supervisor sends it and then
-/// nothing (a quiet session, a marker lost on the way) must still become live, or the view would sit behind its
-/// reconnect card with the transcript in hand.
+/// Wait for the actual idle event before sending anything after the snapshot. The marker and the last record
+/// part can each be the next message, and their order matters even after the idle timer has fired.
+async fn idle_after_snapshot() -> (DirectAgentHandle, DirectAgentEvents, Accepted) {
+    let (addr, mut accepted) = server().await;
+    let (handle, mut events) = open_direct_agent(
+        HelmEndpoint::new(addr, "test-secret"),
+        agent_attach("s1"),
+        ChannelConfig {
+            replay_idle: Duration::from_millis(200),
+            ..ChannelConfig::default()
+        },
+    );
+    let mut socket = accepted.recv().await.unwrap();
+    send_output(&mut socket.socket, &snapshot("quiet")).await;
+    let expected = [
+        DirectAgentEvent::State(StreamState::Attaching),
+        DirectAgentEvent::State(StreamState::Attached(Attachment(1))),
+        DirectAgentEvent::Output(snapshot("quiet")),
+        DirectAgentEvent::ReplayIdle,
+    ];
+    for want in expected {
+        assert_eq!(next_agent(&mut events).await, want);
+    }
+    (handle, events, socket)
+}
+
+/// A marker before the final record part must reach the viewer even after idle (R-48NJ4). If the stream
+/// swallowed it, the viewer could accept the out-of-order record that follows. Ignore a duplicate marker.
+#[tokio::test]
+async fn a_marker_after_idle_cannot_overtake_the_prompt_record() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (_handle, mut events, mut socket) = idle_after_snapshot().await;
+        for _ in 0..2 {
+            socket
+                .socket
+                .send(Message::text(r#"{"type":"replay_complete"}"#))
+                .await
+                .unwrap();
+        }
+        send_output(&mut socket.socket, &prompts()).await;
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::ReplayComplete
+        );
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::Output(prompts())
+        );
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// The transport can go quiet while a large prompt record is still crossing a slow link. It must
+/// deliver the record even after `ReplayIdle`, or the viewer could never finish settling drafts.
 ///
 /// Spec: with a short catch-up bound, a snapshot followed by silence is delivered after `Attached` and then ended by
-/// the stream's own `ReplayIdle`; a prompt for that attachment then reaches the helm.
+/// the stream's own `ReplayIdle`. The record still arrives and a stop for that attachment reaches the helm.
 #[tokio::test]
 async fn a_snapshot_followed_by_silence_ends_the_catch_up_by_itself() {
     tokio::time::timeout(Duration::from_secs(60), async {
-        let (addr, mut accepted) = server().await;
-        let (handle, mut events) = open_direct_agent(
-            HelmEndpoint::new(addr, "test-secret"),
-            agent_attach("s1"),
-            ChannelConfig {
-                replay_idle: Duration::from_millis(200),
-                ..ChannelConfig::default()
-            },
+        let (handle, mut events, mut socket) = idle_after_snapshot().await;
+        send_output(&mut socket.socket, &prompts()).await;
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::Output(prompts())
         );
-        let mut socket = accepted.recv().await.unwrap();
-        send_output(&mut socket.socket, &snapshot("quiet")).await;
-        let expected = [
-            DirectAgentEvent::State(StreamState::Attaching),
-            DirectAgentEvent::State(StreamState::Attached(Attachment(1))),
-            DirectAgentEvent::Output(snapshot("quiet")),
-            DirectAgentEvent::ReplayIdle,
-        ];
-        for want in expected {
-            assert_eq!(next_agent(&mut events).await, want);
-        }
         handle.input(
             Attachment(1),
             vec![DirectAgentInput::Stop {
@@ -498,10 +543,9 @@ async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_polic
 // ---- Input ------------------------------------------------------------------------------------------------------------
 
 /// Why: a prompt sent while the view showed one attachment must never be delivered on the next (R-PXT0D: input is never
-/// resent). The view settles a prompt cut off by a reattach against the new attachment's snapshot and hands it back to
-/// the user if the snapshot lacks it; a stale group slipping through on the new attachment could run it twice. A
-/// retraction is stamped the same way (R-GTBE3): one aimed at the queue the first attachment showed must not reach the
-/// supervisor on the next.
+/// resent). A stale group slipping through on the new attachment could run a prompt twice after the view hands
+/// it back (R-A70GF). A retraction is stamped the same way (R-GTBE3). One aimed at the queue the first attachment
+/// showed must not reach the supervisor on the next.
 ///
 /// Spec: after a drop and a reattach, a group stamped for the first attachment (a prompt and a retraction) never
 /// reaches the helm, and a group stamped for the second (a prompt, a retraction and a cancel) arrives whole and in

@@ -16,10 +16,8 @@
 //!   one, which attached again), not the GPUI prototype's deck of terminals kept attached across selections, which the
 //!   old app never had. A terminal is made for whichever session is selected, listed or not, because a selection the
 //!   list cannot show (past a cut listing, say) is still the open session.
-//! - **Except while a directly integrated agent holds submitted work.** Its prompts wait in the supervisor's queue
-//!   (R-ATSYP), which needs no surface, but a prompt still on its way, a retraction waiting for its answer, or a prompt
-//!   waiting to be put back in the editor lives only in the surface: dropping the set would lose that answer, and with
-//!   it a prompt the user may need to send again or just took back. So when the selection moves on while the surface
+//! - **Except while a directly integrated agent holds submitted work.** The outbox survives a switch (R-A70GF),
+//!   but only the attachment can keep receiving live answers. So when the selection moves on while the surface
 //!   holds submitted work (`DirectAgentView::holds_submitted_work`), or a note about prompts the user has yet to deal
 //!   with (`DirectAgentView::names_unsent_work`) on a run that still takes prompts, the pane parks the set, attached,
 //!   under its own lease, and not inert, so that work still settles while another session shows (R-CZFGC). A note on a
@@ -816,7 +814,7 @@ impl SessionPane {
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
             return;
         };
-        // The history survives a switch, but only the surface has the note explaining what became of the prompt.
+        // Park for the note until the user can see it (R-CZFGC).
         // On a run that takes no prompts, no send can clear that note, so park only until the user has seen it.
         // A voice upload can finish while this surface is parked, or after a switch back.
         view.update(cx, |view, cx| view.tab_hidden(cx));

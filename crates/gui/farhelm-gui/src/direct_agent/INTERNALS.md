@@ -10,12 +10,12 @@ links are found and followed.
 **Prompts**
 
 - R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), a fresh press of Escape puts an open form
-  away, then takes back a newer prompt of the user's own still on its way if it waits or stops its turn if it runs.
-  Otherwise it takes back only the newest host-queued prompt shown, restoring it on confirmation, or with none shown
-  stops what is shown: the turn of a prompt on its way to the agent (one the supervisor echoed included), or else the
-  open turn, or with no turn a permission request or a pending change (a stale press is a no-op). Ctrl+C clears draft
-  text first and otherwise stops the turn, except while a form waits. A stop names its target at once, even before the
-  turn's start (detail).
+  away, then takes back the user's newest prompt still on its way if it waits (locally during a clear) or stops its turn
+  if it runs. Skip take-backs already requested on this attachment. Otherwise retract the newest queued prompt shown,
+  restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the agent (one the
+  supervisor echoed included), or else the open turn, or with no turn a permission request or a pending change (a stale
+  press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a form waits. A stop
+  names its target at once, even before the turn's start (detail).
 
 **The transcript**
 
@@ -102,9 +102,9 @@ links are found and followed.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
   Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
   walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
-  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt history,
-  which is kept for the UI session too (detail). What the user filled into a waiting form (R-YC4WY) is kept beside it,
-  for that form only.
+  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt history, kept
+  alongside the outbox (R-A70GF) for the UI session. What the user filled into a waiting form (R-YC4WY) is kept beside
+  it, for that form only.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -153,9 +153,9 @@ Each press of Escape does the first of these that the frame on screen showed, wh
 as it is.
 
 1. Put an open form away (R-YC4WY).
-2. Name the user's own newest prompt still on its way. Take it back if the supervisor queued it and stop its turn if it
-   runs. A second press while the same prompt still shows as on its way skips this step.
-3. Ask the supervisor to retract the newest held prompt by its prompt ID, only if it still waits.
+2. Take back the user's newest prompt still on its way. If the app holds it for a clear, take it back locally. Otherwise
+   name it to the supervisor to take it back if queued or stop its turn if running.
+3. Ask the supervisor to retract the newest queued prompt shown by its prompt ID, only if it still waits.
 4. Stop what else runs or waits: the turn, or with no turn open the permission request shown, or else the pending change
    that the activity line names (R-F20D9). A change that can't be given up (R-ZE9PQ) sends nothing, and the line then
    names the way out at once.
@@ -168,15 +168,12 @@ stop, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P). Whil
 nothing can be stopped: Escape still puts an open form away, and is otherwise the editor's only over a prompt still
 shown waiting. `Answer →`, `Minimize` and `Stop turn` beside a form's line take Escape as the editor does.
 
-While a retraction waits, another press over the held prompt sends nothing more. A newer send can have a take-back of
-its own outstanding at the same time. The queue update that names a prompt's ID as retracted confirms it, and the next
-draw puts the prompt's text and attachments back in the editor, a `/command` kept a prompt (R-51AQN), but only into an
-empty editor: text, chips or an upload under way (R-1S9PD) started meanwhile are never overwritten or joined, so the
-prompt is then named beside them and its text, if it has any, kept in the prompt history, the note saying how many
-attached files to add again. An update that drops the prompt without naming it (it went to the agent) ends the wait with
-nothing restored, and one naming a prompt this view did not ask for restores nothing either. Two viewers that ask for
-the same prompt at once both get it back: the supervisor removes it once and names it in the one update both receive. A
-reconnect settles a take-back by the same prompt ID (R-A70GF).
+Skip prompts already asked for on this attachment, whether on their way or shown queued. One press never repeats a
+request. A queue update naming the retracted prompt confirms the take-back to each viewer that asked. Even if two
+viewers asked for the same prompt, the supervisor removes it only once. A viewer that didn't ask restores nothing. If
+the prompt went to the agent instead, nothing comes back either. R-A70GF governs restoring the prompt, keeping its text
+beside a draft and settling a request cut off by a reconnect. On the new attachment a prompt still waiting can be asked
+for again, since the first press may never have reached the host.
 
 Escape, Ctrl+C and Stop turn go by the frame on screen (R-TS3VJ), and each stop names what that frame showed, so that
 one that arrives late ends nothing newer (R-HCKBW). What a frame showed counts for its own connection only, since turn
@@ -193,15 +190,15 @@ frame showed, if still open. With no such prompt, or on a second press for the s
 permission request or a pending change shown, the stop names what is shown. Stop turn names the turn that its line was
 drawn for, and a click that began over an earlier frame does nothing.
 
-A prompt can still show as sending after a dropped refusal (R-A70GF). A stop that names it then does nothing, and the
-next press goes on to what else is shown. The stop still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a
-later event or attachment.
+A stop counts as user input (R-KAMR0, R-8XZ82) even when it changes nothing. There is no retry on a later event or
+attachment.
 
 While a form waits (R-YC4WY), open or put away, and even if a permission request waits as well, Ctrl+C clears the
 draft's text and sends or arms no stop. A stop would withdraw the question, which nobody means by the key that clears a
 draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn at once.
 
 enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests/clear_hold.rs::escape_takes_back_only_the_newest_message_held_for_clear,
 test:tests/stopping.rs::escape_reaches_idle_over_a_typed_draft,
 test:tests/stopping.rs::escape_reaches_idle_during_an_upload,
 test:tests/stopping.rs::escape_leaves_a_request_that_was_not_on_screen_yet,
@@ -228,9 +225,9 @@ test:tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
 test:tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
-test:tests.rs::a_dropped_refusal_holds_no_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::a_cut_off_retraction_settles_by_id,
-test:tests.rs::a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more,
+test:tests.rs::fresh_presses_skip_prompts_already_asked_for_on_this_attachment,
 test:tests.rs::another_viewers_retraction_only_updates_the_list,
 test:tests.rs::a_retraction_cut_off_by_a_reconnect_settles_against_the_snapshot,
 test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
@@ -624,7 +621,7 @@ editor focused, so home is still the editor.
 enforced_by: test:tests/questions.rs::a_question_is_answered_in_the_editors_place,
 test:tests/questions.rs::the_next_form_follows_the_one_just_answered,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
-test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
+test:tests.rs::a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts,
 test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
 test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 
@@ -873,11 +870,11 @@ Until then the draft and chips stay, and a key press gets a note saying why. R-5
 apply, because `/clear` ends the conversation on screen (R-YT23K). Each built-in acts on the agent's protocol session,
 which a starting agent does not have yet, so while it starts the note asks the user to try again once it is ready.
 `/clear` is refused with the draft kept while the app sees a turn, a message on its way, waiting prompts, a permission
-request, a form or a pending change (R-QHC43), and the supervisor refuses what the app cannot see. A message that Escape
-already asked to stop doesn't count: its answer can have been lost (R-A70GF), and nothing would then get past it. The
-note goes with the agent or the run it was about. A `/clear` the host refuses after the editor was emptied goes back
-into the editor as the command it was, also beside attachments, which `/clear` never takes. With text in the editor or a
-history walk under way it goes under Up instead. `/model` and `/effort` are not held back by a running turn. The
+request, a form or a pending change (R-QHC43), and the supervisor refuses what the app cannot see. A message on its way
+that Escape already asked to stop doesn't count, but one shown queued still does. The note goes with the agent or the
+run it was about. If the host refuses a `/clear`, give back any prompts held for it first (R-A70GF). The command goes
+back into the editor as the command it was, also beside attachments, which `/clear` never takes. With text in the editor
+or a history walk under way it goes under Up instead. `/model` and `/effort` are not held back by a running turn. The
 uncertain-send note stays visible across stream refreshes separately from upload notices. An agent's own command and any
 other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
 the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
@@ -1047,7 +1044,7 @@ test:tests.rs::a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalle
 test:tests.rs::the_arrows_never_end_a_recalled_prompt,
 test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
 test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again,
-test:tests.rs::the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart,
+test:tests.rs::the_not_ready_note_shows_beside_a_recovered_prompt_after_a_restart,
 test:tests.rs::a_set_aside_completed_agent_command_keeps_its_record_in_the_history,
 test:tests.rs::a_set_aside_typed_clear_still_runs_farhelms_clear
 
@@ -1252,7 +1249,7 @@ test:tests.rs::a_queued_directory_holds_its_slot_until_it_fails,
 test:tests.rs::paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot,
 test:tests.rs::submitting_leaves_outstanding_uploads_for_the_next_draft,
 test:tests.rs::a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes,
-test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal,
+test:tests.rs::a_closed_surface_shows_both_the_recovered_prompt_and_the_file_refusal,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft,
@@ -1278,11 +1275,12 @@ stepping back out of the walk (Down past the newest entry, or either arrow when 
 restores the set-aside draft, its recordings, its intact command record and its lost pick into the editor without adding
 it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
 shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
-non-empty set-aside draft to the session's prompt history, which `drafts::PromptDrafts` keeps for the UI session with
-drafts cleared with Ctrl+C and prompts handed back. The draft keeps its intact completed command record and leaves out
-attachment chips, recordings and a lost slash-menu pick. On Ctrl+C over a non-empty shown entry, the shown entry is
-appended first and the set-aside draft after it, so Up recalls the set-aside draft before that entry. Prompts the host
-holds or that are still on their way come first under Up because the history lists them after kept drafts.
+non-empty set-aside draft to the session's prompt history. `drafts::PromptDrafts` keeps that history, including drafts
+cleared with Ctrl+C and prompts handed back, alongside the outbox (R-A70GF) for the UI session. The draft keeps its
+intact completed command record and leaves out attachment chips, recordings and a lost slash-menu pick. On Ctrl+C over a
+non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside
+draft before that entry. Prompts the host holds or that are still on their way come first under Up because the history
+lists them after kept drafts.
 
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that

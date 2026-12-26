@@ -40,21 +40,23 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 ## Summary
 
 - R-CZFGC: The surface opens one direct-agent stream through the terminal set, driven like an attached terminal, parking
-  the set while submitted work or a note naming or counting prompts outside the editor remains (a closed run's note
-  until the user returns). An answer to a form (R-YC4WY) counts as submitted work until its outcome is known.
-- R-A70GF: Beyond R-PXT0D, nothing is resent: each prompt carries an ID, and only an answer or row naming it shows that
-  it arrived. It returns refused when the supervisor refuses it, or once it echoes or queues a later one of ours. On
-  reattach the snapshot settles it: put back (a cut-off retraction only if it never went), named beside a draft, or
-  uncertain after `/clear`; new runs and closed sessions drop it with a note naming the first and counting the rest. A
-  put-back note retires when the editor empties (no text or chips), when the closed status line replaces the editor, on
-  `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others, omitting Up while closed,
-  unless a closed run's dropped-prompt warning takes precedence). Refused setting changes, and setting changes leaving
-  chips, keep it, and setting changes leave all other notes intact (gaps in detail). A note that quotes a prompt gives
-  any count of others first and, while closed, offers neither Up nor re-attaching. No note says that a prompt that had
-  only files is in the history or that Up recalls it.
-- R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
-  protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. An
-  attach whose snapshot has not come within 60 s is a failed attempt, not a fault, and the stream reconnects.
+  the set while the attachment can settle submitted work or a note names or counts returned prompts outside the editor
+  (a closed run's note until the user returns). An answer to a form (R-YC4WY) counts until its outcome is known.
+- R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
+  refused or taken back. A take-back waits for its own answer. During a `/clear`, hold prompts for the new conversation.
+  Send only when live and able to send to that conversation, otherwise give them back as detailed below. On reattach,
+  settle by ID from the whole prompt record (table in detail). A prompt that never arrived goes back into an empty
+  editor of an open surface, otherwise to history. One that may have arrived goes to history as possibly delivered. One
+  note names the first and counts the others and the files to add again. A put-back note retires when the editor empties
+  (no text or chips), when the closed status line replaces the editor, on `/clear`, or when an edit or paste ends a walk
+  without chips (keep the count of the others). Refused setting changes and ones leaving chips keep it. Setting changes
+  leave every other note intact. Give any count of others before the quote. While closed offer neither Up nor
+  re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI
+  session (replay and editing gaps in detail).
+- R-48NJ4: An undecodable binary frame or a catch-up shape breach (one snapshot, then the complete prompt record before
+  any live event or replay marker) is a protocol fault the surface restarts on the terminal's fault ladder, ending on a
+  red "Agent stream error" band. If no snapshot arrives within 60 s the attempt fails and the stream reconnects. Quiet
+  after the snapshot is no fault, but the surface never goes live without the whole record.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
   enter the editor escaped. Table content escapes tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
@@ -114,22 +116,21 @@ so hidden shell tabs fit, and shares the session's tunnels with the tabs.
 
 The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
 available to settle submitted work for that session and run even after the pane unmounts it: the session pane parks the
-set, attached and not inert, while the surface holds a prompt on its way, a retraction not yet answered, an answer to a
-form on its way (R-YC4WY), a prompt waiting to be put back, or a note naming or counting a prompt the user has yet to
-deal with (R-A70GF, R-ATSYP). The history outlives the surface (R-F8PMQ), but the note stays with it. The pane drops the
-set once they settle and no such note is left. A note on a run that can take prompts stays until the user's next send,
-and parks the set on every switch until then. One on a run that takes none (ended, failed to set up, or lost its
-protocol session) cannot be cleared, since that run refuses every send: it keeps a set already parked until the user
-comes back, and does not park it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds
-submitted work"). Reopening reuses that owner, on the same attachment. A UI-session reset or displacement still retires
-it, as does the store showing the session gone, retired or in its recovery card (the agent's surface never attaches
-behind that card, R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole
-set, so whatever else the user started in it carries on out of view as it would on screen: its shell tabs stay attached,
-and a download, a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes
-rather than being cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34).
-A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is
-abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
-(R-2P4J5).
+set, attached and not inert, while it has an outbox entry this attachment can still settle, an answer to a form on its
+way (R-YC4WY), or a note naming or counting returned prompts outside the editor. The history and the outbox outlive the
+surface (R-F8PMQ, R-A70GF), so it can work out the note again. The pane drops the set once the work settles and no such
+note is left. Such a note on a run that can take prompts stays until the user's next send, and parks the set on every
+switch until then. One on a run that takes none (ended, failed to set up, or lost its protocol session) cannot be
+cleared, since that run refuses every send: it keeps a set already parked until the user comes back, and does not park
+it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening
+reuses that owner, on the same attachment. A UI-session reset or displacement still retires it, as does the store
+showing the session gone, retired or in its recovery card (the agent's surface never attaches behind that card,
+R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
+else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a download,
+a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes rather than being
+cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34). A mouse press
+still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on
+a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
@@ -145,7 +146,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_pending_retraction_keep
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_retires_a_parked_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_does,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_uncertain_send_before_clear_keeps_the_parked_surface,
@@ -155,55 +156,52 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 
 ### R-A70GF: A prompt is never resent
 
-Beyond R-PXT0D (input is never resent): a prompt is sent once, stamped for the attachment that was live, and shows as
-`sending…` until the supervisor answers: its `UserPrompt` (it went to the agent) or a live queue update listing it (the
-supervisor holds it, and it shows as queued until a later update leaves it out: it went to the agent, or it was taken
-back), or a refusal naming it (it was not taken). Several prompts can be on their way at once, and none holds up
-another. When the attachment ends first, a prompt's fate is unknown, and only the next attachment's snapshot can settle
-it: it was delivered if the snapshot's transcript has a prompt with its ID, held if the snapshot's queue does; the rest
-are unsent, and the surface puts the oldest of them back in an empty editor (no text, attachment chips, upload or
-history walk under way: chips alone are a draft it never overwrites) with its attachment chips, each under the name it
-showed when sent, its recordings (R-Q6JN1) and a note, or otherwise names it in the note, and keeps the others in the
-prompt history with a count in the note, so the user decides whether to send each again. A prompt that had files but no
-text has nothing for the history to recall (R-F8PMQ): a note still names or counts it and its files, but never says that
-it is in the history or that Up recalls it. The prompt history keeps text alone, so the note says how many attached
-files did not come back, except that a note quoting a prompt leaves that out on a closed surface, which takes no files
-(R-1S9PD). A note that quotes a prompt and counts others gives the count first, since the note is cut to two lines and a
-long prompt would hide it. In a narrow pane the words before the quote can then push the quote out of view, leaving it
-to the note's accessible name. On a closed surface no note offers Up or re-attaching. A retraction the reattach cut off
-is settled more strictly once the queue listed its prompt, since it may have gone to the agent since. It goes back to
-the editor (with the original chip names if Escape caught it on its way, otherwise the host file names) only when the
-snapshot shows the whole transcript of this conversation with no prompt of its ID there or in the queue. A prompt shown
-in either needs nothing. Any other is named, or, when the run is closed, named as dropped. A `/clear` from another
-viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a
-retraction then comes back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on
-its way when the supervisor echoes or queues a later one sent on the same attachment was refused, since the supervisor
-handles one attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is
-handed back the same way, with a note saying the host did not take it. This covers a refusal dropped past the backlog. A
-later prompt's refusal says nothing about an earlier one, which may have run, since a refusal can overtake that prompt's
-answer (R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note, which accounts for each
-that is not back in the editor, except when their own run closes, where the note speaks only for the prompts lost with
-it (below). A later refusal and the recovery note remain independently readable beside the editor even with the
-transcript scrolled away. After a dispatched `/clear` the transcript has been replaced, so a snapshot without a send
-that was still outstanding then doesn't show that it never went. When neither sent nor held in the snapshot, name it in
-the uncertainty note even for an empty editor and leave the draft alone.
+Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
+keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo or a queue listing changes
+how the prompt is drawn (R-F20D9). Neither proves that the host saved it. A saved notice for that ID lets the app drop
+its copy unless it asked for the prompt back. A refusal naming it gives it back at once. No answer to a later prompt
+settles an earlier one. A full refusal backlog ends the attachment (R-1RGP7).
 
-Prompts on their way belong to one run, the run the first snapshot the surface applies names. A replacement drops them
-with a warning, even if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is
-a replacement, since only a positive match shows a prompt would reach the run it was typed for. A prompt cut off by that
-reattach that the replacement's snapshot shows neither sent nor held never goes back to the editor, where the note would
-not say that a different run would take it. The note says that the agent restarted before confirming it, names the first
-such prompt and counts the others, and all of them go to the prompt history. One already handed back that is not in the
-editor yet is named first instead, as not sent, and the others are counted. One predating a dispatched `/clear` keeps
-its uncertainty note. Prompts on their way when the agent ends, fails to set up or loses its protocol session are
-likewise dropped, and so is one handed back that is not in the editor yet. The note names that one, or else the first on
-its way. When others on their way are dropped too, it counts them before the quote and says that all were lost. Their
-text goes neither to the editor nor to the prompt history. Prompts already back in the editor or the prompt history stay
-there, and this note leaves them out. A prompt cut off by a reattach is first settled against the snapshot, so one the
-snapshot shows delivered is neither named nor counted, and one it does not is dropped, not handed back. What the
-supervisor held is its to drop, each with a warning of its own
-(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and Restart names those the old run held in the new
-run's transcript, again after a `session/load` replay.
+A take-back keeps its own copy until confirmed, even if the original send was saved. Use the queue listing if the outbox
+no longer has the prompt. A queue update confirming the take-back gives it back only to a viewer that asked. An echo
+ends the request. If the connection breaks, the next attachment settles it by ID too (R-DBDAA).
+
+For a take-back from a queue listing the original acceptance count is unknown, so a missing ID means possible delivery.
+On each send remember the record's ID and how many prompts the supervisor had accepted at last report. At reattach wait
+for the entire record (R-48NJ4), even on a new run. A lower count after a rebuild counts as no new acceptances. All open
+prompts and the 64 most recently accepted settled ones are in the record (R-ACCKR), so only within that window of the
+same record does a missing ID rule out delivery.
+
+| What the record says about this ID              | What the app does                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| Waiting or sent, saved                          | Drop the copy. Show the prompt as it is, even if the user asked for it back.      |
+| Any state, unsaved                              | Keep the copy and wait. Show the text once under Up, by ID.                       |
+| Taken back, saved                               | Give it back if this app asked for it, otherwise drop the copy.                   |
+| Undelivered, saved                              | Give it back. On a closed surface keep its text in history.                       |
+| Uncertain, saved                                | Keep its text in history and say it may have been delivered.                      |
+| Missing, same record, at most 64 accepted since | Give it back.                                                                     |
+| Missing otherwise                               | Keep its text in history and say it may have been delivered.                      |
+| No further answer because the run closed        | Keep its text in history as possibly delivered and settle it by ID after Restart. |
+
+The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear waiting for the
+agent to name the new conversation. They show as `sending…`. Escape can take one back locally. A snapshot with a higher
+conversation number in the same run identifies the new conversation. Send the held prompts to it in order once the
+surface is live and no longer inert, even during setup. Give them back instead if the run closes, the run or
+conversation changes again, or another clear is already waiting for a conversation or starts before they go out. Prompts
+typed during that setup go straight to the host too. Keep them held on the same run and number while the clear still
+waits. Give them back in every other case, including a refused clear or one that ends without a new snapshot. A prompt
+the host has no room for comes back too.
+
+Giving prompts back puts the oldest into the open surface's empty editor, including its chips under the names they
+showed and its recordings (R-Q6JN1). A take-back from a queue listing has only the host file names. Never overwrite or
+join a draft, even chips alone, an upload or a history walk. Whatever cannot go into the editor goes into the session's
+prompt history as text alone (R-F8PMQ). A returned `/command` stays a prompt (R-51AQN).
+
+Work out one note from the entries, naming the first and counting the others and the files to add again, even when the
+prompts come back one at a time. A message with only files still counts, along with its files, but has no text for Up to
+recall. Give the count of others before the quote so a long prompt cannot hide it in the two lines shown. In a narrow
+pane the quote itself may then fit only in the accessible name. While closed, offer neither Up nor re-attaching. A later
+refusal and the note stay independently readable beside the editor even with the transcript scrolled away.
 
 The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
@@ -215,43 +213,35 @@ set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Do
 way do not hold the note. The note also retires when the closed status line replaces the editor (R-F20D9), even with a
 kept draft or visible chips. When that note also counted other prompts handed back, retiring it keeps that standalone
 count (and its lost-attachment count) rather than clearing the note. On a closed surface the standalone count omits the
-Up hint. A warning naming a prompt dropped because its run closed still takes precedence over that count. A Restart's
-note adds the count to its own.
+Up hint.
 
-A setting change such as `/model` or `/effort` sends no prompt and settles none, so if it is refused it leaves every
-note this rule describes in place, and if it is dispatched it leaves every note in place except a put-back note when the
-editor is left with neither text nor attachment chips (a put-back note with chips remaining, a prompt named beside a
-draft, a standalone count of other returned prompts in history, one named as uncertain at `/clear`, and the note about
-prompts dropped or replaced all stay).
+A setting change sends no prompt and settles none. A refusal leaves the note alone. Dispatching the change can retire a
+put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered prompt and a count
+of other returned prompts all stay.
 
-Each prompt carries an ID the app makes for it (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK), and only
-an answer or a row naming that ID shows that it arrived. A refusal names it too, and hands it back at once. Accepted
-gap: a refusal dropped past the attachment's backlog (R-1RGP7) leaves its prompt `sending…`, and an idle agent's
-activity line `Sending` (R-F20D9), until the supervisor echoes or queues a later prompt of the user's or the next
-reattach settles it. Escape's next press then goes to what else is shown, a pending change included (R-DBDAA). It holds
-up no later prompt and is never resent (R-PXT0D).
+Accepted gap: a `session/load` replay has no prompt IDs. A possibly delivered prompt that did arrive can then be under
+Up twice.
 
-Accepted gap: a prompt delivered while the app was away, whose row was since trimmed or wiped by another viewer's
-`/clear`, reads as unsent and is handed back like any other cut-off prompt, or, on a closed run, dropped and named as
-unsent or counted as lost.
-
-Accepted gap: a Restart can leave no row with the ID of a prompt the old run got. A `session/load` replay replaces the
-transcript with rows that have no IDs, and a Restart whose old host was gone carries no transcript (R-KTME5). A prompt
-cut off by that reconnect is then named as unconfirmed, or counted among those that came back, even if the old run got
-it.
+Accepted gap: closing the app or resetting the window's connection to the helm (R-KD04V) loses a prompt that the host
+has not saved.
 
 Accepted gap: outside a history walk, replacing the entire put-back prompt's text with non-empty text in one edit or
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,
+test:tests/clear_hold.rs::a_clear_without_a_new_conversation_on_this_run_returns_the_message,
+test:tests/clear_hold.rs::a_refused_or_failed_clear_returns_the_message_and_allows_another_send,
+test:tests/clear_hold.rs::giving_up_or_losing_the_clear_returns_even_a_late_message,
+test:tests/clear_hold.rs::messages_held_for_clear_use_only_the_room_left_in_the_new_queue,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
 test:tests.rs::retracted_recording_follows_the_escaped_command_name,
-test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator,
-test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,
-test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
-test:tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
-test:tests.rs::a_dropped_refusal_holds_no_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::a_replacement_run_keeps_unconfirmed_prompts_beside_a_draft,
+test:tests.rs::a_replacement_run_puts_back_a_prompt_its_record_rules_out,
+test:tests.rs::a_replacement_run_keeps_a_prompt_still_waiting_to_be_put_back,
+test:tests.rs::a_later_queue_listing_does_not_refuse_an_earlier_prompt,
+test:tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::refusals_arriving_one_by_one_are_all_accounted_for,
 test:tests.rs::a_note_offers_up_only_for_the_messages_that_had_text,
 test:tests.rs::a_later_prompts_refusal_leaves_an_earlier_one_sending,
@@ -259,14 +249,14 @@ test:tests.rs::a_refusal_names_the_right_one_of_two_identical_prompts,
 test:tests.rs::another_windows_identical_prompt_settles_nothing,
 test:tests.rs::a_lost_prompt_matching_earlier_history_comes_back, test:tests.rs::a_cut_off_retraction_settles_by_id,
 test:tests.rs::a_replacement_run_accounts_for_each_cut_off_prompt_by_id,
-test:tests.rs::only_lost_output_ends_sending_for_an_unsettled_prompt,
+test:tests.rs::no_notice_ends_sending_for_an_unsettled_prompt,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
 test:tests.rs::a_cut_off_retraction_and_prompt_come_back_under_one_note,
 test:tests.rs::a_closed_replacement_names_the_prompt_the_restart_left_unsent,
 test:tests.rs::an_unknown_run_is_never_taken_for_the_queues_run,
 test:tests.rs::a_reattach_to_the_same_run_settles_prompts_the_host_holds,
 test:tests.rs::a_send_before_clear_that_a_reconnect_finds_held_is_settled,
-test:tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
+test:tests.rs::a_missing_send_before_clear_comes_back_from_a_recent_record,
 test:tests.rs::a_prompt_delivered_while_away_is_not_put_back,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued,
 test:tests.rs::held_prompts_leave_the_pane_when_the_session_is_lost,
@@ -274,14 +264,14 @@ test:transcript.rs::held_prompts_leave_when_the_run_fails_or_loses_its_session,
 test:tests.rs::a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone,
 test:tests.rs::the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_change,
 test:tests.rs::a_setting_change_keeps_the_note_about_a_send_before_clear,
-test:tests.rs::the_agent_ending_drops_the_queue_and_counts_the_lost_prompts,
-test:tests.rs::the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history,
+test:tests.rs::the_agent_ending_keeps_unconfirmed_prompts_and_counts_them,
+test:tests.rs::the_count_on_exit_includes_prompts_already_in_history,
 test:tests.rs::a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor,
 test:tests.rs::every_note_shows_its_count_however_long_the_quoted_prompt_is,
 test:tests.rs::a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late,
-test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
-test:tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,
-test:tests.rs::a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_back,
+test:tests.rs::a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts,
+test:tests.rs::a_closed_reattach_keeps_a_prompt_on_its_way_in_history,
+test:tests.rs::a_connection_lost_before_the_next_draw_keeps_the_prompt_waiting_to_be_put_back,
 test:tests.rs::a_ready_reattach_settles_prompts_on_their_way_once_its_replay_ends,
 test:tests.rs::a_queue_update_listing_a_prompt_settles_its_sending_row,
 test:tests.rs::an_older_held_prompts_dispatch_does_not_settle_a_newer_send_with_its_text,
@@ -290,14 +280,14 @@ test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
 test:tests.rs::a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed,
 test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one,
 test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one,
-test:tests.rs::a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one,
+test:tests.rs::a_restart_hands_back_the_matching_file_by_prompt_id,
 test:tests.rs::the_editors_refusals_show_beside_the_note_about_a_prompt_put_back,
 test:tests.rs::emptying_the_editor_retires_the_note_that_a_prompt_is_back_in_it,
 test:tests.rs::the_note_over_a_put_back_prompt_goes_with_its_last_chip,
 test:tests.rs::an_exit_retires_the_put_back_note_and_keeps_the_draft,
 test:tests.rs::a_failed_setup_retires_the_put_back_note_even_with_a_chip,
 test:tests.rs::a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends,
-test:tests.rs::a_new_dropped_prompt_warning_takes_precedence_over_the_history_count,
+test:tests.rs::an_exit_counts_unconfirmed_and_refused_prompts_together,
 test:tests.rs::clear_retires_the_note_that_a_prompt_is_back_in_the_editor,
 test:tests.rs::clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back,
 test:tests.rs::emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history,
@@ -321,17 +311,20 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_rea
 
 ### R-48NJ4: The catch-up's shape is enforced
 
-Beyond R-6A50T (an attach's catch-up is one snapshot, then events): an undecodable binary frame reported by the helm
-client, an event before the attachment's snapshot, a second snapshot, or the end-of-replay marker before the snapshot is
-a protocol fault, handled as a terminal handles one (R-13JEK, R-MGAHC): the surface closes the stream and restarts it on
+Beyond R-6A50T, each attachment starts with one snapshot followed by the prompt record, through the message marked
+`last`. An undecodable binary frame, a second snapshot, any message before the snapshot, or a live event or
+end-of-replay marker before the complete record is a protocol fault (R-13JEK, R-MGAHC). The surface restarts on
 R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream error" band with
 Reconnect at the seventh fault in a row. A snapshot that does not come is not a fault. The stream waits up to 60 s for
 an attach's first message, longer than a terminal's 30 s, because that message is the whole snapshot: up to about 1 MiB,
 which takes about 10 s at the 110 KB/s R-1ARWD gives for a slow ssh link. With none by then the attempt failed, and the
-stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Once the snapshot has come, a catch-up that goes
-quiet for 5 s before its end marker is not a fault either: the surface goes live without the marker.
+stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). After the snapshot and record, 5 s of quiet
+(`ReplayIdle`) lets the surface go live without the end marker. The record itself can take longer than that on the same
+slow link. Quiet before its last message is no fault either. The surface then goes live when that message arrives.
 
 enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream,
+test:tests.rs::replay_idle_still_waits_for_the_whole_prompt_record,
+test:tests.rs::neither_live_events_nor_replay_complete_can_overtake_the_prompt_record,
 test:tests.rs::a_second_snapshot_restarts_the_stream,
 test:tests.rs::an_end_marker_before_the_snapshot_restarts_the_stream,
 test:tests.rs::undecodable_messages_on_live_attachments_end_in_the_red_band,
@@ -593,8 +586,8 @@ Clicking `… N more lines` shows the whole retained body, including paths, outp
 (R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
-the file name from the last component of its host path in every state, since the name its chip showed doesn't survive a
-reattach (R-A70GF).
+the file name from the last component of its host path in every state. Only a local copy keeps the original chip name
+(R-A70GF).
 
 At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
 Allow for chips, warnings, uploads, the voice dictation status, the prompt strip and the slash menu. Shrink the
@@ -603,8 +596,8 @@ they scroll separately (R-7Q1B1).
 
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
-its way shows `sending…` until its echo, the queue update that lists it, its refusal, or a new snapshot settles it
-(R-A70GF); the prompt strip counts the queued ones.
+its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
+settlement on reattach (R-A70GF). The prompt strip counts the queued ones.
 
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch
@@ -620,8 +613,8 @@ for any agent.
 
 Once the user has asked to stop the open turn, or a prompt whose turn is about to start, show `Stopping`, ahead of the
 agent's start, of any request or form and of the operation (R-P2FZ3). A prompt that will only wait in the queue is no
-work to stop, so a stop that names one changes nothing on the line, and neither does one that names an unsettled prompt
-sent before lost output. When the open turn has run for ten seconds since the first press that asked to stop it or the
+work to stop, so a stop that names one changes nothing on the line. A gap in agent output doesn't settle a stop aimed at
+a prompt still on its way. When the open turn has run for ten seconds since the first press that asked to stop it or the
 prompt that started it, show `Still running · Restart ends it`, or `Still running · Stop ends it` where Restart isn't
 offered (R-3XDE5). The turn's time comes last: `◆ Still running · Restart ends it · 1m 42s`. Go by the press, not by
 whether the stop was sent or taken, since a stop that the agent never gets is what the user has to hear about. Forget it
@@ -673,10 +666,8 @@ politely when it comes or changes, without the turn's number or the times (R-R6T
 are not announced, since they would talk over the transcript.
 
 With no turn and no waiting request or form, show `Sending` while a prompt sent on this attachment is on its way to the
-agent rather than its queue, or a prompt's echo has arrived without its turn. Go by the queue the supervisor last
-reported, not the guess made at the send, since a refused prompt still unsettled spoils that guess for the next. A
-refusal of that prompt ends it, and so does an `OutputLost` notice for the unsettled prompts sent before it. A later
-echo shows the agent did get one of them, so `Sending` returns with it.
+agent rather than its queue, or a prompt's echo has arrived without its turn. Go by the outbox for sends on this
+attachment that have neither queued nor been refused or settled. Lost output alone says nothing about any such send.
 
 With none of these, show a change that the supervisor reports as pending (R-ZE9PQ) once this view has known of it for a
 second: `Waiting for the agent to confirm a setting`, or `Starting a new conversation` for a `/clear`. If that `/clear`
@@ -817,9 +808,8 @@ test:tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
 test:tests.rs::a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts,
 test:tests.rs::a_prompt_sent_mid_turn_hands_over_without_standing_still,
 test:tests.rs::another_viewers_prompt_reads_sending_from_its_echo,
-test:tests.rs::only_lost_output_ends_sending_for_an_unsettled_prompt,
-test:tests.rs::a_refused_prompt_comes_back_at_once, test:tests.rs::motion_returns_after_lost_output,
-test:tests.rs::a_prompt_the_host_queues_after_clear_stops_reading_sending,
+test:tests.rs::no_notice_ends_sending_for_an_unsettled_prompt, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::motion_continues_after_lost_output, test:tests.rs::a_prompt_the_host_queues_stops_reading_sending,
 test:tests.rs::reduced_motion_and_an_inactive_window_stand_still_while_the_clock_counts,
 test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row,
 test:transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
@@ -851,7 +841,7 @@ test:tests.rs::prompts_typed_while_the_agent_starts_go_to_the_host_at_once,
 test:tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
 test:tests.rs::a_loads_replay_leaves_the_activity_line_ready,
 test:tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
-test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
+test:tests.rs::a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts,
 test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
-test:tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,
+test:tests.rs::a_closed_reattach_keeps_a_prompt_on_its_way_in_history,
 test:transcript.rs::startup_notices_hide_per_run_and_once_the_agent_is_ready, review

@@ -9,7 +9,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES as MAX_QUEUED_PROMPT_BYTES,
+    self as wire, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES as MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS as MAX_QUEUED_PROMPTS, DirectAgentOutput, PromptRecording,
     queued_prompt_bytes,
 };
@@ -339,6 +339,78 @@ impl UndeliveredList {
             .map_err(|error| format!("an undelivered prompt: {error}"))?;
         }
         Ok(())
+    }
+}
+
+// ---- What a viewer sees -----------------------------------------------------
+
+/// Checkpoint types are frozen. Map them explicitly so a wire change
+/// cannot change what a later supervisor reads from a running agent.
+impl From<&PromptEntry> for wire::PromptEntry {
+    fn from(entry: &PromptEntry) -> Self {
+        Self {
+            prompt_id: entry.prompt_id.clone(),
+            state: match entry.state {
+                PromptState::Waiting => wire::PromptState::Waiting,
+                PromptState::Sent => wire::PromptState::Sent,
+                PromptState::TakenBack => wire::PromptState::TakenBack,
+                PromptState::Undelivered => wire::PromptState::Undelivered,
+                PromptState::Uncertain => wire::PromptState::Uncertain,
+            },
+            read: entry.read,
+            saved: entry.saved,
+        }
+    }
+}
+
+impl From<&Undelivered> for wire::Undelivered {
+    fn from(entry: &Undelivered) -> Self {
+        Self {
+            prompt_id: entry.prompt_id.clone(),
+            text: entry.text.clone(),
+            attachments: entry.attachments.clone(),
+            missing_files: entry.missing_files,
+            uncertain: entry.uncertain,
+            after: match &entry.after {
+                After::First => wire::After::First,
+                After::LastWithoutId => wire::After::LastWithoutId,
+                After::Prompt(id) => wire::After::Prompt(id.clone()),
+            },
+        }
+    }
+}
+
+impl PromptRecord {
+    /// Take these parts with the snapshot, even for an empty record.
+    /// The viewer can conclude an ID is missing only after the last one.
+    pub(crate) fn messages(
+        &self,
+        list: &UndeliveredList,
+    ) -> Result<Vec<DirectAgentOutput>, wire::DirectAgentError> {
+        wire::prompt_messages(
+            &self.ledger,
+            self.accepted,
+            self.entries.iter().map(Into::into).collect(),
+            list.0.iter().map(Into::into).collect(),
+        )
+    }
+
+    /// Take this from the checkpoint being sent. The live record can
+    /// already contain a later send or take-back by the time the host
+    /// replies. A take-back has its own saved signal (QueueUpdated).
+    /// A terminal loss has no text here to acknowledge. A viewer that
+    /// still holds the only copy needs to keep it when the run ends.
+    pub(crate) fn acknowledgement(&self) -> Option<DirectAgentOutput> {
+        let prompt_ids: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|p| !p.saved && matches!(p.state, PromptState::Waiting | PromptState::Sent))
+            .map(|p| p.prompt_id.clone())
+            .collect();
+        (!prompt_ids.is_empty()).then_some(DirectAgentOutput::PromptsSaved {
+            prompt_ids,
+            accepted: self.accepted,
+        })
     }
 }
 

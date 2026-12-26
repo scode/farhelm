@@ -40,9 +40,10 @@ use crate::direct_viewer::{DirectViewer, flatten};
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, IfWaiting, NoticeKind, PermissionOutcome, PromptRecording,
-    QuestionAction, QuestionAnswer, QuestionFieldKind, QuestionOutcome, QuestionRequest,
-    QuestionValue, QueuedPrompt, StopReason, StopTarget, ToolKind, ToolOutcome,
+    DirectAgentInput, DirectAgentOutput, DirectAgentSnapshot, IfWaiting, NoticeKind,
+    PermissionOutcome, PromptEntry, PromptRecording, PromptState, QuestionAction, QuestionAnswer,
+    QuestionFieldKind, QuestionOutcome, QuestionRequest, QuestionValue, QueuedPrompt, StopReason,
+    StopTarget, ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -313,39 +314,54 @@ impl DirectViewer {
         }
     }
 
+    /// Every attach starts with the snapshot, even when the transcript is empty.
+    fn snapshot_at_attach(&self, channel: u32) -> &DirectAgentSnapshot {
+        match self.on(channel).first() {
+            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot,
+            other => panic!("an attach starts with a snapshot, not {other:?}"),
+        }
+    }
+
+    /// This fixture's small record fits in one message. It must follow the
+    /// snapshot before ReplayComplete, even if there are no live events.
+    fn record_at_attach(&self, channel: u32) -> (String, u64, Vec<PromptEntry>) {
+        let replay = &self.on(channel)[..self.replayed[&channel]];
+        match replay {
+            [
+                DirectAgentOutput::Snapshot(_),
+                DirectAgentOutput::Prompts {
+                    ledger,
+                    accepted,
+                    record,
+                    last: true,
+                    ..
+                },
+            ] => (ledger.clone(), *accepted, record.clone()),
+            other => panic!("expected a snapshot and a complete prompt record, got {other:?}"),
+        }
+    }
+
     /// The pending permission requests in `channel`'s catch-up snapshot.
     fn pending_at_attach(
         &self,
         channel: u32,
     ) -> Vec<farhelm_proto::direct_agent::PermissionRequest> {
-        match self.on(channel).first() {
-            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_permissions.clone(),
-            other => panic!("an attach starts with a snapshot, not {other:?}"),
-        }
+        self.snapshot_at_attach(channel).pending_permissions.clone()
     }
 
     /// The forms waiting in `channel`'s catch-up snapshot.
     fn forms_at_attach(&self, channel: u32) -> Vec<QuestionRequest> {
-        match self.on(channel).first() {
-            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_questions.clone(),
-            other => panic!("an attach starts with a snapshot, not {other:?}"),
-        }
+        self.snapshot_at_attach(channel).pending_questions.clone()
     }
 
     /// The prompts the supervisor held as of `channel`'s catch-up snapshot.
     fn queue_at_attach(&self, channel: u32) -> Vec<QueuedPrompt> {
-        match self.on(channel).first() {
-            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.queued_prompts.clone(),
-            other => panic!("an attach starts with a snapshot, not {other:?}"),
-        }
+        self.snapshot_at_attach(channel).queued_prompts.clone()
     }
 
     /// The run `channel`'s catch-up snapshot names.
     fn run_at_attach(&self, channel: u32) -> FailedRun {
-        match self.on(channel).first() {
-            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.run,
-            other => panic!("an attach starts with a snapshot, not {other:?}"),
-        }
+        self.snapshot_at_attach(channel).run
     }
 }
 
@@ -405,7 +421,8 @@ fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
 /// Why: this is the path every direct agent session takes, and the one place
 /// the create, the launch chain, the runtime and the stream are exercised
 /// together over the real wire. The second prompt starts after replay, so
-/// the supervisor must date its reply and both ends of the scripted edit.
+/// the supervisor must acknowledge the saved prompt by ID on the live
+/// stream and date its reply and both ends of the scripted edit.
 #[farhelm_testtrace::test]
 async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents() {
     let h = direct_harness().await;
@@ -445,6 +462,16 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
         })
         .await;
     let live = &viewer.on(2)[viewer.replayed[&2]..];
+    // The write-ahead checkpoint already holds this prompt by the time
+    // the fake agent can answer it. The launch accounts for the first one.
+    assert!(
+        live.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::PromptsSaved { prompt_ids, accepted: 2 }
+                if prompt_ids.as_slice() == ["prompt-1"]
+        )),
+        "{live:?}"
+    );
     assert!(
         live.iter().any(|event| matches!(
             event,
@@ -547,9 +574,9 @@ fn config_values_sent(fake: &FakeAcp, config_id: &str) -> Vec<String> {
 /// `initialize` and the initial prompt not sent again; Guarded is applied
 /// again and the model the user had picked is set on the new conversation;
 /// the viewer attached before is ended, and a viewer attaching afterwards
-/// sees none of the old conversation; the session lists Idle; the next
-/// prompt goes to the new conversation, and it is the one the session
-/// captured, so a Restart resumes it.
+/// sees the next conversation number and none of the old transcript.
+/// The session lists Idle. The next prompt goes to the new conversation,
+/// and a Restart resumes it.
 ///
 /// Why: this is `/clear` over the real wire: the viewer's input, the
 /// runtime's reset of transcript and viewers, the driver's setup of the new
@@ -594,6 +621,9 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
         .await;
     let mut fresh = DirectViewer::connect(&h.sup).await;
     fresh.attach(&session.id, 3).await;
+    assert_eq!(viewer.snapshot_at_attach(2).conversation, 0);
+    assert_eq!(fresh.run_at_attach(3), viewer.run_at_attach(2));
+    assert_eq!(fresh.snapshot_at_attach(3).conversation, 1);
     // The new conversation starts on the agent's default model; the clear
     // sets the one picked before once the agent has named it.
     fresh
@@ -1589,8 +1619,9 @@ async fn answer(
 /// Spec (R-ATSYP, R-ACCKR, R-ZE9PQ): prompts the supervisor
 /// queues outlive the viewer that sent them and the supervisor itself. A
 /// viewer that attaches after the sender went away gets the same queue in
-/// its snapshot. After a supervisor restart the queue is
-/// restored from the agent host's checkpoint with the same texts,
+/// its snapshot. The prompt record also tells it which prompt the sender
+/// took back. A supervisor restart restores both from the agent host's
+/// checkpoint. The queue keeps the same texts,
 /// attachments and prompt IDs (R-QEZRK) in the same order. Once the question
 /// holding the queue is answered, the agent receives the prompts in the
 /// order they were sent, the attached file with its prompt, and never the
@@ -1699,6 +1730,20 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         saved,
         "a viewer attaching after the sender left gets the same queue"
     );
+    let (ledger, accepted, record) = again.record_at_attach(3);
+    assert_eq!(accepted, 5, "the launch and four queued prompts");
+    assert_eq!(record.len(), 5, "{record:?}");
+    assert_eq!(record[0].state, PromptState::Sent);
+    assert!(record.iter().all(|entry| entry.saved), "{record:?}");
+    for (entry, prompt) in record[1..].iter().zip(&held) {
+        assert_eq!(entry.prompt_id, prompt.prompt_id);
+        let expected = if prompt.prompt_id == newest.prompt_id {
+            PromptState::TakenBack
+        } else {
+            PromptState::Waiting
+        };
+        assert_eq!(entry.state, expected, "{entry:?}");
+    }
     drop(again);
 
     let h = restart(h).await;
@@ -1706,6 +1751,11 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let mut restored = DirectViewer::connect(&h.sup).await;
     restored.attach(&session.id, 4).await;
     let after_restart = restored.queue_at_attach(4);
+    assert_eq!(
+        restored.record_at_attach(4),
+        (ledger, accepted, record),
+        "a reconnect settles the same prompt IDs after a supervisor restart"
+    );
     assert_eq!(
         after_restart, saved,
         "the restored queue keeps the same IDs, contents and order"
@@ -2853,16 +2903,10 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
 /// name the same run as the first; after a Restart the snapshot names a
 /// different one, though its transcript still carries the earlier run's.
 ///
-/// Why: the desktop app binds each prompt it sent and has not yet seen
-/// settled to the run it was typed for. The run in the snapshot is the
-/// only thing that tells it an ordinary reconnect (settle the prompts
-/// against the snapshot, offering an unsent one back to the user) from a
-/// replacement (drop them with a warning, offer nothing to send into the
-/// new run). The transcript cannot: a carried transcript, a load replay or
-/// a trim can each hide the Restart separator. An identity that changed on
-/// a supervisor restart would drop prompts for no reason, and one that
-/// stayed the same across Restart would invite resending them into the new
-/// run.
+/// A message the app holds during `/clear` can go to a later conversation
+/// only in the same run. A Restart can carry the old transcript and reuse
+/// a conversation number, so the app needs the run ID to tell it apart
+/// from a reconnect.
 #[farhelm_testtrace::test]
 async fn a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart() {
     let h = direct_harness().await;

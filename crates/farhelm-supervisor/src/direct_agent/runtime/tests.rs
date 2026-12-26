@@ -4485,7 +4485,7 @@ fn context_reaches_viewers_without_disturbing_a_wait() {
     queue_behind_question(&mut core);
     let status = core.status();
     let handle = serving(core);
-    let (snapshot, mut live, _) = handle.attach().expect("attached");
+    let (snapshot, mut live, _, _) = handle.attach().expect("attached");
     let DirectAgentOutput::Snapshot(mut expected) = snapshot else {
         panic!("snapshot")
     };
@@ -4497,7 +4497,7 @@ fn context_reaches_viewers_without_disturbing_a_wait() {
     });
     publish(&handle);
     expected.meta.context = ContextUsage::new(42, 100);
-    let (after, _, _) = handle.attach().expect("second viewer");
+    let (after, _, _, _) = handle.attach().expect("second viewer");
     let batch = live.try_recv().expect("live metadata");
     assert_eq!(
         &batch[..],
@@ -4571,7 +4571,7 @@ fn context_never_replaces_a_larger_command_list_with_a_cut_one() {
         matches!(&core.take_fresh()[..], [DirectAgentOutput::SessionMetaUpdated(meta)] if meta.commands.is_empty())
     );
     let handle = serving(core);
-    let (before, mut viewer, _) = handle.attach().expect("attached");
+    let (before, mut viewer, _, _) = handle.attach().expect("attached");
     assert!(
         matches!(&before, DirectAgentOutput::Snapshot(state) if state.meta.commands.len() == 64)
     );
@@ -5005,7 +5005,7 @@ fn an_attach_waits_for_a_retraction_to_be_saved() {
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
-    let (snapshot, _, _) = handle.attach().expect("saved");
+    let (snapshot, _, _, _) = handle.attach().expect("saved");
     let DirectAgentOutput::Snapshot(snapshot) = snapshot else {
         panic!("expected a snapshot");
     };
@@ -5136,17 +5136,11 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     assert!(core.take_fresh().is_empty());
 }
 
-/// Why: R-650Q4. A retraction lost with the connection before a checkpoint
-/// held it was never shown (the runtime held it back), but the core rebuilt
-/// from the stored checkpoint holds the prompt again and may send it: the
-/// user, who asked for it back, must be told.
-///
-/// Specified: a core rebuilt from a checkpoint taken before a retraction,
-/// replacing the core that took it, still lists the prompt and gets one
-/// warning that prompts taken back from the queue may still be sent; one
-/// rebuilt from a checkpoint taken after it, once accepted, gets none.
+/// The user can try again if the host never saved a take-back. The
+/// record and queue must agree on the same prompt ID on either side
+/// of that checkpoint, without a speculative recovery warning.
 #[test]
-fn a_replacement_warns_about_an_unsaved_retraction() {
+fn an_unsaved_take_back_can_be_tried_again() {
     let mut core = idle_with_history();
     queue_behind_question(&mut core);
     let id = oldest_held_id(&core);
@@ -5156,19 +5150,17 @@ fn a_replacement_warns_about_an_unsaved_retraction() {
     core.recorded_through(mark);
     assert_eq!(snapshot_queue(&before), ["held"]);
     before.warn_about_lost_input(&core);
-    let notices = warnings(&before.take_fresh());
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(
-        notices[0].contains("taken back from the queue may still be sent"),
-        "{}",
-        notices[0]
-    );
+    assert!(before.take_fresh().is_empty());
+    assert_eq!(before.record.get(&id).unwrap().state, PromptState::Waiting);
+    before.on_input(take_back(&id), 9).unwrap();
+    assert!(snapshot_queue(&before).is_empty());
 
     let mut after = from_checkpoint(core.checkpoint_body(), core.offset());
     core.recorded_through(core.input_mark());
     after.warn_about_lost_input(&core);
     assert!(after.take_fresh().is_empty());
     assert!(snapshot_queue(&after).is_empty());
+    assert_eq!(after.record.get(&id).unwrap().state, PromptState::TakenBack);
 }
 
 /// A removal has no agent input to replay. Its checkpoint can have the
@@ -5206,8 +5198,7 @@ fn replacement_after_retractions(old: &Core, body: CheckpointV1Out, offset: u64)
 ///
 /// In the desktop order each removal reaches the viewer as soon as it
 /// sticks. Losing the connection after only the first was saved brings
-/// back the older prompt with one warning. Saving both leaves an empty
-/// queue and no warning.
+/// back the older prompt. Saving both leaves an empty queue.
 #[test]
 fn two_retractions_survive_only_as_far_as_the_accepted_checkpoint() {
     two_retractions_across_a_disconnect(false);
@@ -5215,7 +5206,7 @@ fn two_retractions_survive_only_as_far_as_the_accepted_checkpoint() {
 
 /// An older acknowledgement must leave a later removal unsaved (R-05KGH).
 /// In this synthetic order the core must hold both updates and then
-/// publish them in order, with the same recovery and warnings as when
+/// publish them in order, with the same recovery as when
 /// each removal was acknowledged in turn.
 #[test]
 fn a_late_checkpoint_acknowledgement_cannot_publish_a_second_retraction() {
@@ -5310,14 +5301,14 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
     );
     let mut partial = replacement_after_retractions(core, first, offset);
     assert_eq!(snapshot_queue(&partial), ["held"]);
-    let events = partial.take_fresh();
-    let notices = warnings(&events);
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(notices.len(), 1, "{events:?}");
-    assert!(
-        notices[0].contains("taken back from the queue may still be sent")
-            && notices[0].contains("Check the current queue"),
-        "{notices:?}"
+    assert!(partial.take_fresh().is_empty());
+    assert_eq!(
+        partial.record.get(&older.prompt_id).unwrap().state,
+        PromptState::Waiting
+    );
+    assert_eq!(
+        partial.record.get(&newer.prompt_id).unwrap().state,
+        PromptState::TakenBack
     );
 
     let (second, offset, mark) = retraction_checkpoint(core);
@@ -5653,14 +5644,11 @@ fn a_lost_clear_is_not_offered_for_a_blind_retry() {
     assert!(!notices[0].contains("again if the agent"));
 }
 
-/// The stored queue can still hold a prompt the user took back while a
-/// `/clear` was under way. When replay answers the clear, it releases that
-/// prompt and can replace the only transcript carrying the warning before
-/// anyone sees it. The replacement snapshot must warn too (R-650Q4). An
-/// unrelated later opening gets no such warning, even when replay refused
-/// the first clear.
+/// A prompt another agent queued while a clear was opening can go
+/// out on replay if its take-back wasn't saved. The fresh record must
+/// show that prompt sent whichever conversation the clear leaves.
 #[test]
-fn a_replayed_opening_keeps_the_lost_retraction_warning() {
+fn replay_can_release_a_prompt_before_a_take_back_is_saved() {
     for opens in [true, false] {
         let mut core = idle_with_history();
         core.on_input(DirectAgentInput::NewConversation, 5)
@@ -5709,37 +5697,17 @@ fn a_replayed_opening_keeps_the_lost_retraction_warning() {
         assert!(transcript.iter().any(|event| matches!(
             event, DirectAgentOutput::UserPrompt { text, .. } if text == "held"
         )));
-        let notices = warnings(&transcript);
-        assert_eq!(
-            notices
+        assert_eq!(restored.record.get(&id).unwrap().state, PromptState::Sent);
+        assert!(
+            !warnings(&transcript)
                 .iter()
-                .filter(|notice| notice.contains("may still be sent")
-                    && notice.contains("Check the current queue"))
-                .count(),
-            1,
-            "{notices:?}"
+                .any(|text| text.contains("taken back"))
         );
-
-        stdout(
-            &mut restored,
-            b"{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"stopReason\":\"end_turn\"}}\n",
-            9,
-        );
-        restored
-            .on_input(DirectAgentInput::NewConversation, 10)
-            .expect("unrelated clear");
-        stdout(
-            &mut restored,
-            b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"sessionId\":\"s3\"}}\n",
-            11,
-        );
-        assert_eq!(saved_conversation(&mut restored).as_deref(), Some("s3"));
-        assert!(warnings(&transcript_of(&restored.snapshot())).is_empty());
     }
 }
 
-/// Why: a prompt sent while a `/clear` is opening waits at the agent, and a
-/// viewer was shown it there. If the connection to the host drops before a
+/// A prompt another agent sent while a clear was opening may already
+/// have been shown to viewers. If the connection to the host drops before a
 /// checkpoint holding it sticks, the core rebuilt from the stored one never
 /// had it, and the replacement warns that it may not have been delivered
 /// (R-650Q4). That warning goes into the restored transcript, so when the
@@ -6249,6 +6217,231 @@ pub(crate) fn assert_waiting_for_clear(handle: &DirectAgentHandle) {
     });
 }
 
+/// A checkpoint reply can arrive after another input was accepted.
+/// Telling the viewer that the newer prompt was saved would let it drop
+/// its only copy. Losing the reply must still leave the saved evidence
+/// on the next attachment.
+#[test]
+fn a_saved_notice_covers_only_its_checkpoint() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    core.on_viewer_input(identified("first"), 4).unwrap();
+    let mark = core.input_mark();
+    let body = core.checkpoint_body();
+    let saved = body.runtime.record.acknowledgement();
+    core.on_viewer_input(identified("later"), 5).unwrap();
+    let handle = serving(core);
+    let (_, mut events, _, before) = handle.attach().unwrap();
+    assert!(
+        matches!(&before[..], [DirectAgentOutput::Prompts {record, accepted:2, last:true,..}]
+        if record.len() == 2 && record.iter().all(|p| !p.saved))
+    );
+
+    // The same checkpoint, read back without hearing the host's reply.
+    let restored = from_checkpoint(body, with_core(&handle, |c| c.offset()));
+    let (_, _, _, adopted) = serving(restored).attach().unwrap();
+    assert!(
+        matches!(&adopted[..], [DirectAgentOutput::Prompts {record, accepted:1, last:true,..}]
+        if record.len() == 1 && record[0].prompt_id == "first" && record[0].saved)
+    );
+
+    with_core(&handle, |core| core.checkpoint_accepted(mark, saved));
+    let (snapshot, _, _, after) = handle.attach().unwrap();
+    assert!(
+        matches!(&after[..], [DirectAgentOutput::Prompts {record, accepted:2, last:true,..}]
+        if record[0].saved && !record[1].saved)
+    );
+    assert!(
+        matches!(&drain(&mut events)[..], [DirectAgentOutput::PromptsSaved {prompt_ids, accepted:1}]
+        if prompt_ids.as_slice() == ["first"])
+    );
+    assert!(!transcript_of(&snapshot).iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::PromptsSaved { .. } | DirectAgentOutput::Prompts { .. }
+    )));
+    with_core(&handle, |core| {
+        assert!(matches!(core.record.acknowledgement(),
+            Some(DirectAgentOutput::PromptsSaved {prompt_ids, accepted:2}) if prompt_ids == ["later"]));
+    });
+}
+
+/// Even with a full transcript and a migrated record, the viewer gets
+/// every ID and the whole separate list. Shrinking either to fit beside
+/// the snapshot could turn a delivered prompt into an apparent refusal.
+#[test]
+fn the_prompt_record_follows_a_full_snapshot() {
+    use crate::direct_agent::prompts::{After, MAX_MIGRATED_OPEN, Undelivered};
+    use farhelm_proto::direct_agent::{
+        DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PROMPT_RECORD,
+    };
+    let mut core = core();
+    for i in 0..400 {
+        core.transcript.push(DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: format!("{i} {}", "x".repeat(8192)),
+        });
+    }
+    for i in 0..MAX_MIGRATED_OPEN {
+        let id = core.record.legacy_id(i);
+        core.record.accept(id.clone(), 0);
+        if i < MAX_INTENTS {
+            core.record.change(&id, PromptState::Sent, 0);
+        }
+    }
+    for i in 0..64 {
+        let id = format!("settled-{i}");
+        core.record.accept(id.clone(), 0);
+        core.record.change(&id, PromptState::TakenBack, 0);
+    }
+    core.record.recorded_through(1);
+    core.record.validate().unwrap();
+    for i in 0..128 {
+        core.undelivered.0.push(Undelivered {
+            prompt_id: format!("lost-{i}"),
+            missing_files: 0,
+            text: Some("x".repeat(8000)),
+            attachments: vec![],
+            uncertain: false,
+            after: After::First,
+        });
+    }
+    core.undelivered.validate().unwrap();
+    let (snapshot, _, _, parts) = serving(core).attach().unwrap();
+    assert!(snapshot.encode().unwrap().len() > DIRECT_AGENT_MAX_OUTPUT_MESSAGE * 9 / 10);
+    assert!(parts.len() > 1);
+    let mut totals = (0, 0);
+    for (i, part) in parts.iter().enumerate() {
+        assert!(part.encode().unwrap().len() <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
+        let DirectAgentOutput::Prompts {
+            record,
+            undelivered,
+            last,
+            accepted,
+            ..
+        } = part
+        else {
+            panic!("expected a prompt record")
+        };
+        assert_eq!(*last, i + 1 == parts.len());
+        assert_eq!(*accepted, DIRECT_AGENT_MAX_PROMPT_RECORD as u64);
+        totals.0 += record.len();
+        totals.1 += undelivered.len();
+    }
+    assert_eq!(totals, (DIRECT_AGENT_MAX_PROMPT_RECORD, 128));
+}
+
+/// A viewer on either side of a clear can race the agent's answer.
+/// Refuse its prompt while the new conversation is unknown and all
+/// old-view input once named, even before the old receiver is detached.
+/// Another agent's prompt waits for whichever conversation remains.
+#[test]
+fn a_clear_fences_the_old_view_before_its_checkpoint() {
+    for opens in [false, true] {
+        let handle = serving(idle_with_history());
+        let (_, mut live, seen, _) = handle.attach().unwrap();
+        handle
+            .viewer_input(seen, DirectAgentInput::NewConversation)
+            .unwrap();
+        assert!(matches!(
+            &drain(&mut live)[..],
+            [DirectAgentOutput::PendingChanged {
+                pending: Some(PendingChange {
+                    kind: PendingKind::Clear { named: false, .. },
+                    ..
+                })
+            }]
+        ));
+        assert!(
+            handle
+                .viewer_input(seen, identified("viewer"))
+                .unwrap_err()
+                .contains("not opened")
+        );
+        handle.input(identified("agent")).unwrap();
+        with_core(&handle, |core| {
+            assert!(core.record.get("viewer").is_none());
+            assert_eq!(
+                core.record.get("agent").unwrap().state,
+                PromptState::Waiting
+            );
+            core.recorded_through(core.input_mark());
+            all_written(core);
+        });
+        drain(&mut live);
+        let event = AgentEvent::Output {
+            offset: with_core(&handle, |core| core.offset()),
+            stream: Stream::Stdout,
+            data: first_clear_answer(opens).to_vec(),
+        };
+        let mut feed = Feed::new(&handle.shared, 0);
+        feed.take(event);
+        assert!(feed.finish().is_ok());
+        if opens {
+            assert!(handle.attach().is_err());
+            assert!(matches!(
+                live.try_recv(),
+                Err(broadcast::error::TryRecvError::Empty)
+            ));
+            for input in [
+                identified("late"),
+                DirectAgentInput::SetMode {
+                    mode_id: "auto".into(),
+                },
+            ] {
+                assert_eq!(
+                    handle.viewer_input(seen, input).unwrap_err(),
+                    SENT_BEFORE_READOPTION
+                );
+            }
+            with_core(&handle, |core| core.recorded_through(core.input_mark()));
+        }
+        let (DirectAgentOutput::Snapshot(snapshot), _, now, _) = handle.attach().unwrap() else {
+            panic!("missing snapshot")
+        };
+        assert_eq!(snapshot.conversation, u64::from(opens));
+        assert_eq!(seen != now, opens);
+        handle.viewer_input(now, identified("viewer")).unwrap();
+        with_core(&handle, |core| {
+            assert_eq!(core.record.get("viewer").unwrap().state, PromptState::Sent);
+            assert_eq!(core.record.get("agent").unwrap().state, PromptState::Sent);
+            let conversation = if opens { "s2" } else { "s1" };
+            assert_eq!(core.intents.len(), 2);
+            for intent in &core.intents {
+                let request: serde_json::Value = serde_json::from_slice(&intent.bytes).unwrap();
+                assert_eq!(request["params"]["sessionId"], conversation);
+            }
+        });
+    }
+}
+
+/// Each step of a named clear gets a new stop target. After the
+/// snapshot that publishes the opening, a change of target must not
+/// look like another clear waiting for its conversation.
+#[test]
+fn a_named_clear_keeps_its_name_through_setup() {
+    let mut core = crate::direct_agent::checkpoint::tests::clearing_core(true);
+    core.recorded_through(core.input_mark());
+    let handle = serving(core);
+    let (DirectAgentOutput::Snapshot(snapshot), mut live, seen, _) = handle.attach().unwrap()
+    else {
+        panic!("missing snapshot")
+    };
+    let setup = snapshot.pending.unwrap();
+    assert!(matches!(setup.kind, PendingKind::Clear { named: true, .. }));
+    handle.viewer_input(seen, identified("wait")).unwrap();
+    assert!(with_core(&handle, |core| core.driver.queued("wait")));
+    let event = AgentEvent::Output {
+        offset: with_core(&handle, |core| core.offset()),
+        stream: Stream::Stdout,
+        data: clear_mode_reply(),
+    };
+    assert!(on_event(&handle.shared, event, 0).is_none());
+    refresh(&handle.shared);
+    assert!(drain(&mut live).iter().any(|event| matches!(event,
+        DirectAgentOutput::PendingChanged { pending: Some(PendingChange {id,
+            kind:PendingKind::Clear {named:true,..}})} if *id > setup.id)));
+}
+
 /// Why: an attach is served from the core, which switches to a cleared
 /// conversation in the step that reads the agent's answer. A snapshot taken
 /// then would show a viewer the switch before any checkpoint holds it, and
@@ -6283,7 +6476,7 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
-    let (snapshot, _, _) = handle.attach().expect("saved");
+    let (snapshot, _, _, _) = handle.attach().expect("saved");
     assert!(said(&transcript_of(&snapshot)).is_empty());
 }
 
@@ -7830,7 +8023,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
         .lock()
         .expect("direct agent state lock")
         .core = Some(core);
-    let (snapshot, mut early, _) = handle.attach().expect("attaches");
+    let (snapshot, mut early, _, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
 
     with_core(&handle, |core| {
@@ -7841,7 +8034,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
             2,
         );
     });
-    let (snapshot, mut handshaken, _) = handle.attach().expect("attaches");
+    let (snapshot, mut handshaken, _, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
     assert_eq!(phase_changes(&drain(&mut early)), []);
 
@@ -7852,7 +8045,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
             3,
         );
     });
-    let (snapshot, mut late, _) = handle.attach().expect("attaches");
+    let (snapshot, mut late, _, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Ready);
     for viewer in [&mut early, &mut handshaken] {
         let events = drain(viewer);
@@ -8976,7 +9169,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live, _) = handle.attach().expect("attach");
+    let (snapshot, mut live, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.iter().any(|e| matches!(e, DirectAgentOutput::UserPrompt {
         text, attachments, recordings, prompt_id: Some(id)
@@ -9028,7 +9221,7 @@ async fn a_pending_permission_survives_readoption() {
         status.link == Link::Connected && session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, mut live, _) = second.attach().expect("attach");
+    let (snapshot, mut live, _, _) = second.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot");
     };
@@ -9077,7 +9270,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         DirectAgentOutput::Snapshot(state) => state,
         other => panic!("not a snapshot: {other:?}"),
     };
-    let (snapshot, mut before, earlier) = handle.attach().expect("attach");
+    let (snapshot, mut before, earlier, _) = handle.attach().expect("attach");
     let shown = state(snapshot).pending_permissions[0].clone();
     let takeover = AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
         .await
@@ -9086,7 +9279,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
     until_readopted(&mut before).await;
     until(&handle, "re-adoption", waiting).await;
 
-    let (snapshot, _, now) = handle.attach().expect("attach again");
+    let (snapshot, _, now, _) = handle.attach().expect("attach again");
     assert_ne!(now, earlier, "the premise: another core");
     let pending = state(snapshot).pending_permissions;
     assert_eq!(
@@ -9118,7 +9311,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
             .viewer_input(earlier, input.clone())
             .expect_err("input over the earlier core is refused");
         assert!(
-            refusal.contains("reconnected to the agent before your view"),
+            refusal.contains("session changed before your view"),
             "{input:?}: {refusal}"
         );
     }
@@ -9140,7 +9333,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         .viewer_input(earlier, take_back(&queued[0].prompt_id))
         .expect("a take-back is never refused");
 
-    let (snapshot, mut live, now) = handle.attach().expect("attach");
+    let (snapshot, mut live, now, _) = handle.attach().expect("attach");
     let unchanged = state(snapshot);
     assert_eq!(unchanged.pending_permissions, pending);
     assert_eq!(unchanged.queued_prompts, queued);
@@ -9258,7 +9451,7 @@ async fn a_permission_request_journaled_before_adoption_holds_from_the_first_con
         "{refused}; status: {:?}",
         handle.status()
     );
-    let (snapshot, _live, _) = handle.attach().expect("attach");
+    let (snapshot, _live, _, _) = handle.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot");
     };
@@ -9327,7 +9520,7 @@ async fn an_agent_that_exited_with_no_output_is_not_sent_the_handshake() {
             && status.core.as_ref().is_some_and(|core| core.exit.is_some())
     })
     .await;
-    let (snapshot, _live, _) = handle.attach().expect("an ended run stays viewable");
+    let (snapshot, _live, _, _) = handle.attach().expect("an ended run stays viewable");
     let undelivered: Vec<String> = warnings(&transcript_of(&snapshot))
         .into_iter()
         .filter(|notice| notice.contains("not delivered"))
@@ -9433,7 +9626,7 @@ async fn a_flooding_agent_is_read_again_once_it_reads_its_input() {
         status.link == Link::Connected && session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live, _) = handle.attach().expect("attach");
+    let (_, mut live, _, _) = handle.attach().expect("attach");
     until_core(&handle, "the agent's output to be deferred", Core::deferred).await;
 
     // The checkpoint the runtime would store now, near the record's peak,
@@ -9864,7 +10057,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.iter().any(|e| matches!(e, DirectAgentOutput::UserPrompt {
         text, attachments, recordings, prompt_id: Some(id)
@@ -9913,7 +10106,7 @@ done"#,
         detail.starts_with("Could not continue conversation conv-1:"),
         "{detail}"
     );
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(
         transcript.contains(&DirectAgentOutput::UserPrompt {
@@ -9956,7 +10149,7 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
         session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
     let DirectAgentOutput::Snapshot(state) = &snapshot else {
         panic!("a snapshot")
@@ -10051,7 +10244,7 @@ done"#,
         detail.starts_with("Restart could not continue conversation conv-1:"),
         "{detail}"
     );
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     assert!(
         transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
@@ -10134,7 +10327,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         },
     )
     .await;
-    let (snapshot, mut live, _) = handle.attach().expect("attach");
+    let (snapshot, mut live, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(!transcript.iter().any(old_reply), "{transcript:?}");
     // `s1` shows once the checkpoint naming it is saved (R-BWGME), while
@@ -10154,7 +10347,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         status.link == Link::Connected && session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live, _) = handle.attach().expect("attach");
+    let (snapshot, mut live, _, _) = handle.attach().expect("attach");
     let mut transcript = transcript_of(&snapshot);
     let finished =
         |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::TurnFinished { .. });
@@ -10296,7 +10489,7 @@ done"#,
     })
     .await;
     assert_eq!(session(&handle.status()), SessionStatus::Waiting);
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     assert!(transcript_of(&snapshot).iter().any(|event| matches!(event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
             if text.contains("after some of its output may have been lost"))));
@@ -10376,7 +10569,7 @@ async fn adopts_golden_questions(format: u16) {
         status.link == Link::Connected && session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, _, _) = handle.attach().expect("attach");
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot")
     };
@@ -10695,7 +10888,7 @@ async fn a_readoption_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live, _) = handle.attach().expect("attach");
+    let (_, mut live, _, _) = handle.attach().expect("attach");
     let takeover = AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
         .await
         .expect("take the host over");
@@ -10740,7 +10933,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live, _) = handle.attach().expect("attach");
+    let (_, mut live, _, _) = handle.attach().expect("attach");
     let (mut takeover, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -10813,7 +11006,7 @@ async fn a_host_that_goes_away_ends_its_viewers_and_drops_the_run() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live, _) = handle.attach().expect("attach");
+    let (snapshot, mut live, _, _) = handle.attach().expect("attach");
     let shown = transcript_of(&snapshot);
     assert!(
         !shown.is_empty(),
@@ -10870,7 +11063,7 @@ async fn closing_the_runtime_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live, _) = handle.attach().expect("attach");
+    let (_, mut live, _, _) = handle.attach().expect("attach");
     handle.close();
     let ended = tokio::time::timeout(WAIT, live.recv()).await.expect("ends");
     assert!(matches!(ended, Err(broadcast::error::RecvError::Closed)));
@@ -10969,7 +11162,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
         })
         .expect("prompt");
     assert!(handle.delivered(WAIT).await);
-    let (_, mut live, _) = handle.attach().expect("attach");
+    let (_, mut live, _, _) = handle.attach().expect("attach");
 
     let saved = take_over_and_read_stored_driver(&host.config.socket).await;
     assert_eq!(saved["yolo"], serde_json::json!(true), "the premise");
@@ -11000,7 +11193,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
 
     // Before the restarted runtime's first checkpoint, which its interval
     // puts an hour away.
-    let (_, mut live, _) = restarted.attach().expect("attach");
+    let (_, mut live, _, _) = restarted.attach().expect("attach");
     let saved = take_over_and_read_stored_driver(&host.config.socket).await;
     assert_eq!(
         saved["yolo"],
@@ -11884,11 +12077,24 @@ fn the_conversation_named_furthest_into_the_output_is_kept() {
 
 // ---- Prompt delivery across checkpoint boundaries --------------------------------
 
+// Compile the GUI's pure settlement rules into this test binary. This
+// lets the real runtime drive the real outbox without linking GPUI or
+// making either product crate depend on the other.
+#[allow(dead_code)]
+#[path = "../../../../gui/farhelm-gui/src/direct_agent/outbox.rs"]
+mod outbox;
+
+use outbox::HandedBack;
+
 /// A write to the pipe needn't be a read by the agent. Keep the two
 /// observations outside the core so a rebuilt core can't rewrite what
 /// the agent actually received. All sends deliberately have the same text.
 #[derive(Default)]
 struct ScriptedAgent {
+    outbox: outbox::Outbox<&'static str>,
+    mine: std::collections::BTreeSet<String>,
+    expected_returns: std::collections::BTreeMap<String, HandedBack>,
+    next_id: u64,
     sent: Vec<String>,
     taken_back: std::collections::BTreeSet<String>,
     handed: std::collections::BTreeSet<String>,
@@ -11908,6 +12114,10 @@ struct ScriptedAgent {
 #[derive(Clone, Copy, Debug)]
 enum PromptStep {
     Send,
+    LoseSend,
+    OtherViewer,
+    OtherAgent,
+    Reconnect,
     Stop,
     TakeBack,
     Save,
@@ -11932,18 +12142,133 @@ enum PromptStep {
 }
 
 impl ScriptedAgent {
+    /// Reserve an ID before the link has a chance to lose the send.
+    /// Even an ID the host never saw must not be reused.
+    fn id(&mut self) -> String {
+        self.next_id += 1;
+        format!("p{}", self.next_id)
+    }
+
+    /// Keep payloads identical across senders to rule out settlement by text.
+    fn prompt(id: &str, text: &str) -> DirectAgentInput {
+        DirectAgentInput::SendPrompt {
+            prompt_id: id.into(),
+            text: text.into(),
+            attachments: vec![],
+            recordings: vec![],
+        }
+    }
+
+    /// Send only what the outbox dispatches. A clear can keep a
+    /// submission here through more than one attachment.
+    fn dispatch(&mut self, core: &mut Core, id: String) {
+        let text = self
+            .outbox
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap()
+            .payload;
+        core.on_viewer_input(Self::prompt(&id, text), 10)
+            .expect("within both bounds");
+        self.sent.push(id);
+    }
+
+    /// A new viewer gets the snapshot and matching record, never the
+    /// previous viewer's outstanding events. Every adoption in this
+    /// script is of the same run. The fixture's small record fits in
+    /// one frame even after the 65 take-backs.
+    fn attach(&mut self, core: &mut Core) {
+        assert!(!core.queue_change_unsaved() && !core.opening_unsaved());
+        core.run_id = Some(FailedRun::Id([1; 16]));
+        core.take_reset_viewers();
+        core.take_fresh();
+        let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+            unreachable!()
+        };
+        let frames = core.record.messages(&core.undelivered).unwrap();
+        let [
+            DirectAgentOutput::Prompts {
+                ledger,
+                accepted,
+                record,
+                undelivered,
+                last: true,
+            },
+        ] = frames.as_slice()
+        else {
+            panic!("expected one complete prompt record")
+        };
+        let opening = matches!(
+            snapshot.pending.as_ref().map(|p| p.kind),
+            Some(PendingKind::Clear { named: false, .. })
+        );
+        self.outbox.snapshot(
+            snapshot.run,
+            snapshot.conversation,
+            opening,
+            ledger,
+            *accepted,
+            record,
+            undelivered,
+        );
+        // This viewer finishes replay immediately and is never inert.
+        for id in self.outbox.release() {
+            self.dispatch(core, id);
+        }
+    }
+
+    /// Match the publication boundary in sync_viewers. In particular,
+    /// the end of a successful clear comes through a fresh attachment.
+    /// Applying its pending change live would return the held messages.
+    fn live(&mut self, core: &mut Core) {
+        if core.queue_change_unsaved() || core.opening_unsaved() {
+            return;
+        }
+        if core.take_reset_viewers() {
+            self.attach(core);
+        }
+        for event in core.take_fresh() {
+            match event {
+                DirectAgentOutput::PromptsSaved {
+                    prompt_ids,
+                    accepted,
+                } => self.outbox.saved(&prompt_ids, accepted),
+                DirectAgentOutput::UserPrompt {
+                    prompt_id: Some(id),
+                    ..
+                } => self.outbox.echo(&id),
+                DirectAgentOutput::QueueUpdated { prompts, retracted } => {
+                    if let Some(id) = retracted {
+                        self.outbox.retracted(&id);
+                    }
+                    for p in prompts {
+                        self.outbox.queued(&p.prompt_id);
+                    }
+                }
+                DirectAgentOutput::PendingChanged { pending } => self.outbox.clearing(matches!(
+                    pending.map(|p| p.kind),
+                    Some(PendingKind::Clear { named: false, .. })
+                )),
+                DirectAgentOutput::Exited { .. } => self.outbox.close(),
+                _ => {}
+            }
+        }
+    }
+
     /// A checkpoint the host accepted can outlive the connection on
     /// which it would have acknowledged it. Rebuild from the actual
     /// encoding and the host's positions, with no output tail here.
-    fn save(&self, core: &mut Core, lose_reply: bool) {
+    fn save(&mut self, core: &mut Core, lose_reply: bool) {
         core.assign(self.written);
         let saved = core.checkpoint_body();
         if lose_reply {
             let end = core.offset();
             *core = from_checkpoint(saved, end);
             core.reconcile(&info_with_output(self.written, self.written, end));
+            self.attach(core);
         } else {
-            core.recorded_through(core.input_mark());
+            core.checkpoint_accepted(core.input_mark(), saved.runtime.record.acknowledgement());
         }
         assert!(core.record.entries.iter().all(|entry| entry.saved));
     }
@@ -11977,7 +12302,7 @@ impl ScriptedAgent {
         use PromptStep::*;
         core.assign(self.written);
         let saved = core.checkpoint_body();
-        core.recorded_through(core.input_mark());
+        core.checkpoint_accepted(core.input_mark(), saved.runtime.record.acknowledgement());
         let (end, message) = self.hand_over(core)?;
         self.written = end;
         if message["method"] == "session/prompt" {
@@ -12007,10 +12332,14 @@ impl ScriptedAgent {
             stdout(core, &tail, 10);
             assert_eq!(core.offset(), replay_end);
             self.proven.insert(id);
+            if matches!(step, ReplayAnswer) {
+                self.attach(core);
+            }
         } else if matches!(step, LoseWriteReply) {
             let at = core.offset();
             *core = from_checkpoint(saved, at);
             core.reconcile(&info_with_output(end, end, at));
+            self.attach(core);
         } else {
             core.acknowledged(end, InputOutcome::Written);
         }
@@ -12091,7 +12420,7 @@ impl ScriptedAgent {
             return;
         }
         if core
-            .on_input(DirectAgentInput::NewConversation, 10)
+            .on_viewer_input(DirectAgentInput::NewConversation, 10)
             .is_err()
         {
             assert!(core.status().turn.is_some() || !core.driver.queued_prompts().is_empty());
@@ -12107,10 +12436,30 @@ impl ScriptedAgent {
     fn clear(&mut self, core: &mut Core, opens: bool) {
         if self.opening.is_none() {
             self.begin_clear(core);
+            if self.opening.is_none() {
+                return;
+            }
+            self.live(core);
+            self.step(core, PromptStep::Send);
         }
-        let Some(rpc) = self.opening.take() else {
-            return;
-        };
+        let rpc = self.opening.take().unwrap();
+        let held = self
+            .outbox
+            .entries
+            .iter()
+            .find(|p| p.held())
+            .expect("send held until clear")
+            .id
+            .clone();
+        self.attach(core);
+        assert!(self.outbox.entries.iter().any(|p| p.id == held && p.held()));
+        // A viewer that raced the pending change can still try to
+        // send. The runtime must refuse that prompt too.
+        let racing = self.id();
+        assert!(
+            core.on_viewer_input(Self::prompt(&racing, "again"), 10)
+                .is_err()
+        );
         let reply = if opens {
             self.proven.extend(self.read.iter().cloned());
             self.conversation = format!("new-{rpc}");
@@ -12120,6 +12469,12 @@ impl ScriptedAgent {
         };
         stdout(core, &agent_line(reply), 10);
         self.save(core, false);
+        self.live(core);
+        if opens {
+            assert_eq!(self.sent.last(), Some(&held));
+        } else {
+            self.expected_returns.insert(held, HandedBack::CutOff);
+        }
         assert_eq!(
             core.status().conversation.as_ref(),
             Some(&self.conversation)
@@ -12138,6 +12493,8 @@ impl ScriptedAgent {
         for _ in 0..65 {
             self.step(core, Send);
             self.step(core, TakeBack);
+            // The next Escape is for a row the viewer actually saw.
+            self.step(core, Save);
         }
         self.step(core, LoseSaveReply);
         let kept: Vec<_> = core.record.entries.iter().map(|p| &p.prompt_id).collect();
@@ -12150,19 +12507,50 @@ impl ScriptedAgent {
     fn step(&mut self, core: &mut Core, step: PromptStep) {
         use PromptStep::*;
         match step {
-            Send => {
-                let id = format!("p{}", self.sent.len());
-                let input = DirectAgentInput::SendPrompt {
-                    prompt_id: id.clone(),
-                    text: "again".into(),
-                    attachments: vec![],
-                    recordings: vec![],
-                };
-                core.on_input(input, 10).expect("within both bounds");
+            Send | LoseSend => {
+                let id = self.id();
+                self.mine.insert(id.clone());
+                let dispatch = self.outbox.send(id.clone(), "again");
                 if self.opening.is_some() {
-                    assert_eq!(core.driver.queued_prompts().len(), 1);
+                    assert!(!dispatch);
+                    assert!(self.outbox.entries.iter().any(|p| p.id == id && p.held()));
+                } else if matches!(step, LoseSend) {
+                    assert!(dispatch);
+                    self.expected_returns.insert(id, HandedBack::CutOff);
+                    self.step(core, Reconnect);
+                } else {
+                    assert!(dispatch);
+                    self.dispatch(core, id);
                 }
+            }
+            OtherViewer | OtherAgent => {
+                let id = self.id();
+                let input = Self::prompt(&id, "again");
                 self.sent.push(id);
+                if matches!(step, OtherViewer) {
+                    if core.queue_change_unsaved() {
+                        self.save(core, false);
+                    }
+                    core.on_viewer_input(input, 10).unwrap();
+                    self.step(core, Reconnect);
+                } else {
+                    core.on_input(input, 10).unwrap();
+                }
+            }
+            Reconnect => {
+                if core.queue_change_unsaved() {
+                    self.save(core, false);
+                }
+                // Only the snapshot tells the viewer which unacknowledged sends
+                // the agent never got. Judge that by the scripted handoffs.
+                if core.ended() {
+                    for (id, why) in &mut self.expected_returns {
+                        if *why == HandedBack::Possible && !self.handed.contains(id) {
+                            *why = HandedBack::CutOff;
+                        }
+                    }
+                }
+                self.attach(core);
             }
             Stop => {
                 if let Some(turn) = core.status().turn {
@@ -12170,8 +12558,13 @@ impl ScriptedAgent {
                 }
             }
             TakeBack => {
+                if core.queue_change_unsaved() {
+                    self.step(core, Save);
+                }
                 if let Some(prompt) = core.driver.queued_prompts().pop() {
-                    core.on_input(take_back(&prompt.prompt_id), 10).unwrap();
+                    assert!(self.outbox.take_back(&prompt.prompt_id, || "again"));
+                    core.on_viewer_input(take_back(&prompt.prompt_id), 10)
+                        .unwrap();
                     assert!(self.taken_back.insert(prompt.prompt_id));
                 }
             }
@@ -12210,15 +12603,38 @@ impl ScriptedAgent {
             Clear | FailClear => self.clear(core, matches!(step, Clear)),
             Churn => self.churn(core),
             Exit | ExitDuringWrite => {
+                if core.queue_change_unsaved() {
+                    self.save(core, false);
+                }
                 if matches!(step, ExitDuringWrite) {
                     self.save(core, false);
                     self.hand_over(core);
                 }
+                // Closing the surface leaves the app responsible for
+                // its own sends that the host never acknowledged.
+                for entry in &core.record.entries {
+                    if !entry.saved && self.mine.contains(&entry.prompt_id) {
+                        self.expected_returns
+                            .insert(entry.prompt_id.clone(), HandedBack::Possible);
+                    }
+                }
                 core.on_exited(ChildExit::Code(0), 10);
                 assert!(core.ended());
                 assert_eq!(core.record.entries.len(), self.sent.len().min(64));
+                // A final viewer send crosses the exit on the wire.
+                // Its refusal can arrive after the closed phase.
+                let id = self.id();
+                assert!(self.outbox.send(id.clone(), "again"));
+                assert!(
+                    core.on_viewer_input(Self::prompt(&id, "again"), 10)
+                        .is_err()
+                );
+                self.live(core);
+                self.outbox.refused(&id);
+                self.expected_returns.insert(id, HandedBack::Refused);
             }
         }
+        self.live(core);
         self.check(core);
     }
 
@@ -12227,9 +12643,47 @@ impl ScriptedAgent {
     /// alone can never prove a read or rule one out.
     fn check(&self, core: &Core) {
         use crate::direct_agent::prompts::PromptState::*;
+        for entry in &self.outbox.entries {
+            assert_eq!(entry.payload, "again");
+            if let Some(why) = entry.returned() {
+                if why != HandedBack::Possible {
+                    assert!(!self.read.contains(&entry.id));
+                }
+                if why == HandedBack::Retracted {
+                    assert!(self.taken_back.contains(&entry.id));
+                } else {
+                    assert_eq!(self.expected_returns.get(&entry.id), Some(&why));
+                }
+            }
+        }
+        for (id, why) in &self.expected_returns {
+            let entry = self.outbox.entries.iter().find(|e| &e.id == id);
+            assert_eq!(entry.and_then(|e| e.returned()), Some(*why), "{id}");
+        }
         assert_eq!(core.record.accepted, self.sent.len() as u64);
         for id in self.sent.iter().rev().take(64) {
             let entry = core.record.get(id).unwrap_or_else(|| panic!("lost {id}"));
+            let local = self.outbox.entries.iter().find(|e| &e.id == id);
+            if self.taken_back.contains(id) {
+                let copy = local.expect("take-back keeps the queue text");
+                assert_eq!(
+                    copy.returned(),
+                    entry.saved.then_some(HandedBack::Retracted),
+                    "{id}"
+                );
+            } else if !core.ended() {
+                assert_eq!(
+                    local.is_some(),
+                    self.mine.contains(id) && !entry.saved,
+                    "{id}"
+                );
+            } else {
+                assert_eq!(
+                    local.is_some(),
+                    self.expected_returns.contains_key(id),
+                    "{id}"
+                );
+            }
             assert!(!entry.read || self.read.contains(id), "false read: {id}");
             assert!(
                 entry.read || !self.proven.contains(id),
@@ -12259,6 +12713,10 @@ impl ScriptedAgent {
 /// The agent may exit between any two steps, even after a checkpoint
 /// or a pipe write whose acknowledgement never arrived. Each accepted
 /// ID must have one fate consistent with what the agent actually read.
+/// The app may drop its copy only after a save and must return a lost
+/// send or a confirmed take-back, including across lost connections.
+/// A checkpoint after exit saves the outcome alone. Reattaching must
+/// leave the user the text even for a prompt that never got an echo.
 /// Keep ordinary sequences below the record's eviction threshold.
 #[test]
 fn one_prompt_has_one_fate() {
@@ -12267,6 +12725,10 @@ fn one_prompt_has_one_fate() {
         Send,
         Send,
         Send,
+        LoseSend,
+        OtherViewer,
+        OtherAgent,
+        Reconnect,
         Stop,
         TakeBack,
         Save,
@@ -12283,10 +12745,38 @@ fn one_prompt_has_one_fate() {
         Clear,
         FailClear,
     ];
-    for seed in 1_u64..=64 {
+    for seed in 1_u64..=65 {
         let mut random = seed;
         let mut steps = match seed {
             1 => vec![Churn],
+            2 => vec![
+                FailClear,
+                Clear,
+                Write,
+                Read,
+                Send,
+                LoseWriteReply,
+                EarlierWork,
+                Read,
+                LoseAnswer,
+                Answer,
+                Reconnect,
+            ],
+            3 => vec![
+                Send,
+                Write,
+                Read,
+                Stop,
+                Send,
+                OtherAgent,
+                TakeBack,
+                LoseSaveReply,
+                Answer,
+                Write,
+                Write,
+                Read,
+                Answer,
+            ],
             // Pin the orderings where the two prompts have opposite
             // evidence, even though both have been written.
             4 => vec![Send, Write, Read, Send, Write, EarlierWork],
@@ -12310,6 +12800,8 @@ fn one_prompt_has_one_fate() {
                 Send, Write, Read, LoseAnswer, Stop, Write, BeginClear, Send, Clear, Write, Read,
                 Answer,
             ],
+            // The second prompt waits behind the cancelled turn until exit.
+            65 => vec![Send, Stop, Send],
             _ => (0..40)
                 .map(|_| {
                     random ^= random << 13;
@@ -12324,6 +12816,7 @@ fn one_prompt_has_one_fate() {
         } else {
             Exit
         });
+        steps.extend([Save, Reconnect]);
         eprintln!("seed {seed}, steps {steps:?}");
         // Status exposes the conversation only for an agent that can
         // reopen it. Check the premise before relying on it after a clear.
@@ -12342,7 +12835,14 @@ fn one_prompt_has_one_fate() {
             conversation: "s1".into(),
             ..Default::default()
         };
+        agent.attach(&mut core);
         for step in steps {
+            if seed == 65 && matches!(step, Exit) {
+                let waiting = core.driver.queued_prompts();
+                assert_eq!(waiting.len(), 1);
+                assert_eq!(waiting[0].prompt_id, agent.sent[1]);
+                assert!(!core.record.get(&agent.sent[1]).unwrap().saved);
+            }
             agent.step(&mut core, step);
         }
     }

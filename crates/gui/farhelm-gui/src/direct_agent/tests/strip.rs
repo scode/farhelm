@@ -1157,7 +1157,7 @@ fn context_belongs_to_the_live_attachment() {
         settle(h.cx);
         assert!(h.read(|view, _| view.awaiting_snapshot()));
         absent(&mut h);
-        h.fake().output(idle());
+        deliver(&mut h.fake(), idle());
         h.fake().replay_complete();
         h.present();
         assert!(h.idles());

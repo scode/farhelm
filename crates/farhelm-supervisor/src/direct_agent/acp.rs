@@ -3732,7 +3732,14 @@ impl AcpDriver {
         }
         let shown = self.pending_change(plan);
         if shown.is_some_and(|pending| {
-            pending.id == id && pending.kind == PendingKind::Clear { can_give_up: true }
+            pending.id == id
+                && matches!(
+                    pending.kind,
+                    PendingKind::Clear {
+                        can_give_up: true,
+                        ..
+                    }
+                )
         }) {
             self.clear_cut_short(CutShort::GivenUp, plan, out);
             self.send_queued(now_ms, out);
@@ -6327,7 +6334,9 @@ impl DirectAgentDriver for AcpDriver {
     /// at a time, so there is at most one. In a ready session the setting
     /// changes the user made, unless a turn is open: the turn says more, and
     /// stopping it comes first. One sent during a turn shows once the turn
-    /// ends.
+    /// ends. Once the new conversation has a name, each setup step
+    /// still gets its own stop target. Changing that target must never
+    /// make the viewer hold prompts for another opening.
     fn pending_change(&self, plan: &LaunchPlan) -> Option<PendingChange> {
         let newest = |of: fn(&Call) -> bool| {
             self.state
@@ -6342,6 +6351,7 @@ impl DirectAgentDriver for AcpDriver {
                 id,
                 kind: PendingKind::Clear {
                     can_give_up: self.can_give_up_clear(plan),
+                    named: self.clear_has_opened(),
                 },
             }),
             Phase::Ready if self.state.turn.is_none() => {

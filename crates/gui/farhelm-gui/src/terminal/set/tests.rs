@@ -6787,21 +6787,46 @@ fn attach_direct_holding(
         let mut agents = agents.borrow_mut();
         let agent = &mut agents[index].0;
         agent.attach();
-        agent.output(farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
-            farhelm_proto::direct_agent::DirectAgentSnapshot {
-                phase,
-                run: farhelm_proto::FailedRun::Id(run),
-                meta: farhelm_proto::direct_agent::SessionMeta::default(),
-                plan: Vec::new(),
-                turn: None,
-                pending_permissions: Vec::new(),
-                pending_questions: Vec::new(),
-                queued_prompts: held,
-                pending: None,
-                transcript: Vec::new(),
-                earlier_omitted: false,
-            },
-        ));
+        crate::direct_agent::tests::deliver(
+            agent,
+            farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
+                farhelm_proto::direct_agent::DirectAgentSnapshot {
+                    conversation: 0,
+                    phase,
+                    run: farhelm_proto::FailedRun::Id(run),
+                    meta: farhelm_proto::direct_agent::SessionMeta::default(),
+                    plan: Vec::new(),
+                    turn: None,
+                    pending_permissions: Vec::new(),
+                    pending_questions: Vec::new(),
+                    queued_prompts: held,
+                    pending: None,
+                    transcript: Vec::new(),
+                    earlier_omitted: false,
+                },
+            ),
+        );
+        agent.replay_complete();
+    }
+    settle(window.cx);
+    test_support::redraw(window.cx);
+}
+
+/// Reattach the first agent after enough other prompts that the host can't say
+/// whether it saw our send. Its note should keep the parked view around.
+fn attach_after_eviction(window: &mut Window<'_>, agents: &OpenedAgents, run: [u8; 16]) {
+    use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+    let Event::Snapshot(mut snapshot) =
+        crate::direct_agent::tests::snapshot(Vec::new(), None, Vec::new())
+    else {
+        unreachable!()
+    };
+    snapshot.run = farhelm_proto::FailedRun::Id(run);
+    {
+        let mut agents = agents.borrow_mut();
+        let agent = &mut agents[0].0;
+        agent.attach();
+        crate::direct_agent::tests::deliver_after_eviction(agent, Event::Snapshot(snapshot));
         agent.replay_complete();
     }
     settle(window.cx);
@@ -6887,7 +6912,7 @@ fn agent_says(
     {
         let mut agents = agents.borrow_mut();
         for output in outputs {
-            agents[index].0.output(output);
+            crate::direct_agent::tests::deliver(&mut agents[index].0, output);
         }
     }
     settle(window.cx);
@@ -7923,18 +7948,18 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
-/// R-A70GF names the first prompt a replacement run left unconfirmed. Releasing the parked surface as soon as its
+/// A replacement can have a record too short to settle a prompt. Releasing the parked surface as soon as its
 /// work settled would leave the prompt in history without the note explaining what happened to it. The new
 /// run takes prompts, so the note lasts until the user's next send, and the release that follows is what keeps a parked
 /// set from outliving it.
 ///
 /// Specified: with "first" sent while a starts and b open, a's link drops and comes back to a snapshot naming another
-/// run that does not hold it; nothing is sent, the surface holds no submitted work but names the dropped prompt, and
+/// run after enough sends to evict it. Nothing is sent, the surface holds no submitted work but names the prompt, and
 /// its stream stays attached. Opening a mounts that same surface, still naming it, and switching to b parks it again.
 /// Back on a, "again" is sent and the new run echoes it: the note is gone, and switching to b then lets the surface and
 /// its stream go.
 #[gpui::test]
-fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut TestAppContext) {
+fn a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
@@ -7946,13 +7971,7 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
 
     agents.borrow_mut()[0].0.drop_link();
     settle(window.cx);
-    attach_direct_in(
-        &mut window,
-        &agents,
-        0,
-        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
-        [2; 16],
-    );
+    attach_after_eviction(&mut window, &agents, [2; 16]);
     assert_eq!(
         sent_prompts(&agents, 0),
         Vec::<String>::new(),
@@ -7964,11 +7983,11 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
             let view = view.read(cx);
             assert!(
                 !view.holds_submitted_work(),
-                "the prompt went with the old run"
+                "the new attachment has no answer pending for this prompt"
             );
             assert!(
                 view.names_unsent_work(),
-                "the note names the dropped prompt"
+                "the note names the recovered prompt"
             );
         });
     }
@@ -8044,7 +8063,7 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
 /// R-CZFGC: a note on a run that takes no prompts cannot be cleared, since that run refuses every send. Parking for it
 /// on every switch would hold the whole set, its streams and its lease for as long as the session lists, so such a
 /// note parks the set only until the user has seen it once. Specified: with "first" sent while a starts and b open,
-/// a's agent exits; nothing is sent, the surface names the dropped prompt and its stream stays attached. Opening a
+/// a's agent exits. Nothing is sent, the surface names the unconfirmed prompt and its stream stays attached. Opening a
 /// mounts that same surface, still naming it; switching to b then lets the surface and its stream go.
 #[gpui::test]
 fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
@@ -8073,7 +8092,10 @@ fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
         window.cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(view.closed().is_some(), "the premise: the run is closed");
-            assert!(!view.holds_submitted_work(), "the exit dropped the prompt");
+            assert!(
+                !view.holds_submitted_work(),
+                "the closed run can no longer answer"
+            );
             assert!(view.names_unsent_work(), "the note names it");
         });
     }
@@ -8173,7 +8195,7 @@ fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext)
     assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Closed);
 }
 
-/// R-A70GF names a send outstanding at a `/clear` as uncertain when the next snapshot shows it neither sent nor held,
+/// R-A70GF names a send outstanding at a `/clear` as uncertain when the next record may have evicted it,
 /// and that note is all the user has to decide whether to send it again; a parked surface released once its work
 /// settled would take the note away unread. Specified: with a's agent ready, "first" sent and stopped and a `/clear`
 /// dispatched before its echo, a switch to b parks the surface; a's link drops and comes back to the same run with no
@@ -8215,7 +8237,7 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
 
     agents.borrow_mut()[0].0.drop_link();
     settle(window.cx);
-    attach_direct(&mut window, &agents, 0);
+    attach_after_eviction(&mut window, &agents, FIRST_RUN);
     {
         let view = view.upgrade().expect("the pane keeps the surface");
         window.cx.update(|_, cx| {
