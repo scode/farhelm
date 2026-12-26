@@ -118,11 +118,12 @@ parts; the GUI launcher's own rules are the launcher parts.
   such as trimming a retained model ID (R-V8RAK). A new name kind defaults to base and changes only as given. A kind
   without a name is refused.
 - R-WVMVV: An agent's template edit can remove only the model, effort, permissions and initial prompt, each with its own
-  `--clear-` flag. Dropping any other field means deleting the template and creating it again.
+  `--clear-` flag. For other fields, direct the user to edit the existing template in Templates. The agent cannot
+  recover command text from its listing.
 - R-D3VJ6: An agent's template write that fails the save checks (R-V8RAK) is refused before any approval card, naming
   every failing field and how to fix or clear it.
-- R-4BFBR: An edit that switches a template between agent-launch and command-launch is refused; delete and recreate
-  instead.
+- R-4BFBR: Refuse an agent edit that switches between agent and command launch. Tell the user to edit the existing
+  template in Templates.
 - R-HC4R4: A command line or a nonblank resume command in a template write needs `--yolo` or `--no-yolo` with it.
 - R-VEA30: Agent template writes may set a managed checkout destination, with the same repository spellings as create.
 - R-2AB7P: Template create and edit take `--quick-launch` and `--key DIGIT` (edit also the `--no-…` forms); assigning
@@ -496,13 +497,15 @@ test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with
 ### R-WVMVV: Fields an agent can remove
 
 The flags are `--clear-model`, `--clear-effort`, `--clear-permissions` (custom permission flags go with it) and
-`--clear-prompt`. The template is deleted with `farhelm agent template delete <name>`.
+`--clear-prompt`. To remove other fields, the agent instructions point to the Templates editor (R-7TM3J).
+`farhelm agent template delete <name>` removes the whole template.
 
-These settings can stop fitting when the agent type changes. The templates listing withholds command text, so an agent
-cannot reproduce a template it did not write, and replacing the whole template would silently drop that text.
+These settings can stop fitting when the agent type changes. The templates listing withholds both the command and resume
+command (R-W5QJT). Replacing the template from that listing would silently drop both.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices,
+test:crates/farhelm/src/agent_instructions.rs::the_manual_directs_unsupported_template_edits_to_the_user,
 test:crates/farhelm/src/main.rs::template_clears_are_edit_only_and_conflict_with_setting_the_field, review
 
 ### R-D3VJ6: Check the whole template before asking for approval
@@ -518,10 +521,13 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retai
 
 ### R-4BFBR: No switching launch kind by edit
 
-Why: a template mixing the two could never apply.
+A template mixing the two could never apply. Both the refusal and the agent instructions point to editing in Templates
+because the listing omits command text (R-WVMVV).
 
 enforced_by:
-test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind, review
+test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind,
+test:crates/farhelm-helm/src/agent_requests.rs::a_refused_model_edit_preserves_hidden_template_commands,
+test:crates/farhelm/src/agent_instructions.rs::the_manual_directs_unsupported_template_edits_to_the_user, review
 
 ### R-HC4R4: A command line needs a YOLO assertion
 

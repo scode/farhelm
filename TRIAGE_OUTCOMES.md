@@ -12,18 +12,6 @@
   host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
 - Execution: planned in `plans/queue/sandbox-advice.md`
 
-## agent-advised-to-delete-unreadable-template.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by source inspection. The agent sees that a command exists but cannot read it back. Following
-  the advice can lose it even after a user approves deletion. No runtime reproduction.
-- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
-  2026-12-26. The maintainer chose “All four messages”. Suggest editing the existing template instead of deleting it.
-- Completion criteria: Update R-4BFBR and R-WVMVV and the refusal and instructions they govern. Direct the user to edit
-  the template in Templates instead of asking an agent to recreate a command it cannot read. Preserve command privacy
-  and the refusal. Check the corrected guidance in the affected paths.
-- Execution: planned in `plans/queue/edit-hidden-command.md`
-
 ## uninstall-lsof-lists-harmless-sessions.md
 
 - Outcome: `fix code`
