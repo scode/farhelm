@@ -83,20 +83,19 @@
 //! Each row has an actions menu ([`menu`]) whose commands so far are Rename ([`rename`]), Mark read or Mark unread
 //! ([`seen`], also on a click on the row's status dot), Pin to top or Unpin and Move up and Move down ([`pins`]; a
 //! movable pin's grip drags it to the same effect, [`pin_drag`]), Replace ([`replace`]), Stop ([`stop`]) and Delete
-//! ([`delete`]),
-//! and the open session's header (`session_pane/header.rs`) asks the same Stop, Replace and Delete through the same
-//! functions, plus Restart ([`restart`]), which the old row menu never had; the Rename shortcut reaches Rename for the
-//! open session ([`rename::open_for_selected`]), and the Delete shortcut the header's Delete. A Replace that the
-//! source's host refuses for YOLO asks the launcher's question where it was asked ([`replace_yolo`]). What a row says
-//! about its operations beyond "in flight" (a refusal, a success's notice, how long a Replace has waited) is
-//! [`outcome`]'s. While any Delete is in flight, the selection rules hold back their automatic choice, so a list that
-//! loses its open session to that Delete opens the next one only once every Delete has settled; a Stop or a Replace
-//! holds nothing back, with one exception for the open session's own Replace ([`selection`], "A Replace keeps its own
-//! source open until it answers"). Every pending Delete's, Stop's and long Replace's spinner turns from one handle the
-//! list holds, the way the pulse does ([`Spinner`]), and so does an environment session's Suspending… or Resuming…
-//! ([`environment`], whose Suspend, Resume and Stop and suspend the row's menu and the header offer). A row's menu
-//! button and its anchor exist only while the row is drawn, so a menu whose row scrolls well out of view closes, and a
-//! question about a row out of view is asked centered.
+//! ([`delete`]), and the open session's header (`session_pane/header.rs`) asks the same Stop, Replace and Delete
+//! through the same functions, plus Restart ([`restart`]), which the old row menu never had; the Rename shortcut
+//! reaches Rename for the open session ([`rename::open_for_selected`]), and the Delete shortcut the header's Delete. A
+//! Replace that the source's host refuses for YOLO asks the launcher's question where it was asked ([`replace_yolo`]).
+//! What a row says about its operations beyond "in flight" (a refusal, a success's notice, how long a Replace has
+//! waited) is [`outcome`]'s. While any Delete is in flight, the selection rules hold back their automatic choice, so a
+//! list that loses its open session to that Delete opens the next one only once every Delete has settled; a Stop or a
+//! Replace holds nothing back, with one exception for the open session's own Replace ([`selection`], "A Replace keeps
+//! its own source open until it answers"). Every pending Delete's and Stop's spinner, and a long Restart's or
+//! Replace's, turns from one handle the list holds, the way the pulse does ([`Spinner`]), and so does an environment
+//! session's Suspending… or Resuming… ([`environment`], whose Suspend, Resume and Stop and suspend the row's menu and
+//! the header offer). A row's menu button and its anchor exist only while the row is drawn, so a menu whose row scrolls
+//! well out of view closes, and a question about a row out of view is asked centered.
 //!
 //! A row's hover help is its summary card ([`summary`]), a view the row hands the layer manager, which draws it beside
 //! the sidebar while it shows; every mark in the row places its own help there too ([`row_marks::HelpPlace`]).
@@ -343,8 +342,7 @@ pub struct SessionList {
     /// changes, so working it out there cannot miss a change.
     pulse: Option<ticker::Pulsing>,
     /// The pending operations' spinner, held exactly while the window is active and some listed row shows one (a
-    /// Delete or a Stop in flight, or a Replace that has waited long enough to say so), and worked out at the top of
-    /// each frame like `pulse`.
+    /// Delete in flight, or anything [`outcome::spins`] counts), and worked out at the top of each frame like `pulse`.
     spinner: Option<Spinner>,
     /// The ticker's 30-second clock (see the module docs), held exactly while some listed row has an age to show, and
     /// worked out at the top of each frame like `pulse`. Unlike the pulse it does not depend on the window being
@@ -898,9 +896,9 @@ impl Render for SessionList {
         let selected = local_state::selected(cx);
         // One pass over the listing for what the frame needs from all of it: the keys in the order drawn (pins first,
         // then as the order hold keeps them), the pins' Move neighbors and the separator, the marks shown and the
-        // marked menu's offers, whether any row pulses or shows a spinner (a pending Delete or Stop, or a Replace that
-        // has waited long enough to say so), and whether any has an activity stamp to show an age for. Everything else
-        // is read row by row, for the rows drawn.
+        // marked menu's offers, whether any row pulses or shows a spinner (a pending Delete, or anything
+        // `outcome::spins` counts), and whether any has an activity stamp to show an age for. Everything else is read
+        // row by row, for the rows drawn.
         let (
             keys,
             headers,
@@ -1014,10 +1012,7 @@ impl Render for SessionList {
                         .is_some_and(groups::Attention::pulses)
                 });
             let any_spinner = listed.iter().any(|session| {
-                delete::in_flight(session.key, cx).is_some()
-                    || stop::in_flight(session.key, cx)
-                    || outcome::waited_seconds(session.key, operations::Work::Replace, cx).is_some()
-                    || environment::pending_of(session.key, cx).is_some()
+                delete::in_flight(session.key, cx).is_some() || outcome::spins(session.key, cx)
             });
             let any_stamp = listed
                 .iter()

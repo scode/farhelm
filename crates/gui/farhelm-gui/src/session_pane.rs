@@ -200,7 +200,7 @@ use crate::focus::{self, Mark};
 use crate::local_state::{self, LocalState};
 use crate::local_time;
 use crate::session::{self, PerSession, UiSession};
-use crate::session_list::{age, delete, environment, restart};
+use crate::session_list::{age, delete, environment, outcome, restart};
 use std::rc::Rc;
 
 use crate::terminal::CellMetrics;
@@ -1189,7 +1189,7 @@ impl Render for SessionPane {
             .and_then(|row| unavailable::Band::of(row, now, zone));
         let deleting = delete::in_flight(&key, cx);
         // The unavailable card's heading turns the spinner too, as the old card's did.
-        let spins = (deleting.is_some() || Self::header_spins(&key, cx) || notice.is_some())
+        let spins = (deleting.is_some() || outcome::spins(&key, cx) || notice.is_some())
             && ticker::is_active(window, cx);
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));

@@ -591,6 +591,18 @@ pub(crate) fn waited_seconds(key: &str, work: Work, cx: &App) -> Option<u64> {
     Some(waited.max(PROGRESS_SHOWS_AFTER).as_secs())
 }
 
+/// Whether `key` has work going on whose words turn a spinner wherever they show, in the open session's header and on
+/// the session's row alike: a Stop in flight, a Restart or Replace that has waited long enough to say so, or a change
+/// to the session's environment. One function for both places, since a kind of work that only one of them counted would
+/// stand beside a frozen spinner in the other. A Delete is not among them: each caller asks about it separately
+/// ([`super::delete::in_flight`]).
+pub(crate) fn spins(key: &str, cx: &App) -> bool {
+    super::stop::in_flight(key, cx)
+        || waited_seconds(key, Work::Restart, cx).is_some()
+        || waited_seconds(key, Work::Replace, cx).is_some()
+        || environment::pending_of(key, cx).is_some()
+}
+
 /// Whether the kept clocks hold the ticker's one-second clock, and how many request clocks they keep: what the tests
 /// read to show that a settled request lets go of the one-second clock. `None` before any clock was started.
 #[cfg(test)]

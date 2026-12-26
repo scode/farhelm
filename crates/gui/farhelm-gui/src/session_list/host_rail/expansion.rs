@@ -10,14 +10,18 @@
 //! `host_rail_open` preference, starting unset, with nothing carried over.
 //!
 //! - **The preference row decides.** The rail is expanded exactly while the helm stores `host_rail_open` true; unset,
-//!   false, or no preference row at all is collapsed. The list keeps no copy of it: [`Expansion::shown`] reads the store
-//!   as the rail draws, so a choice made in another window or by an agent expands or collapses this one as it arrives.
+//!   false, or no preference row at all is collapsed. The list keeps no copy of it: [`Expansion::shown`] reads the
+//!   store as the rail draws, so a choice made in another window or by an agent expands or collapses this one as it
+//!   arrives.
 //! - **The control writes it the way Compact is written** (`super::super::order`, "Compact"): a sparse
 //!   `PUT /api/preferences` naming only `host_rail_open`, queued and saved under the preference row's key
 //!   ([`super::super::queued_preference`]), shown as the choice waiting or being saved and as the stored value at every
-//!   other moment; a press while another preference write is in flight waits for it. A refused write is logged and
-//!   shows nothing. A refusal of the latest write returns the rail to what the helm stores (R-WTXW1). The parity file
-//!   records it as a deviation (`docs/gpui/parity/sidebar-and-session-view.md`, "Deviations from the old app").
+//!   other moment; a press while another preference write is in flight waits for it. It saves the state the pressed
+//!   button named, not the opposite of the state at the press (R-DT3YT): an earlier choice can be refused between the
+//!   frame that drew the button and the press. So two presses before a new frame ask for the same state. A refused
+//!   write is logged and shows nothing. A refusal of the latest write returns the rail to what the helm stores
+//!   (R-WTXW1). The parity file records it as a deviation
+//!   (`docs/gpui/parity/sidebar-and-session-view.md`, "Deviations from the old app").
 //! - **The stored width keeps its meaning.** Expanding adds [`EXTRA`] to the width the sidebar shows, never to the
 //!   stored one; `crate::sidebar` has the rule.
 //!
@@ -103,19 +107,18 @@ impl Expansion {
         stored
     }
 
-    /// The Expand or Collapse control was pressed: save the opposite of what the rail shows. Nothing happens while the
-    /// window is inert. A press while another preference write is in flight is shown at once and sent once that write
-    /// settles, and a refused save is logged and shows nothing (the module docs).
-    pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
+    /// The Expand or Collapse control was pressed: save `expanded`, the state its name promised. Nothing happens while
+    /// the window is inert. A press while another preference write is in flight is shown at once and sent once that
+    /// write settles, and a refused save is logged and shows nothing (the module docs).
+    pub(crate) fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         let Some(store) = session::current_store(cx) else {
             return;
         };
-        let expanded = !self.shown(cx);
         // A write made under an earlier UI session may still read as saving or queued: a reset drops its reply and its
         // store. It means nothing now, so the new session starts with a fresh one.
         if self.store != Some(store.entity_id()) {
             self.store = Some(store.entity_id());
-            self.write = QueuedPreference::new(!expanded);
+            self.write = QueuedPreference::new(stored(store.read(cx).collections()));
         }
         QueuedPreference::choose(
             self,

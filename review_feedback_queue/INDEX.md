@@ -1372,9 +1372,6 @@ consequences.
   CONTRACT/templates.md R-W310D lists Duplicate as an example of a control outside the editor, contradicting code,
   R-1AB5B, and leave_tests.rs.
 
-- [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
-  (escaped current title / unavailability / refusal) has no keyboard scroll stop.
-
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
 
@@ -1704,9 +1701,6 @@ consequences.
   (`session_list/stop.rs:275`) returns silently when the filtered list no longer holds the session's row, so a confirmed
   Stop closes as if it worked but is never sent (`R-08Z5Q`).
 
-- [`slow-restart-row-spinner-frozen.md`](slow-restart-row-spinner-frozen.md) — `any_spinner` (`session_list.rs:978`)
-  asks only for a waiting Replace, not Restart, so a slow Restart's spinner on the sidebar row stands still (`R-N3XXK`).
-
 - [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — `replace_yolo::shown`
   (`session_list/replace_yolo.rs:141`) draws a row's YOLO question only on that row, so hiding the row leaves it nowhere
   while it still disables every action in the open session's header.
@@ -1739,21 +1733,14 @@ consequences.
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.
 
-- [`held-escape-after-drag-clears-marks.md`](held-escape-after-drag-clears-marks.md) — `catch_escape`
-  (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
-  on to clear every mark.
-
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
   quick switcher (`session_list/quick_switcher.rs:1587`), Rename (`rename.rs:708`) and the restart wait line
   (`outcome.rs:377`) show an environment's internal resource name instead of '\<recipe> sandbox' (`R-9V9W1`, `R-G5AX6`).
 
-- [`rail-toggle-saves-opposite-of-label.md`](rail-toggle-saves-opposite-of-label.md) — The rail's Expand/Collapse
-  handler (`host_rail/expansion.rs:113`) negates the live state at the press instead of using the drawn label, so it can
-  save the opposite (`R-DT3YT`; `R-5NHH8` and `R-NX2GG` may accept it).
-
-- [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — `state_words`
-  (`host_rail/status.rs:69`) lets any open SSH question replace the host's phase, so a connected host with an update
-  sign-in pending reads only 'Waiting for sign-in' (`R-CF9KE`).
+- [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — While a connected
+  host waits for a sign-in to update, its row in Hosts and the attention list say only 'Waiting for sign-in', which
+  reads as a lost connection, and nothing names the update (what is left of a finding fixed on the host rail;
+  `R-9ZQ3Y`).
 
 - [`one-cpu-shown-as-plural.md`](one-cpu-shown-as-plural.md) — A one-CPU recipe or sandbox is listed as "1 CPUs" in the
   launcher's Recipe list (`environment_ui.rs:1088`) and in Hosts details (`hosts/identity/phase.rs:352`).

@@ -398,6 +398,11 @@ fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut Test
         label_of(cx, "rename-refusal").as_deref(),
         Some("a group already has that name")
     );
+    // The refusal is a tab stop whose name says which dialog it belongs to (R-SA17S).
+    assert_eq!(
+        label_of(cx, "rename-body-stop").as_deref(),
+        Some("New group details")
+    );
     test_support::keys(cx, "escape");
     assert!(!drawn(cx, "rename-field"));
     assert!(!drawn(cx, MENU_TOGGLE_ID));

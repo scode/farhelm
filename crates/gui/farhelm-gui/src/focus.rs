@@ -261,6 +261,8 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 /// - Tab or Shift+Tab out of a session header's caret menu ([`layers::close_on_tab`]), which closes the menu and
 ///   returns focus where it was before the menu opened: the key is navigation that happens to close the menu, and
 ///   R-TB8SP's caret rule means a second Tab to go on from there to the next control.
+/// - Escape that cancels a drag or a Shift sweep in the session list. No layer closes here either; the gesture's own
+///   handler arms this, so the rest of the hold does not clear the marked sessions (R-7PYY6, R-AE8SZ).
 ///
 /// Any other fresh key press or a click ends it.
 struct Closing {
@@ -304,8 +306,9 @@ impl Closing {
 /// menu). Only Escape gets fresh-press suppression. Enter goes directly to the new focus ([`Closing`]).
 /// Cancelling dictation with Escape arms this same guard, since another tap
 /// would otherwise reach the agent just as it would after a dialog closed. A key that ends an armed launch sequence
-/// arms it from the sequence's handler, with `held_only` set (R-22S0V). The layer manager calls this directly for a
-/// dismissed layer that takes no focus.
+/// arms it from the sequence's handler, with `held_only` set (R-22S0V), as does Escape cancelling a drag or a Shift
+/// sweep in the session list (R-7PYY6). The layer manager calls this directly for a dismissed layer that takes no
+/// focus.
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
 /// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own

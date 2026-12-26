@@ -44,8 +44,8 @@ the environments-sandbox-sessions and environments-containers parts.
   below the field shows the agent, host, directory and status with their marks. A body appears for an escaped view of
   the current title when escaping changes it, for unavailability, or for a refusal. The footer shows "Rename session",
   Cancel and Save.
-- R-SA17S: Rename editor Tab order is Close, title, Cancel, Save; focus starts in the title field; Close behaves like
-  Cancel.
+- R-SA17S: Rename editor Tab order is Close, title, the body when it shows, Cancel, Save; focus starts in the title
+  field; Close behaves like Cancel.
 
 **Stop**
 
@@ -257,10 +257,12 @@ test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_ordinary_title_
 
 ### R-SA17S: Rename editor keyboard
 
-Close uses the same cancellation and busy-state rules as Cancel.
+The body (R-HT9A2) holds only text, so while it shows it is one tab stop of its own, and the arrow and page keys scroll
+it (R-A06TZ). Close uses the same cancellation and busy-state rules as Cancel.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::tab_walks_close_the_field_cancel_and_save_and_wraps,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::tab_reaches_a_shown_body_between_the_title_and_cancel_and_its_keys_scroll_it,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::the_header_close_closes_the_editor_like_escape, review
 
 ### R-B6ZV0: What Stop ends

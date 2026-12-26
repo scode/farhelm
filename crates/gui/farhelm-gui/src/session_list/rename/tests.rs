@@ -13,7 +13,8 @@ use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::DeleteGuard;
 use farhelm_proto::ui_channel::{Availability, CollectionChanges, CollectionState, ListCounts};
 use gpui::{
-    ClipboardItem, DriverNode, Entity, Modifiers, TestAppContext, VisualTestContext, point, px,
+    ClipboardItem, DriverNode, Entity, Modifiers, Role, TestAppContext, VisualTestContext, point,
+    px, size,
 };
 use serde_json::{Value, json};
 
@@ -271,6 +272,101 @@ fn tab_walks_close_the_field_cancel_and_save_and_wraps(cx: &mut TestAppContext) 
             "{key} skipped the buttons and stayed in the field"
         );
     }
+}
+
+/// Why this matters: a helm's refusal can be far longer than the window, and nothing else in the dialog scrolls it, so
+/// without a stop of its own a keyboard user could never read its end (R-SA17S, R-A06TZ).
+///
+/// Specified: in a 720 by 400 window, with a refusal several pages long shown and focus in the field, Tab goes to the
+/// body's stop, Cancel, Save, Close and back to the field, and Shift+Tab from the field to Close. The stop is a region
+/// named "Rename details", and on it Page Down scrolls the refusal up and Page Up brings it back.
+#[gpui::test]
+fn tab_reaches_a_shown_body_between_the_title_and_cancel_and_its_keys_scroll_it(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = open_main(cx, fleet("old"));
+    cx.simulate_resize(size(px(720.), px(400.)));
+    keys(cx, RENAME);
+    keys(cx, "x enter");
+    let (id, _) = one_rename(&mut helm);
+    helm.reply(id, 400, Some(json!("refused at length ".repeat(400))));
+    settle(cx);
+    assert!(
+        field_focused(cx),
+        "the premise: the refusal left focus in the field"
+    );
+    let refusal_top = |cx: &mut VisualTestContext| {
+        let nodes = frame(cx);
+        let refusal = node(&nodes, "rename-refusal").expect("the refusal is drawn");
+        refusal.bounds.top()
+    };
+    let start = refusal_top(cx);
+
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-body-stop"),
+        "Tab from the title"
+    );
+    let nodes = frame(cx);
+    let stop = node(&nodes, "rename-body-stop").expect("the stop is drawn");
+    assert_eq!(
+        (stop.role, stop.label.as_deref()),
+        (Some(Role::Region), Some("Rename details"))
+    );
+    keys(cx, "pagedown");
+    assert!(refusal_top(cx) < start, "Page Down scrolled the refusal up");
+    keys(cx, "pageup");
+    assert_eq!(refusal_top(cx), start, "Page Up scrolled it back");
+
+    for next in ["rename-cancel", "rename-save", "rename-close"] {
+        keys(cx, "tab");
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(next), "Tab");
+    }
+    keys(cx, "tab");
+    assert!(field_focused(cx), "Tab from Close came to the field");
+    keys(cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-close"),
+        "Shift+Tab from the field"
+    );
+}
+
+/// Why this matters: the body can go while the user is reading it, since its only line may be the escaped title and the
+/// helm can push an ordinary one. Focus that left the dialog with the body would send the next keys to the page behind
+/// it (R-KR9GC).
+///
+/// Specified: with a's title holding a hidden character and focus on the body's stop, a push of an ordinary title takes
+/// the body away; the editor stays open, one of its own controls has focus, and Tab still walks its controls.
+#[gpui::test]
+fn focus_stays_in_the_dialog_when_the_body_it_was_on_goes(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_main(cx, fleet("old\u{200B}"));
+    keys(cx, RENAME);
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-body-stop"),
+        "the premise: the body's stop has focus"
+    );
+    push(
+        &mut helm,
+        only(&[session("a").title("old"), session("b")]),
+        &[],
+        cx,
+    );
+    assert!(cx.debug_bounds("rename-body").is_none(), "the body is gone");
+    assert!(any_open(cx), "the editor stays open");
+    let inside = |cx: &mut VisualTestContext| {
+        field_focused(cx)
+            || matches!(
+                test_support::focused_id(cx).as_deref(),
+                Some("rename-cancel" | "rename-save" | "rename-close")
+            )
+    };
+    assert!(inside(cx), "focus is on one of the editor's controls");
+    keys(cx, "tab");
+    assert!(inside(cx), "and Tab stays among them");
 }
 
 /// The shortcut acts on the open session only; with none there is nothing to rename, and it must still not reach a

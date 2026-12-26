@@ -1175,26 +1175,6 @@
   Duplicate from the examples. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-rename-body-no-scroll-stop.md
-
-- Outcome: `fix spec+code`
-- Assessment: You rename a session whose current title holds many hidden characters, which Farhelm spells out below the
-  field, or the rename is refused with a long message. If that text is taller than the window allows, only the mouse can
-  scroll it; with the keyboard alone you can't read the rest. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. rename.rs builds its DialogFrame without `scroll_stop`, so dialog.rs makes the body scrollable
-  but gives it no Tab stop, and nothing in that body can hold focus. Page Up and Page Down work only from a control
-  inside the body. Eleven other shipped dialogs name a scroll stop. R-A06TZ: 'A scrollable region whose content holds
-  nothing focusable gets its own tab stop with an accessible name.' R-SA17S gives Rename's Tab order as Close, title,
-  Cancel, Save, so it needs a word for this case. The screen reader still gets the whole title. Not verified: How long
-  the text must be to overflow in a normal window. Bucket: `other`. `other` is right.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix spec+code`. Rules to change: R-SA17S.
-- Completion criteria: Give the dialog's body the existing scroll stop when it is shown, and note in R-SA17S that it
-  then sits between the title and Cancel. About 30 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
 ## trailing-tunnel-consent-refusal-missing-aria-value.md
 
 - Outcome: `fix code`
@@ -2644,24 +2624,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
-## slow-restart-row-spinner-frozen.md
-
-- Outcome: `fix code`
-- Assessment: You restart a session and it takes a while. The session's own header shows a turning spinner, but the one
-  in the sidebar can stand still, so the restart looks stuck. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. session_list.rs:975-980 (any_spinner) counts only a replacement as waiting work, while
-  session_pane/header.rs:719-720 counts both restart and replacement. The row's wait line (session_list/outcome.rs:413)
-  draws a spinner for both. R-N3XXK: "the sidebar row, session header and interrupted-session card share a spinner, the
-  host and elapsed seconds". Paths under crates/gui/farhelm-gui/src/. Not verified: Confirmed from source, not by
-  running the app; another busy row would keep the spinner turning. Bucket: `other`. `other` is right: cosmetic, the
-  restart itself is unaffected.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Count a restart as waiting work in the sidebar too, as the header does, with a test. About 25
-  lines, tests included.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
 ## hidden-row-yolo-question-disables-header.md
 
 - Outcome: `fix code`
@@ -2834,26 +2796,6 @@
   ends in an ellipsis. About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## held-escape-after-drag-clears-marks.md
-
-- Outcome: `fix code`
-- Assessment: You have marked several sessions and drag one, then change your mind and hold Escape a bit too long. The
-  drag is cancelled as you wanted, but all your marks disappear as well and you have to mark the sessions again.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. pin_drag.rs:994-1000 `catch_escape`
-  cancels the drag and stops that one key press but does not arm the guard against repeats. focus.rs:349-377
-  `note_press` lets a held repeat through when no guard is set, and ONCE_PER_PRESS (actions.rs:1118) does not list
-  Escape's action. The next repeat reaches marking.rs:851-854, which clears all marks. The Shift sweep right below
-  (pin_drag.rs:1004-1037) does arm it with `focus::note_closing(true, ..)`. `plans/queue/held-keys-stay-put.md` does not
-  cover this: its new guard applies only when focus has moved, and here focus stays on the grip. Not verified: Not run;
-  how long Escape must be held depends on the system's key repeat delay. Bucket: `other`. `other` is right: marks are
-  quick to redo.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Arm the existing held-key guard in `catch_escape` when it cancelled a drag, as the sweep does,
-  and extend the existing Escape test with a held repeat. About 25 lines, tests included.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
 ## environment-sessions-show-internal-resource-name.md
 
 - Outcome: `fix code`
@@ -2876,43 +2818,6 @@
 - Completion criteria: Use the sidebar's label in all three places through one shared helper. In the switcher also
   search it, and decide whether the generated name should stay searchable. About 90 lines, tests included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
-
-## rail-toggle-saves-opposite-of-label.md
-
-- Outcome: `fix code`
-- Assessment: You press Collapse on the host rail in the instant after an earlier choice failed to save. The rail stays
-  or becomes expanded instead, and that is remembered. Pressing once more puts it right. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. host_rail.rs foot(): the button takes its name from the drawn
-  state, but its handler calls `toggle_rail` with no value; expansion.rs:113 computes `!self.shown(cx)` when the handler
-  runs. queued_preference.rs falls back to the stored value after a refused save, which is the route. It needs a refused
-  preference save and a press before the next frame. Not verified: Not run. Bucket: `other`. `other` is right.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Pass the wanted state from the drawn button to the save. Two quick presses would then both ask
-  for the same state, where today the second undoes the first. About 25 lines, tests included.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
-## avatar-sign-in-words-hide-connected-phase.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm wants to update a connected host and needs you to sign in for that. Until you answer, hovering
-  over the host says only 'Waiting for sign-in', as if it weren't connected, although its sessions work and its dot is
-  green. A screen reader user gets no hint that it is connected. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. host_rail/status.rs:69-72 lets any sign-in status replace the connection words. sign_in.rs:51-63
-  returns Waiting whenever a question targets the host, whatever its purpose. provisioning/automatic.rs:169-176 admits
-  connected hosts with an older build, and 258-272 starts a sign-in when the plan needs one. R-CF9KE and R-8E8QE: the
-  avatar 'always shows its host's connection state, with name and phase on hover and to screen readers'. R-9ZQ3Y's
-  precedence for sign-in is about attention rows. Not verified: Not observed running; how many setups need a separate
-  sign-in for an update is unknown. Bucket: `other`. `other` is right: misleading words, nothing breaks.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Keep the connection words and add the sign-in words when the connection itself is not what waits
-  for sign-in ('Connected; waiting for sign-in'). The alternative is to state in the rules that sign-in replaces the
-  words on the rail too. About 40 lines, tests included.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## one-cpu-shown-as-plural.md
 

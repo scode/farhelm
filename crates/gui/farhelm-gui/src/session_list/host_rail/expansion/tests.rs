@@ -10,6 +10,8 @@
 //! words, is. The tests whose outcome is real text layout (a name cut short, the list's width beside a cut name) use
 //! the real text system, since the test context's fake one gives every character the same width.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use farhelm_helm_client::Method;
@@ -252,6 +254,83 @@ fn a_refused_expansion_leaves_the_rail_as_stored_and_shows_nothing(cx: &mut Test
     click(cx, TOGGLE_ID);
     let (_, value) = one_write(&mut fake);
     assert_eq!(value, json!(true), "a later press still sends");
+}
+
+/// Why this matters: a save the helm refuses puts the rail back between the frame the user saw and their press, so a
+/// press that meant "the other width than now" would expand again a rail the user asked to collapse. A control does
+/// what it showed (R-DT3YT).
+///
+/// Specified: a click expands a collapsed rail, and the control is named "Collapse navigation rail". The helm refuses
+/// that write, and the control is pressed after the refusal arrived and before a new frame is drawn. The press saves
+/// `{"host_rail_open": false}`, what the name said, and the rail is 56 pixels wide.
+#[gpui::test]
+fn a_press_after_a_refused_save_does_what_the_label_said(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = crate::session_list::marking_tests::open_list(cx, fleet(None, None));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    answer_everything(&mut fake);
+    test_support::settle(cx);
+    click(cx, TOGGLE_ID);
+    let (write, value) = one_write(&mut fake);
+    assert_eq!(value, json!(true));
+    assert_eq!(label(&frame(cx), TOGGLE_ID), COLLAPSE_NAME, "the premise");
+    let at = test_support::center(cx, TOGGLE_ID);
+
+    // The store tells its observers about the refusal before any window is drawn, so a press from an observer reaches
+    // the button the last frame drew. It is registered after the rail's own observer, and so runs after it.
+    let reached = Rc::new(Cell::new(false));
+    let press = reached.clone();
+    let watching = cx.update(|window, cx| {
+        let operations = crate::session::current_operations(cx).expect("a UI session is live");
+        window.observe(&operations, cx, move |_, window, cx| {
+            if !press.replace(true) {
+                assert!(
+                    !list.read(cx).rail_expanded(cx),
+                    "the premise: the refusal already put the rail back"
+                );
+                test_support::click_before_redraw(at, window, cx);
+            }
+        })
+    });
+    fake.reply(write.id, 400, Some(json!("no wide rails on this helm")));
+    test_support::settle(cx);
+    assert!(
+        reached.get(),
+        "the premise: the press came with the refusal"
+    );
+    drop(watching);
+    let (_, value) = one_write(&mut fake);
+    assert_eq!(value, json!(false), "what the label said");
+    assert_eq!(rail_width(cx), px(56.));
+}
+
+/// Why this matters: a double press is one wish, and the second press lands on the button the first one was made on. If
+/// it took the state the first had just chosen and asked for the opposite, the rail would end where it began (R-DT3YT).
+///
+/// Specified: two clicks on "Expand navigation rail" handled before a new frame leave the rail 220 pixels wide, and
+/// every write they send saves `{"host_rail_open": true}`.
+#[gpui::test]
+fn two_presses_before_a_new_frame_ask_for_the_same_width(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, None);
+    let at = test_support::center(cx, TOGGLE_ID);
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(at, window, cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(rail_width(cx), px(220.), "both presses asked to expand");
+    let (first, value) = one_write(&mut fake);
+    assert_eq!(value, json!(true));
+    push_open(&mut fake, Some(true), cx);
+    fake.reply(first.id, 200, None);
+    test_support::settle(cx);
+    let later = fake.commands();
+    assert!(
+        later
+            .iter()
+            .all(|command| command.body == Some(json!({ "host_rail_open": true }))),
+        "the second press asked for nothing else: {later:?}"
+    );
+    assert_eq!(rail_width(cx), px(220.));
 }
 
 /// The rail's write shares the preference row's one request at a time with the list's order, so a press while an order

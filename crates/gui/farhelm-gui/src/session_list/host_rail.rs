@@ -226,12 +226,13 @@ impl SessionList {
         self.rail.expansion.read(cx).shown(cx)
     }
 
-    /// The Expand or Collapse control was pressed: save the other width ([`expansion::Expansion::toggle`]). Focus stays
-    /// where the press left it, on the control for a key or a Linux click, as the old ordinary button kept it.
-    fn toggle_rail(&mut self, cx: &mut Context<Self>) {
-        self.rail
-            .expansion
-            .update(cx, |expansion, cx| expansion.toggle(cx));
+    /// The Expand or Collapse control was pressed: save the state it named, `expanded`
+    /// ([`expansion::Expansion::set_expanded`]). Focus stays where the press left it, on the control for a key or a
+    /// Linux click, as the old ordinary button kept it.
+    fn set_rail_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        self.rail.expansion.update(cx, |expansion, cx| {
+            expansion.set_expanded(expanded, cx);
+        });
         cx.notify();
     }
 
@@ -968,10 +969,11 @@ pub(super) struct FootParts<'a> {
 
 /// The rail's foot (`.host-rail-footer`), for the list to draw after its own column, as its last child, over the room
 /// [`rail`] leaves at its bottom: the notices bell, optional metered hosts count, Hosts, Settings, Help and Expand
-/// ([`FootParts`] and `kept`'s), pinned there while the rail's entries scroll above them, at
-/// the rail's width and, when `expanded`, each a row with its label. Hosts is pressed and expanded while `hosts_shown`,
-/// toggles the Hosts panel through `list`, and carries the avatars' update badges ([`updates`], read through `cx` like
-/// the palette) as its `↑` and in its name and help. The Expand control toggles the rail's expansion through `list`.
+/// ([`FootParts`] and `kept`'s), pinned there while the rail's entries scroll above them, at the rail's width and, when
+/// `expanded`, each a row with its label. Hosts is pressed and expanded while `hosts_shown`, toggles the Hosts panel
+/// through `list`, and carries the avatars' update badges ([`updates`], read through `cx` like the palette) as its `↑`
+/// and in its name and help. The Expand control asks `list` for the state its name promises, the opposite of the
+/// `expanded` it was drawn with, whatever the rail shows by the time the press is handled (R-DT3YT).
 ///
 /// The element places itself (absolutely, at the bottom left of the row the list draws it in), so that row must be
 /// the one that holds the rail at its left edge and fills the sidebar's height.
@@ -985,7 +987,7 @@ pub(super) fn foot(
 ) -> impl IntoElement {
     let palette = theme::palette(cx);
     let updates = updates(cx);
-    let (hosts_list, toggle_list) = (list.clone(), list.clone());
+    let (hosts_list, rail_list) = (list.clone(), list.clone());
     let gear = parts.settings_focus.clone();
     let label = |text: &'static str| expanded.then(|| text.into_any_element());
     div()
@@ -1083,7 +1085,7 @@ pub(super) fn foot(
                     label(COLLAPSE_LABEL),
                 ))
                 .on_click(move |_, _, cx| {
-                    let _ = toggle_list.update(cx, |list, cx| list.toggle_rail(cx));
+                    let _ = rail_list.update(cx, |list, cx| list.set_rail_expanded(!expanded, cx));
                 })
         })
 }

@@ -2246,6 +2246,75 @@ fn state_words_keep_the_old_tooltips_order() {
     );
 }
 
+/// Why this matters: a sign-in question can be open for an update while the host's sessions go on working. Words about
+/// the sign-in alone would hide whether the host can be used, and the avatar always says its connection state
+/// (R-CF9KE). Where the connection itself is what waits, both words would say one thing twice.
+///
+/// Specified as a pure function: while a question waits, a connected host reads "Connected; waiting for sign-in", an
+/// older one "Old version; waiting for sign-in", an unreachable one "Unreachable, retrying; waiting for sign-in" and
+/// one another Farhelm manages "Managed by another Farhelm; waiting for sign-in". A connection attempt that waits for
+/// the sign-in reads "Waiting for sign-in" alone, and a host whose sign-in ended reads "Sign-in needed" alone. An
+/// available update comes after the sign-in words.
+#[test]
+fn an_open_sign_in_joins_the_connection_words_unless_the_connection_waits_for_it() {
+    use crate::hosts::status::{HostStatus, Urgency};
+    use crate::sign_in::Status;
+    use farhelm_proto::ui_channel::ConnectionStage;
+    let words = |state: HostStateView, sign_in, update| {
+        status::state_words(
+            crate::host_text::HostSentence::new("words"),
+            &status_host(2, "ssh", state),
+            &HostStatus {
+                sign_in: Some(sign_in),
+                update,
+                live: None,
+                warned: false,
+            },
+            false,
+        )
+        .accessible_name()
+        .to_string()
+    };
+    let managed = HostStateView::OwnedElsewhere {
+        host_identity: "installation-1".into(),
+        owner: farhelm_proto::HelmOwnerRefusal {
+            tag: "cd34".into(),
+            owner_revision: "owner-1".into(),
+            connected: true,
+            last_connected_at: 42,
+        },
+        suspending_observed_at: None,
+    };
+    let waiting = HostStateView::Connecting {
+        attempt: 1,
+        stage: ConnectionStage::WaitingForSignIn,
+        last_error: None,
+    };
+    for (state, expected) in [
+        (connected(), ": Connected; waiting for sign-in"),
+        (old_build(), ": Old version; waiting for sign-in"),
+        (
+            HostStateView::Unreachable {
+                cause: "transport-failure".into(),
+                last_error: "no route".into(),
+            },
+            ": Unreachable, retrying; waiting for sign-in",
+        ),
+        (managed, ": Managed by another Farhelm; waiting for sign-in"),
+        (waiting, ": Waiting for sign-in"),
+    ] {
+        assert_eq!(words(state, Status::Waiting, None), expected);
+    }
+    assert_eq!(
+        words(HostStateView::SignInNeeded, Status::Needed, None),
+        ": Sign-in needed"
+    );
+    assert_eq!(
+        words(old_build(), Status::Waiting, Some(Urgency::Optional)),
+        ": Old version; waiting for sign-in; update available"
+    );
+}
+
 /// Why this matters: a warning is raised outside the store (a refused Update's completion records it in the hosts
 /// status module's own state), so nothing the list reads while drawing changes, and only the list's subscription to
 /// that state redraws the rail; without it the mark would wait for some unrelated redraw. Specified: with the window

@@ -207,8 +207,8 @@ impl RowHover {
 }
 
 /// What every row of one frame draws from alike: the steps of the list's two animations (the running pulse's, which
-/// only a pulsing status mark uses, and the spinner's, which every pending Delete, Stop and long Replace draws), the
-/// wall clock's reading the ages are counted from, and the density.
+/// only a pulsing status mark uses, and the spinner's, which every pending Delete or Stop and every long Restart or
+/// Replace draws), the wall clock's reading the ages are counted from, and the density.
 #[derive(Clone, Copy)]
 pub(super) struct Steps {
     pub(super) pulse: u64,

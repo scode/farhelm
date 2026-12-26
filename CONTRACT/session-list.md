@@ -233,7 +233,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-9MWR2: Dragging preserves pin status.
 - R-9F2H5: A group header's grip moves the group among groups.
 - R-RJ1P1: A pin move is refused if the moved pin or its neighbor has left the expected area.
-- R-7PYY6: Escape, interrupted pointer capture, or release outside a valid drop area cancels a drag.
+- R-7PYY6: Escape, interrupted pointer capture, or release outside a valid drop area cancels a drag; still holding that
+  Escape does nothing more, so marks stay.
 - R-R589K: Row and header menus keep keyboard actions for every drag move.
 - R-GDDGH: A newly pinned row waiting for the order hold to end has no grip or Move actions until it joins a movable
   area.
@@ -1128,7 +1129,8 @@ test:crates/farhelm-helm/src/store.rs::session_groups_move_pins_between_areas_an
 ### R-7PYY6: Cancelling a drag
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::escape_a_lost_release_and_a_release_outside_send_nothing
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::escape_a_lost_release_and_a_release_outside_send_nothing,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::the_escape_that_ends_a_drag_goes_no_further
 
 ### R-R589K: Keyboard equivalents of drags
 
