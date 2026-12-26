@@ -24,7 +24,6 @@ themselves are not touched. What is lost is the note of where they are, and the 
 Possible cover: R-K4XZ4 and R-Q48J6 (`CONTRACT/notifications-notices.md`) say that items outside the viewport are
 included. They give no reason, and their known gaps are about a failed mark and an update drawn but not yet shown.
 R-T383X and R-FN8KY explain why reading resolves this notice, not why an entry out of view counts as read.
-`notifications-panel-not-keyboard-scrollable.md` is a neighbor: by keyboard such entries cannot be reached at all.
 
 This came from the whole-product user-experience review of Farhelm at the reviewed commit, which read source,
 specification and docs and ran nothing. Current main at the time of recording still has it.

@@ -154,7 +154,7 @@ the test in R-8E0C9.
 **Reaching everything by keyboard**
 
 - R-W4PPP: Every scrollable region can be reached and scrolled by keyboard alone on every platform the desktop app ships
-  on (exceptions in detail; known gap: the session bell's list, R-R42A3).
+  on (exceptions in detail).
 - R-A06TZ: A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name.
 - R-HHRNV: On macOS, regions holding only buttons need no extra tab stop.
 
@@ -179,8 +179,6 @@ The known differences, each a known gap until fixed:
 
 - Hidden quick-launch preparation (R-QSX65) does not block page input. Pointer input on the page goes through, and a
   click or key during the preparation counts as moving on, so the result falls back as R-V4P1S says.
-- The session bell's list (R-W4PPP, R-A06TZ): when its entries overflow a short window, the keyboard reaches only their
-  links and Clear all, so an entry without a link cannot be scrolled to by keyboard.
 - The dialogs R-K8WN2 names as not having the empty-space click rule yet.
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
@@ -804,11 +802,10 @@ The platforms are macOS and Linux. The variants:
 - The pointer-only file hover cannot be scrolled by anyone.
 - The terminal scrolls with Shift+PageUp/PageDown.
 
-The session bell's list is behind this rule (R-R42A3).
-
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
-review
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::the_keyboard_scrolls_entries_that_hold_no_control,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_keyboard_scrolls_the_panels_entries, review
 
 ### R-A06TZ: A region with nothing focusable gets a tab stop
 

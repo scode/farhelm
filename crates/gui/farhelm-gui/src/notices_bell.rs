@@ -19,13 +19,13 @@
 //!   its press from it, so clicking the bell never opens or selects the session (the old app laid it over the open
 //!   button for the same reason). It is a real button: Tab reaches it and Enter or Space opens the list, since nothing
 //!   else offers the list by keyboard.
-//! - **The list is a popover beside the bell.** It opens through the layer manager with the mark the click took,
-//!   placed beside the bell as the old flyout was (left edge 10 pixels past the bell, so it reaches past the sidebar
-//!   rather than being clipped by it), in the row menu's surface and header look, 288 pixels wide. Focus starts on the
-//!   list itself, not on Clear all, so a stray Enter clears nothing; Tab walks its links and Clear all as if they stood
-//!   right after the bell and goes on out of it, which closes it, as the old list closed when focus left it. Escape and
-//!   the bell again close it, returning focus to where it was before the list opened (R-DK175, R-0NJM3): the bell only
-//!   if it held focus then.
+//! - **The list is a popover beside the bell.** It opens through the layer manager with the mark the click took, placed
+//!   beside the bell as the old flyout was (left edge 10 pixels past the bell, so it reaches past the sidebar rather
+//!   than being clipped by it), in the row menu's surface and header look, 288 pixels wide. Focus starts on the list
+//!   itself, not on Clear all, so a stray Enter clears nothing; Tab walks its entries ([`entries_stop`], which the
+//!   scroll keys then scroll), their links and Clear all as if they stood right after the bell and goes on out of it,
+//!   which closes it, as the old list closed when focus left it. Escape and the bell again close it, returning focus to
+//!   where it was before the list opened (R-DK175, R-0NJM3): the bell only if it held focus then.
 //! - **Every close ends in one read mark.** However the list closes (Escape, a press outside it, the bell again, focus
 //!   leaving it, the bell going away with its row, a reset), the layer manager drops its view, and the view's own
 //!   release sends `PUT /api/sessions/{id}/notifications/read` through the newest entry it showed, when that is above
@@ -44,8 +44,8 @@
 //!   of the user.
 //!
 //! The rail's notices bell ([`crate::rail_notices`]) is a separate surface with state of its own, which draws its panel
-//! with this list's pieces: the floating panel ([`list_panel`]), an entry's frame with its red edge ([`entry_frame`])
-//! and the hairline between entries ([`hairline`]).
+//! with this list's pieces: the floating panel ([`list_panel`]), the entries' keyboard stop ([`entries_stop`]), an
+//! entry's frame with its red edge ([`entry_frame`]) and the hairline between entries ([`hairline`]).
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::SessionNotification;
@@ -59,7 +59,7 @@ use gpui::{
 use serde_json::json;
 
 use crate::assets::Icon;
-use crate::components::{Button, HoverHelp, MenuHeader, Role, StatusMark, Tier};
+use crate::components::{self, Button, HoverHelp, MenuHeader, Role, StatusMark, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover};
@@ -388,8 +388,8 @@ fn toggle(
     let container = view.read(cx).container.clone();
     // The layer holds the view's only strong handle, so the view is released exactly when the list closes, which is
     // what sends the read mark ([`NotificationList::mark_read`]). Focus starts on the list itself, as the old panel
-    // took focus, so a stray Enter cannot clear anything; Tab walks the list's links and Clear all after the bell and
-    // goes on out of it, closing it, as the old list closed when focus left it for anything but its bell.
+    // took focus, so a stray Enter cannot clear anything; Tab walks the list's entries, their links and Clear all after
+    // the bell and goes on out of it, closing it, as the old list closed when focus left it for anything but its bell.
     let popover = Popover::menu(view, container.clone(), anchor.clone(), container)
         .returns_to(focus::ReturnTo::Control(bell.clone()))
         .tab_through();
@@ -571,7 +571,13 @@ impl Render for NotificationList {
         panel
             .aria_label(SharedString::from(list_label(&title)))
             .child(MenuHeader::title("Notifications"))
-            .child(focus::scroll_region(body, &self.scroll))
+            .child(entries_stop(
+                body,
+                "notification-entries-stop",
+                &self.scroll,
+                window,
+                cx,
+            ))
             // `.session-bell-actions`: Clear all at the right, under a hairline.
             .child(
                 div()
@@ -699,6 +705,40 @@ pub(crate) fn list_panel(
         .flex()
         .flex_col()
         .py(px(4.))
+}
+
+/// The scrolling `entries` of a list on [`list_panel`], as a keyboard stop drawn under `id` and named "Notification
+/// list": an entry need not hold a link or button, so without a stop of their own the entries below the fold of a short
+/// window could only be scrolled to with a pointer (R-A06TZ, R-W4PPP). It is a stop whether or not they overflow, so
+/// its place in Tab order does not come and go with the window's height, and, unlike a dialog body's, also when some
+/// entries hold a control: Tab to that control does not bring the entries without one into view.
+///
+/// The box around them takes the column's shrinking in the entries' place, so the panel keeps its layout and its height
+/// cap ([`window_cap`]). Its ring lies inside its edge, since the panel clips nothing but has a border close by.
+pub(crate) fn entries_stop(
+    entries: gpui::Stateful<gpui::Div>,
+    id: &'static str,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    let stop = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(focus::scroll_region(entries, scroll));
+    components::scroll_stop(
+        stop,
+        &id.into(),
+        scroll,
+        Role::Region,
+        "Notification list".into(),
+        components::Ring::default(),
+        window,
+        cx,
+    )
 }
 
 /// The tallest a floating panel of this area may be in `window`: the height of its content area (inside a drawn Linux

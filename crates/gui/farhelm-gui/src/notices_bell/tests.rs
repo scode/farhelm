@@ -1,6 +1,6 @@
 //! Tests of a session row's notification bell and its list: what the bell says and how it looks, where the list opens
-//! and what it shows, the read mark every close sends, Clear all, the docs-link rule, and the open list following its
-//! bell through what changes underneath it.
+//! and what it shows, the read mark every close sends, Clear all, the docs-link rule, scrolling from the keyboard, and
+//! the open list following its bell through what changes underneath it.
 //!
 //! The rules that are pure (the unread count, the bell's words and inks, the docs-link recogniser) are tested as
 //! functions. Everything a user sees or the helm receives is tested in the real main view over the helm client's fake,
@@ -9,6 +9,7 @@
 //! through GPUI's test platform, which records the address the app asked it to open, so nothing reaches a browser.
 
 use std::cmp::Ordering;
+use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::Method;
@@ -26,6 +27,7 @@ use super::{
     bell_icon, bell_ink, bell_label, is_unread, newest_first, notification_runs, unread,
 };
 use crate::assets::Icon;
+use crate::focus::TabReach;
 use crate::host_text::HostText;
 use crate::host_text::tests::SPOOFING_CORPUS;
 use crate::hosts::tests::{connected, host, hosts};
@@ -1081,5 +1083,34 @@ fn an_open_list_follows_its_bell_through_what_changes_underneath(cx: &mut TestAp
             (Some(moves.0), Some(moves.1)),
             "{step}: b's bell moved {moved:?}"
         );
+    }
+}
+
+/// Why this matters: entries need not hold a link, so in a short window the last ones could be reached only with a
+/// pointer (R-W4PPP, R-A06TZ), also on a Mac, where plain Tab passes over buttons.
+///
+/// Specified, with Tab reaching every control and then only text fields: more entries than a short window fits, none
+/// with a link. Tab from the opened list reaches a region named "Notification list"; End brings the oldest entry into
+/// view, and Page Up scrolls back from there.
+#[gpui::test]
+fn the_keyboard_scrolls_entries_that_hold_no_control(cx: &mut TestAppContext) {
+    let entries: Vec<Value> = (1..=10)
+        .map(|seq| {
+            note(
+                seq,
+                60,
+                &format!("entry {seq}. {}", "Some more words. ".repeat(12)),
+            )
+        })
+        .collect();
+    let (_fake, cx) = open_main(cx, snapshot(belled(json!(entries), 0)));
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    for reach in [TabReach::EveryControl, TabReach::TextFieldsAndPopups] {
+        cx.update(|_, cx| crate::focus::follow_tab_reach(Rc::new(move || reach), cx));
+        open_list(cx);
+        test_support::entries_scroll_by_keyboard(cx, "notification-entries");
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx));
     }
 }

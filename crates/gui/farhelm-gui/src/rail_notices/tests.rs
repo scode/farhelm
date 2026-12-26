@@ -1,10 +1,12 @@
 //! Tests of the rail's notices bell and its panel: what the bell says, what the panel shows, the read mark every close
-//! sends, Clear resolved, and the trash cleanup notice's Retry now and Open Trash.
+//! sends, Clear resolved, the trash cleanup notice's Retry now and Open Trash, and scrolling from the keyboard.
 //!
 //! The pure rules (unread, the bell's words and ink, the order) are tested as functions. Everything a user sees or the
 //! helm receives is tested in the real main view over the helm client's fake, with two connected hosts whose trash the
 //! Trash button reads on its own; the fixtures here answer those reads. Controls are found by their element ids in
 //! GPUI's driver record of the frame.
+
+use std::rc::Rc;
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::collections::decode_changes;
@@ -19,6 +21,7 @@ use super::{
     OPEN_TRASH_ID_PREFIX, PANEL_ID, RETRY_ID_PREFIX, SEND_FEEDBACK_ID_PREFIX, bell_help, bell_ink,
     bell_label, is_unread, newest_first,
 };
+use crate::focus::TabReach;
 use crate::hosts::tests::hosts;
 use crate::local_time;
 use crate::session_list::tests::{Fixture, listing, open_main, painted, session};
@@ -311,12 +314,15 @@ fn the_panel_lists_notices_newest_first_beside_the_bell(cx: &mut TestAppContext)
 }
 
 /// The old panel said so when there was nothing to show, rather than drawing an empty box. Specified: with no notices
-/// the bell is quiet and the panel paints "No notifications" between its header and its footer.
+/// the bell is quiet and the panel paints "No notifications" between its header and its footer, and Tab goes to its
+/// Close rather than to an empty scroll stop.
 #[gpui::test]
 fn an_empty_panel_says_there_are_no_notifications(cx: &mut TestAppContext) {
     let (_fake, cx) = open(cx, &[]);
     open_panel(cx);
     assert!(painted(&frame(cx)).contains(&"No notifications".to_owned()));
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(CLOSE_ID));
 }
 
 /// The same panel distinguishes one host's cut from the merged cut. Its
@@ -725,10 +731,10 @@ fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext)
         (
             "Tab out",
             |cx| {
-                // From the panel: Open Trash on 3 (its Retry now is drawn but unavailable, since the host does not list
-                // c3 stuck, so it is no Tab stop), Open Trash on 2, Retry now and Open Trash on 1, Clear resolved,
-                // Close; the seventh Tab goes on out to Hosts.
-                for _ in 0..7 {
+                // From the panel: the entries' own stop, Open Trash on 3 (its Retry now is drawn but unavailable, since
+                // the host does not list c3 stuck, so it is no Tab stop), Open Trash on 2, Retry now and Open Trash on
+                // 1, Clear resolved, Close; the eighth Tab goes on out to Hosts.
+                for _ in 0..8 {
                     test_support::keys(cx, "tab");
                 }
             },
@@ -1045,4 +1051,32 @@ fn a_press_on_hosts_closes_the_panel_marks_it_and_shows_host_management(cx: &mut
         node(&frame(cx), "hosts-panel").is_some(),
         "and showed host management"
     );
+}
+
+/// Why this matters: a notice need not offer an action, so in a short window the last ones could be reached only with
+/// a pointer (R-W4PPP, R-A06TZ), also on a Mac, where plain Tab passes over the panel's buttons.
+///
+/// Specified, with Tab reaching every control and then only text fields: more announcements already dealt with, which
+/// hold no button, than a short window fits. Tab from the opened panel reaches a region named "Notification list"; End
+/// brings the oldest into view, and Page Up scrolls back from there.
+#[gpui::test]
+fn the_keyboard_scrolls_the_panels_entries(cx: &mut TestAppContext) {
+    let held: Vec<Value> = (1..=20)
+        .map(|id| {
+            json!({
+                "id": id, "host": null, "raised_at": id, "read": true, "resolved": true,
+                "content": { "kind": "new_announcement" }
+            })
+        })
+        .collect();
+    let (_fake, cx) = open(cx, &held);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    for reach in [TabReach::EveryControl, TabReach::TextFieldsAndPopups] {
+        cx.update(|_, cx| crate::focus::follow_tab_reach(Rc::new(move || reach), cx));
+        open_panel(cx);
+        test_support::entries_scroll_by_keyboard(cx, "rail-notices-entries");
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx));
+    }
 }
