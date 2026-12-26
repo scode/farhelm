@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Maintainer decisions
 
+- 2026-12-26 (R-6CE4M): the Restart heading and waiting-list label now follow the 2026-12-24 decision that a card shows
+  what its action leads to.
+
 - 2026-12-24 (R-6CE4M): the maintainer decided that "every question and card shows the whole action and what it leads
   to, or says what it can't show", and approved this text. A Claude Restart card named only the resume command, although
   Restart can start fresh (R-KFY26). The outcome also allowed one sentence saying so without the command; the plan chose

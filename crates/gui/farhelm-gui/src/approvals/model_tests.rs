@@ -962,6 +962,41 @@ fn a_launch_says_in_its_heading_that_it_sends_a_first_message() {
 
 // ---- Lifecycle cards ------------------------------------------------------------------------------------------------
 
+/// The waiting list has no command boxes to qualify a promise to resume. Both it and the expanded card must
+/// say when resuming depends on a saved conversation, and promise nothing with no launch details (R-6CE4M).
+#[test]
+fn restart_heading_and_waiting_label_follow_the_launch() {
+    let launch = |harness| {
+        SessionLaunch::Command(CommandLaunch {
+            custom_agent: None,
+            command: "agent".into(),
+            yolo: false,
+            agent: Some(harness),
+            resume: Some("agent --resume {conversation}".into()),
+        })
+    };
+    for (launch, heading) in [
+        (
+            Some(launch(LaunchHarness::Claude)),
+            "Restart a session, resuming if a conversation was saved",
+        ),
+        (None, "Restart a session"),
+        (
+            Some(launch(LaunchHarness::Codex)),
+            "Restart a session, resuming its conversation",
+        ),
+    ] {
+        let action = ApprovalAction::Restart {
+            target: unknown(&reference("target")),
+            stop_if_running: false,
+            launch,
+        };
+        assert_eq!(summary(&action), heading, "the waiting list");
+        let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+        assert_eq!(card.heading, heading, "the card");
+    }
+}
+
 /// Both approvals show the command a direct agent runs and explain how it resumes. Treating a missing resume
 /// command as "none" would hide the entire command on Restart, including the wrapper and the YOLO flag.
 /// Restart keeps the permission chip and explains why it can run a saved YOLO launch.
@@ -2034,8 +2069,8 @@ type WholeCard = (
 /// answers. Why: the port keeps the old wording exactly, and a card that dropped or reordered a fact, a note, or a
 /// heading reworded by accident, would still pass a test that only checks that facts exist. The shortcut card's
 /// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
-/// One heading departs from the old app on purpose: a launch that carries a first message says that it sends one
-/// (R-2Q33Z).
+/// Two headings deliberately differ from the old app. A launch that carries a first message says that it sends one
+/// (R-2Q33Z), and Restart qualifies the promise to resume when it can start fresh or lacks launch details (R-6CE4M).
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {

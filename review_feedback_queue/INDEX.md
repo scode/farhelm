@@ -1349,10 +1349,6 @@ consequences.
   permissions to YOLO, the card shows a small grey 'YOLO' like any other value. On a launch card the same choice is
   amber with a shield, so the lasting change gets less warning.
 
-- [`add-host-refusal-line-stays-stale.md`](add-host-refusal-line-stays-stale.md) — If 'Review host…' is refused because
-  a dialog is open or a host change is running, the card's red line stays after that has ended. The card keeps reporting
-  a block that is gone until the user presses the button again.
-
 - [`impossible-agent-restart-still-asks.md`](impossible-agent-restart-still-asks.md) — An agent's restart of a session
   that can't resume, such as a shell, still asks the user under the heading 'Restart a session, resuming its
   conversation'. The user allows it and it is then refused, without the window saying so.

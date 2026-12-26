@@ -298,7 +298,13 @@ fn action_words(action: &ApprovalAction) -> &'static str {
         },
         ApprovalAction::Prompt { .. } => "Send a prompt to a session's agent",
         ApprovalAction::Delete { .. } => "Delete a session and its saved history",
-        ApprovalAction::Restart { .. } => "Restart a session, resuming its conversation",
+        ApprovalAction::Restart { launch, .. } => match launch {
+            None => "Restart a session",
+            Some(launch) if restart_can_start_fresh(launch) => {
+                "Restart a session, resuming if a conversation was saved"
+            }
+            Some(_) => "Restart a session, resuming its conversation",
+        },
         ApprovalAction::TemplateWrite {
             replaces_existing: false,
             ..
@@ -859,6 +865,13 @@ enum Runs {
     Restart,
 }
 
+/// The heading qualifies the promise to resume whenever the card shows a fallback start command (R-6CE4M).
+/// The supervisor chooses between the commands only after the agent stops, so even a session that would resume
+/// right now gets the qualification. Command and legacy launches count too, by their stored agent kind.
+fn restart_can_start_fresh(launch: &SessionLaunch) -> bool {
+    launch.display_resume().is_some() && launch.agent_kind().restart_can_start_fresh()
+}
+
 /// The Permissions row, launch choices and commands come from the launch the helm resolved for this card.
 /// A later plain Restart skips the agent YOLO check, so the launch card also shows what Restart runs. For
 /// a direct agent that's the same command, with the conversation supplied over the protocol. The one-time
@@ -914,13 +927,7 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
             facts.push(resume(launch));
         }
     }
-    // The supervisor picks between the two commands only once the old agent has stopped, so the card shows the start
-    // command for every Restart of such an agent, also for a session that would resume right now (R-6CE4M). It goes by
-    // the agent alone, so command launches that declare one and old saved launches get it too.
-    if runs == Runs::Restart
-        && launch.display_resume().is_some()
-        && launch.agent_kind().restart_can_start_fresh()
-    {
+    if runs == Runs::Restart && restart_can_start_fresh(launch) {
         facts.push(boxed(
             "start command (runs only if no saved conversation is found)",
             &launch.display_command(),
