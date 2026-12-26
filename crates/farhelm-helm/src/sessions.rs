@@ -4091,8 +4091,9 @@ pub(crate) async fn rename_session(
 /// [`within_host_read_bound`]). The host management routes that can wait as
 /// long use the same bound: a host probe, an Update's plan, an uninstall's
 /// plan, and a destination or alias change (see
-/// [`within_host_reply_bound_saying`]). A credential
-/// replacement waits as long for its delivery to hosts, and reports the hosts
+/// [`within_host_reply_bound_saying`]). Cache clears use this bound too
+/// (R-A8EQ9). A credential replacement waits as long for delivery to
+/// hosts, and reports the hosts
 /// it has not reached by then as not delivered rather than refusing, since the
 /// value is already saved (`crate::credentials::save`).
 ///
@@ -4105,8 +4106,8 @@ pub(crate) async fn rename_session(
 /// under the GUI's own watchdog, which treats a command left unanswered for
 /// longer as a broken channel and resets the window. For the changes (every
 /// route but the reads), the host request itself is not cancelled: it carries
-/// on, and the pushed session list shows its outcome when it lands. A read is
-/// dropped at the bound, since nothing is left to finish.
+/// on. The pushed session list shows changes to sessions when they land.
+/// A read is dropped at the bound, since nothing is left to finish.
 ///
 /// What a caller must not assume from the timeout reply: that the work
 /// finished, failed, or did not start. The next command the channel admits

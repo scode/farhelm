@@ -1973,10 +1973,131 @@ async fn await_ready_spare(stack: &CheckoutStack, slot: &Path, hooks: usize) -> 
     git_dir
 }
 
+/// Start a distinct session and wait for both copies the cleanup tests exercise.
+/// A live agent alone says nothing about whether the background build finished.
+/// Each call starts one fake agent and runs the configured hook once, so its
+/// generation is also the expected number of hook invocations.
+async fn checkout_with_cached_copies(
+    stack: &CheckoutStack,
+    title: &str,
+    generation: u32,
+) -> (SessionInfo, PathBuf) {
+    let accepted = preview(stack, title).await;
+    let body = create_body(&stack.claim, &accepted, title, title, &Selector::Raw);
+    let response = post_exact_body(&stack.client, &stack.helm().base, body).await;
+    assert!(response.status().is_success(), "{response:?}");
+    let session: SessionInfo = response.json().await.unwrap();
+    assert_eq!(session.cwd, accepted.binding.cwd);
+    await_prepared(stack, &session, &stack.hook_a(), generation).await;
+    let slot = stack.root_a.path().join(".farhelm-spares/acme/bar");
+    await_ready_spare(stack, &slot, generation as usize).await;
+    (session, selected_cache(stack))
+}
+
+/// Check the selected repository itself. A permanent lock file survives even a
+/// successful clear, so the existence of the owner directory proves little.
+fn selected_cache(stack: &CheckoutStack) -> PathBuf {
+    let owner = stack.supervisor.state.path().join("repo-cache/acme");
+    let id = std::fs::read_to_string(owner.join("bar.git:current")).unwrap();
+    let cache = owner.join(format!("bar.git:gen-{id}"));
+    run_command(
+        git_command(
+            &stack.git.home,
+            &stack.git.config,
+            [
+                "--git-dir",
+                path_text(&cache),
+                "cat-file",
+                "-e",
+                &stack.git.head,
+            ],
+        ),
+        "verify the shared repository cache contains the source commit",
+    );
+    cache
+}
+
+/// Exercise R-9D6XX before another create could mask a missing notification
+/// to the connected supervisor. The shared cache must stay usable.
+#[farhelm_testtrace::test]
+async fn switching_off_discards_only_the_ready_checkout() {
+    let stack = CheckoutStack::start_with_default_spares().await;
+    let (session, cache) = checkout_with_cached_copies(&stack, "before-switch", 1).await;
+    let namespace = stack.root_a.path().join(".farhelm-spares/acme");
+    stack.set_spare_enabled(false).await;
+
+    // The save can answer before the worker starts. Waiting for an empty
+    // namespace also catches a spare merely renamed to private trash.
+    // Include the fixture's only host in timeout diagnostics since it
+    // gets the notification only if connected at switch-off.
+    wait_for_listing_with(
+        || async {
+            let hosts: Value = stack
+                .client
+                .get(format!("{}/api/hosts", stack.helm().base))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            Ok((
+                directory_names(&namespace),
+                hosts["hosts"][0]["state"].clone(),
+            ))
+        },
+        REAL_STACK_SETTLE.as_secs(),
+        "switch-off clears the ready checkout and its private trash",
+        |(names, _)| names.is_empty(),
+    )
+    .await;
+    assert_eq!(selected_cache(&stack), cache);
+    stack.git.assert_clone(&session.cwd);
+}
+
+/// One repository with both cached copies counts once. The reply must mean
+/// both are gone, the existing session still has its Git objects (R-T14D8),
+/// and another launch can populate both caches from scratch.
+#[farhelm_testtrace::test]
+async fn clearing_both_cached_copies_allows_a_fresh_checkout() {
+    let stack = CheckoutStack::start_with_default_spares().await;
+    let (first, old_cache) = checkout_with_cached_copies(&stack, "before-clear", 1).await;
+    let response = stack
+        .client
+        .post(format!(
+            "{}/api/hosts/{}/checkout-cache/clear",
+            stack.helm().base,
+            stack.claim.id,
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let result: farhelm_proto::CheckoutCacheClearResult = response.json().await.unwrap();
+    assert_eq!(result.failures, 0, "{:?}", result.first_error);
+    assert_eq!(result.skipped_busy, 0);
+    assert_eq!(result.cleared_repos, 1);
+    assert!(directory_names(&stack.root_a.path().join(".farhelm-spares/acme")).is_empty());
+    assert_eq!(
+        directory_names(&stack.supervisor.state.path().join("repo-cache/acme")),
+        ["bar.lock"],
+    );
+    run_command(
+        git_command(
+            &stack.git.home,
+            &stack.git.config,
+            ["-C", &first.cwd, "fsck", "--no-dangling"],
+        ),
+        "verify the working checkout without the shared cache",
+    );
+    let (second, new_cache) = checkout_with_cached_copies(&stack, "after-clear", 2).await;
+    assert_ne!(second.cwd, first.cwd);
+    assert_ne!(new_cache, old_cache);
+}
+
 /// The shipped default-on path must really move a published spare, replenish
 /// it, and retain its accepted policy across lost delivery and a helm restart.
 /// Git directory identity distinguishes a take from a content-identical clone;
-/// the final new off-create proves the setting affects future work only.
+/// the final new off-create must respect the setting saved after the take.
 #[farhelm_testtrace::test]
 async fn default_spares_are_taken_replenished_and_frozen_across_replay() {
     use std::os::unix::fs::MetadataExt;
@@ -2111,20 +2232,19 @@ async fn default_spares_are_taken_replenished_and_frozen_across_replay() {
     assert_ne!(
         (third_git.dev(), third_git.ino()),
         replacement_identity,
-        "the new off-create must clone rather than take the existing replacement"
+        "the new off-create must never use the replacement"
     );
     assert!(
         !Path::new(&third.cwd)
             .join(".git/objects/info/alternates")
             .exists()
     );
-    // The replacement completed before the flip. The off-create owes only
-    // discard, so an empty owned namespace settles all background source users
-    // before the stack's Git configuration, source and roots can be dropped.
+    // The switch-off request can already have removed the replacement.
+    // R-9D6XX also covers the case where the helm stopped before sending it.
     wait_for_listing_with(
         || async { Ok(directory_names(&namespace)) },
         REAL_STACK_SETTLE.as_secs(),
-        "the off-create discards its ready spare and temporary entries",
+        "no spare or temporary entries remain after the off-create",
         |names| names.is_empty(),
     )
     .await;

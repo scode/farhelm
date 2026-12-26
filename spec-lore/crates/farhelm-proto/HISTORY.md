@@ -365,6 +365,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   nor the size of the whole edit, and the counts beside it covered only the lines shown. The mark is now a field of the
   diff, and the counts and the number of parts left out are fields of the event, so neither takes a part's place. The
   old text stays as `CUT_DIFF_TEXT` because checkpoints hold it. Source is the `chat-shortened-file-edits` plan.
+- 2026-12-26 (R-94R08, R-BHMV9): protocol 123 adds `ClearCheckoutCaches` and `CheckoutCachesCleared`. Older peers cannot
+  decode the new tags. The same request covers discarding ready checkouts when the switch goes off and clearing both
+  copies on one host. Source is the `ready-checkout-and-cache-follow-ups` plan.
 
 - 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now has
   an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on the echo,

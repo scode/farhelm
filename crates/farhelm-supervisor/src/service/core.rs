@@ -5942,8 +5942,8 @@ pub struct Supervisor {
     /// could open on is the one being deleted, whose lifecycle claim the
     /// seal holds and the tab open waits for before it checks.
     pub(crate) sealed: std::sync::atomic::AtomicBool,
-    /// Fresh accepted creates owe coalesced spare work; only the serve-owned
-    /// worker mutates records, independently of directory admission.
+    /// The serve-owned worker serializes post-clone work with daily and
+    /// requested cache sweeps. None of them holds directory admission.
     pub(super) spare_builder: Arc<super::spare_builder::Builder>,
     /// Serve owns one sequential remover; durable obligations stay on retired
     /// working-copy records rather than a second persistent queue.
@@ -39227,6 +39227,295 @@ exit 1
             // sleep-ok: shared bounded polling of explicit worker fixture readiness.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    /// A pending launch doesn't necessarily have the cache lock yet. Only
+    /// the daily sweep's policy check can distinguish these two idle caches.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_daily_sweep_skips_pending_repositories() {
+        let state = StateDir::new();
+        let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let checkout = checkout_fixture(&root);
+        let pending = fresh_create(&sup, &checkout, None).await.unwrap();
+        let protected = stale_repo_cache(state.path(), &checkout.repo);
+        let idle = stale_repo_cache(
+            state.path(),
+            &farhelm_proto::parse_github_repo("acme/idle").unwrap(),
+        );
+        assert!(protected.is_dir() && idle.is_dir());
+        assert!(super::super::spare_builder::next(&sup).await.is_none());
+        assert_eq!(
+            sup.spare_builder.policy(&checkout.repo).unwrap().2,
+            pending.id
+        );
+        let worker = super::super::spare_builder::start_with_period(
+            &sup,
+            dummy_exe(),
+            Duration::from_millis(50),
+        );
+        spare_worker_until("daily sweep removes the idle cache", || !idle.exists()).await;
+        // Join before checking the other repository. The idle one could
+        // have come first in the directory listing.
+        worker.stop_and_join().await;
+        assert!(protected.is_dir());
+    }
+
+    /// Stopping a launch during its clone leaves its attempt pending for good, and that must not keep the repository's
+    /// cache from the daily sweep until the supervisor restarts (R-47P4S). Specified: with an attempt registered over a
+    /// day ago, the sweep removes the repository's unused cache and leaves the attempt, which a slow clone may still
+    /// settle.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_daily_sweep_stops_waiting_for_an_old_attempt() {
+        let state = StateDir::new();
+        let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let checkout = checkout_fixture(&root);
+        let pending = fresh_create(&sup, &checkout, None).await.unwrap();
+        let cache = stale_repo_cache(state.path(), &checkout.repo);
+        sup.spare_builder
+            .backdate(&checkout.repo, Duration::from_secs(25 * 60 * 60));
+        let worker = super::super::spare_builder::start_with_period(
+            &sup,
+            dummy_exe(),
+            Duration::from_millis(50),
+        );
+        spare_worker_until("daily sweep removes the abandoned cache", || {
+            !cache.exists()
+        })
+        .await;
+        // Read before stopping: a stopped worker drops every attempt.
+        assert_eq!(
+            sup.spare_builder.policy(&checkout.repo).unwrap().2,
+            pending.id
+        );
+        worker.stop_and_join().await;
+    }
+
+    /// A repository cache last used 31 days ago, past the daily sweep's 30-day limit.
+    fn stale_repo_cache(state: &Path, repo: &farhelm_proto::GithubRepo) -> PathBuf {
+        let cache = crate::repo_cache::path(state, repo);
+        let lock = crate::repo_cache::acquire(&cache).unwrap();
+        std::fs::create_dir(&cache).unwrap();
+        let then = SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+        std::fs::File::open(cache.with_extension("lock"))
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        assert_eq!(lock.modified().unwrap(), then);
+        cache
+    }
+
+    /// The fixture's launch shim does no Git work. Supply the clone gate's
+    /// actual durable evidence and wake the worker as the ticker would.
+    async fn finish_spare_fixture_clone(sup: &Supervisor, session: &str) {
+        let origin = sup
+            .store
+            .origin_working_copy(session)
+            .await
+            .unwrap()
+            .unwrap();
+        crate::launch::write_preparation_state(
+            &crate::launch::preparation_state_path(&sup.state_dir, &origin.id),
+            &origin.id,
+            &crate::launch::PreparationState::Ready,
+            &crate::files::RealFs,
+        )
+        .unwrap();
+        sup.spare_builder.wake.notify_one();
+    }
+
+    /// A clear must fence even a running guard, and preserve cache work for
+    /// both that launch and one still cloning. Inspect the actual specs sent
+    /// to the guard so a dropped attempt can't pass as a cancelled build.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_clear_cancels_running_and_pending_builds() {
+        use crate::working_copies::SPARE_DIR_NAME;
+        use farhelm_proto::CheckoutCacheClearScope::{All, ReadyCheckoutsOnly};
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        for scope in [ReadyCheckoutsOnly, All] {
+            let state = StateDir::new();
+            let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+            let root = state.path().join("checkouts");
+            fs::create_dir(&root).unwrap();
+            let mut checkout = checkout_fixture(&root);
+            checkout.keep_spare = true;
+            let first = fresh_create(&sup, &checkout, None).await.unwrap();
+            finish_spare_fixture_clone(&sup, &first.id).await;
+
+            let other = state.path().join("other");
+            fs::create_dir(&other).unwrap();
+            let mut pending = checkout_fixture(&other);
+            pending.keep_spare = true;
+            pending.repo.owner = "another".into();
+            let second = fresh_create(&sup, &pending, None).await.unwrap();
+            // Give the pending repository both kinds of content. Its own
+            // attempt can't remove either yet, so the clear's effect is
+            // visible independently of the cancelled build's cleanup.
+            let cache = crate::repo_cache::path(state.path(), &pending.repo);
+            let lock = crate::repo_cache::acquire(&cache).unwrap();
+            fs::create_dir(&cache).unwrap();
+            let identity =
+                crate::working_copies::DirectoryEvidence::capture(&fs::File::open(&other).unwrap())
+                    .unwrap();
+            let abandoned = crate::spare_checkouts::prepare(
+                &cache,
+                &pending.repo,
+                &other.canonicalize().unwrap(),
+                identity,
+            )
+            .unwrap()
+            .unwrap()
+            .target
+            .path();
+            drop(lock);
+
+            // Hold just the first invocation on the worker's owner pipe.
+            // Later passes return the guard's normal success evidence so
+            // the test can observe publication by a subsequent create.
+            let guard = state.path().join("guard");
+            fs::write(
+                &guard,
+                r#"#!/bin/sh
+if [ ! -e "$0.first" ]; then
+    cat "$3" > "$0.first" || exit 1
+    echo "$$" > "$0.pid"
+    read lifetime
+    exit 1
+fi
+cat "$3" >> "$0.passes" || exit 1
+base=${3%.json}
+printf true > "$base.receipt" && ln "$base.receipt" "$base.result" || exit 1
+kill -9 "$$"
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&guard, fs::Permissions::from_mode(0o700)).unwrap();
+            let worker = super::super::spare_builder::start(&sup, guard.clone());
+            let pid = || {
+                fs::read_to_string(guard.with_extension("pid"))
+                    .ok()?
+                    .trim()
+                    .parse::<i32>()
+                    .ok()
+            };
+            spare_worker_until("build guard held on stdin", || pid().is_some()).await;
+            let pid = pid().unwrap();
+            let build: crate::spare_build::BuildSpec =
+                serde_json::from_slice(&fs::read(guard.with_extension("first")).unwrap()).unwrap();
+            assert_eq!(build.repo, checkout.repo);
+            let building = build.target.unwrap().path();
+            assert!(building.is_dir() && cache.is_dir() && abandoned.is_dir());
+            assert!(sup.spare_builder.policy(&pending.repo).unwrap().0);
+            assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+
+            let result =
+                tokio::time::timeout(Duration::from_secs(10), sup.spare_builder.clear(scope))
+                    .await
+                    .expect("clear must cancel the held guard")
+                    .unwrap();
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+            assert_eq!(result.failures, 0);
+            assert!(result.cleared_repos >= 1);
+            assert!(!abandoned.exists() && !building.exists());
+            assert_eq!(cache.is_dir(), scope == ReadyCheckoutsOnly);
+            let ready = root.join(SPARE_DIR_NAME).join("acme/bar");
+            assert!(!ready.exists());
+            spare_worker_until("cancelled build's cache pass", || {
+                sup.spare_builder.policy(&checkout.repo).is_none()
+            })
+            .await;
+            assert!(!sup.spare_builder.policy(&pending.repo).unwrap().0);
+            let passes = || {
+                serde_json::Deserializer::from_slice(
+                    &fs::read(guard.with_extension("passes")).unwrap(),
+                )
+                .into_iter::<crate::spare_build::BuildSpec>()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+            };
+            let finished = passes();
+            assert_eq!(finished.len(), 1);
+            assert_eq!(finished[0].repo, checkout.repo);
+            assert!(finished[0].target.is_none());
+            finish_spare_fixture_clone(&sup, &second.id).await;
+            spare_worker_until("pending clone's cache pass", || {
+                sup.spare_builder.policy(&pending.repo).is_none()
+            })
+            .await;
+            let finished = passes();
+            assert_eq!(finished.len(), 2);
+            assert_eq!(finished[1].repo, pending.repo);
+            assert!(finished[1].target.is_none());
+            assert!(!other.join(SPARE_DIR_NAME).join("another/bar").exists());
+
+            checkout.preview.basename = "bar-2".into();
+            checkout.preview.cwd = format!("{}/bar-2", checkout.root);
+            let later = fresh_create(&sup, &checkout, None).await.unwrap();
+            assert!(sup.spare_builder.policy(&checkout.repo).unwrap().0);
+            finish_spare_fixture_clone(&sup, &later.id).await;
+            spare_worker_until("later create publishes", || ready.is_dir()).await;
+            worker.stop_and_join().await;
+            let finished = passes();
+            assert_eq!(finished.len(), 3);
+            assert!(finished[2].target.is_some());
+        }
+    }
+
+    /// A disconnect may drop the reply before the first poll. The next
+    /// request must see the previous clear's effects, even when it asks
+    /// for a narrower sweep that couldn't have removed the cache itself.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_clear_survives_an_unpolled_reply() {
+        use farhelm_proto::CheckoutCacheClearScope::{All, ReadyCheckoutsOnly};
+        let state = StateDir::new();
+        let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+        let repo = farhelm_proto::parse_github_repo("acme/idle").unwrap();
+        let cache = crate::repo_cache::path(state.path(), &repo);
+        let lock = crate::repo_cache::acquire(&cache).unwrap();
+        std::fs::create_dir(&cache).unwrap();
+        drop(lock);
+        let worker = super::super::spare_builder::start(&sup, dummy_exe());
+        assert!(cache.is_dir());
+        drop(sup.spare_builder.clear(All));
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            sup.spare_builder.clear(ReadyCheckoutsOnly),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.failures, 0);
+        assert!(!cache.exists());
+        worker.stop_and_join().await;
+    }
+
+    /// The receiver belongs to the worker. Even if the supervisor still
+    /// exists, a dead worker must never leave an unanswered clear queued.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn spare_builder_stopped_worker_refuses_clears() {
+        let state = StateDir::new();
+        let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
+        super::super::spare_builder::start(&sup, dummy_exe())
+            .stop_and_join()
+            .await;
+        let reply = sup
+            .spare_builder
+            .clear(farhelm_proto::CheckoutCacheClearScope::All);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), reply)
+                .await
+                .unwrap()
+                .is_err()
+        );
     }
 
     /// Exercise the real worker, not a second scheduler model. Its existing

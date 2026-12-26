@@ -4899,15 +4899,23 @@ pub(super) fn text(cx: &mut VisualTestContext, field: Field) -> String {
     cx.update(|_, cx| entity.read(cx).text(cx))
 }
 
-/// Click `field`, check that the click put focus in it (so the keys that follow reach it, whether or not it takes
-/// them), and type `typed` into it.
+/// Click `field` and type `typed` into it. A footer action can scroll the field out of view, so bring
+/// it back first and verify the click focused it even when the field won't accept the input.
 fn type_into(cx: &mut VisualTestContext, field: Field, typed: &str) {
+    into_view(cx, field.selector());
     click(cx, field.selector());
     let entity = entity(cx, field);
     let focused = cx.update(|window, cx| entity.read(cx).focused(window, cx));
     assert!(focused, "the premise: the click put focus in the field");
     cx.simulate_input(typed);
     test_support::check(cx);
+}
+
+/// The switch includes its wrapping help. Its center can be below the footer, where a click would
+/// miss the switch entirely and make even a broken disabled switch appear to ignore the press.
+fn click_spare(cx: &mut VisualTestContext) {
+    into_view(cx, super::checkouts::SPARE_ID);
+    click(cx, super::checkouts::SPARE_ID);
 }
 
 /// The reads Checkouts sends when first shown, by route: the folder's, the command's and the spare switch's.
@@ -5056,7 +5064,7 @@ fn checkouts_reads_its_routes_once_and_stays_locked_until_they_answer(cx: &mut T
         super::checkouts::SPARE_ID,
         super::checkouts::SPARE_LABEL,
     );
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     assert_eq!(sent(&mut helm), [], "nothing saves before the reads answer");
 
     helm.reply(reads[0].0, 200, Some(json!({ "root": "~/stored" })));
@@ -5382,7 +5390,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
         super::checkouts::SPARE_ID,
         super::checkouts::SPARE_LABEL,
     );
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     assert_eq!(sent(&mut helm), [], "no toggle over an unknown choice");
     assert_eq!(
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
@@ -5402,7 +5410,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
             Some("How cached checkouts differ from a fresh clone ↗".to_owned())
         ))
     );
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     let (id, body) = one_put(&mut helm, "/api/checkout-spare");
     assert_eq!(body, json!({ "enabled": false }));
     assert_eq!(preference_work(cx), Some(Work::Save));
@@ -5422,7 +5430,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
         Some("Could not load or save the cached checkout setting: fixture spare save refused")
     );
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     let (id, _) = one_put(&mut helm, "/api/checkout-spare");
     helm.reply(id, 204, None);
     settle(cx);
@@ -6203,7 +6211,7 @@ fn a_refused_switch_save_keeps_a_waiting_close_open_on_its_page(cx: &mut TestApp
 
 /// R-NR1D5 and R-FCTN5: a refusal that stops a close keeps Settings open on its page, which tells the person why only
 /// if the refusal is on screen. A switch's failure line sits under the switch inside the scrolling page, and Checkouts'
-/// spare switch is its tallest page's last control, so showing that page from its top, as a page change does, leaves
+/// spare switch sits below both fields, so showing that page from its top, as a page change does, leaves
 /// the line below the fold and Escape looks ignored. Specified: in a window 560 pixels tall, where Checkouts shown from
 /// its top ends above the spare switch, the switch turned on from the keyboard, Sessions shown and Escape pressed; the
 /// helm's refusal shows Checkouts with the spare switch's failure line wholly inside the body's visible part.
@@ -7442,7 +7450,7 @@ fn the_fields_the_spare_switch_and_ntfy_say_why_a_press_sent_nothing(cx: &mut Te
     helm.reply(reads[2].0, 200, Some(json!({ "enabled": false })));
     settle(cx);
 
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     let (id, _) = one_put(&mut helm, "/api/checkout-spare");
     assert_eq!(
         preference_work(cx),
@@ -7453,8 +7461,7 @@ fn the_fields_the_spare_switch_and_ntfy_say_why_a_press_sent_nothing(cx: &mut Te
     click(cx, CHECKOUTS_SAVE);
     assert_eq!(sent(&mut helm), [], "the key held the field back");
     assert_eq!(busy_line(cx, "checkout-post-clone"), busy_alert());
-    into_view(cx, super::checkouts::SPARE_ID);
-    click(cx, super::checkouts::SPARE_ID);
+    click_spare(cx);
     assert_eq!(sent(&mut helm), []);
     assert_eq!(busy_line(cx, super::checkouts::SPARE_ID), busy_alert());
 

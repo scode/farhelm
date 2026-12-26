@@ -892,6 +892,10 @@ fn api_router(state: Arc<AppState>) -> Router {
             get(checkout_config::get_claude_trust).put(checkout_config::put_claude_trust),
         )
         .route(
+            "/api/hosts/{id}/checkout-cache/clear",
+            axum::routing::post(checkout_config::clear_checkout_caches),
+        )
+        .route(
             "/api/checkout-spare",
             get(checkout_config::get_checkout_spare).put(checkout_config::put_checkout_spare),
         )

@@ -141,7 +141,8 @@ checkouts-trash part.
   GitHub token is chosen for the host, with that token instead (R-AJ5AV); the token reaches it only as `GH_TOKEN`
   (R-865TB).
 - R-V7A8S: On the ordinary clone path, the clone stage refreshes a per-host repository cache under the supervisor's
-  state directory, then clones from GitHub using it; caches unused over 30 days go at startup.
+  state directory, then clones from GitHub using it. Caches unused over 30 days go at startup and in a roughly daily
+  sweep. The daily sweep skips busy repositories, including those with a pending attempt.
 - R-BH3YR: Concurrent checkouts of the same repository take turns on the cache.
 - R-T14D8: Every checkout is independent: its origin stays the GitHub URL and removing the cache cannot break it.
 - R-HQ05T: A cache failure fails the clone stage with the cache path in the error; there is no fallback to cloning
@@ -198,14 +199,17 @@ checkouts-trash part.
 - R-EXM5Q: One live supervisor builds one spare at a time per host; same-repository requests coalesce, and there is no
   automatic retry after failure.
 - R-BWWFN: A spare becomes available only as a complete clone, and concurrent launches can take it only once.
-- R-9D6XX: Turning spares off affects future creates: each repository's spare is discarded after its next clone stage on
-  that host; a create at another root discards the old root's spare first. When such a cleanup fails, the spare stays
-  recorded for a later one.
-- R-DGW4M: Accepted creates and their retries keep their frozen spare and root choices.
+- R-9D6XX: Turning spares off affects future creates. Switching them off directly, unlike importing the setting, also
+  asks connected hosts, best effort, to discard unused spares and stop spare builds. The immediate discard skips busy
+  repositories. Otherwise each spare goes after its repository's next clone stage on that host with spares off. A create
+  at another root discards the old root's spare first. When cleanup fails, the spare stays recorded for a later attempt.
+- R-DGW4M: Accepted creates and their retries keep their frozen spare and root choices. A host that accepts a discard or
+  cache-clear request cancels spare builds still owed there.
 - R-348NA: A launch that declines an opened spare or fails to use it before moving anything tries to rename the claim to
   private trash before going on. After a failed first move this requires a confirmed empty destination. Background
   cleanup deletes it, normally right after the launch. Startup removes remaining building, trash and claimed spare
-  directories except claims in a live clone stage. Spares are evicted with their caches after more than 30 days unused.
+  directories except claims in a live clone stage. Spares are evicted with their caches after more than 30 days unused,
+  at startup and in a roughly daily sweep. The daily sweep skips busy repositories and every claim.
 - R-RAE6N: Spare discard renames owned content to private trash names and uses identity-checked confined removal that
   never follows symlinks or crosses mounts; a copy it can't remove is retried later and stops neither the other cleanups
   nor the next spare (known gap: such copies can add up).
@@ -214,8 +218,8 @@ checkouts-trash part.
 
 - R-QRFJF: Settings' Checkouts section holds the saved **Default checkout folder**, a monospace multi-line post-clone
   command, and the default-on **Keep a checkout ready for faster launches** switch.
-- R-A4C2C: The ready-checkout switch's help explains its costs and caveats (disk, promptless preparation, file times,
-  hooks, discard) and links the full caveats.
+- R-A4C2C: The ready-checkout switch's help names both cached copies Farhelm keeps, explains the switch's costs and
+  caveats (disk, promptless preparation, file times, hooks, discard), and links the full caveats.
 - R-YW714: The folder and post-clone command help explain where and when each applies (details).
 
 **Interrupted and failed creates**
@@ -721,10 +725,12 @@ test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receive
 ### R-V7A8S: The repository cache
 
 On the ordinary clone path, the clone stage first creates or refreshes the host's cache of that repository's branches
-and tags, then clones from GitHub using its cached objects. The cache is always used on this path. It is removed at
-supervisor startup after more than 30 days without a successful checkout.
+and tags, then clones from GitHub using its cached objects. The cache is always used on this path. It is removed after
+more than 30 days without a successful checkout, at supervisor startup and by a roughly daily sweep on the host that
+skips busy repositories.
 
 enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::stale_cache_is_removed_but_lock_survives,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_daily_sweep_skips_pending_repositories,
 test:crates/farhelm-supervisor/src/repo_cache.rs::fresh_cache_is_retained,
 test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_clones_with_a_commit_graph_in_the_cache
 
@@ -806,7 +812,8 @@ test:crates/farhelm-supervisor/src/working_copies.rs::infrastructure_names_are_o
 
 ### R-JC0B6: Each create freezes its spare choices
 
-Later configuration changes do not affect the create.
+Later configuration changes leave the create's own choices intact. R-DGW4M covers their one effect on the spare build it
+still owes.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy,
@@ -937,18 +944,26 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::producer_records_before_p
 
 ### R-9D6XX: Turning spares off
 
-The switch is the global Keep-a-checkout-ready switch. The background attempt discards the spare instead of building
-one.
+The switch is the global Keep-a-checkout-ready switch. For a create accepted with spares off, the background attempt
+discards the spare instead of building one. The immediate discard skips busy repositories. A host the helm could not
+reach gets no request when it reconnects, and importing a configuration with the switch off sends no request. Those
+spares go after the repository's next clone stage on that host or once unused for 30 days. Because of these fallbacks, a
+failed notification is only logged and never fails the save, an exception to R-0GZCQ.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+test:crates/farhelm-helm/src/checkout_config.rs::switch_off_reaches_each_connected_host_without_waiting,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::switching_off_discards_only_the_ready_checkout,
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup
 
 ### R-DGW4M: Frozen choices survive setting changes
 
-The frozen choices are the spare switch and the checkout root, whatever the current setting.
+The frozen choices are the spare switch and the checkout root, whatever the current setting. When the host receives the
+discard or clear request, a cancelled build leaves only cache maintenance (R-SPY06). The launch's own choice to take a
+ready spare stays, and the repository's next create owes its own build.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_clear_cancels_running_and_pending_builds
 
 ### R-348NA: Spare cleanup and eviction
 
@@ -956,9 +971,11 @@ This covers the declines of R-KTMR7 and R-303V6 and a failed spare fetch (R-VVXA
 declines before claiming, so the spare stays ready. When the launch's background attempt merged into an earlier one
 (R-EXM5Q), the copy goes with the repository's next cleanup. The rename is best effort. If it fails, the launch is
 interrupted, the claim can't be opened as a folder or the destination is uncertain after a failed first move, the claim
-stays for startup.
+stays for startup. The daily sweep skips busy repositories and every claim.
 
 enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::live_claim_survives_but_dead_generation_is_cleaned,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::daily_sweep_skips_pending_and_uses_the_cache_clock,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_sweeps_skip_locks_and_protect_every_claim,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::declined_spares_are_removed_after_concurrent_launches_and_failed_clones,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_trash_collision_keeps_claim_and_outcome,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_changed_destination_trashes_unused_claim,
@@ -988,10 +1005,12 @@ review
 
 ### R-A4C2C: The ready-checkout switch's help
 
-The help explains one extra checkout's disk space per repository and host, promptless login-shell preparation, earlier
-file times and Git hooks and filters, and that after turning it off each repository's cached clone is discarded after
-that repository's next checkout on the host or after 30 days unused. It links the full earlier-clone caveats (R-DJZYG,
-R-N2WX2).
+The help names the ready checkout in `.farhelm-spares` under the checkout folder, one extra checkout's disk space per
+repository and host, which the switch controls, and the shared repository cache in `repo-cache` under the host's state
+folder, which ordinary clones keep whatever the switch says. It explains promptless login-shell preparation, earlier
+file times, and Git hooks and filters. It says that turning the switch off asks connected hosts to discard ready
+checkouts right away, that busy repositories and offline hosts discard them after that repository's next checkout, and
+that both copies go after 30 days unused. It links the full earlier-clone caveats (R-DJZYG, R-N2WX2).
 
 enforced_by: review
 

@@ -1809,6 +1809,21 @@ pub(crate) struct FakeSupervisor {
 }
 
 impl FakeSupervisor {
+    /// Hold a cache sweep open until the test sends the correlated reply.
+    /// Checking scope here catches a switch-off that would also evict the
+    /// shared repository cache.
+    pub(crate) async fn recv_cache_clear(
+        &mut self,
+        expected: farhelm_proto::CheckoutCacheClearScope,
+    ) -> u64 {
+        let message = self.recv().await;
+        let ControlMsg::ClearCheckoutCaches { req_id, scope } = message else {
+            panic!("expected a cache clear, got {message:?}");
+        };
+        assert_eq!(scope, expected);
+        req_id
+    }
+
     /// Send a real data frame for receive-direction streaming tests. Tests
     /// share the production framing rather than inventing byte demux doubles.
     pub(crate) async fn send_frame(&mut self, frame: &farhelm_proto::Frame) {

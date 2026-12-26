@@ -128,8 +128,12 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
   alternates and its GitHub origin.
 - R-PY7ND: Automatic gc and maintenance are off for the visible refresh and clone; the background worker consolidates
   later, so a later launch may wait on the cache lock.
-- R-FMJAG: Cache sweep failures stop cleanup only for the affected repository; the others are swept and sessions can
-  still start.
+- R-FMJAG: A cache sweep failure affects only the repository or folder that failed. The sweep continues elsewhere and
+  sessions can still start.
+- R-FQSWW: `ClearCheckoutCaches` is full-authority only. The supervisor cancels running and owed spare builds and its
+  spare worker skips busy repositories, leaves every claim for startup, keeps `.lock` files (R-WJ7CX) and answers once
+  the sweep is done. `ReadyCheckoutsOnly` keeps shared repository caches. `All` clears both copies. See detail for
+  partial failures and how to count removals.
 - R-WJ7CX: Accepted gap: cache lock files are never removed, leaving one empty lock file per repository ever cached.
 
 **Spares**
@@ -343,14 +347,37 @@ enforced_by: review
 A lock, selector, detachment or directory-sync failure stops cleanup for the affected repository. Once paths are
 detached and the owner directory is synced, a single removal failure leaves only that path for a later sweep. If legacy
 trash cannot be cleared and the original legacy path still exists, the sweep defers that cache's eviction and keeps its
-selector, while independently unselected debris stays eligible. Failures are logged where they happen, and startup
-finishes sweeping the other repositories and reports any incomplete cleanup.
+selector, while independently unselected debris stays eligible. Every sweep (startup, daily, switch-off discard and
+explicit clear) logs failures where they happen, finishes sweeping the other repositories and reports incomplete
+cleanup. A requested sweep's reply gives the number of failures and the first failure's text, cut to a limit.
 
 enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_skips_a_repo_with_an_unusable_lock,
 test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_keeps_repo_generations_when_owner_sync_fails,
 test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_continues_after_a_debris_removal_fails,
 test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_defers_eviction_only_when_legacy_cache_needs_the_trash_slot,
-review
+test:crates/farhelm-supervisor/src/repo_cache.rs::runtime_sweep_counts_unreadable_folders,
+test:crates/farhelm-supervisor/src/repo_cache.rs::runtime_sweep_counts_partial_failures_once_per_repo, review
+
+### R-FQSWW: Clearing cached repositories
+
+A session-scoped connection gets `Unauthorized` (R-37AVQ, R-SJNQK). The request leaves the connection reader before
+waiting (R-N7GHQ), and a client that goes away loses only the reply (R-S6GA7). If the worker has stopped, the request
+fails.
+
+`ReadyCheckoutsOnly` leaves the shared repository caches in place. `All` removes both copies. A repository counts as
+cleared only when content was removed, so a repeated clear reports none. If another part could not be removed, the same
+repository also counts as one failure. A cache folder that can't be listed counts as one failure, so a sweep that
+couldn't look everywhere never reads as complete.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::github_checkout_dispatch_paths_preserve_authority_and_require_configuration,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_clear_cancels_running_and_pending_builds,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_stopped_worker_refuses_clears,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_clear_survives_an_unpolled_reply,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_sweeps_skip_locks_and_protect_every_claim,
+test:crates/farhelm-supervisor/src/repo_cache.rs::runtime_sweep_counts_partial_failures_once_per_repo,
+test:crates/farhelm-supervisor/src/repo_cache.rs::runtime_sweep_counts_unreadable_folders,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::clearing_both_cached_copies_allows_a_fresh_checkout, review
 
 ### R-WJ7CX: Cache lock files persist
 

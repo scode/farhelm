@@ -3100,6 +3100,25 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             session_id,
             prompt,
         } => handle_prompt_session(sup, ctx.tx, ctx.tasks, req_id, session_id, prompt).await,
+        ControlMsg::ClearCheckoutCaches { req_id, scope } => {
+            spawn_admitted(&sup.admission, ctx.tasks, ctx.tx, req_id, |tx| {
+                // Queue on admission. Only waiting for the worker and sending
+                // the reply belong to the connection, so even a disconnect
+                // before the waiter first runs leaves the sweep intact.
+                let reply = sup.spare_builder.clear(scope);
+                async move {
+                    match reply.await {
+                        Ok(mut result) => {
+                            result.cap_first_error();
+                            send_reply(&tx, &ControlMsg::CheckoutCachesCleared { req_id, result })
+                                .await
+                        }
+                        Err(error) => reply_error(&tx, req_id, ErrorKind::Internal, error).await,
+                    }
+                }
+            })
+            .await;
+        }
         ControlMsg::ListCheckoutTrash {
             req_id,
             measure_sizes,
@@ -3535,6 +3554,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::GithubCheckoutReconciled { .. }
         | ControlMsg::SessionList { .. }
         | ControlMsg::DirectoryListing { .. }
+        | ControlMsg::CheckoutCachesCleared { .. }
         | ControlMsg::CheckoutTrashListed { .. }
         | ControlMsg::CheckoutTrashDeleted { .. }
         | ControlMsg::GithubCheckoutPreviewed { .. }
@@ -8444,8 +8464,9 @@ mod tests {
         assert_eq!(sup.store.reservation("forged-key").await.unwrap(), None);
     }
 
-    /// Restricted callers cannot preview, discover, reconcile or request fresh
-    /// checkouts. A full-authority preview still needs a configured root, and a
+    /// Restricted callers cannot clear either cache, preview, discover,
+    /// reconcile or request fresh checkouts. A full-authority preview
+    /// still needs a configured root, and a
     /// full-authority create goes to the checkout route: the dispatcher must
     /// hand on the checkout payload rather than create an ordinary session.
     ///
@@ -8490,6 +8511,30 @@ mod tests {
             root: None,
             config_revision: None,
         };
+
+        for scope in [
+            farhelm_proto::CheckoutCacheClearScope::ReadyCheckoutsOnly,
+            farhelm_proto::CheckoutCacheClearScope::All,
+        ] {
+            handle_restricted_control(
+                &sup,
+                ControlMsg::ClearCheckoutCaches { req_id: 59, scope },
+                &tx,
+                &auth,
+            )
+            .await;
+            let reply: ControlMsg =
+                serde_json::from_slice(&rx.recv().await.expect("cache clear refusal").body)
+                    .unwrap();
+            assert!(matches!(
+                reply,
+                ControlMsg::Error {
+                    req_id: 59,
+                    kind: ErrorKind::Unauthorized,
+                    ..
+                }
+            ));
+        }
 
         // Restricted peers cannot use lookup to discover or recover another
         // caller's intent or record a refusal against its key. Both lookup-only

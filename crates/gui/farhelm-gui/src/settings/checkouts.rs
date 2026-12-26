@@ -44,14 +44,14 @@ pub(super) const SPARE_DOCS_ID: &str = "settings-checkout-spare-docs";
 /// The page the old help linked to for how a prepared checkout differs from a fresh clone.
 const SPARE_DOCS: &str = "https://farhelm.io/docs/using/start-a-session/#prepared-checkouts";
 
-/// The switch's help: what keeping a checkout ready costs, how it differs from a fresh clone, and which cached clone
-/// goes when once the switch is off (R-A4C2C lists what it has to say).
-pub(super) const SPARE_HELP: &str = "On by default. Keeps one cached clone per repository and host (using extra disk \
-                          space), fetched in the background through your login shell without prompting for \
-                          credentials. The next checkout updates that clone instead of cloning from scratch, so \
-                          unchanged files keep older modification times and Git hooks and filters run ahead of time. \
-                          Turning this off only affects future checkouts. Each repository's cached clone is discarded \
-                          after the next checkout of that repository on the same host, or after 30 days unused.";
+/// The switch controls only one of the two copies that take up disk space (R-A4C2C).
+/// Keep this short enough that a refused save's error fits below the switch at minimum height (R-FCTN5).
+pub(super) const SPARE_HELP: &str = "Uses disk space for one extra checkout per repository and host in \
+    .farhelm-spares under the checkout folder. Farhelm prepares it in your login shell without credential prompts. \
+    Git hooks and filters run early, and unchanged files keep older timestamps. Turning this off asks connected \
+    hosts to discard ready checkouts now. For busy repositories or offline hosts, this waits until the next \
+    checkout of that repository. Even when off, clones use a shared cache in repo-cache under the host's state \
+    folder. Both copies expire after 30 days unused.";
 
 fn spare_path() -> Result<ApiPath, PathError> {
     ApiPath::api(&["checkout-spare"])
