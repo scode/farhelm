@@ -35,6 +35,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit letting an update shorten the history of existing terminals with very long lines.** Decided on the
+  maintainer's behalf on 2026-12-26 because the plan blocked. The new limit counts how much text a terminal keeps, not
+  how many rows it takes on screen. After the update it also applies to history kept before it. A terminal full of very
+  long lines can then lose its oldest part, up to about half with lines of 400 columns, and shows a notice. At least
+  10,000 lines of up to 200 columns always stay. The alternative was to keep the old allowance until the program prints
+  something new, which can take much more memory and could bring back output that was already gone. From plan
+  `resize-history`.
 - **Revisit the Copy button on a path whose upload finished while you were elsewhere.** Decided on the maintainer's
   behalf on 2026-12-26 because the plan blocked. When a file finishes uploading while you are on another session or tab,
   its path is shown in the terminal's upload strip with the same **Copy** and **Dismiss** buttons as any other path that
