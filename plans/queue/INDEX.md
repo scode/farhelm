@@ -35,7 +35,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `suspend-limits.md` — Explain what survives a host reboot.
 - [in-flight 5ca2e3] `restart-jobs.md` — Explain which jobs Restart can end.
 - [pending] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
-- [pending] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
+- [in-flight 014cc1] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
 - [pending] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
 - [pending] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
