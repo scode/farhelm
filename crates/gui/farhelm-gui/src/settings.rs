@@ -152,6 +152,7 @@ pub(crate) use transfer::{ask_import_for_golden, check_transfer_credentials_for_
 mod transfer_tests;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use farhelm_helm_client::PathError;
@@ -287,8 +288,11 @@ fn open_dialog(
         return None;
     }
     let dialog = cx.new(|cx| {
-        cx.observe(&store, |_: &mut SettingsDialog, _, cx| cx.notify())
-            .detach();
+        cx.observe(&store, |dialog: &mut SettingsDialog, _, cx| {
+            dialog.cache_focus_recovery(cx);
+            cx.notify();
+        })
+        .detach();
         SettingsDialog::new(section.clone(), window, cx)
     });
     let container = cx.focus_handle();
@@ -929,6 +933,8 @@ pub(crate) struct SettingsDialog {
     /// Checkouts' spare switch. Its read is sent with the fields', so `checkout_fields` also says whether it was sent.
     spare: Configured,
     spare_focus: FocusHandle,
+    /// Pending clears and their last answers belong to this opening, even while another section is showing.
+    cache_clears: HashMap<i64, checkouts::CacheClear>,
     /// Notifications' ntfy alerts form, made the first time the section is shown in this opening, which is when it
     /// reads the helm's settings once for this opening.
     ntfy: Option<Entity<ntfy::NtfyAlerts>>,
@@ -1060,6 +1066,7 @@ impl SettingsDialog {
             checkout_fields: None,
             spare: Configured::new(),
             spare_focus: cx.focus_handle().tab_stop(true),
+            cache_clears: HashMap::new(),
             ntfy: None,
             file_types: None,
             voice: voice::Controls::new(window, cx),
@@ -1913,7 +1920,10 @@ impl SettingsDialog {
                             ))
                             .into_any_element()
                     })
-                    .chain(std::iter::once(card::rows([spare], cx).into_any_element()))
+                    .chain([
+                        card::rows([spare], cx).into_any_element(),
+                        self.cached_repositories(cx).into_any_element(),
+                    ])
                     .collect()
             }
             Section::Agent(harness) => {
@@ -2092,8 +2102,9 @@ impl SettingsDialog {
     /// ([`SettingsDialog::show`]). The import question named the drafts this discards before the user confirmed, and
     /// an import never starts while a save, Test, Clear or Delete of theirs is out (`forms_busy`).
     ///
-    /// Work that carries on by itself and does not hold a close (a recipe build or delete, a container leftover's
-    /// cleanup, Create SSH key) is not waited for, and its page may be dropped here while it runs. That drops only the
+    /// A cache clear and a leftover Delete can outlive an ordinary close, but either refuses an import while it
+    /// runs (R-818J3). Only their old outcomes can be dropped here. Other work that carries on by itself (a recipe
+    /// build or delete, Create SSH key) can still be running when its page goes. That drops only the
     /// page's wait for the answer, never the helm's work: the remade page reads the work's state from the helm, and the
     /// helm refuses the import itself while a recipe still has unfinished work (R-CC2S1).
     ///
@@ -2105,6 +2116,7 @@ impl SettingsDialog {
     fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
         self.checkout_fields = None;
         self.spare = Configured::new();
+        self.cache_clears.clear();
         self.ntfy = None;
         self.file_types = None;
         self.preamble = None;

@@ -95,8 +95,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   Discard on pages with unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then
   command.
 - R-NR1D5: Closing Settings first waits for an outstanding save (the check before a Tensorlake key's save included),
-  Test, Clear or Delete, or a configuration export or import inspection; a refusal keeps it open, and any input
-  meanwhile cancels the close (exceptions in detail).
+  Test, Clear (a host's **Clear cache** aside) or Delete, or a configuration export or import inspection. A refusal
+  keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
   naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, an unseen failed page Save or
   export that is shown first, Discard staying open for an unseen failed export, and the exception for a recipe being
@@ -106,9 +106,10 @@ error rule and its full list of best-effort exceptions are in the global part.
   export nobody has seen keep Settings open (details).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
-- R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, or an inline Delete
-  confirmation or pending Delete in the Tensorlake or Containers leftover lists, is active when closing saves finish,
-  Settings stays open (a form's own footer Delete confirmation is not one: R-T2QB1).
+- R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
+  confirmation or pending Delete in the Tensorlake or Containers leftover lists, or a **Clear cache** started since
+  Settings opened and still running, is active when closing saves finish, Settings stays open (a form's own footer
+  Delete confirmation doesn't count, R-T2QB1).
 - R-T2QB1: A form's own unanswered Delete confirmation in its pinned footer never holds Settings open (R-56SP9): a close
   that saves that form takes it away.
 - R-V4FJX: Treat the helm as a low-latency, reliable remote for Settings: add no asynchronous flows or dialog-outliving
@@ -126,12 +127,12 @@ error rule and its full list of best-effort exceptions are in the global part.
   export nobody has seen marks the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or
   file chosen after Settings has gone exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
-  question or Delete, an unanswered Tensorlake key question, a launch or a host-registry change is in flight, or, once
-  its file is chosen, while a question, dialog or menu is open over Settings; a launch is refused while an import is
-  out. Choosing the file otherwise shows Export & import again and takes back a close of Settings still under way. A
-  path that is not valid UTF-8 is refused before sending, and a blocker that needs a deletion, or this machine's own
-  host never having connected to this Farhelm or having an unresolved identity conflict (R-CC2S1), withholds the
-  confirming answer.
+  question or Delete, a **Clear cache** started since Settings opened and still running, an unanswered Tensorlake key
+  question, a launch or a host-registry change is in flight, or, once its file is chosen, while a question, dialog or
+  menu is open over Settings; a launch is refused while an import is out. Choosing the file otherwise shows Export &
+  import again and takes back a close of Settings still under way. A path that is not valid UTF-8 is refused before
+  sending, and a blocker that needs a deletion, or this machine's own host never having connected to this Farhelm or
+  having an unresolved identity conflict (R-CC2S1), withholds the confirming answer.
 
 ## Rules
 
@@ -479,11 +480,13 @@ test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_click_held_while_a_pe
 
 Closing, from Escape or either Close control, first waits for a save (the check before a Tensorlake key's save
 included), Test, Clear or Delete still out, a switch's save included, and for a configuration export or the helm's
-inspection of a file to import (R-5YFKT). Recipe builds and deletes, leftover cleanup, Create SSH key and turning on
-lingering for a container host (R-8A4M7) carry on by themselves and do not hold it. A refusal among the awaited
-operations keeps Settings open on its page, and any input in the meantime cancels that close.
+inspection of a file to import (R-5YFKT). Recipe builds and deletes, leftover cleanup, clearing a host's cached
+repositories, Create SSH key and turning on lingering for a container host (R-8A4M7) carry on by themselves and do not
+hold it. A refusal among the awaited operations keeps Settings open on its page, and any input in the meantime cancels
+that close.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for_a_switch_save_then_closes,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::input_after_a_waiting_close_cancels_it,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_close_waits_for_the_check_and_stops_at_its_question,
@@ -552,12 +555,14 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::a_draft_discarded_during_a_cl
 ### R-56SP9: A newer dialog keeps Settings open
 
 An unanswered Tensorlake key question, an open inline Delete confirmation or a pending leftover Delete in the Tensorlake
-or Containers leftover lists keeps Settings open when a closing save finishes so that no question is dismissed
-unanswered and any in-dialog failure stays visible; ordinary Escape or Close still does not wait for leftover cleanup
-(R-NR1D5). The user closes Settings again after finishing with the newer action.
+or Containers leftover lists, or a **Clear cache** started since Settings opened and still running, keeps Settings open
+when a closing save finishes so that no question is dismissed unanswered and any in-dialog failure stays visible.
+Ordinary Escape or Close still does not wait for leftover cleanup or a **Clear cache** (R-NR1D5). The user closes
+Settings again after finishing with the newer action.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_completed_close_save_keeps_the_newer_tunnel_question,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_started_during_a_closing_save_keeps_settings_open,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_does_not_close_over_work_started_while_it_ran,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_closing_save_keeps_settings_open_under_a_sandbox_delete_question,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out,
@@ -654,11 +659,12 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_notices_about_a_
 **Import configuration…** and the question's confirming answer refuse, with the reason, while a Settings save, Test,
 Clear or Delete that a close of Settings waits for (R-NR1D5), a launch or a host-registry change is in flight (R-0762X);
 while an import is out, the launcher refuses a launch in turn. An unanswered Tensorlake key question, an inline Delete
-question open in the Containers or Tensorlake leftover list, or a Delete it started that is still out, refuses them too,
-since the import drops those pages and would dismiss the question unanswered (R-2805S, R-56SP9). Settings can stay
-usable behind the Open panel. If a question, dialog or menu is open over Settings when the file is chosen, such as the
-question about unsaved changes, a Tensorlake key question is unanswered, or a leftover list has an inline Delete
-question open or a Delete still out, nothing is imported and a notice says so, since a line on the page could be out of
+question open in the Containers or Tensorlake leftover list, a Delete it started that is still out, or a **Clear cache**
+started since Settings opened that is still running, refuses them too, since the import drops those pages and would
+dismiss the question unanswered or lose the outcome (R-2805S, R-56SP9). Settings can stay usable behind the Open panel.
+If a question, dialog or menu is open over Settings when the file is chosen, such as the question about unsaved changes,
+a Tensorlake key question is unanswered, a leftover list has an inline Delete question open or a Delete still out, or
+such a **Clear cache** is running, nothing is imported and a notice says so, since a line on the page could be out of
 view or go with Settings. Otherwise choosing the file shows Export & import again, so the question opens over that page
 and its outcome is in view. It also takes back a close of Settings that is still waiting for work (R-NR1D5) or for its
 own saves (R-MBG7X), since the choice is newer; those saves go on. A file or destination path that is not valid UTF-8 is
@@ -672,6 +678,8 @@ question does not see that, so the user chooses the file again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_started_behind_the_open_panel_stops_import,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,

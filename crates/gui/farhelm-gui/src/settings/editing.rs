@@ -1074,8 +1074,9 @@ impl SettingsDialog {
     /// hosts (shown on the Credentials overview instead), a draft that changed meanwhile still needs its own action
     /// (R-7HPJ6: "New or changed drafts stay in Settings for a fresh action"), or work started meanwhile (a switch's
     /// save, a Test) is still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer
-    /// draft. A leftover list's Delete question or Delete out keeps it open too (R-56SP9), on the page already shown:
-    /// switching to the list's page would move focus and clear a search after the person may have moved on (R-V4P1S).
+    /// draft. A leftover list's Delete question or pending Delete, or a pending Clear cache, keeps it open too
+    /// (R-56SP9). Switching to the action's page would move focus and clear a search after the person may have
+    /// moved on (R-V4P1S).
     /// Only then does [`Self::finish_close`] check for a newer dialog and an unseen export failure.
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
@@ -1087,6 +1088,7 @@ impl SettingsDialog {
             } else if self.edits(cx).is_empty()
                 && !self.close_busy(cx)
                 && !self.leftover_delete_active(cx)
+                && !self.cache_clear_active()
             {
                 self.finish_close(Some(press.get()), window, cx);
             }
@@ -1409,8 +1411,8 @@ impl SettingsDialog {
     /// or custom agent Delete out, the save loop running, or any save of the preference row (the switches outside
     /// forms, and writers outside Settings) ([`SettingsDialog::forms_busy`]), or a configuration export, inspection or
     /// import out on the Export & import page ([`super::transfer::Transfer::holds_close`]). Recipe Build, Rebuild and
-    /// Delete, Containers' and Tensorlake's leftover work and Create SSH key do not hold it: they carry on, or tell
-    /// their own outcome, without the dialog.
+    /// Delete, Containers' and Tensorlake's leftover work, Clear cache and Create SSH key do not hold it. They
+    /// carry on without the dialog. A cache clear loses its outcome when the dialog closes (R-457RG).
     pub(super) fn close_busy(&self, cx: &App) -> bool {
         self.forms_busy(cx)
             || self

@@ -25,6 +25,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   without claiming anything about recovery elsewhere. This follows the triage outcome
   `replace-with-omits-conversation-loss.md`.
 
+- 2026-12-26 (R-QRFJF, R-A4C2C, R-457RG) The maintainer chose a **Cached repositories** card below the ready-checkout
+  switch, with one line of explanation and one **Clear cache** button per ordinary host. Each row shows progress and the
+  result. A busy button keeps focus. An offline host shows its state with the button disabled. The card has no sizes,
+  Refresh or confirmation. The switch help names both copies, explains the prompt discard of ready checkouts on
+  connected hosts and gives the 30-day expiry for unused copies. This is the layout and help agreed in the
+  `ready-checkout-and-cache-follow-ups` plan, “Decisions from the maintainer”.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape

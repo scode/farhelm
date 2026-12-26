@@ -1271,10 +1271,19 @@ pub(super) fn settings_containers_question(
     div().into_any_element()
 }
 
-/// Settings at Checkouts, its fields empty and the spare switch on, as in the reference. Focus starts on the dialog
-/// itself (`Section::first`), so no ring shows.
+/// Start with empty fields and the spare switch on. Push the reference hosts so the bottom of the page shows
+/// the cache controls a user would see after connection. Focus starts on the dialog itself, so no ring shows.
 pub(super) fn settings_checkouts_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
-    settings_scene(state, crate::settings::Section::Checkouts, window, cx);
+    settings_scene_with(
+        state,
+        crate::settings::Section::Checkouts,
+        SettingsFixture {
+            hosts: crate::hosts::tests::reference_hosts(),
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
 }
 
 /// At the application's minimum width and height, the page end and footer still have room.

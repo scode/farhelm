@@ -11,9 +11,9 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 
 - R-4ZHP5: Closing Settings checks every loaded draft and runs each form's Save in sequence, waiting for each; a refusal
   keeps Settings open on the failed form.
-- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete (except a recipe's, R-NR1D5), a switch's
-  save, the close's own save sequence, or a configuration export or import inspection is out waits instead of asking,
-  and resumes only after the form's follow-up updates.
+- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete (except a recipe's Delete and clearing a
+  host's cached repositories, R-NR1D5), a switch's save, the close's own save sequence, or a configuration export or
+  import inspection is out waits instead of asking, and resumes only after the form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
   close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
@@ -52,6 +52,11 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   last shown read with Save and Use default.
 - R-8YPQ2: When the helm refuses a checkout field save, the binding drops the edit and keeps the reason visible;
   checkout controls stay read-only until the setting loads again.
+- R-4ARKZ: Clears of a host's cached repositories run independently of ordered preference and host saves, hold their
+  button busy, keep pending state and outcomes across section switches, and are forgotten when Settings closes or on a
+  configuration import that may have committed or a UI-session reset. Keep the busy button focusable. If the focused
+  button disappears or becomes disabled, prefer Settings search for recovery. Each status names the host for assistive
+  technology.
 - R-8WHZV: A trust hint's dismissal is a field of the pushed preference row that Settings and the hint band both read;
   trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
   and the hint band follows only the stored dismissal, except that its own Don't show again hides it while that save is
@@ -78,12 +83,13 @@ test:tests.rs::one_checkout_save_writes_both_changed_fields_in_order
 ### R-4EZSC: A close waits for work in flight
 
 A close asked while a form's save, Test, Clear or editor Delete, a switch's save, that save sequence, or a configuration
-export or import inspection is out waits instead of asking. A recipe's Delete is the exception: it carries on by itself
-and holds no close (R-NR1D5). A form's own completion resumes it, after the form's follow-up updates, so the resumed
-close never sees a form between its reply and that follow-up; the Export & import page's completion resumes it the same
-way.
+export or import inspection is out waits instead of asking. A recipe's Delete and clearing a host's cached repositories
+are the exceptions. They carry on by themselves and hold no close (R-NR1D5). A form's own completion resumes it, after
+the form's follow-up updates, so the resumed close never sees a form between its reply and that follow-up; the Export &
+import page's completion resumes it the same way.
 
 enforced_by: test:tests.rs::a_folder_save_in_flight_holds_settings_open_until_done,
+test:checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:tensorlake_tests.rs::a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form,
 test:recipe_leave_tests.rs::a_close_while_the_save_is_out_waits_for_it,
 test:recipe_leave_tests.rs::a_close_while_the_delete_is_out_closes_at_once,
@@ -266,6 +272,22 @@ reason visible. Checkout controls stay read-only until the setting has been load
 
 enforced_by: test:tests.rs::a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections,
 test:tests.rs::checkouts_reads_its_routes_once_and_stays_locked_until_they_answer
+
+### R-4ARKZ: Clearing cached repositories
+
+If a host update or a clear's reply removes or disables the focused button, focus recovery prefers Settings search so a
+second press can't clear another host (R-RW94D). Each status names the host for assistive technology.
+
+These are keyless sends on the unordered lane, for which the operation store keeps neither a busy state nor a refusal
+(R-8X47Y), so the dialog keeps both. Rows key their controls by host ID (R-SAMRN, R-ZQ9X6). The button stays busy and
+focusable while clearing (R-7P3DR). An ordinary close does not wait (R-NR1D5), a finishing closing save keeps Settings
+open (R-56SP9), and an import is refused meanwhile (R-818J3, R-YBFYG).
+
+enforced_by: test:checkouts.rs::clear_cache_keeps_focus_and_exposes_partial_failure,
+test:checkouts.rs::clear_cache_focus_survives_host_changes, test:checkouts.rs::a_clear_failure_outlives_its_host_row,
+test:checkouts.rs::a_clear_failure_survives_an_unavailable_host_list,
+test:checkouts.rs::clear_cache_refuses_import_but_allows_close,
+test:checkouts.rs::clear_cache_started_during_a_closing_save_keeps_settings_open, review
 
 ### R-8WHZV: How agent trust and its hint dismissal save
 

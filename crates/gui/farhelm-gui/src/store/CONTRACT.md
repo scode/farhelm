@@ -145,8 +145,8 @@ helm-connection part.
   `HostReplyBound`, the operation store itself branch on those, never on words written for people.
 - R-B756T: A read is not work on a key: no busy state, no refusal on a key; it goes through the store's one read helper,
   which words a refusal as an operation's is worded.
-- R-8X47Y: Keyless writes go through the store's keyless send: nothing draws them busy and no refusal is recorded, with
-  the same refusal wording.
+- R-8X47Y: Keyless writes go through the store's keyless send, with the same refusal wording. The store draws nothing
+  busy for them and records no refusal. The caller may do both.
 - R-KEJ14: A reset drops the wait of a read or a keyless send like any other.
 - R-NFHE1: A busy refusal gives an area's own lead-in ("Not saved:", "Not started:") and the shared busy reason, unless
   the line uses domain-specific wording (exceptions in detail).
@@ -500,6 +500,7 @@ that send plus a decode.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_focus_and_exposes_partial_failure,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_send_hands_back_the_body_or_the_refusal_an_operation_would_record
 
 ### R-KEJ14: A reset drops reads and keyless sends

@@ -207,30 +207,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and the command line. From plan `agents-start-behind-wrappers`. Plan:
   `plans/queue/restart-and-teardown-follow-ups.md`.
 
-- **Delete declined ready checkouts in the background right after falling back.** When a launch declines a ready
-  checkout (for example because a Git hook touched a file changed by incoming commits) or fails to update it from GitHub
-  before handing files to the session, hand that copy to the existing post-launch background cleanup (renaming it into
-  the private trash namespace before returning) so it is deleted promptly without slowing the launch, instead of piling
-  up until the host service restarts. Test concurrent launches and a failed ordinary clone, and if this lands before
-  release update `releasing/changelog.d/spare-files-in-the-way.md`. From plan `checkout-spares-never-block`. Plan:
-  `plans/queue/ready-checkout-and-cache-follow-ups.md`.
-
-- **Run the 30-day cached-clone cleanup periodically and disclose and manage the shared repository cache.** Run the
-  30-day age sweep of unused ready checkouts and unused shared repository caches periodically on each host (roughly once
-  a day, coordinated with the ready-checkout worker and skipping busy repositories and active claims) rather than only
-  at service startup. Disclose both cached copies in Settings, discard ready checkouts promptly when **Keep a checkout
-  ready for faster launches** is turned off, and let users clear a host's cached repositories from Settings
-  (`review_feedback_queue/hidden-repository-cache-never-disclosed.md`). Do not let immediate switch-off propagation
-  delay the daily sweep and accurate help if notifying hosts right away proves complex; update the help text in the
-  meantime if the full follow-up waits. From plan `checkout-spares-never-block`. Plan:
-  `plans/queue/ready-checkout-and-cache-follow-ups.md`.
-
-- **Keep running shared repository cache maintenance when ready-checkout preparation fails.** Whenever preparing or
-  updating a ready checkout fails for any reason (including restricted Linux containers blocking filesystem checks,
-  unexpected folders, or interactive GitHub credential prompts), log the failure and still run background maintenance on
-  the shared repository cache (`git gc --auto`), reusing the existing cache-only maintenance pass. From plan
-  `checkout-spares-never-block`. Plan: `plans/queue/ready-checkout-and-cache-follow-ups.md`.
-
 - **Keep launch approval tied to the checkout the user saw.** The question names the host. The folder is in the launcher
   behind it. Hold **Start, and don't ask again on this host** to the original checkout just like the two one-time
   answers (R-JKVMN, R-Y0FQK).
