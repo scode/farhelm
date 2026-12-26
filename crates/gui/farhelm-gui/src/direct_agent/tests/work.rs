@@ -208,6 +208,8 @@ impl Trace {
         t.push(
             24_000,
             Event::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: "tail".into(),
                 outcome: ToolOutcome::Cancelled,
                 finished_at_ms: None,
@@ -299,6 +301,8 @@ impl Trace {
         self.push(
             span.start,
             Event::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: id.into(),
                 kind,
                 title: title.into(),
@@ -310,6 +314,8 @@ impl Trace {
         self.push(
             span.end,
             Event::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: id.into(),
                 outcome,
                 body: (!output.is_empty()).then(|| {
@@ -1049,6 +1055,8 @@ fn showing_every_line_holds_back_the_link_that_takes_its_place(cx: &mut TestAppC
     let mut h = harness(cx);
     let address = |n: u32| format!("https://example.com/{n}");
     let command = Event::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "x".into(),
         kind: ToolKind::Execute,

@@ -424,6 +424,8 @@ mod tests {
 
     fn start(id: &str, kind: ToolKind) -> Event {
         Event::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             id: id.into(),
             kind,
             title: id.into(),
@@ -435,6 +437,8 @@ mod tests {
 
     fn finish(id: &str, outcome: ToolOutcome) -> Event {
         Event::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id: id.into(),
             outcome,
             body: None,
@@ -932,6 +936,8 @@ mod tests {
                 id: "server".into(),
                 outcome: ToolOutcome::Completed,
                 body: None,
+                diff_totals: None,
+                omitted_parts: 0,
                 finished_at_ms: Some(252_000),
             });
             viewer.apply(finish("check", ToolOutcome::Failed));
@@ -1324,6 +1330,8 @@ mod tests {
         assert_ne!(before.groups[0].summary, after.groups[0].summary);
         assert_eq!(before.groups[1], after.groups[1]);
         viewer.apply(Event::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "a".into(),
             title: None,
             locations: None,
