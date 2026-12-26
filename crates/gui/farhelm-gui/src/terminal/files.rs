@@ -41,7 +41,7 @@
 //!
 //! An admitted click saves the file into Downloads, and opens the save on the platform's modifier-click
 //! ([`download`]); with Shift added to that modifier it copies the file's contents into the clipboard instead
-//! ([`copy`]). A save that ends or a copy that fails out of view or under the unavailable card reports in a
+//! ([`copy`]). Out of view or under the unavailable card, a completed or failed save and a failed copy each get a
 //! notice, as does a copy cut off when its terminal goes away (R-9XT34, R-NY7J3).
 //!
 //! Checks go through the UI session's transfers (`UiSession::transfers`), which the terminal hands over as it is made;
@@ -75,10 +75,10 @@ use gpui::{
 
 use super::disclosure::{self, Drawn, Hidden};
 use crate::assets::TERMINAL_FONT;
-use crate::components::Role;
+use crate::components::{Role, format_size};
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state;
-use crate::operations::OpKey;
+use crate::store::downloads::DownloadId;
 use crate::theme::{self, Palette, Token};
 
 #[cfg(test)]
@@ -90,7 +90,7 @@ const FILE_REFUSAL: &str = Hidden::NotVisible
 const PANEL_ID: &str = "terminal-file-disclosure";
 
 /// The file checks, saves and copies of one terminal. The owner cancels its copy on release. Its saves go
-/// on: the operation store holds them, and each reports in a notice when there is no terminal left to report in
+/// on in the download store. A save that finishes or fails after its terminal is gone reports in a notice
 /// ([`download`]).
 pub(crate) struct FileLinks {
     /// The session's served id, which the helm resolves a path against (its working directory and home).
@@ -101,9 +101,9 @@ pub(crate) struct FileLinks {
     /// What the status line at the top of the terminal says about the latest download or copy ([`download`],
     /// [`copy`]).
     status: Option<download::Status>,
-    /// The saves in flight, by their keys in the operation store, which holds the saves themselves. Only the status
+    /// The saves in flight, by their keys in the download store, which holds the saves themselves. Only the status
     /// line needs them, to go back to "Downloading…" while one still runs. Each goes when its save ends.
-    downloads: HashSet<OpKey>,
+    downloads: HashSet<DownloadId>,
     /// Whether the owner exists and draws its status line: it is the surface its session's pane draws, rather than
     /// behind another tab or parked, and isn't dimmed under the unavailable card's veil (R-WHJ9X). Asked when a save
     /// ends or a copy fails ([`FileLinks::shown`]). A deferred hover update can still hold these links after the
@@ -498,30 +498,6 @@ impl SizeTier {
             SizeTier::Large => "large",
             SizeTier::TooLarge => "too-large",
         }
-    }
-}
-
-/// `bytes` in decimal units, as the old `formatSize`: whole bytes under 1000, then KB, MB and GB to one decimal with a
-/// trailing `.0` dropped. Decimal units agree with the host's 100,000,000-byte limit.
-///
-/// The tenths round half up on exact integers. The old code rounded the floating-point quotient with `toFixed`, which
-/// can differ for a quotient that floating point stores just below a half (1,150 bytes read "1.1 KB" there and "1.2 KB"
-/// here); every size its tests pinned reads the same.
-fn format_size(bytes: u64) -> String {
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let (unit, suffix) = if bytes < 1_000_000 {
-        (1_000_u64, "KB")
-    } else if bytes < 1_000_000_000 {
-        (1_000_000, "MB")
-    } else {
-        (1_000_000_000, "GB")
-    };
-    let tenths = (u128::from(bytes) * 20 + u128::from(unit)) / (u128::from(unit) * 2);
-    match tenths % 10 {
-        0 => format!("{} {suffix}", tenths / 10),
-        tenth => format!("{}.{tenth} {suffix}", tenths / 10),
     }
 }
 

@@ -75,7 +75,8 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-9JKZT: On Linux a file copy puts only text on the clipboard.
 - R-5Q508: Accepted gap: "Copy failed" covers only Farhelm's side; a write the system drops still shows as copied.
 - R-GJ3JZ: Saves and the copy share one status line: a success never replaces a showing failure; progress returns when
-  an outcome leaves mid-run; a refused click clears it; a click on it only puts it away.
+  an outcome leaves mid-run; cancelling a save puts a progress line back to what still runs and leaves a showing outcome
+  alone. A refused click clears the line; a click on it only puts it away.
 - R-2K6VH: No GUI code touches a downloaded file: saving and opening happen in the helm.
 - R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
 - R-8D3PZ: Admitted downloads ask the helm to save into Downloads, adding `open` only on modifier-click when stat
@@ -191,22 +192,27 @@ surface uses the same line, R-Z6HX9), and they overlap, so the line keeps a prec
 finished last. A success (a save's "Saved to", the copy's "Copied to clipboard" or its skipped notice) that finishes
 while a failure shows is not shown: the failure stays until the next press, download or copy. When a success fades, or a
 failure is pressed away, while the copy or a save still runs, the line says "Copying…" (the copy is named when both run)
-or "Downloading…" again rather than going blank. A refused click still clears the line outright.
+or "Downloading…" again rather than going blank. Cancelling a save changes the line only if it shows progress. It then
+says "Copying…" if the copy runs, "Downloading…" if another save runs, and otherwise goes. A refused click still clears
+the line outright.
 
 A click on this line, or on a refused click's explanation in its place, puts it away and reaches nothing under it: no
 link opens, nothing is selected, the program gets no press and focus stays. As an exception to R-6V6DF, that holds for a
 whole double-click, though its first press already puts the line away. A double-click on a link doesn't put away the
-line that its first press brought up. A progress line put away this way stays away until a save or copy starts or ends.
-The wheel still scrolls the surface beneath, and a selection being dragged still reaches the text under a status line.
-The line otherwise keeps the pointer from the text under it, so a link there can be hovered again only once the line is
-gone (accepted). While an explanation is raised above the approval cards it takes no input (R-FV5SS).
+line that its first press brought up. A progress line put away this way stays away until a save or copy starts, or ends
+other than by being cancelled. The wheel still scrolls the surface beneath, and a selection being dragged still reaches
+the text under a status line. The line otherwise keeps the pointer from the text under it, so a link there can be
+hovered again only once the line is gone (accepted). While an explanation is raised above the approval cards it takes no
+input (R-FV5SS).
 
 Why: a failure is the user's only explanation for a transfer that did nothing, and a later success fading it away left
 none; a blank line while a save runs reads as nothing in progress. A hidden success's work is still done: the file is in
 Downloads, or the contents are on the clipboard; a hidden skipped notice loses only the news that the copy stood down
 for a newer one (R-1JGRX).
 
-enforced_by: test:files/tests.rs::a_save_finishing_behind_a_copy_failure_leaves_the_failure,
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::cancel_restores_copy_progress_with_or_without_another_save,
+test:files/tests.rs::a_save_finishing_behind_a_copy_failure_leaves_the_failure,
 test:files/tests.rs::a_copy_outcome_leaving_while_a_save_runs_goes_back_to_downloading,
 test:files/tests.rs::with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_clears_it,
 test:files/tests.rs::a_click_on_the_message_line_only_puts_it_away,

@@ -181,10 +181,8 @@ fn io_status(error: &std::io::Error) -> DownloadFileStatus {
     }
 }
 
-/// Why a file with this status can't be downloaded, in the words the user reads. The app shows them as they are after
-/// "Download failed: ", or "Copy failed: " for a contents copy, so each is the end of that sentence and gives the
-/// concrete reason R-0GZCQ asks for. A hover normally keeps a user from clicking such a file, so most of these mean
-/// that the file changed since.
+/// The GUI uses these reasons to finish its download and copy errors (R-0GZCQ). Give a concrete reason that reads
+/// as the end of a sentence. A refusal after a successful hover usually means the file changed since.
 fn status_refusal(status: &DownloadFileStatus) -> &'static str {
     match status {
         DownloadFileStatus::NotFound => "the file was not found",

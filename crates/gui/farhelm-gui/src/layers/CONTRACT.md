@@ -1,6 +1,6 @@
 +++
-summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover check; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
+summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover check; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices and downloads panels and status sounds."
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
 implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG","R-PHXYW","R-ZQ22V"]
@@ -82,7 +82,7 @@ What feature code may rely on and must do when it draws anything above the windo
 Two owners share this module: the layer manager (`crates/gui/farhelm-gui/src/layers.rs` and `layers/`), the one owner of
 the dialog slot, the popover stack, the approval region, the pill slots, attention cues and tooltips; and the notice
 center (`crates/gui/farhelm-gui/src/notices.rs`), with the notification surfaces that sit beside it (the session row
-bell, the host rail's notices panel, status sounds).
+bell, the host rail's notices and downloads panels, status sounds).
 
 ## Summary
 
@@ -117,7 +117,8 @@ bell, the host rail's notices panel, status sounds).
   anchor use never-focus popovers; "the topmost layer" in the focus rules means the topmost layer that holds focus.
 - R-G5V54: One popover lets the pointer through (the drag-copy notice): only its × takes input, and neither Escape nor
   an outside press closes it.
-- R-6Z885: A popover may take focus without trapping Tab (the tunnel list); leaving it closes it.
+- R-6Z885: A popover may take focus without trapping Tab (list panels such as tunnels, notifications and downloads);
+  leaving it closes it.
 - R-HW2AY: A tab-through popover holds the keyboard but is neither a Tab trap nor the topmost modal.
 - R-PCB77: Whether a click on a dialog's empty space keeps focus on the control in use is a per-dialog property.
 - R-PKRA3: A link disclosure is covered when a later-drawn mouse-blocking hitbox or a display-only surface painted above
@@ -216,7 +217,8 @@ bell, the host rail's notices panel, status sounds).
   and each refused tab close has its own banner identity.
 - R-PNXHJ: The banner stack scrolls at half the window's content height; new banners scroll into view without moving
   focus.
-- R-85PA5: Session-row bells, the rail's notices panel and the status chimes are not notice-center surfaces.
+- R-85PA5: Session-row bells, the rail's notices and downloads panels and the status chimes are not notice-center
+  surfaces.
 - R-J9MZ8: Closing the rail notices panel sends one read mark if the last drawn list had unread notices, otherwise none.
   A notice that arrived after that frame stays unread.
 - R-3K871: Clear resolved sends the last drawn list's resolved ids; the helm deletes those still resolved when it acts.
@@ -263,8 +265,8 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_a
 
 An armed `arm_key_capture` handler gets Escape first (R-ZTWH0). It cancels a quick-launch sequence (R-APRGK) without
 cancelling dictation, or cancels shortcut rebinding without dismissing Settings. Next, while a focus-taking layer is
-open (a dialog, a menu such as the microphone picker, or the tab-through tunnel list, R-HW2AY), Escape closes only the
-topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
+open (a dialog, a menu such as the microphone picker, or a tab-through list panel, R-6Z885, R-HW2AY), Escape closes only
+the topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
 (R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard, plain Escape while dictation is active
 (opening or listening) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open (R-Y35VV,
 R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
@@ -422,11 +424,11 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_reset_or_its_anchor_going_clo
 
 ### R-6Z885: The tab-through popover
 
-A popover may take focus without trapping Tab (`Popover::tab_through`), for the product's tunnel list: it starts on its
-first control and Escape returns focus to where it was before the popover opened (R-DK175; focus already on the toggle
-stays there), but Tab walks its controls as if they stood right after the toggle that opened it in the page and goes on
-out of it, and focus leaving it (Tab, a press elsewhere) closes it with no focus returned. Focus on the toggle is not
-leaving.
+A popover may take focus without trapping Tab (`Popover::tab_through`), for the product's list panels. Focus starts
+where the opener says, on the first control or on the panel itself so that a stray Enter presses nothing. Escape returns
+focus to where it was before the popover opened (R-DK175; focus already on the toggle stays there), but Tab walks its
+controls as if they stood right after the toggle that opened it in the page and goes on out of it, and focus leaving it
+(Tab, a press elsewhere) closes it with no focus returned. Focus on the toggle is not leaving.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::tab_and_shift_tab_walk_a_list_that_lets_tab_through_in_page_order,
@@ -1018,9 +1020,10 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_full_notice_stack_revea
 ### R-85PA5: Bells and chimes are not the notice center's
 
 The session rows' bells with their lists and the rail's notices panel are not the notice center's surfaces: they draw
-the notification records the helm keeps and pushes, straight from the store, with no notice-center step. The three
-status sounds (chimes) are decided by the one sound owner (`crates/gui/farhelm-gui/src/sounds.rs`), not by the notice
-center.
+the notification records the helm keeps and pushes, straight from the store, with no notice-center step. The rail's
+downloads panel in `crates/gui/farhelm-gui/src/layers/downloads.rs` isn't one either. It draws the window's own
+downloads from the download store. The three status sounds (chimes) are decided by the one sound owner
+(`crates/gui/farhelm-gui/src/sounds.rs`), not by the notice center.
 
 enforced_by: review
 

@@ -279,6 +279,7 @@ use crate::help_menu::HelpButton;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::HostsPanel;
 use crate::layers::Anchor;
+use crate::layers::downloads::DownloadsButton;
 use crate::local_state::{self, LocalState};
 use crate::local_time;
 use crate::main_view::MainView;
@@ -393,6 +394,8 @@ pub struct SessionList {
     /// focus handle and its open panel, created here once for the window's life ([`crate::rail_notices`]). Its notices'
     /// Retry now and Open Trash go to [`Self::trash`].
     notices: Entity<NoticesButton>,
+    /// Keep the same focus handle and anchor while the list is open, even if the last download finishes.
+    downloads: Entity<DownloadsButton>,
     /// The order title's focus handle, a tab stop: kept here for the window's life so that the order menu names the
     /// title as where closing returns focus, whichever frame drew it ([`order`]).
     order_focus: FocusHandle,
@@ -489,6 +492,12 @@ impl SessionList {
         &self.notices
     }
 
+    /// The golden opens the panel only once a frame has placed its anchor beside the other footer controls.
+    #[cfg(test)]
+    pub(crate) fn downloads_button(&self) -> &Entity<DownloadsButton> {
+        &self.downloads
+    }
+
     /// Which view the listing in the current UI session's store answers, for the status sounds: `None` while a change
     /// of the host or status filter is unanswered, otherwise a number that changes exactly when such a change is answered
     /// ([`filters::Choice::listing_view`]). The list notifies when an answer arrives, so an observer of the list sees
@@ -510,7 +519,7 @@ impl SessionList {
         let following = session::observe_current(cx, |list: &mut Self, cx| list.settle(cx));
         let trash = cx.new(TrashButton::new);
         let weak_trash = trash.downgrade();
-        // First, so the foot's bell and Help button can read the rail's expansion from the entity it holds.
+        // First, so the bell, Downloads and Help can read the rail's expansion from the entity it holds.
         let rail = host_rail::Kept::new(cx);
         let expansion = rail.expansion().clone();
         let mut list = SessionList {
@@ -534,7 +543,8 @@ impl SessionList {
             hosts_focus: cx.focus_handle().tab_stop(true),
             help: cx.new(|cx| HelpButton::new(expansion.clone(), cx)),
             trash,
-            notices: cx.new(|cx| NoticesButton::new(weak_trash, expansion, cx)),
+            notices: cx.new(|cx| NoticesButton::new(weak_trash, expansion.clone(), cx)),
+            downloads: cx.new(|cx| DownloadsButton::new(expansion, cx)),
             order_focus: cx.focus_handle().tab_stop(true),
             order_anchor: None,
             rail,
@@ -1194,6 +1204,11 @@ impl Render for SessionList {
         let palette = theme::palette(cx);
         // One reading sizes both the pinned footer and the space left for it by the scrolling rail.
         let billing = host_rail::Billing::read(collections);
+        let downloads = self
+            .downloads
+            .read(cx)
+            .visible(window, cx)
+            .then_some(&self.downloads);
         let body_row = body_row.child(rail_edge).child(host_rail::rail(
             collections,
             &weak,
@@ -1201,6 +1216,7 @@ impl Render for SessionList {
             &self.rail,
             host_rail::Look {
                 billing,
+                has_downloads: downloads.is_some(),
                 chosen: choice.chosen().host,
                 quiet: hosts_shown,
                 expanded,
@@ -1213,6 +1229,7 @@ impl Render for SessionList {
             &weak,
             host_rail::FootParts {
                 billing,
+                downloads,
                 hosts_focus: &self.hosts_focus,
                 settings_focus: &self.settings_focus,
                 notices: &self.notices,

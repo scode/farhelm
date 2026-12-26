@@ -27,8 +27,8 @@
 //! There are no deadlines here, and nothing ties a transfer to the UI channel's reset: the channel's watchdog is the
 //! only per-request deadline the GUI has (R-5SWCC), and a download has no progress timer (R-PRFPG). A transfer to a
 //! stalled host stays pending until the GUI drops it, so abandoning one (when the pointer leaves, a terminal closes, or
-//! the channel resets) is the GUI's call. A save into Downloads outlives its terminal there (R-9XT34), so only a reset
-//! or Quit abandons one.
+//! the channel resets) is the GUI's call. A save into Downloads outlives its terminal there (R-9XT34), so Cancel, a reset
+//! or Quit can abandon one.
 //!
 //! Configuration bundles ([`Transfers::export_config`], [`Transfers::inspect_config_import`],
 //! [`Transfers::import_config`]) ride the same plain HTTP for the same reason: a bundle is bulk data, up to

@@ -9,7 +9,7 @@
 //! Here's the TLDR of a reset. However the channel broke, the same code runs: the channel announces its new state
 //! (`Reconnecting`, `Displaced`, `CannotConnect` or `HelmEnded`), and the connection retires the current UI session
 //! before anything else happens. Retiring drops the session's store and cancels every task the session owns, its
-//! operation store's included ([`crate::operations`]), down to the task waiting on a completion that was already on its
+//! operation and download stores included, down to the task waiting on a completion that was already on its
 //! way, so that completion is never delivered. Then every window's dialogs and menus close, through the layer manager,
 //! and a capture of every key ends (`actions::reset_key_capture`). Only then does the channel fail the commands it
 //! lost, so those failures land on nobody. When the channel is back, its snapshot builds a brand-new session, and the
@@ -62,6 +62,7 @@ use crate::local_state;
 use crate::notices::{self, Notice};
 use crate::operations::Operations;
 use crate::store::HelmStore;
+use crate::store::downloads::Downloads;
 use crate::terminal::attached::OpenStream;
 
 /// The app's connection to its helm: the channel's state and the current UI session.
@@ -99,6 +100,9 @@ pub struct UiSession {
     store: Entity<HelmStore>,
     /// Work that finishes later (on sessions, hosts, templates, the preferences, launches), retired with the UI session.
     operations: Entity<Operations>,
+    /// Saves keep running after their tab closes. The rail only needs the count (see [`Downloads`]).
+    downloads: Entity<Downloads>,
+    download_count: Entity<usize>,
     handle: ChannelHandle,
     /// Where this session's terminal streams come from: the connection's source when the snapshot made the session.
     terminals: TerminalSource,
@@ -232,6 +236,20 @@ pub fn current_operations(cx: &App) -> Option<Entity<Operations>> {
     Some(session.read(cx).operations.clone())
 }
 
+/// The live saves for the panel and the file links. A reset leaves none while the window is inert.
+pub(crate) fn current_downloads(cx: &App) -> Option<Entity<Downloads>> {
+    let session = connection(cx)?.read(cx).session.clone()?;
+    Some(session.read(cx).downloads.clone())
+}
+
+/// Reading the count alone keeps the rail from redrawing on every progress update.
+pub(crate) fn download_count(cx: &App) -> usize {
+    let Some(session) = connection(cx).and_then(|c| c.read(cx).session.clone()) else {
+        return 0;
+    };
+    *session.read(cx).download_count.read(cx)
+}
+
 /// Apply one event from the feed. Returns whether the connection still exists.
 fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut App) -> bool {
     let Some(connection) = connection.upgrade() else {
@@ -265,10 +283,13 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                 let terminals = connection.terminals.clone();
                 let direct_agents = connection.direct_agents.clone();
                 let transfers = connection.transfers.clone();
+                let download_count = cx.new(|_| 0);
                 UiSession {
                     voice: cx.new(|_| crate::voice::controller::Controller::default()),
                     store: cx.new(|cx| HelmStore::from_snapshot(&snapshot, cx)),
                     operations: cx.new(|_| Operations::new(handle.clone())),
+                    downloads: cx.new(|_| Downloads::new(download_count.clone())),
+                    download_count,
                     handle,
                     terminals,
                     direct_agents,
@@ -532,6 +553,9 @@ fn follow_store<V: 'static>(
 fn retire(session: &Entity<UiSession>, cx: &mut App) {
     session.update(cx, |session, cx| {
         session.retired.set(true);
+        session
+            .downloads
+            .update(cx, |downloads, cx| downloads.retire(cx));
         session.voice.update(cx, |voice, cx| voice.retire(cx));
         session.pending.clear();
         session

@@ -325,6 +325,8 @@ pub enum Icon {
     /// A bell, unfilled: the Settings dialog's Notifications section, and a session row's bell with nothing unread (the
     /// old app's quiet `BellIcon`).
     Bell,
+    /// Farhelm's down arrow over a tray, for the rail's Downloads list.
+    Download,
     /// A branch: the Managed checkout choice of a template's destination, and a trashed checkout's repository in the
     /// Trash dialog (the old app's `BranchIcon`, its 12-pixel box kept).
     Branch,
@@ -486,6 +488,7 @@ impl Icon {
         Icon::PermissionShielded,
         Icon::PermissionUnknown,
         Icon::Bell,
+        Icon::Download,
         Icon::Branch,
         Icon::BellFilled,
         Icon::BellOff,
@@ -600,6 +603,7 @@ impl Icon {
             Icon::PermissionShielded => "icons/permission-shielded.svg",
             Icon::PermissionUnknown => "icons/permission-unknown.svg",
             Icon::Bell => "icons/bell.svg",
+            Icon::Download => "icons/download.svg",
             Icon::Branch => "icons/branch.svg",
             Icon::BellFilled => "icons/bell-filled.svg",
             Icon::BellOff => "icons/bell-off.svg",
@@ -691,6 +695,7 @@ impl Assets {
             "icons/sessions.svg" => Some(include_bytes!("../assets/icons/sessions.svg")),
             "icons/hosts.svg" => Some(include_bytes!("../assets/icons/hosts.svg")),
             "icons/metered.svg" => Some(include_bytes!("../assets/icons/metered.svg")),
+            "icons/download.svg" => Some(include_bytes!("../assets/icons/download.svg")),
             "icons/appearance.svg" => Some(include_bytes!("../assets/icons/appearance.svg")),
             "icons/terminal.svg" => Some(include_bytes!("../assets/icons/terminal.svg")),
             "icons/microphone.svg" => Some(include_bytes!("../assets/icons/microphone.svg")),

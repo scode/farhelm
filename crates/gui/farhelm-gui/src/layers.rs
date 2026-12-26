@@ -86,7 +86,8 @@
 //!   it to the controls around the toggle. Focus leaving it, by Tab or by a press elsewhere, closes it and returns no
 //!   focus; focus on its toggle is not leaving, and neither is keyboard focus moving into a layer opened above it (a
 //!   press inside such a layer is still a press outside the popover, which closes it and the layers opened from it).
-//!   It is R-Z7T07's tunnel list: Escape closes it and returns focus as R-DK175 says (to the pill if the pill held
+//!   Both rail lists (notices and downloads) use this, as does R-Z7T07's tunnel list. In the latter, Escape
+//!   closes it and returns focus as R-DK175 says (to the pill if the pill held
 //!   focus before the list opened), "Tab moves through its controls, and leaving the list closes it without reclaiming
 //!   focus", and the old list closed on the pill's
 //!   `focusout` once focus was outside both the pill and the list. It holds focus, so it is the topmost layer that
@@ -195,6 +196,7 @@ mod beside;
 #[cfg(test)]
 mod beside_tests;
 mod cue;
+pub(crate) mod downloads;
 mod tooltip;
 #[cfg(test)]
 mod tooltip_tests;
@@ -899,7 +901,7 @@ pub struct Popover {
     /// focus ([`Popover::start`] `None`) returns none, so this is never used for one.
     pub returns_to: focus::ReturnTo,
     /// Whether Tab and Shift+Tab stay inside it while it holds focus: `true` for a menu or a select's list (R-KR9GC:
-    /// "Inside a dialog or menu focus stays inside"), and every popover but the one below.
+    /// "Inside a dialog or menu focus stays inside"), and every popover except the lists described below.
     ///
     /// `false` for a list of ordinary controls opened from a toggle that sits in the page's Tab order like the toggle
     /// itself, as R-Z7T07 has the terminal's tunnel pill and its list: "Tab moves through its controls, and leaving the
@@ -980,9 +982,9 @@ impl Popover {
         self
     }
 
-    /// Let Tab through instead of trapping it ([`Popover::traps_tab`] off): R-Z7T07's tunnel list, whose Tab walks its
-    /// controls as if they stood in the page right after its toggle and goes on out, and which closes once focus
-    /// leaves it. It needs [`Popover::returns_to`] naming that toggle, which gives the list its place in Tab order
+    /// Let Tab walk the list's controls as if they stood in the page right after its toggle, then go on out.
+    /// The list closes once focus leaves it. It needs [`Popover::returns_to`] naming that toggle, which gives
+    /// the list its place in Tab order
     /// (the module docs, "A popover may let Tab through"). Unused for a popover that never takes focus.
     pub fn tab_through(mut self) -> Self {
         self.traps_tab = false;

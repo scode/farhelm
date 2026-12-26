@@ -2691,7 +2691,7 @@ impl DirectAgentView {
     }
 
     /// Whether the surface is drawn dimmed under the unavailable card's veil ([`Self::set_inert`]). It then draws no
-    /// file status line, so a save that ends meanwhile has to be reported somewhere else.
+    /// file status line, so a save that finishes or fails meanwhile has to be reported somewhere else (R-9XT34).
     pub(super) fn is_inert(&self) -> bool {
         self.inert
     }

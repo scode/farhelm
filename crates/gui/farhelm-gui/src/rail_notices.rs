@@ -611,11 +611,16 @@ impl Render for NoticesPanel {
             )
             // Without entries there is nothing to scroll, and the stop would be an empty one: the line that says there
             // are none stands above it.
-            .children(
-                any.then(|| {
-                    entries_stop(body, "rail-notices-entries-stop", &self.scroll, window, cx)
-                }),
-            )
+            .children(any.then(|| {
+                entries_stop(
+                    body,
+                    "rail-notices-entries-stop",
+                    "Notification list",
+                    &self.scroll,
+                    window,
+                    cx,
+                )
+            }))
             // `.rail-notices-footer`: Clear resolved and Close at the two ends, under a hairline.
             .child(
                 div()

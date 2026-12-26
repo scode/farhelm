@@ -131,10 +131,10 @@ showing the session gone, retired or in its recovery card (the agent's surface n
 R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
 else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a contents
 copy goes on, and then writes the clipboard, for as long as the set is kept. A copy still reading when the set is
-dropped is cancelled. A download or a Cmd-click save goes on whether or not the set is parked. A download that ends
-while the chat isn't shown, or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3).
-A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is
-abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
+dropped is cancelled. A download or a Cmd-click save goes on whether or not the set is parked. A download that finishes
+or fails while the chat isn't shown, or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34,
+R-NY7J3). A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript:
+it is abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
 (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,

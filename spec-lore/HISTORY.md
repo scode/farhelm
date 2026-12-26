@@ -361,6 +361,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-26 (R-9XT34, R-X7G70, R-1ZM6T, R-XWERQ, R-QVCRM, R-6V6DF): the maintainer chose progress and Cancel for
+  downloads, left out on 2026-12-24. Quit still ends them. The agreed mockup puts Downloads below the notices bell and
+  above Metered hosts and Hosts, absent when nothing is running or waiting, with the running count. Its popover names
+  the file and session, shows progress and Cancel, then "Saving…" without Cancel. The decision on stray input now covers
+  a double-click on Cancel too.
 - 2026-12-24 (R-9XT34, R-X7G70, R-1ZM6T): the maintainer decided that a download goes on after a session switch, and
   that the notifications say how it ended. It used to be cancelled with its terminal and nothing said so. A reset still
   ends it, under the generic notice, because the request belongs to the window's connection. Showing progress there, a

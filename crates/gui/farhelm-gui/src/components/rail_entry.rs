@@ -2,7 +2,7 @@
 //!
 //! R-S9E1X: expanded, "All hosts, Add host and the foot controls show labels". Ported from the old
 //! stylesheet's `.host-rail-icon` and `.host-rail-label` rules at reference commit `24bc0580`. The rail's buttons belong
-//! to three areas (the session list's rail and foot, the help menu's `?`, the rail notices' bell), and each must put its
+//! to several areas (the session list, Help, notifications and downloads), and each must put its
 //! glyph and label in the same places, or the foot's icons would not line up and would move as the rail expands. So
 //! the drawing lives here once. It is a drawing-only piece of the component layer: no input, no focus, nothing to name
 //! (the button it sits in carries the name, and the label repeats it, so the label is hidden from assistive technology

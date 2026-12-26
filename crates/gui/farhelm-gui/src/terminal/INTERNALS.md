@@ -85,7 +85,7 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   Farhelm would act on goes to the link and doesn't move the program's cursor.
 - R-MAM83: A visible continuation of a wrapped web link resolves to the whole address.
 - R-X7G70: Closing a terminal abandons its file check and cancels its contents copy, which a notice reports (R-NY7J3).
-  An unfinished save goes on and reports in a notice (R-9XT34).
+  An unfinished save goes on until it ends or is cancelled, and reports as R-9XT34 says.
 
 **Link displays**
 
@@ -418,10 +418,10 @@ enforced_by: test:attached/tests.rs::an_address_begun_above_the_view_hovers_and_
 
 ### R-X7G70: File checks and contents copies end with their terminal, saves don't
 
-The operation store holds running saves, so a save outlives its terminal but not a reset or Quit, after which the helm
-removes what it staged. The file links hold a contents copy's read, and their terminal or chat cancels it when it goes,
-even if something else still holds the links. A reset ends a copy without a notice of its own, even when the terminal or
-chat goes away before it sees the reset (R-EYM56).
+The download store holds running saves, so a save outlives its terminal but not a Cancel, a reset or Quit, after which
+the helm removes what it staged. The file links hold a contents copy's read, and their terminal or chat cancels it when
+it goes, even if something else still holds the links. A reset ends a copy without a notice of its own, even when the
+terminal or chat goes away before it sees the reset (R-EYM56).
 
 enforced_by: test:files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
 test:files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,

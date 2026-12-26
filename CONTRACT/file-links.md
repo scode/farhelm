@@ -1,6 +1,6 @@
 +++
 kind = "spanning"
-scope = "Printed file paths become download links: detection and joining, hover disclosure, save/open/copy gestures, Cmd-click file types and warnings, the Mac downloaded-file mark, power-loss allowance for downloads"
+scope = "Printed file paths become download links: detection and joining, hover disclosure, save/open/copy gestures, Cmd-click file types and warnings, the Mac downloaded-file mark, the downloads list and Cancel, power-loss allowance for downloads"
 +++
 
 # File links
@@ -67,11 +67,15 @@ ideographic and full-width marks that end a printed path or web address.
   directories are refused.
 - R-M10FN: The desktop app saves into Downloads under a unique name, shows where, and leaves no partial file on failure
   (except a crash or force-quit).
-- R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure stays until
-  the next click or download there, or moves to a notice when the unreachable-host card goes up. A download goes on
-  after its session is left or its tab closed (Quit and a window reset still end it). If the terminal or chat it was
-  started in isn't the one shown when it ends, or is dimmed under that card, a notice that stays until dismissed names
-  the file and, when it has a nonempty title, the session, and says where the file was saved or why it failed.
+- R-XWERQ: One list, reachable by pointer and keyboard from any session or tab, shows every running download with its
+  file, session, bytes received (and the total when known) and, until the whole file has arrived, a Cancel that leaves
+  no partial file behind.
+- R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure names the
+  file and stays until the next click or download there, or moves to a notice when the unreachable-host card goes up. A
+  download goes on after its session is left or its tab closed (Cancel in the downloads list, which reports nothing,
+  Quit and a window reset still end it). If the terminal or chat it was started in isn't the one shown when it ends, or
+  is dimmed under that card, a notice that stays until dismissed names the file and, when it has a nonempty title, the
+  session, and says where the file was saved or why it failed.
 - R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
   shared list and still matches the extension disclosed at hover (defaults and conditions in detail).
 - R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
@@ -383,6 +387,21 @@ test:crates/farhelm-common/src/files.rs::a_failure_without_hard_links_leaves_no_
 test:crates/farhelm-common/src/files.rs::skipping_links_still_skips_taken_names_and_cleans_up,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where, review
 
+### R-XWERQ: The downloads list
+
+The session is left out when its title is empty. Cancel acts at once, without asking, and only on its own download. The
+later clicks of a double-click cancel nothing more, since the next row can move under the pointer (R-6V6DF). Cancel is
+offered until the whole file has arrived. After that the row says "Saving…", and the save finishes and is reported. The
+total is what the host reported, and a file that changes while it is read can pass it. Accepted gap: a Cancel pressed
+just as the file finishes arriving can leave the finished file in Downloads with nothing said.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::the_row_and_cancel_name_the_escaped_file,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::only_the_bar_is_clamped_to_the_reported_size,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_focused_cancel_disappearing_returns_focus_to_the_panel,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::cancel_from_another_session_abandons_only_its_save,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_keyboard_user_can_scroll_past_rows_without_buttons
+
 ### R-9XT34: Download status
 
 A terminal's saves and its contents copy share one status line (R-GJ3JZ): a success that finishes while a failure shows
@@ -392,7 +411,11 @@ A terminal or chat under the unreachable-host card (R-WHJ9X) draws no status lin
 line when the card goes up moves to a notice, and so does each one that a newer failure replaced there: a host that
 drops away usually fails all its downloads just before.
 
+A cancelled download reports no outcome, neither on the line nor in a notice. What the line says then is R-GJ3JZ's.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::cancel_from_another_session_abandons_only_its_save,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::cancelling_a_chats_save_clears_its_line_without_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_that_fails_after_switching_sessions_says_why,
