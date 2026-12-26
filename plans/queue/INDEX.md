@@ -53,7 +53,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
 - [pending] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
-- [pending] `expired-signin.md` — Keep password typing away from the terminal.
+- [in-flight 6488d6] `expired-signin.md` — Keep password typing away from the terminal.
 - [pending] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
 - [pending] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
 - [pending] `new-tab-focus.md` — Direct typing to the new terminal tab immediately.
