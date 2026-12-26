@@ -96,3 +96,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`confirm-tensorlake-key`](reports/confirm-tensorlake-key.report.md) landed 2026-12-26 in #6899: Confirm clearing a saved Tensorlake key.
 - [`import-losses`](reports/import-losses.report.md) landed 2026-12-26 in #6901: Explain what importing settings replaces.
 - [`confirm-adopt`](reports/confirm-adopt.report.md) landed 2026-12-26 in #6906: Explain what Adopt removes before proceeding.
+- [`confirm-takeover`](reports/confirm-takeover.report.md) landed 2026-12-26 in #6902: Explain credential removal before Take over.

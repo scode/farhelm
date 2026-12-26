@@ -22,7 +22,6 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
 - [in-flight 211f9b] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
-- [landing 0cffa2] `confirm-takeover.md` — Explain credential removal before Take over.
 - [complete] `forget-host.md` — Explain what removing a host forgets.
 - [complete] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
 - [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
