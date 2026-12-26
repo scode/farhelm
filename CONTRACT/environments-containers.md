@@ -605,8 +605,8 @@ enforced_by: review
 ### R-HH78C: A failed Delete stays visible
 
 Exception: a whole-container Delete that fails after its 20-second reply keeps the reason visible with Retry only if the
-container was already known to be sealed when that Delete began; otherwise the reason reaches only the helm's log
-(R-19PR4, R-0Z07M).
+container was already known to be sealed when that Delete began. Otherwise the container returns to its ordinary state
+and the notices bell gives the reason (R-19PR4, R-0Z07M).
 
 The container's session rows say **Deleting…** while the deletion runs and **Delete failed** while a failed one waits
 for Retry, compact rows included, as a sandbox's do (R-4S0RT).
@@ -620,8 +620,8 @@ review
 
 These Deletes and Retry answer within 20 seconds, as the sandbox sessions' do (R-9DAVH). The answer to a session's slow
 Delete stays on that session as a neutral notice, as for a sandbox (R-1CJK0). So a late answer loses the count of other
-sessions and the immediate offer of the whole-container Delete, and a late failure of the whole-container Delete reaches
-only the helm's log, unless the container was already known to be sealed when that Delete began, in which case it shows
+sessions and the immediate offer of the whole-container Delete. A late failure of the whole-container Delete is reported
+in the notices bell, unless the container was already known to be sealed when that Delete began, in which case it shows
 as being deleted with the reason and Retry.
 
 enforced_by:
@@ -784,7 +784,7 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_delete_answ
 Deleting a container's own host (host-level **Delete container**, or Containers' Delete of a leftover that has a host
 row) answers within the same 20-second bound. The host leaves Hosts once its container is deleted. If deletion fails
 after the reply, a container already known to be sealed when Delete began stays listed as being deleted with the reason
-and Retry; any other container stays listed in its ordinary state, with the reason in the helm's log. Like every route
+and Retry. Any other container stays listed in its ordinary state, with the reason in the notices bell. Like every route
 the GUI sends that waits on a host, these replies are bounded.
 
 enforced_by:

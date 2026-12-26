@@ -769,6 +769,15 @@ impl ProviderUi {
         }
     }
 
+    /// The bell names what Delete targeted. Only the detail can say
+    /// whether a sandbox might actually be gone despite the error.
+    pub(crate) fn delete_failure_title(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => "Couldn't finish deleting the sandbox · ",
+            ProviderKind::Podman => "Couldn't finish deleting the container · ",
+        }
+    }
+
     /// What that command removes, as its menu item's description and its answer's hover help (the old
     /// `host_delete_help`).
     pub(crate) fn host_delete_help(self) -> &'static str {

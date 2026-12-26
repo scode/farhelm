@@ -43,6 +43,8 @@
 //!   confirms the transition. Whole-resource removal uses the same provider
 //!   dispatch and the row-specific [`Destroyed`] proof, or [`ForgottenByUser`]
 //!   when the user chose to forget what no key can confirm (R-HMJBJ).
+//!   [`crate::hosts::bounded_removal`] gets the full error for either user
+//!   route (R-3575J), even when Hosts shortens it for a question.
 //! - [`crate::manager`] owns the pure status gate and connection lifetime.
 //!   It never translates vendor states or decides policy by provider identity.
 //!   [`farhelm_proto::ProviderKind::on_stopped`] decides whether the actor may
@@ -75,7 +77,7 @@
 //! the provider and the place name it used for progress. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`],
-//! [`agent_removal_refusal`], a failed launch whose cleanup failed too
+//! [`agent_removal_refusal`], [`removal_timeout`], a failed launch whose cleanup failed too
 //! ([`launch_left_behind`]), the provider names a recipe cleanup refusal
 //! gives ([`cleanup_provider_name`]), and the launch's progress names and wait
 //! explanations over the place ([`LaunchStepNames`]). Tensorlake's account
@@ -429,6 +431,25 @@ pub(crate) fn suspended_refusal(
     match resume_failed {
         None => format!("{what}; it runs again once it is resumed"),
         Some(details) => format!("{what} and its last resume failed: {details}"),
+    }
+}
+
+/// The Hosts route also serves Containers' Delete of a leftover with a host row (R-TV9YX).
+/// The deadline covers the whole operation, including local work before and after the
+/// provider call. Say which request has no answer yet without guessing where it stalled.
+/// A whole-environment Delete from a session supplies no provider.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn removal_timeout(provider: Option<ProviderKind>, seconds: u64) -> String {
+    match provider {
+        Some(ProviderKind::Podman) => format!(
+            "No reply after {seconds} seconds. Farhelm is still deleting the container on its host."
+        ),
+        Some(ProviderKind::Tensorlake) => format!(
+            "Deleting the sandbox didn't finish within {seconds} seconds. It's still in progress."
+        ),
+        None => format!(
+            "Deleting the sandbox or container didn't finish within {seconds} seconds. It's still in progress."
+        ),
     }
 }
 

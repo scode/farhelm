@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-3575J, R-A7P8K, R-MGMZY) A whole-environment Delete that fails after its 20-second reply now puts the
+  reason in the notices bell. Before, only the helm's log kept the failure unless the helm already knew the host's seal
+  and could show it with Retry. This closes the gap in R-AJ1SR for both routes. The request was the TODO entry on late
+  failures of deleting a whole sandbox or container, plan `delete-trash-and-bell-notices`.
+
 - 2026-12-26 (R-1PB86) The maintainer authorized binding the button to the displayed warning with the
   `host-setup-update-and-uninstall-follow-ups` plan. A fresh check alone could claim a replacement machine and turn
   lingering on there when the address behind an unused entry changed.

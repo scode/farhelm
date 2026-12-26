@@ -27,8 +27,9 @@ environment host row (R-SQ5AE) are stated here.
   disk.
 - R-J8BDP: The seal timestamp is written under the provisioning lock after the ownership check and before the provider
   call; retries keep the first timestamp.
-- R-PKYN7: The destruction failure reason is kept only in memory, and removing the host clears the seal in the same
-  transaction.
+- R-PKYN7: The seal record keeps the destruction failure reason only in memory. Removing the host clears the seal in the
+  same transaction. A late session Delete that ran the failed destruction also saves the reason as a notice (R-MGMZY). A
+  late whole-environment Delete saves it only if the helm did not know of the seal when that Delete began (R-3575J).
 - R-SQ5AE: The store forgets a Tensorlake or Podman environment host row only when handed an `environment::Destroyed`
   proof for that row or the user's choice to forget a Tensorlake sandbox that no saved key can confirm (R-ZSN74), or in
   the transaction that forgets a gone container host with everything recorded there (R-S6JK2), and refuses to retarget

@@ -22,6 +22,9 @@ the environments-sandbox-sessions part.
 - R-ZSN74: Removing a recorded sandbox terminates it and deletes its snapshots, except any that a recipe on this helm
   uses as its base, forgetting the entry only after both succeed; a refused or keyless removal keeps it listed, unless
   no saved key can confirm the deletion and the user then chooses to forget it (detail).
+- R-6ZWQB: If **Delete sandbox** fails after its 20-second reply, the notices bell says why and the sandbox stays
+  listed. One already known to be sealed shows the reason with Retry in Hosts instead. If no saved key can confirm
+  deletion, the notice points to **Delete sandbox** in Hosts. Only deleting again can offer to forget the entry.
 - R-SQ526: With a saved API key, a Tensorlake row with neither a saved sandbox ID nor an outstanding create is removed
   without touching any same-name sandbox; any leftover is the user's to handle (known gap in detail).
 - R-2GEDF: An outstanding Tensorlake create whose sandbox ID is unknown recovers its sandbox by exact recorded name
@@ -210,6 +213,15 @@ test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_ordinary_failure_
 test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::hosts_offers_to_forget_a_sandbox_and_does_it_on_consent,
 test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question
+
+### R-6ZWQB: A late Delete sandbox failure
+
+When no saved key can confirm the deletion, the notice says so and points to Delete sandbox in Hosts. Only deleting
+again can offer to forget the entry (R-ZSN74, R-V61JM).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_late_unconfirmed_sandbox_deletion_points_back_to_hosts,
+review
 
 ### R-SQ526: Rows with nothing to find the sandbox by
 

@@ -61,6 +61,12 @@ pub enum NoticeContent {
     DesktopLoginPathUnavailable,
     /// A signed feed added announcements that are waiting to be shown.
     NewAnnouncement,
+    /// The host itself was the target, even when the user started Delete
+    /// from a session. No one session describes what they asked to remove.
+    LateEnvironmentDeleteFailed {
+        provider: crate::ProviderKind,
+        detail: String,
+    },
     /// A Delete (including a Replace's source removal) reported cleanup details,
     /// even if the reply was timely. Also used for a late Delete or Replace that
     /// didn't succeed, or a late plain Stop that couldn't close every tab.

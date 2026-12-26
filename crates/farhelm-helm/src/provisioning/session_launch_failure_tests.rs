@@ -1212,8 +1212,8 @@ async fn missing_preparation_payload_refuses_publication_and_cleans_helper() {
 /// needs the reply within the host reply bound while the user's confirmed
 /// deletion still finishes. Specified: for a registered session container
 /// whose `podman rm` is held, with the clock paused, `DELETE /api/hosts/{id}`
-/// answers 504 at `HOST_REPLY_BOUND` (to the timer's millisecond) saying the
-/// removal is still in progress, with the row still registered and the
+/// answers 504 at `HOST_REPLY_BOUND` (to the timer's millisecond) identifying the
+/// unanswered request on the container host, with the row still registered and the
 /// container still there. Released, the removal deletes the container and
 /// forgets the row on its own.
 #[farhelm_testtrace::test]
@@ -1274,7 +1274,8 @@ async fn a_container_host_removal_answers_at_the_reply_bound_and_finishes_after(
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&body),
-        "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result."
+        "No reply after 20 seconds. Farhelm is still deleting the container on its host. \
+         If it fails, check Notifications or Hosts for the reason."
     );
     assert!(
         registered(&f).await,

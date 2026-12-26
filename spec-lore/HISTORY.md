@@ -1159,6 +1159,11 @@ retired: R-CVE73
   source: triage outcome `compact-row-hides-failed-environment-delete.md`, "Fix them all".
 - 2026-12-24 (R-HH78C): the same decision for containers, whose session rows now have this in their own rule; source:
   triage outcome `compact-row-hides-failed-environment-delete.md`, "Fix them all".
+- 2026-12-26 (R-AJ1SR, R-19PR4, R-HH78C, R-0Z07M, R-6ZWQB) A whole-sandbox or whole-container Delete that fails after
+  its 20-second reply now puts the reason in the notices bell. Before, the reason was only in the helm's log unless the
+  environment was already sealed, which R-AJ1SR called an accepted gap. The 2026-09-07 confirmation covered the
+  container rules. The request was the TODO entry on late failures of deleting a whole sandbox or container, plan
+  `delete-trash-and-bell-notices`.
 - 2026-12-24 (R-1Q83D): the maintainer decided that a container host's recipe line and the launcher warn when the
   recipe's base or packages changed since that host's image was built. Stating in the spec that containers give no such
   warning was the alternative not taken. The maintainer approved the wording the same day; source: triage outcome

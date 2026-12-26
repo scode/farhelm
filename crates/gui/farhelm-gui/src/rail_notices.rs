@@ -40,9 +40,8 @@
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
-//! - **Delete and Replace cleanup details** show here even after a timely reply (R-BBMQG). A failure or unconfirmed
-//!   outcome after the deadline shows the session's title and why. So does a Stop that ended after its reply
-//!   without closing every tab (R-PHXYW), with the session's title and the tabs.
+//! - **Delete, Replace and Stop** share [`late_entry`] (R-BBMQG, R-PHXYW). A whole-environment Delete has no session
+//!   line, even when the request came from one session's menu.
 //!
 //! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
 //! element.
@@ -683,6 +682,11 @@ fn late_entry(
     detail: &str,
     palette: &Palette,
 ) -> gpui::Stateful<gpui::Div> {
+    // The reason stands alone, so keep its own paragraph direction. Name that same element
+    // with the escaped words so a screen reader gets the recovery instructions too.
+    let detail_id = SharedString::from(format!("{ENTRY_ID_PREFIX}{}-detail", notice.id));
+    let reason = HostSentence::new(detail_id.clone()).host(&HostText::from_host(detail));
+    let name = reason.accessible_name();
     entry_frame(
         SharedString::from(format!("{ENTRY_ID_PREFIX}{}", notice.id)),
         is_unread(notice),
@@ -700,11 +704,17 @@ fn late_entry(
                     .text("Session: ")
                     .host(&HostText::from_host(problem.session_title.as_str()))
             }))
-            .child(host_text::element(&HostText::from_host(detail))),
+            .child(
+                reason
+                    .label_element()
+                    .id(detail_id)
+                    .role(Role::Label)
+                    .aria_label(name),
+            ),
     )
 }
 
-/// How a Delete, Replace or Stop notice's title begins, before its host's name. An unconfirmed outcome is never
+/// How a session operation's title begins, before its host's name. An unconfirmed outcome is never
 /// called a failure, since the operation may have completed.
 ///
 /// The helm records no late Stop that failed and no partial Delete or Replace today. Their titles are here so that
@@ -727,9 +737,8 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
-/// PATH notices offer Send feedback. A Delete carries the host’s cleanup details; one that did not succeed, or
-/// such a Replace, says so in its title and names its session above the reason, and so does a late Stop that could not
-/// close every tab. A failed agent launch names its recipe and destination.
+/// PATH notices offer Send feedback. Only a session problem passes a title for the optional session line in
+/// `late_entry` (R-BBMQG, R-PHXYW). A failed agent launch names its recipe and destination.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
 #[allow(
@@ -784,6 +793,15 @@ fn entry(
                 place_name.as_deref().map(HostText::from_host).as_ref(),
             );
             return late_entry(notice, title, None, reason, palette);
+        }
+        NoticeContent::LateEnvironmentDeleteFailed { provider, detail } => {
+            let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
+                .text(crate::environment_ui::ProviderUi(*provider).delete_failure_title());
+            let title = match &host {
+                Some(host) => title.host(host),
+                None => title.text("Unknown host"),
+            };
+            return late_entry(notice, title, None, detail, palette);
         }
         NoticeContent::LateDelete { detail, problem } => {
             let problem = problem.as_ref();

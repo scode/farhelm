@@ -2,7 +2,7 @@
 summary = "Hosts as the helm tracks them: the registry REST surface (add, retarget, remove, adopt, retry, outbound tunnels, alias, appearance words, the reserved local row, ensure-hosts, which build is newer) and the connection manager (one actor per registry row, connection states and remedies, retry ladder, deadlines, host identity recorded and verified, shutdown that joins actors)."
 depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service"]
-implements_rules = ["R-MX8V1","R-DP4DG","R-D2FPQ","R-RXATZ","R-QC2AG","R-7Y32C","R-JGP9G","R-MSEN9"]
+implements_rules = ["R-MX8V1","R-DP4DG","R-D2FPQ","R-RXATZ","R-QC2AG","R-7Y32C","R-JGP9G","R-MSEN9","R-CP3RF","R-BBMQG"]
 implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-sandbox-sessions","host-operation-waits","durability-and-upgrades","agent-cli-launch","session-identity","notifications-alerts","session-status-row","hosts-provisioning","environments-credentials","agent-cli-approvals","environments-containers","hosts-supported-setup","notifications-notices","open-url-and-tunnels","session-list"]
 
 [[owns]]
