@@ -13,7 +13,9 @@ use serde_json::json;
 
 use super::INTERACTION_GAP;
 use crate::session_list::menu_tests::snapshot;
-use crate::session_list::tests::{Fixture, acknowledge_commands, open_main, selected, session};
+use crate::session_list::tests::{
+    Fixture, acknowledge_commands, change, listing_meta, open_main, selected, session,
+};
 use crate::{test_support, ticker};
 
 /// The interaction signals sent since the last look, by the path they went to, after checking each is a `POST` of
@@ -192,6 +194,35 @@ fn the_interaction_signal_is_throttled_but_not_lost(cx: &mut TestAppContext) {
         interactions(&mut fake),
         Vec::<String>::new(),
         "nothing more"
+    );
+}
+
+/// A held-back signal says that the user was looking at a session that waits for them. Once the session has gone back to
+/// work, no alert about it is left to withdraw, so the signal would only be a request for nothing (R-11XY6 names this as
+/// the one reason to drop a held-back signal). Specified: with blocked `a` open in an active window, one wheel step sends
+/// at once and a second one, 300 ms later, is held for the gap; `a` then stops waiting, and when the gap ends nothing
+/// goes, neither at once nor with an age.
+#[gpui::test]
+fn a_held_back_signal_is_dropped_once_the_session_stops_waiting(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[session("a").blocked()], true);
+    scroll_over(cx, "main-pane");
+    assert_eq!(interactions(&mut fake).len(), 1, "the first goes at once");
+    test_support::advance(cx, std::time::Duration::from_millis(300));
+    scroll_over(cx, "main-pane");
+    assert_eq!(aged(&mut fake), [], "held for the gap");
+
+    fake.push(change(listing_meta(&["a"], 1, false), &[session("a")], &[]));
+    test_support::settle(cx);
+    assert!(
+        !cx.update(|_, cx| super::reads_waiting("a", cx)),
+        "the premise: a no longer reads as waiting"
+    );
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+    test_support::advance(cx, INTERACTION_GAP);
+    assert_eq!(
+        aged(&mut fake),
+        [],
+        "the held-back signal went although a stopped waiting"
     );
 }
 

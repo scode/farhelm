@@ -291,6 +291,9 @@ pub(super) fn session_toolbar(state: &SceneState, window: &mut Window, cx: &mut 
 
 /// A stable frame can precede the snapshot that enables Resume or the tunnel replies that
 /// condense the toolbar. Neither intermediate frame is a valid reference image.
+///
+/// Resume counts as enabled once it accepts clicks, since a `Button` registers a click only while it is available and
+/// not busy.
 pub(super) fn session_pane_unready(state: &SceneState, window: &Window) -> Option<String> {
     let kept = state.keep.borrow();
     let card = kept.iter().any(|item| item.is::<SuspendedCard>());
@@ -305,18 +308,21 @@ pub(super) fn session_pane_unready(state: &SceneState, window: &Window) -> Optio
     };
     if card {
         return (!nodes.iter().any(|node| {
-            whole(node, crate::session_pane::unavailable::RESUME_ID) && !node.disabled
+            whole(node, crate::session_pane::unavailable::RESUME_ID) && node.flags.click
         }))
-        .then(|| "expected a whole enabled Resume button on the suspended sandbox card".into());
+        .then(|| {
+            "the suspended sandbox card has no whole Resume button that accepts clicks yet".into()
+        });
     }
     let resume_controls: Vec<_> = nodes
         .iter()
         .filter(|node| whole(node, crate::session_pane::header::ENVIRONMENT_ID))
-        .map(|node| (node.label.as_deref(), node.disabled))
+        .map(|node| (node.label.as_deref(), node.flags.click))
         .collect();
-    if resume_controls != [(Some("Resume"), false); 2] {
+    if resume_controls != [(Some("Resume"), true); 2] {
         return Some(format!(
-            "expected two whole enabled Resume buttons, got {resume_controls:?}"
+            "the toolbars don't have two whole Resume buttons that accept clicks yet, got (label, accepts clicks) \
+             {resume_controls:?}"
         ));
     }
     for id in [

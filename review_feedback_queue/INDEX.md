@@ -1234,10 +1234,6 @@ consequences.
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).
 
-- [`suspended-card-golden-readiness-check-inert.md`](suspended-card-golden-readiness-check-inert.md) — Test harness:
-  `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
-  passes (`goldens/session_pane.rs:308`).
-
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
   still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).
@@ -1287,10 +1283,6 @@ consequences.
 - [`trash-reading-shown-as-failed-check.md`](trash-reading-shown-as-failed-check.md) — Trash opened before a host's
   first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are
   still being checked, so it reads as empty.
-
-- [`held-interaction-signal-drop-untested.md`](held-interaction-signal-drop-untested.md) — Test gap:
-  `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session
-  waiting, so removing the check that drops the signal (`R-11XY6`) fails nothing.
 
 - [`unavailable-card-tests-skip-host-states.md`](unavailable-card-tests-skip-host-states.md) — Test gap:
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
