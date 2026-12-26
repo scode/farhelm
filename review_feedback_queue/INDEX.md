@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`spawn-recipe-template-advice-drops-sandbox.md`](spawn-recipe-template-advice-drops-sandbox.md) — `farhelm spawn`
-  with a template that starts a sandbox says the template "sets a host" and to use `farhelm agent create --host`, which
-  starts the session on that host without the sandbox.
-
 - [`reboot-drops-queued-prompts-silently.md`](reboot-drops-queued-prompts-silently.md) — When a host reboots while
   prompts wait for a directly integrated agent, they are gone, and neither the recovery card nor the restarted
   conversation says that there were any.

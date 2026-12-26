@@ -1,17 +1,5 @@
 # Triage outcomes
 
-## spawn-recipe-template-advice-drops-sandbox.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by source inspection. The refusal uses the host message for a recipe too. Following that advice
-  can drop isolation. A recipe can be used without naming a host. No runtime reproduction.
-- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
-  2026-12-26. The maintainer chose “All four messages”. Keep the launch in its sandbox.
-- Completion criteria: When a sandbox or container template prevents spawning, explain how to create the session from
-  that template without naming a host or supplying a retry key. Keep the separate advice for templates that specify a
-  host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
-- Execution: planned in `plans/queue/sandbox-advice.md`
-
 ## enter-launches-yolo-past-warning.md
 
 - Outcome: `fix spec+code`
