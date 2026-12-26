@@ -127,8 +127,8 @@ parts; the GUI launcher's own rules are the launcher parts.
   moves the binding, and clearing one not held is refused.
 - R-FQ8HD: ⚡ requires the template to choose an agent or a nonblank command after the write; a number key has no such
   requirement.
-- R-EAS4J: An agent's template write or delete lands only on the template its card showed; a change while waiting
-  refuses it (the one last-write-wins exception).
+- R-EAS4J: An agent's template write or delete lands only on the template its card showed. A change while waiting
+  refuses it (unlike ordinary GUI saves and deletes, which are last-write-wins).
 - R-M2T0G: A write changing ⚡ or a key is refused if the mark or any number-key binding changed while its card waited;
   template and bindings commit together.
 - R-XXCZZ: Template deletion clears the template's bindings through the shared delete path.
@@ -549,9 +549,10 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::shortcut_edits_obey
 
 ### R-EAS4J: A write lands only on what the card showed
 
-Agent template writes go through the same path as the GUI's template editor, with this one difference: the write or
-delete is refused, with nothing written, if the template changed or appeared while the card waited. For templates
-everything else is last-write-wins.
+Agent template create, edit and delete go through the same store path as the GUI's ordinary saves and deletes. If the
+template changed or appeared while the card waited, the agent's write or delete is refused with nothing written.
+Ordinary GUI saves and deletes stay last-write-wins. A GUI rename also refuses to overwrite another existing template
+(R-TSDZ2).
 
 Why: an approval covers exactly what the card showed.
 

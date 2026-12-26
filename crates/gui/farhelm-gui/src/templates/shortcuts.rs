@@ -16,9 +16,8 @@
 //!   read and its write".
 //!   The store is that re-read: it holds what the helm pushed last, and the channel delivers a change before the reply
 //!   of anything sent after it.
-//! - **Unknown bindings refuse.** While the helm reports its preferences unavailable, or before they have arrived,
-//!   nothing writes them or acts on them: the writes, the ⚡ chord and the number keys, a sequence's ⚡ and number keys,
-//!   and a rename's moves are refused with the reason ([`Bindings::read`]). Only drawing uses whatever the store holds.
+//! - **Unknown bindings.** The list's writes, the ⚡ chord and number keys (including sequences) need a successful
+//!   read ([`Bindings::read`]). The editor can rename without this read (R-HQ281).
 //!
 //! Nothing here is optimistic. The list shows what the store holds; a write in flight shows nothing until the helm
 //! pushes the result, which on the embedded helm is the same moment its reply arrives.
@@ -49,8 +48,7 @@ pub struct Bindings {
 
 impl Bindings {
     /// The bindings the store holds, or none before the helm pushed its preferences: for drawing only. Anything that
-    /// acts on the bindings (a write, a press, a rename's moves) reads them through [`Bindings::read`], which says when
-    /// this answer is empty or stale.
+    /// acts on these values (a write or a press) reads them through [`Bindings::read`] to rule out stale data.
     pub fn current(cx: &App) -> Bindings {
         session::current_store(cx)
             .and_then(|store| {
@@ -70,9 +68,7 @@ impl Bindings {
     /// unavailable, or they have not arrived. Whatever acts on the bindings, rather than only drawing
     /// them, reads them through this, because [`Bindings::current`] is empty before the first push and the last pushed
     /// value after a failed read, and either can look like a real answer. A ⚡ chord on empty bindings opens Templates
-    /// to mark a template that may already be marked; a number-key write built from them replaces the whole stored map;
-    /// a rename that sees no ⚡ deletes the old name and the mark with it. The old app read the preferences afresh for
-    /// each of these and refused on a failed read, with the read's words.
+    /// to mark a template that may already be marked. A number-key write built from them replaces the whole stored map.
     pub fn read(cx: &App) -> Result<Bindings, Unread> {
         // Preferences that have not arrived prove nothing about the bindings, as a missing template list proves nothing
         // about the names.

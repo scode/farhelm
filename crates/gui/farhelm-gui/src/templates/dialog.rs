@@ -187,8 +187,7 @@ pub struct TemplatesDialog {
     last_write: Option<Write>,
     /// A ⚡ or number-key write this dialog refused before sending, because the bindings could not be known, with the
     /// reason ([`TemplatesDialog::bindings_for`]). Shown where a refused write is, in place of the helm's refusal of an
-    /// earlier write, since it answers the user's latest click; the next write the dialog sends, or one the editor
-    /// sends, clears it.
+    /// earlier write, since it answers the user's latest click. The next preference write clears it.
     unread_refusal: Option<HostSentence>,
     /// "+ New template"'s focus handle: where focus starts, as the old dialog started it there.
     new_focus: FocusHandle,
@@ -255,8 +254,7 @@ impl Write {
         }
     }
 
-    /// The line a write refused before sending is shown with, before the reason the bindings could not be read: the
-    /// rename's "shortcut bindings could not be read" words, so the two refusals read alike.
+    /// Identify the attempted edit before giving the reason the bindings could not be read.
     fn unread(self) -> &'static str {
         match self {
             Write::Mark => {
@@ -523,7 +521,6 @@ impl TemplatesDialog {
             return;
         };
         match editor.settled(outcome, window, cx) {
-            Ended::Going => {}
             Ended::Saved => {
                 if let Some((departure, mark)) = self.leaving.take() {
                     self.depart(departure, &mark, window, cx);
@@ -821,14 +818,6 @@ impl TemplatesDialog {
             editor.rename_draft("codex-deep-unsaved", window, cx);
         }
         self.ask_leave(Departure::Close, window, cx);
-    }
-
-    /// Forget which preference write this dialog last sent, once the editor has written the preferences itself (a
-    /// rename moving the ⚡ mark or a number key), so the line under the panes that reports a refused ⚡ or key write
-    /// does not word the editor's refusal as the list's.
-    pub(super) fn forget_preference_write(&mut self) {
-        self.last_write = None;
-        self.unread_refusal = None;
     }
 
     /// "+ New template": an empty new draft in the editor, with focus on its name field, once any unsaved edits are

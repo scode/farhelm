@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use super::dialog_tests::{open_header, painted, push, template, templates_state};
 use super::editor::DeleteKind;
 use super::editor_tests::{
-    draft, drawn, name_focused, one, open_editor, push_preferences, renamed, templates,
+    draft, drawn, name_focused, one, open_editor, push_preferences, push_replacement, renamed,
+    templates,
 };
 use crate::layers;
 use crate::test_support::{self, advance, any_open, click, frame, keys, settle};
@@ -542,7 +543,7 @@ fn delete_waits_for_the_editor_opened_after_save(cx: &mut TestAppContext) {
     delete_once_shown(&mut helm, cx, "webbuilder", "Delete permanently", "enter");
 }
 
-/// A rename finishes by deleting the old name. Space on the still-busy button must not delete the new one too.
+/// A rename changes the target of Delete. Space must wait until the enabled button for the new name appears.
 #[gpui::test]
 fn delete_waits_for_the_saved_name_after_rename(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -551,14 +552,10 @@ fn delete_waits_for_the_saved_name_after_rename(cx: &mut TestAppContext) {
     cx.simulate_input("er");
     settle(cx);
     click(cx, "templates-save");
-    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
-    push(&mut helm, &renamed(true), Availability::Available, cx);
-    helm.reply(id, 200, None);
-    settle(cx);
-    let (id, _) = one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+    let (id, _) = one(&mut helm, Method::Post, "/api/template-rename");
     focus_delete(cx, "Delete", false);
-    push_removal(&mut helm, &renamed(false), "codex-deep", cx);
-    helm.reply(id, 204, None);
+    push_replacement(&mut helm, "codex-deep", &renamed(), cx);
+    helm.reply(id, 200, Some(json!(renamed()[0])));
     delete_once_shown(&mut helm, cx, "codex-deeper", "Delete", "space");
 }
 
@@ -1222,45 +1219,35 @@ fn an_undo_refusal_replaces_an_earlier_save_refusal(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty(), "nothing was sent");
 }
 
-/// A rename is four writes (the new name, the mark, the key, the old name's deletion), and leaving through the
-/// question's Save must wait for the last: departing after the first would leave the rename half done under an editor
-/// that no longer shows it. Specified: renaming the marked `codex-deep`, which holds key 1, then asking to open
-/// `webbuilder` and answering Save, the editor still holds `codex-deeper` after each of the first three writes is
-/// answered, and opens `webbuilder` once the old name's deletion is.
+/// The store can already show the new name and shortcuts while Save is busy. A departure must wait
+/// for the rename's reply before replacing the draft with the other row's template.
 #[gpui::test]
 fn save_from_the_question_waits_for_a_whole_rename(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), Some("codex-deep"));
     push_preferences(&mut helm, Some("codex-deep"), &[("1", "codex-deep")], cx);
     open_editor(&mut helm, "template-open-codex-deep", cx);
+    assert!(name_focused(cx));
     cx.simulate_input("er");
     settle(cx);
     click(cx, "template-open-webbuilder");
     click(cx, "prompt-confirm");
-    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
-    push(&mut helm, &renamed(true), Availability::Available, cx);
-    helm.reply(id, 200, None);
-    settle(cx);
-    assert_eq!(draft(cx).name, "codex-deeper", "after the new name");
-    let (id, _) = one(&mut helm, Method::Put, "/api/preferences");
-    push_preferences(&mut helm, Some("codex-deeper"), &[("1", "codex-deep")], cx);
-    helm.reply(id, 204, None);
-    settle(cx);
-    assert_eq!(draft(cx).name, "codex-deeper", "after the mark");
-    let (id, _) = one(&mut helm, Method::Put, "/api/preferences");
+    let (id, _) = one(&mut helm, Method::Post, "/api/template-rename");
+    push_replacement(&mut helm, "codex-deep", &renamed(), cx);
     push_preferences(
         &mut helm,
         Some("codex-deeper"),
         &[("1", "codex-deeper")],
         cx,
     );
-    helm.reply(id, 204, None);
-    settle(cx);
-    assert_eq!(draft(cx).name, "codex-deeper", "after the key");
-    let (id, _) = one(&mut helm, Method::Delete, "/api/templates/codex-deep");
-    push_removal(&mut helm, &renamed(false), "codex-deep", cx);
-    helm.reply(id, 204, None);
+    assert_eq!(
+        draft(cx).name,
+        "codex-deeper",
+        "still waiting for the reply"
+    );
+    helm.reply(id, 200, Some(json!(renamed()[0])));
     settle(cx);
     assert_eq!(draft(cx).name, "webbuilder");
+    assert!(helm.commands().is_empty());
 }
 
 /// The dialog's writes go one at a time, and a bolt click delivered in the same frame as a Delete press reaches a bolt
