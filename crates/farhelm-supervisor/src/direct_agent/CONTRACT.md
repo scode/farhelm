@@ -639,7 +639,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   plan updates are cut live and not kept, and optional context gives way first at size limits). The prompt record and
   undelivered list are bounded separately (including older runs' larger backlogs, detail). Unwritten agent messages are
   bounded too, refusing new input (except stops confined to the queue, R-HCKBW) and pausing journal reads until drained
-  (bounds and gaps in detail).
+  (bounds and gaps in detail). Such input is refused too until restored permission requests with unusable choices are
+  settled (R-2G0T3).
 
 **What the user does reaches the agent once**
 
@@ -650,19 +651,20 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   undelivered entry. Warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds) and
   uncheckpointed loss after reconnect (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
-  action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
-  requests, and requests about a call that counts as ended by Farhelm, with a notice (an output gap retires pre-gap
-  running calls and engages the persisted lost-tool-state guard until the agent answers the then-open turn or `/clear`
-  opens a fresh conversation; a stdout line dropped past 4 MiB, or a damaged protocol message other than stdout's
-  unfinished last line, counts as a gap unless it starts as a notification, and in a live conversation (one being
-  opened, resumed or set up, a ready session, or a running conversation clear, but not a `session/load` replay), a
-  notification dropped past 4 MiB or damaged, another broken JSON line or a tool message without a readable call ID
-  clears kept actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256
-  there also engages it, keeping the remaining tracked calls' actions intact); a gap steps the count request IDs come
-  from; a gap in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names
-  them (R-HCKBW), a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, post-gap
-  read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise admissible
-  request for size.
+  action and options independent of trimmed history; cancel oversize or unshowable requests, ones with a blank choice
+  label or a missing, empty or duplicate agent answer ID (a saved one is hidden, then cancelled once adoption has caught
+  up), and lost-tool-state/gap-invalidated requests, and requests about a call that counts as ended by Farhelm, with a
+  notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard until the agent
+  answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB, or a damaged
+  protocol message other than stdout's unfinished last line, counts as a gap unless it starts as a notification, and in
+  a live conversation (one being opened, resumed or set up, a ready session, or a running conversation clear, but not a
+  `session/load` replay), a notification dropped past 4 MiB or damaged, another broken JSON line or a tool message
+  without a readable call ID clears kept actions and engages the lost-tool-state guard alongside its warning; evicting a
+  running call past 256 there also engages it, keeping the remaining tracked calls' actions intact); a gap steps the
+  count request IDs come from; a gap in a ready session retires unanswered mode and setting changes with a warning, as
+  does a stop that names them (R-HCKBW), a switch to a mode that does not ask counting as made (older checkpoints, title
+  mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an
+  otherwise admissible request for size.
 
 **The protocol**
 
@@ -888,8 +890,10 @@ not detected.
 
 Builds that wrote formats 3–8 could misread, shorten or lose what a request or tool call message said, and the state
 cannot tell. Adopting one drops the details of every waiting permission request, which can then only be refused, with a
-warning (R-2G0T3). It also drops the kept action of every running call. Unless a loss retired it, the call keeps running
-under its ID, and a request about it is cancelled until the agent gives the call's whole action again (R-2G0T3).
+warning (R-2G0T3), except that a saved request from any format whose options fail R-2G0T3's choice check is hidden and
+cancelled instead, leaving the rest of the conversation open. It also drops the kept action of every running call.
+Unless a loss retired it, the call keeps running under its ID, and a request about it is cancelled until the agent gives
+the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
@@ -929,10 +933,10 @@ last reported one, whose title is the call's own as R-2G0T3 defines it, each rea
 running call keeps no action because a report about it held something Farhelm cannot read or show, read as not when
 absent. Formats 1 and 2 are still read and adopted, and each call they left running keeps its ID, which also serves as
 the agent ID its later messages are matched by; a request they held, having no action, is offered and answered only as a
-refusal, with a warning saying why (R-2G0T3), and a call they left running keeps no action, so a request about it is
-cancelled until the agent's own update gives the call's whole action again (R-2G0T3). A blob whose driver state does not
-fit its header's format, format 3's fields under an older header or an older format's under format 3's, is refused as
-unreadable (R-HADPJ), since no writer produced one.
+refusal, with a warning saying why (unless its options fail the choice check, R-2G0T3), and a call they left running
+keeps no action, so a request about it is cancelled until the agent's own update gives the call's whole action again
+(R-2G0T3). A blob whose driver state does not fit its header's format, format 3's fields under an older header or an
+older format's under format 3's, is refused as unreadable (R-HADPJ), since no writer produced one.
 
 Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
 kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
@@ -949,6 +953,7 @@ messages about it. And a call that had already ended when a format 1 or 2 checkp
 it is adopted, so the agent's later messages about it, which before reached its drawer, show nowhere.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::legacy_queue_at_its_byte_limit_keeps_its_derived_ids,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::old_repeated_ids_keep_distinct_places_in_the_queue,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::legacy_prompts_survive_a_second_adoption_above_the_read_limit,
@@ -1056,14 +1061,15 @@ holds tool events as viewers saw them, and a restore fits each again and keeps i
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
-output, an output gap, the last line when its output closes, the protocol's start, a viewer's input) is taken only while
-room for the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the
-step's own, a cancel, an answer to each of the 8 permission requests and a cancellation of each of the 8 questions it
-may hold, and the 16 held prompts one step can let go (a permission answer, a form's answer or withdrawal, a stop, one
-that gives up a clear included, a turn's end, an output gap, the session opening or a finished conversation clear or one
-given up releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes
-(R-A6JEC). So no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn
-gets each prompt at once, outside R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
+output, an output gap, the last line when its output closes, the protocol's start, settling restored permission requests
+with unusable choices, a viewer's input) is taken only while room for the driver's worst case for one step remains under
+both bounds. For ACP that worst case is a message of the step's own, a cancel, an answer to each of the 8 permission
+requests and a cancellation of each of the 8 questions it may hold, and the 16 held prompts one step can let go (a
+permission answer, cancelling such requests, a form's answer or withdrawal, a stop, one that gives up a clear included,
+a turn's end, an output gap, the session opening or a finished conversation clear or one given up releases them), whose
+size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records
+more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each prompt at once, outside
+R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
 
 The prompt record normally keeps up to 80 open prompts and 64 settled ones. The refusal at 64 sent and unread limits new
 admissions only. It must still be possible to release the whole queue. Formats 1–9 could have as many as 4096 unwritten
@@ -1077,19 +1083,22 @@ agent nothing and is still taken (R-HCKBW). A stop that would cancel something i
 waits: the runtime stops at the first line it cannot take, its line assembly exactly as it was, and takes nothing more
 of what the host sends (output, gaps, the agent's exit, its streams closing) while it keeps settling what the host
 reports written and keeps writing the waiting messages in order, so the record drains as the agent reads. Other viewer
-input is refused while the output waits, so it cannot keep the record from draining. Once the waiting messages are down
-to half of the room one step leaves under each bound, the runtime checkpoints where it stopped and reads the host's
-journal again from there (agent host R-00SKY, R-7ZG3F), on the same state, with its viewers still attached: every
-request is answered once, none twice, and output the journal trimmed meanwhile is an ordinary gap (R-2G0T3). A
-checkpoint taken while the output waits stands where it stopped, so a runtime that adopts it reads on from the same
-line. An agent that stops reading for good leaves its output waiting; once its input closes (the agent ended, and
-nothing it started still holds its stdin), the host discards the waiting messages, each discarded message is reported
-lost (R-650Q4), and the rest of the output, the exit included, is read. Until then the agent's exit is not read either,
-so a session whose agent ended while something it started still holds its stdin keeps its last status (Running, say)
-until that input closes or Stop ends the process tree (accepted gap). After a flood that can be many warnings, and the
-transcript's bound may push older history out for them.
+input is refused while the output waits, so it cannot keep the record from draining. It is refused too until restored
+permission requests with unusable choices are settled (R-2G0T3), so no input acts on a request viewers are not shown.
+Once the waiting messages are down to half of the room one step leaves under each bound, the runtime checkpoints where
+it stopped and reads the host's journal again from there (agent host R-00SKY, R-7ZG3F), on the same state, with its
+viewers still attached: every request is answered once, none twice, and output the journal trimmed meanwhile is an
+ordinary gap (R-2G0T3). A checkpoint taken while the output waits stands where it stopped, so a runtime that adopts it
+reads on from the same line. An agent that stops reading for good leaves its output waiting; once its input closes (the
+agent ended, and nothing it started still holds its stdin), the host discards the waiting messages, each discarded
+message is reported lost (R-650Q4), and the rest of the output, the exit included, is read. Until then the agent's exit
+is not read either, so a session whose agent ended while something it started still holds its stdin keeps its last
+status (Running, say) until that input closes or Stop ends the process tree (accepted gap). After a flood that can be
+many warnings, and the transcript's bound may push older history out for them.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
@@ -1172,6 +1181,7 @@ whether or not the lost message is still in its record.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_sees_each_handoff_atomically,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_runtime_never_releases_a_waiting_prompt,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_adoption_cannot_release_a_held_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_handoff_never_becomes_an_uncertain_delivery,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_during_the_clear_handoff_keeps_the_clear,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::deferred_output_can_predate_a_live_acknowledgement,
@@ -1316,7 +1326,8 @@ is left out of the drawer's update.
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
 cannot show (a terminal, an image, a diff whose new text is missing or not text, or whose old text is neither text nor
-null), more than 512 paths or parts, more than 64 options, an option whose wording is over 1 KiB, more than the bounds
+null), more than 512 paths or parts, more than 64 options, an option whose wording is over 1 KiB, an option with a
+missing, empty or whitespace-only label, or with a missing, empty or duplicate agent answer ID, more than the bounds
 above, a running call whose action was not kept (told apart from one with an earlier report Farhelm could not read or
 show), a call that counts as ended by Farhelm, or an unestablished call while the lost-tool-state guard is active
 (naming whether an output gap, a message that Farhelm had to ignore, or an evicted running call caused the loss). A
@@ -1327,9 +1338,19 @@ to 8 one, whose details are dropped because an older build may have misread, sho
 with that title and its refusing options alone, and an answer that approves is refused; with no refusing option, all are
 listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer
 that can only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can
-only be refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
+only be refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again. A
+restored request from any format whose options fail the choice check is not offered even for refusal. The rest of the
+conversation stays open. Viewers are not shown the request, and it does not make the session read Waiting (R-N0Z5E).
+Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
+unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::unusable_permission_choices_cancel_the_whole_request,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::settling_a_saved_request_respects_the_other_wait,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_can_withdraw_an_unusable_request_before_settlement,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_setting_changes_lets_a_clear_through,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,

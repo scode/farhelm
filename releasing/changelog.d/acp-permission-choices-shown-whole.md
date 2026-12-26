@@ -2,9 +2,11 @@
 kind: fixed
 ---
 
-In the Farhelm interface, a permission request now always shows every answer in full. A request with more than 64
-answers, or with an answer longer than 1 KiB, is cancelled with a warning. Before, Farhelm shortened long answers and
-left out those after the 64th.
+In chat, Farhelm now shows every permission choice in full or cancels the request with a warning. It also cancels
+requests with blank choices or missing or repeated answer IDs, which could make Reject send the same answer as Allow.
 
-Context: found by code review and not reported by a user. No agent is known to send such a request.
-(Plan `direct-approvals-show-the-action`.)
+Before, Farhelm shortened answers over 1 KiB and left out those after the 64th. Code review found that issue.
+There was no user report and no agent was known to send such a request (plan `direct-approvals-show-the-action`).
+
+A request saved before the update with blank choices or missing or repeated IDs is cancelled too. The conversation
+stays open (plan `chat-malformed-requests-and-transcript`).

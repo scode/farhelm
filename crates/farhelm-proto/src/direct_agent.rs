@@ -752,7 +752,8 @@ pub struct DirectAgentSnapshot {
     /// The turn in progress, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<ActiveTurn>,
-    /// Every permission request still waiting for an answer, oldest first.
+    /// Every permission request still waiting for an answer, oldest first,
+    /// except a restored one that cannot be offered (R-2G0T3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_permissions: Vec<PermissionRequest>,
     /// Every form still waiting for an answer, whole, oldest first. This list alone says what can be answered: a form

@@ -1887,6 +1887,15 @@ fn remove_prompt_record(body: &mut Value) {
     }
 }
 
+/// Write the same run as formats 8 and 9 would have, so adoption tests
+/// can exercise choices older writers accepted without changing goldens.
+pub(in crate::direct_agent) fn before_prompt_record(body: CheckpointV1Out, format: u16) -> Vec<u8> {
+    assert!(matches!(format, FORMAT_V8 | FORMAT_V9));
+    let mut saved = body_of(&encode(body));
+    remove_prompt_record(&mut saved);
+    blob_in(format, &saved)
+}
+
 /// Take the IDs off a driver state's waiting prompts, as a state written
 /// before prompts had IDs holds them.
 fn remove_waiting_ids(driver: &mut serde_json::Value) {

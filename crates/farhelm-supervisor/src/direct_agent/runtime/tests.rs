@@ -4175,6 +4175,193 @@ fn from_checkpoint_blob(blob: &[u8], offset: u64) -> Core {
     Core::restore(restored, offset, driver, protocol).expect("consistent prompt state")
 }
 
+// ---- Unusable saved permission choices -------------------------------------------
+
+/// Model an older writer that offered Allow and Reject under distinct
+/// viewer IDs but would have sent the same agent ID for both. Only the
+/// driver stores the agent IDs, so the viewer events stay as written.
+fn ambiguous_permission(mut core: Core, held: &[&str]) -> CheckpointV1Out {
+    let mut request: serde_json::Value = serde_json::from_slice(PERMISSION_REQUEST).unwrap();
+    request["params"]["toolCall"] = serde_json::json!({"toolCallId":"t1","title":"Edit notes"});
+    request["params"]["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"optionId":"no","name":"Reject","kind":"reject_once"}));
+    stdout(&mut core, &agent_line(request), 5);
+    assert!(core.status().waiting);
+    for text in held {
+        core.on_input(crate::direct_agent::acp::tests::prompt(text), 6)
+            .unwrap();
+    }
+    assert_eq!(snapshot_queue(&core), held);
+    let mut body = core.checkpoint_body();
+    body.driver["permissions"][0]["options"][1]["acp_id"] = serde_json::json!("yes");
+    body
+}
+
+/// A full record can delay settlement with or without unread output.
+/// The request must disappear from the ask bar at once, and input must
+/// stay blocked even between resuming output and retrying the start step.
+/// The cancel goes ahead of the held prompts, once, in the same record.
+/// Its time is the retry that actually withdrew the request, even when
+/// the preceding journal entries have no timestamps.
+#[test]
+fn saved_choices_wait_for_catch_up_and_room_before_releasing_prompts() {
+    for deferred in [false, true] {
+        let mut source = ready_core();
+        all_written(&mut source);
+        let mut core = from_checkpoint(ambiguous_permission(source, &["first", "next", "back"]), 0);
+        assert!(core.intents.is_empty());
+        let mut lines = flood("r", MAX_INTENTS - core.driver.step_bound().messages + 1);
+        if deferred {
+            lines.extend(agent_says("tail"));
+            lines.push(b'\n');
+        }
+        let info = adoption_info(lines.len() as u64, None);
+        core.reconcile(&info);
+        stdout(&mut core, &lines, 7);
+        assert_eq!(core.deferred(), deferred);
+        assert_eq!(core.caught_up_with(&info), !deferred);
+        assert!(!core.step_room());
+        assert!(!core.begin(8));
+        assert!(!core.status().waiting);
+        assert_eq!(core.driver.open_work().waiting, 0);
+        let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+            panic!("snapshot")
+        };
+        assert!(snapshot.pending_permissions.is_empty());
+        assert!(
+            snapshot
+                .transcript
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::PermissionRequested(_)))
+        );
+        core.on_input(take_back(&snapshot.queued_prompts[2].prompt_id), 9)
+            .unwrap();
+        assert_eq!(snapshot_queue(&core), ["first", "next"]);
+        assert_eq!(
+            core.on_input(identified("early"), 9).unwrap_err(),
+            NOT_READING_INPUT
+        );
+
+        all_written(&mut core);
+        if deferred {
+            core.resume_output();
+        }
+        assert!(!core.deferred() && core.step_room());
+        for input in [
+            DirectAgentInput::NewConversation,
+            identified("early"),
+            stop(1),
+        ] {
+            assert_eq!(core.on_input(input, 10).unwrap_err(), NOT_READING_INPUT);
+        }
+        if deferred {
+            let at = core.offset() as usize;
+            stdout(&mut core, &lines[at..], 11);
+        }
+        assert!(core.caught_up_with(&info));
+        assert!(core.begin(12));
+        assert!(core.begin(13));
+        assert!(core.take_fresh().iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::PermissionResolved {
+                resolved_at_ms: Some(12),
+                ..
+            }
+        )));
+        assert_eq!(core.intents.len(), 3);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&core.intents[0].bytes).unwrap(),
+            serde_json::json!({"jsonrpc":"2.0","id":"ask-1","result":{"outcome":{"outcome":"cancelled"}}})
+        );
+        assert_eq!(prompts_in_record(&core), ["first", "next"]);
+    }
+}
+
+/// Restart can close the run after the loop checks for a close but
+/// before it retries settlement. Even with room and no more journal
+/// to read, the prompt must stay held and the copy for Restart frozen.
+#[test]
+fn a_closed_adoption_cannot_release_a_held_prompt() {
+    let mut source = ready_core();
+    all_written(&mut source);
+    let mut core = from_checkpoint(ambiguous_permission(source, &["held"]), 0);
+    let info = adoption_info(1, None);
+    core.reconcile(&info);
+    // Start at the point where the saved replies have drained but
+    // the deferred last line still needs replay.
+    core.defer_at(0);
+    let handle = serving(core);
+    let transcript = with_core(&handle, |core| {
+        assert!(core.deferral_can_end() && !core.caught_up_with(&info));
+        core.resume_output();
+        stdout(core, b"\n", 7);
+        assert!(core.caught_up_with(&info) && core.step_room());
+        assert!(!core.ended() && core.driver.has_unsettled_restored());
+        assert_eq!(snapshot_queue(core), ["held"]);
+        assert!(core.intents.is_empty());
+        core.transcript_events()
+    });
+    assert!(!is_closed(&handle.shared));
+    handle.close_if(|_| true).expect("Restart closes the run");
+    let carried = handle.carried_run();
+    assert!(matches!(
+        retry_begin(&handle.shared, &info),
+        Err(Ended::Closed)
+    ));
+    with_core(&handle, |core| {
+        assert_eq!(snapshot_queue(core), ["held"]);
+        assert_eq!(core.transcript_events(), transcript);
+        assert!(core.intents.is_empty());
+    });
+    assert_eq!(handle.carried_run(), carried);
+}
+
+/// End-of-turn in the journal already answers a saved request. Exit
+/// resolves it only for viewers. Neither leaves anything for begin to send.
+#[test]
+fn replay_can_withdraw_an_unusable_request_before_settlement() {
+    for exited in [false, true] {
+        let mut source = ready_core();
+        source.on_input(identified("open"), 4).unwrap();
+        all_written(&mut source);
+        let mut core = from_checkpoint(ambiguous_permission(source, &[]), 0);
+        assert!(core.driver.has_unsettled_restored());
+        assert!(core.intents.is_empty());
+        let answer = b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n";
+        let info = if exited {
+            adoption_info(0, Some(ChildExit::Code(0)))
+        } else {
+            adoption_info(answer.len() as u64, None)
+        };
+        core.reconcile(&info);
+        assert!(!core.caught_up_with(&info));
+        if exited {
+            core.on_exited(ChildExit::Code(0), 7);
+        } else {
+            stdout(&mut core, answer, 7);
+        }
+        assert!(core.caught_up_with(&info));
+        assert!(!core.driver.has_unsettled_restored());
+        assert!(core.begin(8));
+        assert_eq!(core.intents.len(), usize::from(!exited));
+        assert_eq!(
+            core.take_fresh()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    DirectAgentOutput::PermissionResolved {
+                        outcome: PermissionOutcome::Cancelled,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+    }
+}
+
 // ---- Observation times across recovery -------------------------------------------
 
 /// The host may combine old and live bytes into one record. The line
@@ -12483,6 +12670,132 @@ pub(crate) async fn until_agent_host_has_output(socket: &std::path::Path) {
     })
     .await;
     assert!(written.is_ok(), "the agent wrote nothing within {WAIT:?}");
+}
+
+/// Keep both sides of the test agent's protocol open for the next
+/// prompt. `exec cat >/dev/null` would close stdout and the runtime
+/// would stop accepting input even though the child is still reading.
+const READ_WITH_STDOUT_OPEN: &str = "while IFS= read -r _; do :; done";
+
+/// Restart inspection leaves the request to the runtime. Ordinary
+/// adoption settles it before the first viewer sees the conversation,
+/// naming the action and the problem with its choices even for older
+/// formats that otherwise offer refusal alone.
+/// Wait only for connection so we don't wait out a transient Waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
+    for format in [8, 9, 10] {
+        for input in [DirectAgentInput::NewConversation, identified("now")] {
+            let body = ambiguous_permission(idle_with_history(), &[]);
+            let blob = if format < 10 {
+                checkpoint::tests::before_prompt_record(body, format)
+            } else {
+                checkpoint::encode(body)
+            };
+            let host = host(READ_WITH_STDOUT_OPEN, blob).await;
+            let (connection, info) =
+                AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+                    .await
+                    .expect("the host answers");
+            let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+                .await
+                .expect("readable conversation");
+            assert_eq!(run.conversation.as_deref(), Some("s1"));
+            let after = agent_host_info(&host.config.socket).await;
+            assert_eq!(
+                (after.checkpoint_seq, after.input_accepted),
+                (info.checkpoint_seq, info.input_accepted)
+            );
+
+            let handle = DirectAgentHandle::start(host.config.clone());
+            until(&handle, "the adoption", |s| s.link == Link::Connected).await;
+            let (snapshot, _live, _, _) = handle.attach().expect("attached");
+            let DirectAgentOutput::Snapshot(snapshot) = snapshot else {
+                panic!("snapshot")
+            };
+            assert_eq!(session(&handle.status()), SessionStatus::Idle);
+            assert!(snapshot.pending_permissions.is_empty());
+            assert!(said(&snapshot.transcript).contains("old reply"));
+            assert_eq!(
+                warnings(&snapshot.transcript),
+                [
+                    "Farhelm cancelled a pending permission request (Edit notes) \
+                     with two choices that send the same answer."
+                ],
+                "format {format}"
+            );
+            assert!(snapshot.transcript.iter().any(|event| matches!(
+                event,
+                DirectAgentOutput::PermissionResolved {
+                    outcome: PermissionOutcome::Cancelled,
+                    ..
+                }
+            )));
+            assert!(
+                !with_core(&handle, |core| core.ended()),
+                "premise: live agent"
+            );
+            handle.input(input).expect("no hidden wait");
+            handle.close();
+            drop(host.dir);
+        }
+    }
+}
+
+/// A deferred adoption publishes the core before it can cancel a saved
+/// request. Only the live loop can finish the job. The agent must see
+/// the journal's last answer, the cancellation and the held prompt in
+/// that order, then the session must accept a new prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_live_loop_settles_a_saved_request_after_a_deferred_adoption() {
+    let mut source = ready_core();
+    all_written(&mut source);
+    let mut core = from_checkpoint(ambiguous_permission(source, &["held"]), 0);
+    let count = MAX_INTENTS - core.driver.step_bound().messages + 1;
+    stdout(&mut core, &flood("r", count), 7);
+    assert_eq!(core.intents.len(), count);
+    assert!(!core.step_room() && core.driver.has_unsettled_restored());
+
+    // Put one more request in the journal before adoption. The runtime
+    // can't send any of the saved replies until it publishes this core,
+    // so the line must defer even if the agent reads immediately.
+    let tail = String::from_utf8(unserved_request("last")).unwrap();
+    let done = String::from_utf8(agent_says("received")).unwrap();
+    let script = format!(
+        "printf '%s' '{tail}'; head -n {} | tail -n 3 > received; \
+         printf '%s\\n' '{done}'; {READ_WITH_STDOUT_OPEN}",
+        count + 3
+    );
+    let host = host(&script, checkpoint::encode(core.checkpoint_body())).await;
+    until_host_info(&host.config.socket, "the last request", |info| {
+        info.end == tail.len() as u64 && info.child_exit.is_none()
+    })
+    .await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "the agent to receive the held prompt", |core| {
+        said(&core.transcript_events()) == "received"
+    })
+    .await;
+    let received = std::fs::read_to_string(host.dir.path().join("received")).unwrap();
+    let messages: Vec<serde_json::Value> = received
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0]["id"], "last");
+    assert_eq!(
+        messages[1],
+        serde_json::json!({"jsonrpc":"2.0","id":"ask-1","result":{"outcome":{"outcome":"cancelled"}}})
+    );
+    assert_eq!(messages[2]["method"], "session/prompt");
+    assert_eq!(messages[2]["params"]["prompt"][0]["text"], "held");
+    assert!(
+        !with_core(&handle, |core| core.ended()),
+        "premise: live agent"
+    );
+    handle.input(identified("next")).expect("settled");
+    handle.close();
+    drop(host.dir);
 }
 
 /// Why: a core whose record of unsent messages is full stops at the next
