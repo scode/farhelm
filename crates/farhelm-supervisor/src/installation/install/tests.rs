@@ -171,9 +171,31 @@ fn a_fresh_install_builds_the_app_with_a_new_installation_id() {
     assert!(home.no_leftovers_beside_the_app());
 }
 
+/// On a volume without locks, the installer leaves the app usable. Only
+/// someone choosing manual removal needs to restart before deleting it.
+#[farhelm_testtrace::test]
+fn an_unsupported_volume_refusal_puts_the_restart_before_deletion() {
+    let refusal = unsupported_refusal(Path::new("/example/Applications"));
+    assert!(
+        refusal
+            .message
+            .starts_with("/example/Applications is on a volume where files cannot be locked")
+    );
+    let advice = refusal.advice.join(" ");
+    assert!(
+        advice.contains(&format!(
+            "To remove it, quit Farhelm and everything started from it. \
+             {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete ~/Applications/Farhelm.app"
+        )),
+        "{advice}"
+    );
+}
+
 /// Both installer entry paths refuse an old source before any new app write.
 /// The failure must leave a usable old install, its ownership generation and
 /// command link intact, rather than merely returning a recognizable message.
+/// Both remedies require stopping processes the user started by hand.
+/// A restart belongs only in the manual fallback, before removing the app.
 #[farhelm_testtrace::test]
 fn an_update_below_the_floor_preserves_the_existing_installation() {
     for update_only in [false, true] {
@@ -206,7 +228,21 @@ fn an_update_below_the_floor_preserves_the_existing_installation() {
         assert_eq!(refusal.status, UPGRADE_TOO_OLD);
         assert!(refusal.message.contains("1.2.3") && refusal.message.contains("1.2.4"));
         let advice = refusal.advice.join(" ");
-        assert!(advice.contains("farhelm uninstall"));
+        let (primary, fallback) = advice.split_once("If uninstall is unavailable").unwrap();
+        assert!(
+            primary.contains(
+                "Stop any Farhelm processes you started by hand. Then run farhelm uninstall."
+            ) && !primary.contains("restart")
+                && !primary.contains("reboot"),
+            "{advice}"
+        );
+        assert!(
+            fallback.contains(&format!(
+                "{MAC_MANUAL_REMOVAL_RESTART_STEP} Then remove {} by hand",
+                home.app().display()
+            )),
+            "{advice}"
+        );
         assert!(
             advice.contains("data stays on disk") && advice.contains("may not carry over cleanly")
         );

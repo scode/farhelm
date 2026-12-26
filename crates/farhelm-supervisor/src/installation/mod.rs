@@ -56,6 +56,13 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Put this before the file removal instructions in every manual fallback.
+/// A working uninstaller stops the app's supervisor itself, so only someone
+/// removing the app by hand needs the restart (R-99RQA).
+pub const MAC_MANUAL_REMOVAL_RESTART_STEP: &str = "Farhelm's background service keeps running \
+    after you quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
+    turned off. Don't open Farhelm again until you've finished removing it.";
+
 /// The format name every ownership record of the side-by-side layout starts
 /// with, older or newer.
 pub const RECORD_MAGIC: &str = "farhelm-app-v2";
