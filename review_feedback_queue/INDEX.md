@@ -270,10 +270,6 @@ consequences.
   (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
   code between them as Markdown (`R-Z6HX9`).
 
-- [`exact-command-name-loses-to-longer-one.md`](exact-command-name-loses-to-longer-one.md) — `default_highlight`
-  (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
-  `/review-pr` if the agent lists that first.
-
 - [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
@@ -409,8 +405,8 @@ consequences.
   ends the whole session.
 
 - [`bare-slash-enter-runs-clear.md`](bare-slash-enter-runs-clear.md) — In a directly integrated agent's prompt, typing
-  `/` or `/c` and pressing Enter runs `/clear` on an idle agent: the conversation is replaced, with no question and no
-  way back on screen.
+  `/c` and pressing Enter runs `/clear` on an idle agent: the conversation is replaced, with no question and no way back
+  on screen.
 
 - [`clear-leaves-no-way-back.md`](clear-leaves-no-way-back.md) — /clear replaces a chat with an empty pane, without
   saying that a new conversation began or giving the old one's ID, which Restart with… would need to reopen it, so a
@@ -883,16 +879,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-status-line-hints-highlighted-row-when-none.md`](trailing-status-line-hints-highlighted-row-when-none.md) —
-  `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever
-  the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
-  advertised setting).
-
-- [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
-  When an agent withdraws the highlighted slash command just before Enter and nothing else matches
-  (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
-  `R-5NHH8` may accept it).
-
 - [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) — In the Linux
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
@@ -904,14 +890,6 @@ consequences.
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).
-
-- [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
-  offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
-  still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).
-
-- [`enter-follows-unshown-menu-visibility.md`](enter-follows-unshown-menu-visibility.md) — `slash_shown_open`
-  (`direct_agent/view.rs:4879`) uses the last drawn frame, so in a window below the minimum size Enter can run `/clear`
-  with no menu shown, or send the fragment with the menu shown.
 
 - [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A prompt sent during a turn
   ends that turn as finished (`send_prompt`), so the work done for the first prompt is headed `Worked for 12s` although
@@ -1539,16 +1517,8 @@ consequences.
   command vanishes and the old conversation and model stay on screen until the agent answers; if the connection drops
   first, nothing says the command was lost.
 
-- [`recalled-slash-prompt-shows-emoji-codes.md`](recalled-slash-prompt-shows-emoji-codes.md) — Up on an old prompt that
-  starts with a slash shows joined emoji and the joining marks of some scripts as codes such as `<U+200D>`, and Enter
-  sends the codes to the agent.
-
 - [`menu-lists-settings-agent-lacks.md`](menu-lists-settings-agent-lacks.md) — The slash menu always lists `/model` and
   `/effort`; for an agent or model without that setting, picking one only then says that it doesn't exist.
-
-- [`closed-slash-menu-never-returns.md`](closed-slash-menu-never-returns.md) — After a click elsewhere or a session
-  switch closes the slash menu, Enter on `/model ` does nothing, `/mod` goes out as a prompt, or a message says to
-  "Choose again" with no list to choose from.
 
 - [`agent-commands-past-sixty-four-missing.md`](agent-commands-past-sixty-four-missing.md) — If an agent offers more
   than 64 commands, the rest never appear in the slash menu and nothing says so, so a user takes a custom command for

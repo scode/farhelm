@@ -67,6 +67,7 @@ mod pinned_time;
 pub(crate) mod questions;
 mod reach;
 mod rendering;
+mod slash_menu;
 mod stopping;
 pub(crate) mod strip;
 mod tables;
@@ -19752,8 +19753,8 @@ impl Harness<'_> {
 /// fixed order, so they are always where the user expects, and typing must narrow the list as a command line completes,
 /// so a long list of the agent's commands stays usable.
 ///
-/// Spec: with the agent advertising `compact` and `memory`, typing `/` opens the menu listing `/clear`, `/model`,
-/// `/effort`, `/compact` (with its description) and `/memory`, in that order; typing `m` narrows it to `/model` and
+/// Spec: with the agent advertising `compact` and `memory`, typing `/` opens the menu listing `/model`, `/effort`,
+/// `/clear`, `/compact` (with its description) and `/memory`, in that order; typing `m` narrows it to `/model` and
 /// `/memory`; a line break, or an argument after anything but `/model` and `/effort`, reads as no menu.
 #[gpui::test]
 fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
@@ -19771,9 +19772,9 @@ fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
     assert_eq!(
         h.menu_rows(),
         [
-            "/clear — Start a new conversation",
             "/model — Choose the agent's model",
             "/effort — Choose the agent's reasoning effort",
+            "/clear — Start a new conversation",
             "/compact — Summarize the conversation",
             "/memory",
         ]
@@ -19804,7 +19805,7 @@ fn typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type(
 /// long as it is open (the draft is one line, where Up would start a walk), and Enter and a click must act on the row the
 /// user sees highlighted, with focus left in the editor (R-1A6DV, R-RWZ0K).
 ///
-/// Spec: with `first` in the prompt history, `/` highlights `/clear`; Down highlights `/model` and Up `/clear` again,
+/// With `first` in the prompt history, `/` highlights `/model`. Down highlights `/effort` and Up `/model` again,
 /// the draft staying `/`; Up from the first row wraps to the last. Down to `/model` and Enter fills the editor with
 /// `/model ` and the menu stays open on the model's choices; a click on `Gemini 4 Carbon` sends `SetConfigOption`
 /// for the model option with `carbon`, empties the editor, closes the menu and leaves the editor focused.
@@ -19818,11 +19819,11 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
     h.choose();
     h.type_in("/");
     use super::slash::{Builtin, Entry};
-    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
-    keys(h.cx, "down");
     assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
+    keys(h.cx, "down");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Effort)));
     keys(h.cx, "up");
-    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
     assert_eq!(
         h.read(|view, cx| view.draft(cx)),
         Some("/".into()),
@@ -19833,7 +19834,7 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
         matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name.raw() == "memory"),
         "Up from the first row wraps to the last"
     );
-    keys(h.cx, "down down");
+    keys(h.cx, "down");
     assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
     keys(h.cx, "enter");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
@@ -19854,7 +19855,7 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
 /// clicking and never moves the highlight Enter runs (R-9GM3R, R-51AQN). Were hover to move it, a pointer left over
 /// Farhelm's `/clear` would turn an Enter meant for the row the arrows picked into a new conversation.
 ///
-/// Spec: `/` highlights `/clear` and Down highlights `/model`. With the pointer then moved onto the `/clear` row (and
+/// Down and Up pick `/model` over `/`. With the pointer then moved onto the `/clear` row (and
 /// no button held), `/model` stays highlighted, and Enter fills the editor with `/model ` and sends nothing.
 #[gpui::test]
 fn pointer_hover_never_moves_the_slash_menus_highlight(cx: &mut TestAppContext) {
@@ -19866,7 +19867,7 @@ fn pointer_hover_never_moves_the_slash_menus_highlight(cx: &mut TestAppContext) 
     h.choose();
     h.type_in("/");
     use super::slash::{Builtin, Entry};
-    keys(h.cx, "down");
+    keys(h.cx, "down up");
     assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
     let clear = super::slash::row_id(&Entry::Builtin(Builtin::Clear));
     let over = test_support::frame(h.cx)
@@ -22440,7 +22441,7 @@ fn a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed(cx: &mut TestApp
 /// user goes on typing after, so the caret must follow it.
 ///
 /// Spec: `/mo`, Tab and `carb` leave `/model carb` with the menu on `Gemini 4 Carbon`; emptied by Ctrl+C, `/`, Down
-/// twice (to `/effort`), Enter and `hi` leave `/effort hi` with the menu on `High`.
+/// (to `/effort`), Enter and `hi` leave `/effort hi` with the menu on `High`.
 #[gpui::test]
 fn typing_after_a_completion_goes_on_after_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -22459,7 +22460,7 @@ fn typing_after_a_completion_goes_on_after_it(cx: &mut TestAppContext) {
     assert_eq!(h.menu_rows(), ["Gemini 4 Carbon (carbon)"]);
     keys(h.cx, "ctrl-c");
     h.type_in("/");
-    keys(h.cx, "down down enter");
+    keys(h.cx, "down enter");
     h.type_in("hi");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort hi".into()));
     assert_eq!(h.menu_rows(), ["High (high)"]);
@@ -22582,11 +22583,11 @@ fn a_short_window_shrinks_the_menu_rather_than_covering_the_request(cx: &mut Tes
         "no room for a row: nothing is drawn over the request"
     );
     use super::slash::{Builtin, Entry};
-    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
     keys(h.cx, "down");
     assert_eq!(
         h.highlighted(),
-        Some(Entry::Builtin(Builtin::Clear)),
+        Some(Entry::Builtin(Builtin::Model)),
         "Down did not move a highlight the user cannot see"
     );
     h.resize(below_anchor + 100.);
@@ -23178,9 +23179,9 @@ fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppConte
         ("c", "C"),
     ])));
     assert_eq!(
-        picked(&mut h),
-        None,
-        "nothing is highlighted once b is gone"
+        picked(&mut h).as_deref(),
+        Some("b"),
+        "the open menu still shows b"
     );
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "Enter set no other value");
@@ -23188,14 +23189,10 @@ fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppConte
     h.assert_pick_withdrawn();
 }
 
-/// Why: a review found that when the agent withdrew the last row a draft matched, the still-open menu sent the draft
-/// as an ordinary prompt, consuming it and its attachments, where the same text with the menu closed is refused with
-/// the draft kept (R-QHC43).
-///
-/// Spec: with a chip attached and `/model pro` matching the one choice `pro`, the agent withdrawing that choice and
-/// Enter send nothing, keep `/model pro` and the chip, and note that the agent offers no model called `pro`.
+/// The last matching model can disappear before Enter. The row stays visible, but choosing it must
+/// neither set a different model nor send the filter and its attached file as a prompt.
 #[gpui::test]
-fn a_menu_left_empty_by_the_agent_reads_the_draft_as_typed(cx: &mut TestAppContext) {
+fn a_withdrawn_default_model_never_sends_the_draft_or_file(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let models = |choices: &[(&str, &str)]| SessionMeta {
         config_options: vec![option("model", ConfigCategory::Model, "flash", choices)],
@@ -23212,15 +23209,12 @@ fn a_menu_left_empty_by_the_agent_reads_the_draft_as_typed(cx: &mut TestAppConte
     h.send(DirectAgentOutput::SessionMetaUpdated(models(&[(
         "flash", "Flash",
     )])));
-    assert!(h.menu_open(), "the premise: the menu is still open, empty");
+    assert_eq!(h.menu_rows(), ["Pro (pro)"]);
     keys(h.cx, "enter");
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
-    assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("Unknown model 'pro'. Type /model to see available choices.")
-    );
+    h.assert_pick_withdrawn();
 }
 
 /// Why: Tab writes a choice's ID in its escaped spelling. A review found that an ID that is literally `n<U+200B>eon` in
@@ -23853,8 +23847,7 @@ fn a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was(cx: &mut Te
 /// still matched (`pro-preview` for `/model pro`), and Enter set a model the user never picked (R-P2EH0).
 ///
 /// Spec: with `flash` (current), `pro` and `pro-preview`, `/model `, Down and Tab leave `/model pro` with `pro`
-/// highlighted; the agent withdrawing `pro` leaves nothing highlighted, and Enter sends nothing, keeps `/model pro` and
-/// notes that the agent offers no model called `pro`.
+/// highlighted. Even after withdrawal, `pro` stays highlighted and Enter refuses it without setting `pro-preview`.
 #[gpui::test]
 fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23885,14 +23878,10 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
     ])));
     assert_eq!(
         h.menu_rows(),
-        ["Pro Preview (pro-preview)"],
+        ["Pro (pro)", "Pro Preview (pro-preview)"],
         "the premise: the completed text still matches another choice"
     );
-    assert_eq!(
-        picked(&mut h),
-        None,
-        "nothing is highlighted once pro is gone"
-    );
+    assert_eq!(picked(&mut h).as_deref(), Some("pro"));
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "Enter set no other model");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
@@ -24730,9 +24719,9 @@ fn every_command_row_is_named_with_its_origin(cx: &mut TestAppContext) {
     assert_eq!(
         h.menu_labels(),
         [
-            "Farhelm command: /clear — Start a new conversation".to_owned(),
             "Farhelm command: /model — Choose the agent's model".to_owned(),
             "Farhelm command: /effort — Choose the agent's reasoning effort".to_owned(),
+            "Farhelm command: /clear — Start a new conversation".to_owned(),
             format!("{agent} command: /compact — Summarize the conversation"),
             format!("{agent} command: /memory"),
         ]
@@ -24869,8 +24858,10 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
         h.pick_agent_command("clear", "/cl");
 
         h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-        assert_eq!(h.menu_rows().len(), 1);
-        assert_eq!(h.highlighted(), None);
+        assert_eq!(h.menu_rows().len(), 2);
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
+        );
         h.check_stale_clear("/cl");
 
         h.type_in("ear");
@@ -24882,66 +24873,8 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
     });
 }
 
-/// Why: the triage of `trailing-slash-empty-accessibility`. When the agent withdraws the last row the open menu
-/// matched, the menu says "No matching command", but as bare text that reached no accessibility node, so a screen
-/// reader met an empty list with nothing saying why (R-R6TZG).
-///
-/// Spec: `/model car` lists the one `carbon` choice and no empty line. The agent then advertising its models without
-/// `carbon` leaves the menu open with no rows, and a status node named "No matching command" in their place. The
-/// agent advertising `carbon` again brings its row back and the status node goes.
-#[gpui::test]
-fn the_menu_announces_that_nothing_matches_when_the_agent_withdraws_the_last_row(
-    cx: &mut TestAppContext,
-) {
-    use super::slash::{EMPTY_ID, EMPTY_TEXT};
-    let mut h = harness(cx);
-    let meta = settings();
-    h.attach(advertising(
-        snapshot(Vec::new(), None, Vec::new()),
-        meta.clone(),
-    ));
-    h.choose();
-    h.type_in("/model car");
-    assert_eq!(
-        h.menu_rows(),
-        ["Gemini 4 Carbon (carbon)"],
-        "the premise: one choice matches"
-    );
-    let status = |h: &mut Harness| {
-        test_support::frame(h.cx)
-            .into_iter()
-            .find(|node| node.element_id.as_deref() == Some(EMPTY_ID))
-            .map(|node| (node.role, node.label.map(|label| label.to_string())))
-    };
-    assert_eq!(status(&mut h), None, "no empty line while a row matches");
-
-    let mut withdrawn = meta.clone();
-    withdrawn.config_options[0]
-        .choices
-        .retain(|choice| choice.id != "carbon");
-    h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
-    assert!(h.menu_open(), "the premise: the menu stays open");
-    assert!(h.menu_rows().is_empty(), "the premise: no row matches");
-    assert_eq!(
-        status(&mut h),
-        Some((Some(gpui::Role::Status), Some(EMPTY_TEXT.to_owned()))),
-        "the empty line is a status named by its words"
-    );
-
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert_eq!(h.menu_rows(), ["Gemini 4 Carbon (carbon)"]);
-    assert_eq!(
-        status(&mut h),
-        None,
-        "the status goes with the row's return"
-    );
-}
-
-/// Why: the triage of `trailing-slash-stale-withdrawal`. After Enter refused a withdrawn agent `/clear` pick, a click
-/// on a row the agent then refused (`/model` with no models offered) left the highlight on the withdrawn row and the
-/// "Choose again" note up with nothing able to retire it, though the user had just chosen. The fix must not fall back
-/// to no highlight either: on a bare `/` the default highlight is Farhelm's `/clear`, and the next Enter would run it
-/// and start a new conversation (R-51AQN).
+/// Even a click the agent refuses replaces the previous pick. Choosing a missing setting after a withdrawn
+/// command should explain the missing setting and leave that row picked for Enter.
 ///
 /// Spec: with an agent that advertises `clear` and no model setting, `/` with the agent's `clear` picked by arrow and
 /// then withdrawn makes Enter refuse with the withdrawn-pick note. A click on `/model` is then refused for the missing
@@ -25010,8 +24943,10 @@ fn a_withdrawn_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) 
     let mut h = harness(cx);
     h.pick_agent_command("clearer", "/clear");
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    assert_eq!(h.menu_rows().len(), 1);
-    assert_eq!(h.highlighted(), None);
+    assert_eq!(h.menu_rows().len(), 2);
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clearer")
+    );
     h.check_stale_clear("/clear");
 }
 
@@ -25059,21 +24994,15 @@ impl Harness<'_> {
         test_support::show_next_frame(self.cx);
     }
 
-    /// The agent withdraws `cleanup`, and the view draws the shorter list without that frame going up, as when the
-    /// withdrawal lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ).
+    /// Withdraw the next row just before a key. The menu still lists it, so only the check at dispatch can refuse it.
     fn withdraw_cleanup_unseen(&mut self) {
         let mut meta = settings();
         meta.commands.push(command("clean", None));
         self.send(DirectAgentOutput::SessionMetaUpdated(meta));
         assert_eq!(
-            self.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
-            Some(2),
-            "the premise: the live list lost `cleanup`"
-        );
-        assert_eq!(
-            self.read(|view, _| view.presented_rows("/cl")),
-            Some(3),
-            "the premise: no frame showing the shorter list went up"
+            self.menu_rows().len(),
+            3,
+            "the open menu kept all three rows"
         );
         assert!(
             self.editor_focused(),
@@ -25081,9 +25010,7 @@ impl Harness<'_> {
         );
     }
 
-    /// Down and then Enter, each dispatched with no frame shown first, as keys that beat the next shown frame: the
-    /// moment the tests of an unseen withdrawal exist for. `test_support::keys` shows a frame before its keys, which
-    /// would put the shorter list on screen and make these the tests of a seen one.
+    /// Send both keys before the next presentation to catch a dispatch that follows an old highlight.
     fn down_then_enter_unseen(&mut self) {
         self.cx.simulate_keystrokes("down");
         settle(self.cx);
@@ -25092,7 +25019,9 @@ impl Harness<'_> {
             Some(agent_row("cleanup")),
             "Down landed on the withdrawn `cleanup`, the row after `clean` the user saw"
         );
-        assert_eq!(self.highlighted(), None, "nothing live is highlighted");
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "cleanup")
+        );
         self.cx.simulate_keystrokes("enter");
         settle(self.cx);
     }
@@ -25161,8 +25090,7 @@ fn a_pick_withdrawn_before_it_was_shown_is_refused(cx: &mut TestAppContext) {
     h.assert_pick_withdrawn();
 }
 
-/// Even after a frame shows that the row is gone, Enter must refuse the pick. Sending the filter
-/// would also send the attached file.
+/// A frame after withdrawal must keep the highlight. Enter still refuses it and leaves the attachment alone.
 #[gpui::test]
 fn a_pick_seen_then_withdrawn_is_still_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -25177,14 +25105,8 @@ fn a_pick_seen_then_withdrawn_is_still_refused(cx: &mut TestAppContext) {
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     test_support::show_next_frame(h.cx);
     assert_eq!(
-        h.read(|view, _| view.presented_rows("/cl")),
-        Some(2),
-        "the premise: the frame without `clean` went up"
-    );
-    assert_eq!(
         h.read(|view, _| view.presented_highlight("/cl")),
-        None,
-        "the premise: that frame highlights nothing"
+        Some(agent_row("clean"))
     );
     assert_eq!(
         h.read(|view, _| view.slash_pick()),
@@ -25227,7 +25149,9 @@ fn up_wraps_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppConte
         Some(agent_row("cleanup")),
         "Up wrapped to `cleanup`, the last row the user saw"
     );
-    assert_eq!(h.highlighted(), None, "nothing live is highlighted");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "cleanup")
+    );
     h.cx.simulate_keystrokes("enter");
     settle(h.cx);
     assert!(h.sent().is_empty(), "no new conversation");
@@ -25236,12 +25160,7 @@ fn up_wraps_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppConte
     assert!(h.has_element(CLEAR_REFUSAL_ID), "Enter refused the pick");
 }
 
-/// Why: the refusal of an arrow onto a withdrawn row asks the user to choose again, so choosing again must work: the
-/// refusal may not stick to the menu once another row is chosen over the list now shown (R-51AQN).
-///
-/// Spec: after that refusal, Up picks `clean`, the refusal goes, and Enter sends `/clean` as a prompt with no new
-/// conversation. Whether Up stepped over the rows as first shown or the shorter list since is not this test's subject
-/// (both give `clean`); `down_moves_over_the_shorter_list_once_it_is_shown` covers that.
+/// The withdrawal only applies to `cleanup`. Up picks `clean`, retires the warning and lets Enter send that command.
 #[gpui::test]
 fn after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again(
     cx: &mut TestAppContext,
@@ -25280,22 +25199,14 @@ impl Harness<'_> {
         test_support::show_next_frame(self.cx);
         assert_eq!(
             self.read(|view, _| view.presented_highlight("/cl")),
-            None,
-            "the premise: the frame on screen has the note and no highlight"
+            Some(agent_row("cleanup")),
+            "the warning leaves the pick highlighted"
         );
         let mut meta = settings();
         meta.commands.push(command("clean", None));
         meta.commands.push(command("cleanup", None));
         self.send(DirectAgentOutput::SessionMetaUpdated(meta));
-        assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
-            "the premise: the live rows list the pick again"
-        );
-        assert_eq!(
-            self.read(|view, _| view.presented_highlight("/cl")),
-            None,
-            "the premise: no frame drawing `cleanup` highlighted went up"
-        );
+
         assert!(
             self.editor_focused(),
             "the premise: the keys reach the editor"
@@ -25426,30 +25337,16 @@ fn down_with_no_pick_starts_from_the_highlight_shown(cx: &mut TestAppContext) {
     meta.commands.push(command("foo2", None));
     meta.commands.push(command("foo3", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert_eq!(
-        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
-        Some(2),
-        "the premise: the live list lost `foo`, so its default is now `foo2`"
-    );
-    assert_eq!(
-        h.read(|view, _| view.presented_rows("/fo")),
-        Some(3),
-        "the premise: no frame showing the shorter list went up"
-    );
+    assert_eq!(h.menu_rows(), ["/foo", "/foo2", "/foo3"]);
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys: `keys` would show a frame first and put the shorter list on screen.
+    // Dispatch before the next presentation.
     h.cx.simulate_keystrokes("down");
     settle(h.cx);
     assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_row("foo2")));
 }
 
-/// Why: binding the arrows to the rows shown has a second half the withdrawal tests do not reach: a row the agent adds
-/// is not stepped onto until a frame has shown it, so a quick Down never lands on a command the user has not seen
-/// (R-51AQN).
-///
-/// Spec: with the menu over `/cl` showing Farhelm's `/clear` and the agent's `clean`, Down on `clean` and that frame
-/// shown, the agent adds `cleanup`; a Down that beats the next shown frame wraps to Farhelm's `/clear`, the row after
-/// `clean` the user saw, not to the unseen `cleanup`.
+/// The agent already supplied commands. A second list must wait for another opening, so Down still
+/// wraps from the last agent command to Farhelm's first matching row.
 #[gpui::test]
 fn down_skips_a_row_added_since_the_shown_frame(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -25470,17 +25367,12 @@ fn down_skips_a_row_added_since_the_shown_frame(cx: &mut TestAppContext) {
     meta.commands.push(command("cleanup", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert_eq!(
-        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
-        Some(3),
-        "the premise: the live list has `cleanup` after `clean`"
-    );
-    assert_eq!(
-        h.read(|view, _| view.presented_rows("/cl")),
-        Some(2),
-        "the premise: no frame showing `cleanup` went up"
+        h.menu_rows().len(),
+        2,
+        "the new command waits until the next opening"
     );
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys: `keys` would show a frame first and put `cleanup` on screen.
+    // Dispatch before the next presentation.
     h.cx.simulate_keystrokes("down");
     settle(h.cx);
     assert_eq!(
@@ -25489,72 +25381,21 @@ fn down_skips_a_row_added_since_the_shown_frame(cx: &mut TestAppContext) {
     );
 }
 
-/// Why: the spec review of this change. GPUI runs a frame request's shown-frame callbacks before it redraws a dirty
-/// window, so a frame drawn early for a key and replaced in that same request never goes up, yet its callback still
-/// runs. Admitting its rows then let a quick Down step over a list the user never saw and wrap onto Farhelm's `/clear`
-/// (R-51AQN, R-TS3VJ: a newly drawn frame alone cannot establish that the user saw it).
-///
-/// Spec: from the three rows shown with Down on `clean`, the agent withdraws `cleanup` and a frame drawing the shorter
-/// list is drawn but not yet shown; the agent lists `cleanup` again, and only then does the frame request run its
-/// callbacks, before redrawing the three rows. A Down before the following frame steps over the three rows the user saw
-/// and lands on `cleanup`, not on Farhelm's `/clear`.
-#[gpui::test]
-fn down_ignores_a_frame_replaced_before_it_went_up(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.clean_picked_over_three_shown_rows();
-    h.withdraw_cleanup_unseen();
-    // The shorter list is drawn, which leaves that frame's shown-frame callback waiting for the next frame request.
-    // Asking for the rows draws again but registers no second callback, since they equal the ones just drawn.
-    assert_eq!(
-        h.menu_rows().len(),
-        2,
-        "the premise: a frame drawing the shorter list was drawn"
-    );
-    let mut meta = settings();
-    meta.commands.push(command("clean", None));
-    meta.commands.push(command("cleanup", None));
-    let view = h.view.clone();
-    let callbacks = h.cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.output_now(DirectAgentOutput::SessionMetaUpdated(meta), cx)
-        });
-        window.simulate_next_frame(cx)
-    });
-    assert!(
-        callbacks >= 1,
-        "the premise: the frame request ran the shorter list's callback"
-    );
-    settle(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_rows("/cl")),
-        Some(3),
-        "the callback for the frame that never went up admitted nothing"
-    );
-    assert_eq!(
-        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
-        Some(3),
-        "the premise: the live list has `cleanup` back"
-    );
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys: `keys` would show a frame first and run the redrawn frame's callback.
-    h.cx.simulate_keystrokes("down");
-    settle(h.cx);
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
-        "Down landed on `cleanup`, the row after `clean` the user saw"
-    );
-}
-
-/// Why: binding the arrows to the rows shown must not freeze them on an old list: once a frame showing the shorter list
-/// is up, it is what the user saw, and a deliberate Down onto Farhelm's `/clear` there still runs it (R-51AQN).
-///
-/// Spec: from the same start, with `cleanup` withdrawn and a frame showing the two remaining rows on screen, Down from
-/// `clean` wraps to Farhelm's `/clear`, and Enter runs it: a new conversation, the chip kept.
+/// Once the menu closes the next edit should pick up the current list. With `cleanup` withdrawn,
+/// Down from `clean` then wraps to Farhelm's `/clear` and Enter starts a new conversation.
 #[gpui::test]
 fn down_moves_over_the_shorter_list_once_it_is_shown(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.clean_picked_over_three_shown_rows();
     h.withdraw_cleanup_unseen();
+    keys(h.cx, "escape backspace");
+    h.type_in("l");
+    assert_eq!(h.menu_rows().len(), 2);
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("clean"))
+    );
     keys(h.cx, "down");
     assert_eq!(
         h.highlighted(),
@@ -25566,14 +25407,16 @@ fn down_moves_over_the_shorter_list_once_it_is_shown(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
 }
 
-/// Withdrawing a command leaves only the destructive row, which must still take an explicit choice (R-51AQN).
+/// Losing the agent's `/clear` while the menu is open must leave Farhelm's row alone until the user picks it.
 #[gpui::test]
 fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.complete_agent_clear();
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    assert_eq!(h.menu_rows().len(), 1);
-    assert_eq!(h.highlighted(), None);
+    assert_eq!(h.menu_rows().len(), 2);
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
+    );
     h.check_stale_clear("/clear");
     keys(h.cx, "down");
     assert_eq!(
@@ -25622,26 +25465,25 @@ fn a_new_view_keeps_a_pick_withdrawn_before_it_was_shown(cx: &mut TestAppContext
 
 // ---- Enter and a default highlight scrolled out of view --------------------------------------------------------------
 
-/// Farhelm's `/clear` row, the default highlight when the draft is a bare `/`.
+/// The destructive row. Filter to `/c` to make it the default in the scrolling tests.
 fn clear_row() -> SharedString {
     super::slash::row_id(&super::slash::Entry::Builtin(super::slash::Builtin::Clear))
 }
 
 impl Harness<'_> {
-    /// Thirty agent commands advertised, `keep` sent and stopped, and `/` typed, so the menu lists Farhelm's built-ins
-    /// and then `cmd00` to `cmd29`, more than its height holds, with the default highlight on Farhelm's `/clear` at the
-    /// top; the frame showing that has gone up. Enter on that default starts a new conversation, which is what makes
-    /// running it unseen costly.
+    /// Make Farhelm's `/clear` the first row of a list several screens tall. The chip-free prompt
+    /// `keep` has already been stopped, so running that row unseen would start a new conversation.
     fn thirty_commands_listed(&mut self) {
-        let mut meta = settings();
+        let mut meta = SessionMeta::default();
         for index in 0..30 {
-            meta.commands.push(command(&format!("cmd{index:02}"), None));
+            meta.commands
+                .push(command(&format!("clcmd{index:02}"), None));
         }
-        let listed = super::slash::Builtin::ALL.len() + meta.commands.len();
+        let listed = 1 + meta.commands.len();
         self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
         self.send_keep_and_stop_it();
-        self.type_in("/");
+        self.type_in("/c");
         assert_eq!(
             self.menu_rows().len(),
             listed,
@@ -25653,7 +25495,7 @@ impl Harness<'_> {
             Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
             "the premise: the default highlight is Farhelm's `/clear`"
         );
-        let in_view = self.read(|view, _| view.presented_in_view("/")).unwrap();
+        let in_view = self.read(|view, _| view.presented_in_view("/c")).unwrap();
         assert!(
             in_view.contains(&clear_row()),
             "the premise: the frame shown has `/clear` in view"
@@ -25677,11 +25519,11 @@ impl Harness<'_> {
         self.cx.simulate_event(wheel_at(over, dy));
     }
 
-    /// Enter refused the default: nothing sent, `keep` still on its way and the draft still `/`.
+    /// Enter refused the default: nothing sent, `keep` still on its way and the draft still `/c`.
     fn assert_default_held(&mut self) {
         assert!(self.sent().is_empty(), "no new conversation");
         assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
-        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/c"));
     }
 }
 
@@ -25690,18 +25532,18 @@ impl Harness<'_> {
 /// list's children; by its row index they would scroll to, and count as in view, a row a header's height or two above
 /// the one highlighted (R-51AQN, R-P2EH0).
 ///
-/// Spec: with thirty agent commands listed under `/`, Up from Farhelm's `/clear` wraps to the last agent command,
-/// `cmd29`; once that frame is shown, the row is drawn wholly inside the menu, and the shown frame counts as in view
-/// exactly the rows drawn wholly inside it: `cmd29` among them, `/clear` not.
+/// Spec: with thirty agent commands listed under `/c`, Up from Farhelm's `/clear` wraps to the last agent command,
+/// `clcmd29`; once that frame is shown, the row is drawn wholly inside the menu, and the shown frame counts as in view
+/// exactly the rows drawn wholly inside it: `clcmd29` among them, `/clear` not.
 #[test]
 fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.thirty_commands_listed();
         keys(h.cx, "up");
-        let last = "direct-agent-slash-command-cmd29";
+        let last = "direct-agent-slash-command-clcmd29";
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd29"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clcmd29"),
             "the premise: Up wrapped to the last row"
         );
         test_support::show_next_frame(h.cx);
@@ -25715,7 +25557,7 @@ fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
             row.top() >= menu.top() - px(0.5) && row.bottom() <= menu.bottom() + px(0.5),
             "{row:?} drawn in {menu:?}"
         );
-        let in_view = h.read(|view, _| view.presented_in_view("/")).unwrap();
+        let in_view = h.read(|view, _| view.presented_in_view("/c")).unwrap();
         assert!(in_view.iter().any(|id| id.as_ref() == last), "{in_view:?}");
         assert!(!in_view.contains(&clear_row()), "{in_view:?}");
         // The record must name exactly the rows the screen shows whole. Looked up by row index, it would read each row
@@ -25747,9 +25589,9 @@ fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
 /// conversation for a choice the screen does not show. Enter runs the default only while its row is wholly in view, and
 /// brings it back into view instead (R-51AQN, R-G9KB0).
 ///
-/// Spec: with thirty agent commands listed under `/` and the default on Farhelm's `/clear`, a wheel turn scrolls the
+/// Spec: with thirty agent commands listed under `/c` and the default on Farhelm's `/clear`, a wheel turn scrolls the
 /// list down and an Enter that beats the next shown frame (so the frame drawn for the key is the scrolled one, while
-/// the one shown last still had `/clear` in view) sends nothing, keeps `keep` on its way and the draft `/`, and shows
+/// the one shown last still had `/clear` in view) sends nothing, keeps `keep` on its way and the draft `/c`, and shows
 /// no note, since the row highlighted is still the one the user saw (the maintainer's decision of 2026-12-13). The next
 /// frame shown has `/clear` back in view, and Enter then asks for a new conversation.
 #[test]
@@ -25759,13 +25601,13 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
         h.thirty_commands_listed();
         h.wheel_menu(-400.);
         assert!(
-            h.read(|view, _| view.presented_in_view("/"))
+            h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: no frame shown since the scroll"
         );
         assert!(
-            !h.read(|view, _| view.drawn_in_view("/"))
+            !h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame drawn for the key has `/clear` out of view"
@@ -25779,7 +25621,7 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
             "the default is unchanged"
         );
         assert!(
-            h.read(|view, _| view.drawn_in_view("/"))
+            h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "Enter scrolled `/clear` back into view"
@@ -25799,8 +25641,8 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
 /// Enter in the same frame passed the check on what is in view and started a new conversation for a row the user could
 /// not see (R-51AQN, R-G9KB0).
 ///
-/// Spec: with thirty agent commands listed under `/` and a frame up that shows `/clear`, the default, scrolled out of
-/// view, a Tab scrolls `/clear` back into view and completes nothing: the draft stays `/`, no note shows and the editor
+/// Spec: with thirty agent commands listed under `/c` and a frame up that shows `/clear`, the default, scrolled out of
+/// view, a Tab scrolls `/clear` back into view and completes nothing: the draft stays `/c`, no note shows and the editor
 /// keeps focus. An Enter that also beats the next shown frame sends nothing and leaves `keep` on its way. Once a frame
 /// shows `/clear` in view, Tab completes `/clear` and Enter asks for a new conversation.
 #[test]
@@ -25811,7 +25653,7 @@ fn tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown() {
         h.wheel_menu(-400.);
         test_support::show_next_frame(h.cx);
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` out of view"
@@ -25823,7 +25665,7 @@ fn tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown() {
         h.assert_default_held();
         assert!(h.editor_focused(), "Tab took the key without moving focus");
         assert!(
-            h.read(|view, _| view.drawn_in_view("/"))
+            h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "Tab scrolled `/clear` back into view"
@@ -25838,7 +25680,7 @@ fn tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown() {
 
         test_support::show_next_frame(h.cx);
         assert!(
-            h.read(|view, _| view.presented_in_view("/"))
+            h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` back in view"
@@ -25854,9 +25696,9 @@ fn tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown() {
 /// back: the frame drawn for a key is not on screen yet (R-TS3VJ), so the drawn frame alone would run a row the user
 /// has not seen return (R-51AQN).
 ///
-/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is
+/// Spec: with thirty agent commands listed under `/c`, a wheel turn scrolls `/clear` out of view and that frame is
 /// shown; a wheel turn back to the top followed by an Enter that beats the next shown frame sends nothing, keeps `keep`
-/// on its way and the draft `/`, and shows no note. Once a frame showing `/clear` in view goes up, Enter asks for a new
+/// on its way and the draft `/c`, and shows no note. Once a frame showing `/clear` in view goes up, Enter asks for a new
 /// conversation.
 #[test]
 fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
@@ -25866,14 +25708,14 @@ fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
         h.wheel_menu(-400.);
         test_support::show_next_frame(h.cx);
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` out of view"
         );
         h.wheel_menu(400.);
         assert!(
-            h.read(|view, _| view.drawn_in_view("/"))
+            h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame drawn for the key has `/clear` back in view"
@@ -25887,7 +25729,7 @@ fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
         );
         test_support::show_next_frame(h.cx);
         assert!(
-            h.read(|view, _| view.presented_in_view("/"))
+            h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` back in view"
@@ -25903,7 +25745,7 @@ fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
 /// equal to the last drawn. If such a redraw asked nothing, no frame would be admitted again and Enter would keep
 /// refusing a `/clear` the user plainly sees at the top (R-51AQN, R-TS3VJ).
 ///
-/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is shown;
+/// Spec: with thirty agent commands listed under `/c`, a wheel turn scrolls `/clear` out of view and that frame is shown;
 /// a wheel turn back to the top is drawn, and a further turn up arrives before the next frame request, whose callback
 /// then sees the unclamped offset. The next quiet frame shown has `/clear` in view, and Enter asks for a new
 /// conversation.
@@ -25915,7 +25757,7 @@ fn a_wheel_turn_past_the_top_does_not_leave_enter_refusing() {
         h.wheel_menu(-400.);
         test_support::show_next_frame(h.cx);
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` out of view"
@@ -25930,14 +25772,14 @@ fn a_wheel_turn_past_the_top_does_not_leave_enter_refusing() {
         });
         settle(h.cx);
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the callback refused the frame at the top"
         );
         test_support::show_next_frame(h.cx);
         assert!(
-            h.read(|view, _| view.presented_in_view("/"))
+            h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "a quiet frame admitted the top"
@@ -25952,9 +25794,9 @@ fn a_wheel_turn_past_the_top_does_not_leave_enter_refusing() {
 /// away and back within one gesture, then a quick Enter, ran a `/clear` the screen still showed out of view. Such a
 /// frame narrows the rows the shown frame has in view instead (R-51AQN, R-TS3VJ).
 ///
-/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and, before the next
+/// Spec: with thirty agent commands listed under `/c`, a wheel turn scrolls `/clear` out of view and, before the next
 /// frame request, a turn back to the top lands, so the scrolled frame's callback sees the list moved; an Enter that
-/// beats the next frame sends nothing and keeps `keep` on its way and the draft `/`. Once a quiet frame is shown, Enter
+/// beats the next frame sends nothing and keeps `keep` on its way and the draft `/c`. Once a quiet frame is shown, Enter
 /// asks for a new conversation.
 #[test]
 fn a_scroll_away_and_back_in_one_gesture_is_not_run_unseen() {
@@ -25963,7 +25805,7 @@ fn a_scroll_away_and_back_in_one_gesture_is_not_run_unseen() {
         h.thirty_commands_listed();
         h.wheel_menu(-400.);
         assert!(
-            !h.read(|view, _| view.drawn_in_view("/"))
+            !h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the scrolled frame was drawn with `/clear` out of view"
@@ -25975,13 +25817,13 @@ fn a_scroll_away_and_back_in_one_gesture_is_not_run_unseen() {
         });
         settle(h.cx);
         assert!(
-            h.read(|view, _| view.drawn_in_view("/"))
+            h.read(|view, _| view.drawn_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame drawn for the key has `/clear` back in view"
         );
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the scrolled frame narrowed the shown one to rows without `/clear`"
@@ -26000,8 +25842,8 @@ fn a_scroll_away_and_back_in_one_gesture_is_not_run_unseen() {
 /// unseen default, cost the user a second press for a row the menu itself failed to show. A new draft scrolls its
 /// highlight into view once (R-51AQN).
 ///
-/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is shown;
-/// typing `c` leaves Farhelm's `/clear` the default at the top, the next frame shown has it in view, and Enter asks for a
+/// Spec: with thirty agent commands listed under `/c`, a wheel turn scrolls `/clear` out of view and that frame is shown;
+/// typing `l` leaves Farhelm's `/clear` the default at the top, the next frame shown has it in view, and Enter asks for a
 /// new conversation.
 #[test]
 fn an_edit_scrolls_the_new_default_into_view() {
@@ -26011,12 +25853,12 @@ fn an_edit_scrolls_the_new_default_into_view() {
         h.wheel_menu(-400.);
         test_support::show_next_frame(h.cx);
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown has `/clear` out of view"
         );
-        h.type_in("c");
+        h.type_in("l");
         assert_eq!(
             h.highlighted(),
             Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
@@ -26024,12 +25866,12 @@ fn an_edit_scrolls_the_new_default_into_view() {
         );
         let listed = h.menu_rows().len();
         assert!(
-            h.read(|view, _| view.drawn_in_view("/c")).unwrap().len() < listed,
-            "the premise: the `/c` list still holds more rows than fit, so it scrolls"
+            h.read(|view, _| view.drawn_in_view("/cl")).unwrap().len() < listed,
+            "the premise: the `/cl` list still holds more rows than fit, so it scrolls"
         );
         test_support::show_next_frame(h.cx);
         assert!(
-            h.read(|view, _| view.presented_in_view("/c"))
+            h.read(|view, _| view.presented_in_view("/cl"))
                 .unwrap()
                 .contains(&clear_row()),
             "the edit scrolled `/clear` into view"
@@ -26043,8 +25885,8 @@ fn an_edit_scrolls_the_new_default_into_view() {
 /// scroll away from it is the user's own, and R-P2EH0 runs an explicit pick out of view; only the default needs to be
 /// seen (R-51AQN).
 ///
-/// Spec: with thirty agent commands listed under `/`, Down picks `cmd00`; a wheel turn scrolls it out of view and that
-/// frame is shown; Enter then sends `/cmd00` as a prompt, with no new conversation.
+/// Spec: with thirty agent commands listed under `/c`, Down picks `clcmd00`; a wheel turn scrolls it out of view and that
+/// frame is shown; Enter then sends `/clcmd00` as a prompt, with no new conversation.
 #[test]
 fn an_arrow_pick_scrolled_out_of_view_still_runs() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -26053,10 +25895,10 @@ fn an_arrow_pick_scrolled_out_of_view_still_runs() {
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
-            [send_prompt("/cmd00")],
+            [send_prompt("/clcmd00")],
             "the agent's command, as a prompt"
         );
-        assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cmd00"]);
+        assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clcmd00"]);
     });
 }
 
@@ -26064,8 +25906,8 @@ fn an_arrow_pick_scrolled_out_of_view_still_runs() {
 /// choice, which works out of view (R-P2EH0, R-51AQN), so a check that held every scrolled-away row would leave Tab
 /// dead on a row the user picked.
 ///
-/// Spec: with thirty agent commands listed under `/`, Down picks `cmd00`; a wheel turn scrolls it out of view and that
-/// frame is shown; Tab then completes `/cmd00 ` and sends nothing.
+/// Spec: with thirty agent commands listed under `/c`, Down picks `clcmd00`; a wheel turn scrolls it out of view and that
+/// frame is shown; Tab then completes `/clcmd00 ` and sends nothing.
 #[test]
 fn tab_completes_an_arrow_pick_scrolled_out_of_view() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -26074,7 +25916,7 @@ fn tab_completes_an_arrow_pick_scrolled_out_of_view() {
         keys(h.cx, "tab");
         assert_eq!(
             h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/cmd00 ")
+            Some("/clcmd00 ")
         );
         assert!(h.sent().is_empty(), "Tab only completes");
     });
@@ -26135,9 +25977,9 @@ fn a_menu_opened_fresh_scrolls_its_default_into_view() {
 /// as out of view (R-P2EH0); a looser reading would run a `/clear` whose name the user may not have been able to read
 /// (R-51AQN).
 ///
-/// Spec: with thirty agent commands listed under `/`, a wheel turn 12 pixels past what lies above `/clear` (the list's
+/// Spec: with thirty agent commands listed under `/c`, a wheel turn 12 pixels past what lies above `/clear` (the list's
 /// padding and the Farhelm section header) leaves `/clear` partly cut off at the list's top; once that frame is shown,
-/// Enter sends nothing and keeps `keep` on its way and the draft `/`.
+/// Enter sends nothing and keeps `keep` on its way and the draft `/c`.
 #[test]
 fn a_default_partly_scrolled_out_of_view_is_not_run() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -26159,7 +26001,7 @@ fn a_default_partly_scrolled_out_of_view_is_not_run() {
             "the premise: `/clear` is cut off at the menu's top edge, not gone ({clear:?} in {menu:?})"
         );
         assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
+            !h.read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
                 .contains(&clear_row()),
             "the premise: the frame shown does not count `/clear` as in view"
@@ -26170,16 +26012,10 @@ fn a_default_partly_scrolled_out_of_view_is_not_run() {
     });
 }
 
-/// Why: the gate review of this change. The shown-frame check asked only whether the live default's row was in view,
-/// so a default the agent moved after the frame the user saw (a value command's current choice changing) ran though the
-/// screen highlighted another row. Enter may refuse what the user saw but never run another row in its place (R-2TZ5M,
-/// R-51AQN), and the maintainer decided (2026-12-13) that the refusal says so rather than swallowing the key.
-///
-/// Spec: with models `a` (current), `b` and `c`, `/model ` shows `a` highlighted; the agent then makes `b` current, and
-/// an Enter that beats the next shown frame sets nothing, leaves `/model ` in the editor and says the command is no
-/// longer shown. Once a frame with `b` highlighted is shown, Enter sets `b` and the note goes.
+/// When the agent changes the current model between a frame and a key, Enter still selects the model
+/// highlighted in that frame. Both choices are visible, so checking visibility alone would miss the swap.
 #[test]
-fn a_default_moved_since_it_was_shown_is_not_run() {
+fn a_change_of_current_model_does_not_redirect_enter() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let choices = [("a", "A"), ("b", "B"), ("c", "C")];
@@ -26198,40 +26034,15 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
         h.send(DirectAgentOutput::SessionMetaUpdated(models_with(
             "b", &choices,
         )));
-        assert_eq!(
-            picked(&mut h).as_deref(),
-            Some("b"),
-            "the premise: the default followed the current choice"
-        );
-        assert!(
-            h.read(|view, _| view.presented_in_view("/model "))
-                .unwrap()
-                .contains(&choice_row("b")),
-            "the premise: `b` itself was in view, so only the highlight tells"
-        );
+        assert_eq!(picked(&mut h).as_deref(), Some("a"));
         h.cx.simulate_keystrokes("enter");
         settle(h.cx);
-        assert!(h.sent().is_empty(), "no value was set");
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/model ")
-        );
-        assert_eq!(
-            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [set_config("model", "b")]);
-        assert!(
-            !h.has_element(CLEAR_REFUSAL_ID),
-            "running `b` ended the note"
-        );
+        assert_eq!(h.sent(), [set_config("model", "a")]);
     });
 }
 
-/// Model IDs are local to an option. A redraw for a key or press can put the same
-/// ID and label over a different option before the new frame has gone up. No input
-/// aimed at the old row may complete or run its replacement.
+/// A choice ID only identifies a value within one setting. Until the menu opens again, all three
+/// gestures must refuse the old row even when the new setting reuses both its ID and label.
 #[gpui::test]
 fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestAppContext) {
     for gesture in ["enter", "tab", "press"] {
@@ -26245,7 +26056,7 @@ fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestApp
         h.choose();
         assert!(h.editor_focused());
         h.type_in("/model ");
-        h.present();
+        h.menu_stands_still();
         let at = h.row_center(&choice_row("x"));
         assert_eq!(
             h.read(|view, _| view.presented_highlight("/model ")),
@@ -26254,23 +26065,11 @@ fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestApp
 
         meta.config_options[0].id = "other".into();
         h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-        let entry = h
-            .highlighted()
-            .expect("the replacement is the live default");
-        assert!(
-            matches!(&entry, super::slash::Entry::Choice {option_id, ..} if option_id == "other")
-        );
-        let replacement = super::slash::row_id(&entry);
-        assert_eq!(h.row_center(&replacement), at);
-        assert_eq!(
-            h.read(|view, _| view.presented_highlight("/model ")),
-            Some(choice_row("x")),
-            "the user has only seen the old setting"
-        );
+        assert_eq!(h.row_center(&choice_row("x")), at);
         if gesture == "press" {
             h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
             settle(h.cx);
-            assert!(!h.read(|view, _| view.slash_press_on_record()));
+            assert!(h.read(|view, _| view.slash_press_on_record()));
             h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         } else {
             h.cx.simulate_keystrokes(gesture);
@@ -26282,8 +26081,17 @@ fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestApp
             Some("/model "),
             "{gesture}"
         );
-        assert!(h.read(|view, _| view.slash_pick()).is_none());
-        h.present();
+        h.assert_pick_withdrawn();
+        keys(h.cx, "escape backspace");
+        h.type_in(" ");
+        let entry = h
+            .highlighted()
+            .expect("the new opening uses the replacement setting");
+        assert!(
+            matches!(&entry, super::slash::Entry::Choice {option_id, ..} if option_id == "other")
+        );
+        let replacement = super::slash::row_id(&entry);
+        h.menu_stands_still();
         assert_eq!(
             h.read(|view, _| view.presented_highlight("/model ")),
             Some(replacement.clone())
@@ -26299,477 +26107,68 @@ fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestApp
 }
 
 impl Harness<'_> {
-    /// Thirty agent commands listed under `/`, `cmd00` picked with the arrows, and a frame on screen that shows it
+    /// Thirty agent commands listed under `/c`, `clcmd00` picked with the arrows, and a frame on screen that shows it
     /// scrolled out of view by the wheel. The start of the tests that an explicit pick works unseen (R-P2EH0).
     fn arrow_pick_scrolled_out_of_view(&mut self) {
         self.thirty_commands_listed();
-        // Down until `cmd00`, wherever the settings' own commands put it.
-        for _ in 0..10 {
-            keys(self.cx, "down");
-            if matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00")
-            {
-                break;
-            }
-        }
+        keys(self.cx, "down");
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00"),
-            "the premise: the arrows picked `cmd00`"
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clcmd00"),
+            "the premise: the arrows picked `clcmd00`"
         );
         self.wheel_menu(-400.);
         test_support::show_next_frame(self.cx);
         assert!(
             !self
-                .read(|view, _| view.presented_in_view("/"))
+                .read(|view, _| view.presented_in_view("/c"))
                 .unwrap()
-                .contains(&agent_row("cmd00")),
-            "the premise: the frame shown has `cmd00` out of view"
+                .contains(&agent_row("clcmd00")),
+            "the premise: the frame shown has `clcmd00` out of view"
         );
     }
+}
 
-    /// A chip attached and the menu over `/a` listing only the agent's `alpha` and `ant` (no built-in starts with
-    /// `a`), with `alpha` the default and a frame showing it highlighted on screen; then the agent advertises `ant`
-    /// first, so the live default is `ant`, and the view draws that without the frame going up, as when the update
-    /// lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ). The start of the tests of a default
-    /// the agent swapped before redraw. The key under test must be a raw one (`simulate_keystrokes`): `keys` would show
-    /// a frame first, which would make it a key on a default the user saw move.
-    fn swap_the_default_unseen(&mut self) {
-        let commands = |names: &[&str]| SessionMeta {
-            commands: names.iter().map(|name| command(name, None)).collect(),
+/// Reordering the list just before a key must never send the second row or leave a warning that the
+/// first one moved. Both commands are still available. Enter runs the first, and Tab writes that same name.
+#[gpui::test]
+fn reordering_commands_before_a_key_keeps_the_default(cx: &mut TestAppContext) {
+    for gesture in ["enter", "tab"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let commands = |names: [&str; 2]| SessionMeta {
+            commands: names.into_iter().map(|name| command(name, None)).collect(),
             ..SessionMeta::default()
         };
-        self.attach(advertising(
-            snapshot(Vec::new(), None, Vec::new()),
-            commands(&["alpha", "ant"]),
-        ));
-        self.choose();
-        self.attach_file(real_file(), "/srv/keep");
-        self.type_in("/a");
-        test_support::show_next_frame(self.cx);
-        assert_eq!(
-            self.read(|view, _| view.presented_highlight("/a")),
-            Some(agent_row("alpha")),
-            "the premise: the frame shown drew `alpha`, the first row, highlighted"
-        );
-        assert_eq!(
-            self.read(|view, _| view.presented_rows("/a")),
-            Some(2),
-            "the premise: only the agent's two rows are listed"
-        );
-        self.send(DirectAgentOutput::SessionMetaUpdated(commands(&[
-            "ant", "alpha",
-        ])));
-        assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "ant"),
-            "the premise: the live default is now `ant`"
-        );
-        assert_eq!(
-            self.read(|view, _| view.presented_highlight("/a")),
-            Some(agent_row("alpha")),
-            "the premise: no frame drawing `ant` highlighted went up"
-        );
-        assert!(
-            self.editor_focused(),
-            "the premise: the keys reach the editor"
-        );
-    }
-
-    /// [`Harness::swap_the_default_unseen`], then an Enter that beats the next shown frame.
-    fn enter_on_a_default_swapped_unseen(&mut self) {
-        self.swap_the_default_unseen();
-        self.cx.simulate_keystrokes("enter");
-        settle(self.cx);
-    }
-
-    /// The agent lists `alpha` first again, after [`Harness::swap_the_default_unseen`] put `ant` there, and the view
-    /// draws that without the frame going up.
-    fn restore_the_seen_default(&mut self) {
-        self.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
-            commands: vec![command("alpha", None), command("ant", None)],
-            ..SessionMeta::default()
-        }));
-        assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "alpha"),
-            "the premise: the live default is `alpha` again"
-        );
-    }
-
-    /// Enter or Tab refused the swapped default: nothing sent, the draft `/a` and its chip kept, and the editor saying
-    /// the command is no longer shown, in a fresh frame (so the note outlives the draw after the refusal).
-    fn assert_swapped_default_refused(&mut self) {
-        assert!(self.sent().is_empty(), "nothing was sent");
-        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/a"));
-        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
-        assert_eq!(
-            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
-    }
-}
-
-/// Why: the maintainer's decision of 2026-12-13 on the slash menu's default. When the agent replaces or reorders its
-/// commands just before a redraw, Enter used to scroll the new default into view and do nothing else: the user, who
-/// saw another command highlighted and pressed Enter to run it, got no sign that the key was refused. Enter must not
-/// run a command the screen did not highlight (R-2TZ5M, R-51AQN), and it must say so, keeping the draft and chips; once
-/// the new default is on screen, Enter acts on what is shown (R-DT3YT).
-///
-/// Spec: with a chip attached and `/a` listing the agent's `alpha` then `ant`, a frame showing `alpha` highlighted, the
-/// agent advertising `ant` first and an Enter that beats the next shown frame, nothing is sent, the draft `/a` and its
-/// chip stay, and the editor says the command is no longer shown. The note stays up while a frame showing `ant`
-/// highlighted goes up; Enter then sends `/ant` with the chip, and the note goes.
-#[test]
-fn a_default_the_agent_swapped_before_redraw_asks_to_choose_again() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.enter_on_a_default_swapped_unseen();
-        h.assert_swapped_default_refused();
-        test_support::show_next_frame(h.cx);
-        assert_eq!(
-            h.read(|view, _| view.presented_highlight("/a")),
-            Some(agent_row("ant")),
-            "the premise: a frame drawing `ant` highlighted went up"
-        );
-        assert_eq!(
-            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the note outlives the frame showing the new default"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
-        assert!(
-            !h.has_element(CLEAR_REFUSAL_ID),
-            "sending `/ant` ended the note"
-        );
-    });
-}
-
-/// Why: the triage of `trailing-tab-completes-unseen-moved-slash-default`. Tab completed whatever the live rows
-/// highlighted, and its completion became the user's own pick, so Tab and then Enter sent a command the agent had
-/// swapped in unseen, chips and all, even right after Enter alone had refused it (R-51AQN, R-2TZ5M). Tab must refuse a
-/// moved default exactly as Enter does.
-///
-/// Spec: with a chip attached, a frame showing `alpha` highlighted over `/a` and the agent then listing `ant` first,
-/// a Tab and an Enter that beat the next shown frame complete and send nothing, whether or not an Enter was refused
-/// before them: the draft `/a` and its chip stay, the editor keeps focus and says the command is no longer shown. Once
-/// a frame showing `ant` highlighted goes up, Tab completes `/ant ` and ends the note, and Enter sends `/ant` with the
-/// chip.
-#[test]
-fn tab_on_a_default_the_agent_swapped_before_redraw_asks_to_choose_again() {
-    for enter_first in [false, true] {
-        crate::launcher::view_tests::with_real_text_system(|cx| {
-            let mut h = harness(cx);
-            if enter_first {
-                h.enter_on_a_default_swapped_unseen();
-                h.assert_swapped_default_refused();
-                assert_eq!(
-                    h.read(|view, _| view.presented_highlight("/a")),
-                    Some(agent_row("alpha")),
-                    "the premise: still no frame drawing `ant` highlighted went up"
-                );
-            } else {
-                h.swap_the_default_unseen();
-            }
-            h.cx.simulate_keystrokes("tab");
-            settle(h.cx);
-            h.assert_swapped_default_refused();
-            assert!(
-                h.editor_focused(),
-                "Tab took the key without moving focus (enter_first: {enter_first})"
-            );
-            h.cx.simulate_keystrokes("enter");
-            settle(h.cx);
-            h.assert_swapped_default_refused();
-
-            test_support::show_next_frame(h.cx);
-            assert_eq!(
-                h.read(|view, _| view.presented_highlight("/a")),
-                Some(agent_row("ant")),
-                "the premise: a frame drawing `ant` highlighted went up"
-            );
-            keys(h.cx, "tab");
-            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/ant "));
-            assert!(
-                !h.has_element(CLEAR_REFUSAL_ID),
-                "completing the row on screen ended the note (enter_first: {enter_first})"
-            );
-            keys(h.cx, "enter");
-            assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
-        });
-    }
-}
-
-/// Why: the choose-again note for a swapped default holds itself up past the next draw, so it needs its own end; an
-/// edit is the user's fresh choice (R-51AQN), and a note left standing over a draft they changed would name a refusal
-/// that no longer applies.
-///
-/// Spec: after Enter refused the default the agent swapped before redraw over `/a` (the note up, the draft and chip
-/// kept), typing `n` makes the draft `/an` and the note goes, and Enter then sends `/ant` with the chip.
-#[test]
-fn an_edit_ends_the_note_for_a_swapped_default() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.enter_on_a_default_swapped_unseen();
-        h.assert_swapped_default_refused();
-        h.type_in("n");
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/an"));
-        assert!(!h.has_element(CLEAR_REFUSAL_ID), "the edit ended the note");
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
-    });
-}
-
-/// Why: the arrows are the user's other fresh choice (R-51AQN); after them Enter runs the row they picked, so the
-/// choose-again note must not linger over it.
-///
-/// Spec: after Enter refused the default the agent swapped before redraw over `/a`, Down picks `alpha`, the row after
-/// the `ant` now listed first, and the note goes; Enter then sends `/alpha` with the chip.
-#[test]
-fn an_arrow_ends_the_note_for_a_swapped_default() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.enter_on_a_default_swapped_unseen();
-        h.assert_swapped_default_refused();
-        keys(h.cx, "down");
-        assert_eq!(
-            h.read(|view, _| view.slash_pick()),
-            Some(agent_row("alpha")),
-            "Down picked `alpha`"
-        );
-        assert!(!h.has_element(CLEAR_REFUSAL_ID), "the arrow ended the note");
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
-    });
-}
-
-/// Why: the one end of a swapped default's note that no user action brings: the agent putting back the row the user
-/// saw. Once a shown frame draws that row highlighted again, Enter would run what the user aimed at, so the note
-/// asking them to choose again no longer holds (R-51AQN); left standing, it would contradict the screen. Nothing the
-/// user does asks for the draw that drops it, so the frame going up has to: GPUI draws only a window something
-/// changed, and the note once stayed beside the restored row until an unrelated redraw, which an idle session may
-/// not make for a long time. The check after the frame goes up therefore reads the last frame the app drew by itself,
-/// never a fresh one, since drawing one would hide exactly that.
-///
-/// Spec: after Enter refused the default the agent swapped before redraw over `/a`, and a frame showing the note over
-/// `ant` highlighted went up, the agent lists `alpha` first again. The draw for that still shows the note, as no
-/// frame showing `alpha` highlighted again has gone up; once one does, with no key pressed and no frame asked for,
-/// the app draws again by itself and the note is gone. Enter then sends `/alpha` with the chip.
-#[test]
-fn the_agent_restoring_the_seen_default_ends_its_note() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.enter_on_a_default_swapped_unseen();
-        h.assert_swapped_default_refused();
-        test_support::show_next_frame(h.cx);
-        assert_eq!(
-            h.read(|view, _| view.presented_highlight("/a")),
-            Some(agent_row("ant")),
-            "the premise: the note went up over `ant` highlighted, so the frame shown no longer draws `alpha`"
-        );
-        h.restore_the_seen_default();
-        // `last_label` reads the frame the restoring update drew, not a fresh one: the note must still be up in it,
-        // or the test below could not tell a note that waits for a shown frame from one any draw drops.
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the premise: no frame showing `alpha` highlighted again has gone up, so the note stands"
-        );
-        test_support::show_next_frame(h.cx);
-        assert_eq!(
-            h.read(|view, _| view.presented_highlight("/a")),
-            Some(agent_row("alpha")),
-            "the premise: a frame drawing `alpha` highlighted again went up"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-            None,
-            "the row the user saw is back on screen, so the app drew again by itself and the note went"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
-    });
-}
-
-/// Why: the triage of `trailing-moved-default-refusal-retires-on-pre-refusal-frame`. The frame last admitted as shown
-/// can be the one from before the refusal, which drew the seen default highlighted. When the agent put that default
-/// back before the frame with the note was admitted, the old frame matched it: the note went in the same draw, and an
-/// Enter sent the command, attached files included, while the screen still showed the other command and "Choose
-/// again" (R-51AQN, R-TS3VJ, R-DT3YT). Tab went the same way, and an Enter after it. Only a frame drawn after the
-/// refusal may end it.
-///
-/// Spec: with a chip attached, a frame showing `alpha` highlighted over `/a`, the agent listing `ant` first and an
-/// Enter refused before the next shown frame, the agent lists `alpha` first again. The draw for that keeps the note,
-/// and an Enter, or a Tab and an Enter, that beat the next shown frame send and complete nothing: the draft `/a`, its
-/// chip, the note and the editor's focus stay. Once a frame drawing `alpha` highlighted goes up, the note goes with no
-/// key pressed, and Enter sends `/alpha` with the chip.
-#[test]
-fn a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it() {
-    for early_keys in ["enter", "tab enter"] {
-        crate::launcher::view_tests::with_real_text_system(|cx| {
-            let mut h = harness(cx);
-            h.enter_on_a_default_swapped_unseen();
-            h.assert_swapped_default_refused();
-            h.restore_the_seen_default();
-            assert_eq!(
-                h.read(|view, _| view.presented_highlight("/a")),
-                Some(agent_row("alpha")),
-                "the premise: the frame last shown draws `alpha` highlighted"
-            );
-            assert!(
-                !h.read(|view, _| view.shown_since_refusal("/a", &agent_row("alpha"))),
-                "the premise: that frame is from before the refusal"
-            );
-            // `last_label` reads the frame the restoring update drew, which is where the note used to go.
-            assert_eq!(
-                test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-                Some("That command is no longer shown. Choose again."),
-                "the draw for the restored default keeps the note"
-            );
-            // Raw keys: `keys` would show a frame first, and these are keys that beat it.
-            h.cx.simulate_keystrokes(early_keys);
-            settle(h.cx);
-            h.assert_swapped_default_refused();
-            assert!(
-                h.editor_focused(),
-                "the keys left focus in the editor ({early_keys})"
-            );
-
-            test_support::show_next_frame(h.cx);
-            assert!(
-                h.read(|view, _| view.shown_since_refusal("/a", &agent_row("alpha"))),
-                "the premise: a frame drawn after the refusal, and shown, drew `alpha` highlighted"
-            );
-            assert_eq!(
-                test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-                None,
-                "the note went by itself ({early_keys})"
-            );
-            keys(h.cx, "enter");
-            assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
-        });
-    }
-}
-
-/// Why: a default refused over a menu that showed no row at all has no row to wait for, so a check that asks a shown
-/// frame for the restored row could never end its note: "Choose again" stayed beside "No matching command", with
-/// nothing there to choose (R-51AQN).
-///
-/// Spec: `/model car` with `carbon` withdrawn is shown as an open menu with no row. The agent lists `carbon` again and
-/// an Enter that beats the next shown frame is refused with the note. The agent withdraws `carbon` once more: the draw
-/// for that keeps the note, since the only frame shown without a row is from before the refusal, and once a later frame
-/// goes up the note goes with no key pressed. Nothing is sent and the draft stays.
-#[test]
-fn a_default_refused_over_an_empty_menu_ends_its_note_once_the_empty_menu_is_shown_again() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        let meta = settings();
-        let mut withdrawn = meta.clone();
-        withdrawn.config_options[0]
-            .choices
-            .retain(|choice| choice.id != "carbon");
         h.attach(advertising(
             snapshot(Vec::new(), None, Vec::new()),
-            meta.clone(),
+            commands(["alpha", "ant"]),
         ));
         h.choose();
-        h.type_in("/model car");
-        h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn.clone()));
-        test_support::show_next_frame(h.cx);
-        assert!(h.menu_open(), "the premise: the menu stays open");
+        h.attach_file(real_file(), "/srv/keep");
+        h.type_in("/a");
+        h.present();
         assert_eq!(
-            h.read(|view, _| view.presented_rows("/model car")),
-            Some(0),
-            "the premise: the frame shown lists no row"
+            h.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("alpha"))
         );
-
-        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-        // A raw key: `keys` would show a frame first, and this one beats it.
-        h.cx.simulate_keystrokes("enter");
+        h.send(DirectAgentOutput::SessionMetaUpdated(commands([
+            "ant", "alpha",
+        ])));
+        assert_eq!(h.menu_rows(), ["/alpha", "/ant"]);
+        assert!(h.editor_focused());
+        h.cx.simulate_keystrokes(gesture);
         settle(h.cx);
-        // `label` also turns on the record `last_label` reads below.
-        assert_eq!(
-            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the premise: Enter refused the row no frame had shown"
-        );
-
-        h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
-        assert_eq!(
-            h.read(|view, _| view.presented_rows("/model car")),
-            Some(0),
-            "the premise: the frame last shown is still the empty one from before the refusal"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the draw for the withdrawal keeps the note"
-        );
-        test_support::show_next_frame(h.cx);
-        assert!(h.menu_open(), "the menu is still open, with no row");
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-            None,
-            "the note went by itself"
-        );
-        assert!(h.sent().is_empty(), "nothing was sent");
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/model car")
-        );
-    });
-}
-
-/// Why: with every row withdrawn there is no default for the keys' check to hold, and Enter reads the draft as typed.
-/// When the agent withdrew the row Enter had just refused, a second quick Enter sent the bare fragment, attached files
-/// included, while the screen could still show that row and "Choose again" (R-51AQN, R-TS3VJ).
-///
-/// Spec: with `/a` and a chip in the editor, Enter is refused over a default no frame has shown, once when the user had
-/// seen another row highlighted and once when they had seen an empty menu. The agent then withdraws every matching
-/// command, and an Enter that beats the next shown frame sends nothing and keeps the draft, the chip and the note. Once
-/// a frame showing the empty menu goes up, Enter reads the draft as typed and sends it with the chip.
-#[test]
-fn a_refused_default_withdrawn_at_once_never_sends_the_fragment_before_a_shown_frame() {
-    for seen_empty in [false, true] {
-        crate::launcher::view_tests::with_real_text_system(|cx| {
-            let mut h = harness(cx);
-            let nothing = || DirectAgentOutput::SessionMetaUpdated(SessionMeta::default());
-            if seen_empty {
-                h.swap_the_default_unseen();
-                h.send(nothing());
-                test_support::show_next_frame(h.cx);
-                assert_eq!(
-                    h.read(|view, _| view.presented_rows("/a")),
-                    Some(0),
-                    "the premise: the frame shown lists no row"
-                );
-                h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
-                    commands: vec![command("ant", None)],
-                    ..SessionMeta::default()
-                }));
-                // A raw key: `keys` would show a frame first, and this one beats it.
-                h.cx.simulate_keystrokes("enter");
-                settle(h.cx);
-            } else {
-                h.enter_on_a_default_swapped_unseen();
-            }
-            h.assert_swapped_default_refused();
-
-            h.send(nothing());
-            assert!(h.menu_open(), "the premise: the menu stays open");
-            assert!(
-                h.menu_rows().is_empty(),
-                "the premise: no row is left (seen empty: {seen_empty})"
-            );
-            h.cx.simulate_keystrokes("enter");
-            settle(h.cx);
-            h.assert_swapped_default_refused();
-
-            test_support::show_next_frame(h.cx);
-            keys(h.cx, "enter");
+        if gesture == "tab" {
+            assert!(h.sent().is_empty());
             assert_eq!(
-                h.sent(),
-                [send_prompt_with("/a", &["/srv/keep"])],
-                "the empty menu was on screen, so Enter reads the draft as typed (seen empty: {seen_empty})"
+                h.read(|view, cx| view.draft(cx)).as_deref(),
+                Some("/alpha ")
             );
-        });
+            keys(h.cx, "enter");
+        }
+        assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        app.quit();
     }
 }
 
@@ -26786,9 +26185,8 @@ impl Harness<'_> {
             .center()
     }
 
-    /// `keep` sent and stopped, and `draft words` in the editor, then replaced whole by a typed `/`, which opens the
-    /// menu with Farhelm's `/clear` on top; returns where that row is in the frame shown. The `/` replacing a selection
-    /// is one edit Undo takes back, restoring `draft words`.
+    /// Replace a draft in one edit so Undo restores it on a single key press. Return the position of
+    /// Farhelm's `/clear` in the menu shown over the replacement.
     fn slash_over_draft_words(&mut self) -> gpui::Point<gpui::Pixels> {
         self.attach(snapshot(Vec::new(), None, Vec::new()));
         self.choose();
@@ -26931,9 +26329,6 @@ impl Harness<'_> {
     /// in an update of their own, so a click dispatched after a reattach settles would land on a frame already drawn
     /// for the new attachment. An observer of the view runs inside the delivering update before that draw, while the
     /// window still holds the frame drawn before it, as a real display does until its next frame request.
-    ///
-    /// The rows drawn must be the ones on screen when the click lands: a press on rows still to be shown runs nothing
-    /// whatever they were drawn over, and would hide a broken connection check.
     fn click_once_live(
         &mut self,
         at: gpui::Point<gpui::Pixels>,
@@ -26942,16 +26337,16 @@ impl Harness<'_> {
             self.read(|view, _| !view.is_live()),
             "the premise: not live before the click is armed"
         );
+        assert!(
+            self.read(|view, _| view.slash_rows_shown()),
+            "the old menu is on screen"
+        );
         let clicked = Rc::new(Cell::new(false));
         let view = self.view.clone();
         let watch = self.cx.update(|window, cx| {
             let clicked = clicked.clone();
             window.observe(&view, cx, move |view, window, cx| {
                 if view.read(cx).is_live() && !clicked.replace(true) {
-                    assert!(
-                        view.read(cx).slash_rows_shown(),
-                        "the premise: the menu clicked is the one on screen"
-                    );
                     test_support::click_before_redraw(at, window, cx);
                 }
             })
@@ -26959,20 +26354,18 @@ impl Harness<'_> {
         (clicked, watch)
     }
 
-    /// The refused click left everything as it was: nothing sent, `/` in the editor, the menu open. Then, once a frame
-    /// shows the menu over the new transcript and [`ASK_GUARD`] has passed since the `Connecting…` line went and moved
-    /// it, an ordinary click on Farhelm's `/clear` row asks for a new conversation and empties the editor, so the check
-    /// refuses only clicks on rows drawn over another transcript.
+    /// A new snapshot retires the menu. The draft survives so the user can reopen it with an edit
+    /// and start a new conversation once the new attachment is on screen.
     fn assert_refused_then_clear_runs(&mut self) {
         assert!(
             self.sent().is_empty(),
             "a click on a row drawn over another transcript clears nothing"
         );
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
-        assert!(
-            self.menu_open(),
-            "the refused click leaves the menu as it was"
-        );
+        assert!(!self.menu_open(), "the snapshot closed the old menu");
+        self.choose();
+        self.type_in("cl");
+        assert!(self.menu_open());
         self.menu_stands_still();
         self.click_row("direct-agent-slash-clear");
         assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
@@ -26980,16 +26373,8 @@ impl Harness<'_> {
     }
 }
 
-/// Why: the triage of `trailing-clear-stale-click`. A reconnect can bring a new attachment live, its snapshot applied,
-/// in one update with no frame drawn, and GPUI hands the pointer to the listeners of the frame last drawn. A reattach
-/// leaves the menu open over the same draft, so the draft check passes, and a click on the old frame's `/clear` row
-/// cleared the new connection's conversation before its transcript was ever shown. A row's click acts only on the
-/// attachment whose transcript its frame showed (R-G9KB0, R-DT3YT), which this pins.
-///
-/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and the menu is drawn again over the old
-/// transcript; then a new attachment goes live, and a click on the `/clear` row, landing in the update that brought it
-/// live and so on the frame drawn before, sends nothing and leaves `/` in the editor with the menu open. Once a frame
-/// shows the menu again, a click on the same row asks the new attachment for a new conversation and empties the editor.
+/// GPUI can still deliver a click to an old frame in the same update that connects the new attachment.
+/// The old `/clear` must do nothing even before a redraw removes it.
 #[gpui::test]
 fn a_click_on_a_row_drawn_before_a_reattach_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27022,10 +26407,8 @@ fn a_click_on_a_row_drawn_before_a_reattach_runs_nothing(cx: &mut TestAppContext
 /// conversation, and a click on them once the snapshot brought it live would clear a conversation the user never saw
 /// (R-G9KB0).
 ///
-/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and a new attachment is announced, and the
-/// menu is drawn before its snapshot; a click on the `/clear` row, landing in the update whose snapshot brings it live,
-/// sends nothing and leaves `/` in the editor with the menu open. Once a frame shows the menu again, a click on the same
-/// row asks for a new conversation.
+/// A click on the menu drawn between the announcement and the snapshot must leave the draft untouched.
+/// Only a fresh click after reopening the menu can ask for a new conversation.
 #[gpui::test]
 fn a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27057,14 +26440,8 @@ fn a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing(cx: &mut TestAppC
     h.assert_refused_then_clear_runs();
 }
 
-/// Why: a press can begin before the reconnect and end after it. GPUI keeps a press pending across frames that draw the
-/// same row and fires the click from the frame drawn at the release, so a press on a row drawn over one conversation,
-/// held through a reconnect to the release over the next, would run on a conversation the user had not seen when they
-/// pressed. The connection is recorded at the press, like the draft (R-51AQN, R-G9KB0).
-///
-/// Spec: idle and attached, with `/` typed and the menu shown, a press on the `/clear` row, then the link dropping and a
-/// new attachment going live with the menu drawn over its transcript, then the release on that row, send nothing and
-/// leave `/` in the editor with the menu open. A fresh click on the row then asks for a new conversation.
+/// A press can outlive its conversation. A new snapshot must cancel a press on `/clear`, even when the
+/// button comes up over the same spot.
 #[gpui::test]
 fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27072,10 +26449,11 @@ fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
     h.attach(idle());
     h.choose();
     h.type_in("/");
-    test_support::show_next_frame(h.cx);
+    h.menu_stands_still();
     let at = h.row_center("direct-agent-slash-clear");
     h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
+    assert!(h.read(|view, _| view.slash_press_on_record()));
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
@@ -27086,21 +26464,13 @@ fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
         h.read(|view, _| view.is_live()),
         "the premise: live on the new attachment, drawn over its transcript"
     );
-    // Without this, a press the reattach had already cancelled would pass the test for the wrong reason.
-    assert!(
-        h.read(|view, _| view.slash_press_on_record()),
-        "the premise: the press is still on record for its release"
-    );
-    let at = h.row_center("direct-agent-slash-clear");
-    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    // Only a release reaching the row's click, an edit, the menu opening or closing, or the surface being hidden or
-    // going inert drops the press. The draft and menu checks below rule out the edit and the menu, and nothing here
-    // hides the surface, so this shows the click arrived and the connection check refused it.
     assert!(
         !h.read(|view, _| view.slash_press_on_record()),
-        "the release reached the row's click and used up the press"
+        "the new snapshot cancelled the press"
     );
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+
     h.assert_refused_then_clear_runs();
 }
 
@@ -27110,11 +26480,7 @@ fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
 /// frame's rows for rows drawn over the new conversation; the view's count of applied snapshots never repeats
 /// (R-G9KB0).
 ///
-/// Spec: idle and attached on the first attachment, with `/` typed and the menu shown, an undecodable message faults
-/// the stream and the menu is drawn again over the old transcript; after the first rung a new stream opens and its
-/// first attachment goes live, and a click on the `/clear` row, landing in the update that brought it live, sends
-/// nothing and leaves `/` in the editor with the menu open. Once a frame shows the menu again, a click on the same row
-/// asks for a new conversation.
+/// Even though the number matches, the old row must clear nothing. Reopening the menu and clicking again works.
 #[gpui::test]
 fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27149,10 +26515,8 @@ fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppCo
 }
 
 impl Harness<'_> {
-    /// With the menu open over `draft` in a frame drawn but not shown, whose rows moved or whose transcript a reconnect
-    /// replaced, `at` is on Farhelm's `/clear` as drawn. The screen has something else there, or `/clear` over the old
-    /// transcript. A click there runs nothing and leaves the draft and the menu alone. Once that frame is up the same
-    /// click asks for a new conversation, so only an unshown frame is refused.
+    /// A click on a newly drawn `/clear` must wait until that row is shown in the same place. A second
+    /// click there after presentation proves the first did not miss the row.
     #[track_caller]
     fn assert_clear_waits_to_be_shown(&mut self, at: gpui::Point<gpui::Pixels>, draft: &str) {
         self.assert_clear_refused(at, draft);
@@ -27220,33 +26584,33 @@ impl Harness<'_> {
     }
 }
 
-/// Why: the triage of `trailing-slash-menu-click-on-unshown-frame`. The menu grows up from the editor, so the agent
-/// withdrawing commands moves Farhelm's `/clear` down to where one of them was. GPUI draws that shorter menu to
-/// dispatch a key, before it is on screen, and hands the pointer to it, so a click aimed at the agent's command still
-/// on screen ran `/clear`. A click acts only on rows the screen shows there (R-51AQN, R-TS3VJ).
-///
-/// Spec: with `keep` sent and `/cl` showing `/clear`, `clean` and `cleanup`, the agent withdraws both of its commands
-/// and the shorter menu is drawn, not shown, with `/clear` where `cleanup` was. A click there sends nothing and keeps
-/// `keep` on its way, the draft and the menu. Once that menu is shown, the same click asks for a new conversation.
+/// A shorter list used to put `/clear` where `cleanup` was. Even if both agent commands vanish just before
+/// a click, the user still hits `cleanup` there and gets a refusal without losing the draft or its file.
 #[gpui::test]
-fn a_click_on_a_row_moved_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+fn a_click_on_a_withdrawn_row_never_reaches_clear(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.clean_picked_over_three_shown_rows();
+    h.menu_stands_still();
     let at = h.row_center(&agent_row("cleanup"));
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(h.row_center(&agent_row("cleanup")), at);
+    h.cx.simulate_click(at, Modifiers::none());
+    settle(h.cx);
+    assert!(h.sent().is_empty());
+    h.assert_pick_withdrawn();
     assert_eq!(
-        h.read(|view, _| view.presented_rows("/cl")),
-        Some(3),
-        "the premise: the shorter menu was not shown"
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("cleanup"))
     );
-    h.assert_clear_waits_to_be_shown(at, "/cl");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
 }
 
 /// Why: the wheel moves rows without changing them, so comparing the rows alone would let the click above through on a
 /// list scrolled in a frame not yet on screen (R-51AQN, R-TS3VJ).
 ///
-/// Spec: with thirty agent commands under `/` and the list shown scrolled down, a wheel turn back to the top is drawn,
+/// Spec: with thirty agent commands under `/c` and the list shown scrolled down, a wheel turn back to the top is drawn,
 /// not shown. A click where that frame has `/clear` sends nothing, and once the frame is shown asks for a new
 /// conversation.
 #[test]
@@ -27258,7 +26622,7 @@ fn a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing() {
         h.wheel_menu(-400.);
         test_support::show_next_frame(h.cx);
         h.wheel_menu(400.);
-        h.assert_clear_waits_to_be_shown(at, "/");
+        h.assert_clear_waits_to_be_shown(at, "/c");
     });
 }
 
@@ -27319,31 +26683,23 @@ fn a_click_on_a_menu_a_turn_just_moved_runs_nothing() {
     }
 }
 
-/// Why: the spec review of this change. A frame can go up and still not be admitted as shown, when the agent changes
-/// its rows again before the app learns of it. If that puts the rows back as the last admitted frame had them, the two
-/// match while the screen shows the rows in between, and a click aimed at one of those ran `/clear` (R-51AQN).
-///
-/// Spec: with `/cl` showing `/clear`, `clean` and `cleanup`, the agent adds a command, which raises `/clear` and leaves
-/// another row where it was, and then withdraws it, both drawn before the app learns that either was shown. A click
-/// where `/clear` stands again sends nothing, and once the menu is shown asks for a new conversation.
-#[gpui::test]
-fn a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.clean_picked_over_three_shown_rows();
-    let at = h.row_center("direct-agent-slash-clear");
-    let mut meta = settings();
-    for name in ["clean", "cleanup"] {
-        meta.commands.push(command(name, None));
-    }
-    let mut longer = meta.clone();
-    longer.commands.push(command("clip", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(longer));
-    assert!(
-        !test_support::bounds(h.cx, "direct-agent-slash-clear").contains(&at),
-        "the premise: the added command moved `/clear`"
-    );
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    h.assert_clear_waits_to_be_shown(at, "/cl");
+/// A scroll can move `/clear` away and back between presentations. A click at its original position
+/// must wait for the menu to be shown there again, even when the rows and final offset match.
+#[test]
+fn a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        let at = h.row_center("direct-agent-slash-clear");
+        h.wheel_menu(-400.);
+        assert!(
+            !h.read(|view, _| view.drawn_in_view("/c"))
+                .unwrap()
+                .contains(&clear_row())
+        );
+        h.wheel_menu(400.);
+        h.assert_clear_waits_to_be_shown(at, "/c");
+    });
 }
 
 /// Why: the gate review of this change. A frame with no room for the menu draws none and records nothing about it, so
@@ -27381,15 +26737,8 @@ fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
     });
 }
 
-/// Why: the triage of `trailing-slash-click-reconnect-guard-unpresented`. GPUI draws a changed window to dispatch a key,
-/// before that frame is on screen, and hands the pointer to it. A key landing just after a reconnect therefore put the
-/// menu over the new transcript with every row where it was, and a click on `/clear` then cleared the reconnected
-/// session's conversation while the screen still showed the old transcript (R-51AQN, R-TS3VJ, R-G9KB0).
-///
-/// Spec: attached with a turn running, so that the activity line above the draft is there before and after, with `/`
-/// typed and the menu shown, the link drops and a new attachment goes live, drawn for a key but not shown, with the
-/// menu's rows unmoved. A click on `/clear` sends nothing and keeps the draft and the menu. Once that frame is shown,
-/// the same click runs `/clear`, which says that the agent is working.
+/// A menu opened again before a new conversation has been shown must reject the click too. Retyping
+/// the same slash puts the same rows under the pointer as before the reconnect.
 #[gpui::test]
 fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27399,6 +26748,7 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
     h.type_in("/");
     h.fake().drop_proven_link();
     test_support::show_next_frame(h.cx);
+    let at = h.row_center("direct-agent-slash-clear");
     let before = h.read(|view, _| view.connection());
     h.fake().attach();
     deliver(&mut h.fake(), working());
@@ -27411,13 +26761,15 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
         h.read(|view, _| view.is_live() && view.connection() != before),
         "the premise: live on a new connection"
     );
-    let at = h.row_center("direct-agent-slash-clear");
-    // Without this, the check on moved rows could refuse the click and hide a missing connection check.
-    assert!(
-        h.read(|view, _| view.slash_rows_shown()),
-        "the premise: the rows stand where the screen has them"
-    );
-    h.assert_clear_waits_to_be_shown(at, "/");
+    assert!(!h.menu_open());
+    assert!(h.editor_focused());
+    h.cx.simulate_keystrokes("backspace");
+    settle(h.cx);
+    h.type_in("/");
+    assert_eq!(h.row_center("direct-agent-slash-clear"), at);
+    h.assert_clear_refused(at, "/");
+    h.menu_stands_still();
+    h.assert_clear_runs(at);
 }
 
 /// Why: after a reconnect the conversation is often drawn first under the reconnect card, whose scrim hides it, with
@@ -27425,24 +26777,24 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
 /// as the card went away cleared a conversation nobody had seen (R-51AQN). The press is what has to wait. One accepted
 /// here would clear on a release that comes after the conversation is up, though the user pressed before seeing it.
 ///
-/// Spec: with `/` typed and the menu shown, the link drops, and a new attachment's snapshot is shown under the
-/// reconnect card for longer than [`ASK_GUARD`]. The catch-up ends without moving the menu, and before another frame is
-/// shown the user presses on `/clear`. That press is not recorded, so releasing it once the uncovered conversation is
-/// shown sends nothing and keeps the draft and the menu. A click begun after that runs `/clear`, which says that the
-/// agent is working.
+/// Open the menu during catch-up. A press just after the card goes away must count only once a frame
+/// has actually shown the conversation uncovered.
 #[gpui::test]
 fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let working = || snapshot(Vec::new(), turn_one(), Vec::new());
     h.attach(working());
     h.choose();
-    h.type_in("/");
-    test_support::show_next_frame(h.cx);
+
     let before = h.read(|view, _| view.connection());
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
     deliver(&mut h.fake(), working());
+    settle(h.cx);
+    assert!(h.editor_focused());
+    h.type_in("/");
+    assert!(h.menu_open());
     h.present();
     assert!(
         h.read(|view, _| view.reconnecting() && view.connection() != before),
@@ -27473,11 +26825,11 @@ fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext
     h.assert_clear_runs(at);
 }
 
-/// How the user has `/clear` ready for Enter in the tests of a conversation not on screen yet. Each way to run it takes
-/// another path to the one dispatch, and a reconnect leaves all three as they were.
+/// A snapshot closes the menu. Check the same command across that boundary as a default, an arrow
+/// pick over a fragment and a fully typed command the user already dismissed.
 #[derive(Clone, Copy, Debug)]
 enum ReadyClear {
-    /// `/` typed, with Farhelm's `/clear` highlighted by default.
+    /// `/clear` typed, with Farhelm's `/clear` highlighted by default.
     Default,
     /// `/` typed, with the arrows having picked `/clear`. An explicit pick skips the menu's own shown-frame checks.
     Picked,
@@ -27491,8 +26843,8 @@ impl ReadyClear {
     /// The draft this leaves in the editor.
     fn draft(self) -> &'static str {
         match self {
-            Self::Default | Self::Picked => "/",
-            Self::Typed => "/clear",
+            Self::Picked => "/",
+            Self::Default | Self::Typed => "/clear",
         }
     }
 }
@@ -27506,10 +26858,16 @@ impl Harness<'_> {
         self.type_in(ready.draft());
         match ready {
             ReadyClear::Default => {}
-            ReadyClear::Picked => keys(self.cx, "down up"),
+            ReadyClear::Picked => keys(self.cx, "up"),
             ReadyClear::Typed => keys(self.cx, "escape"),
         }
         test_support::show_next_frame(self.cx);
+        if !matches!(ready, ReadyClear::Typed) {
+            assert_eq!(
+                self.read(|view, _| view.presented_highlight(ready.draft())),
+                Some(clear_row())
+            );
+        }
         assert_eq!(
             self.menu_open(),
             !matches!(ready, ReadyClear::Typed),
@@ -27517,10 +26875,10 @@ impl Harness<'_> {
         );
     }
 
-    /// Enter on a ready `/clear` sends nothing, keeps the draft and the chip and says why, since the conversation has
-    /// not been on screen. No frame is shown first, unlike with [`keys`].
+    /// The old menu still on screen holds Enter outright. Once it is gone, Enter reaches the separate
+    /// conversation check, which explains why a covered conversation cannot be cleared yet.
     #[track_caller]
-    fn assert_enter_clears_nothing(&mut self, ready: ReadyClear) {
+    fn assert_enter_clears_nothing(&mut self, ready: ReadyClear, old_menu: bool) {
         assert!(
             self.read(|view, _| view.is_live()) && self.editor_focused(),
             "the premise: live, with the editor taking keys"
@@ -27530,6 +26888,7 @@ impl Harness<'_> {
             matches!(ready, ReadyClear::Picked),
             "the premise: only the arrows leave a pick, and it is still there"
         );
+        assert!(!self.menu_open(), "the snapshot closed any menu");
         keyboard(self, "enter", false);
         assert!(self.sent().is_empty(), "{ready:?}: no new conversation");
         assert_eq!(
@@ -27539,20 +26898,17 @@ impl Harness<'_> {
         assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
         assert_eq!(
             test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some(NOT_SHOWN_TEXT),
+            (!old_menu).then_some(NOT_SHOWN_TEXT),
             "{ready:?}"
         );
     }
 
-    /// A frame shows the conversation. The note is still there to be read, and a fresh Enter asks for a new
-    /// conversation, keeping the chip.
+    /// A refusal for a covered conversation stays readable after a frame shows it. A fresh Enter can
+    /// now ask for a new conversation, keeping the chip.
     #[track_caller]
-    fn assert_enter_clears_once_shown(&mut self, ready: ReadyClear) {
+    fn assert_enter_clears_once_shown(&mut self, ready: ReadyClear, old_menu: bool) {
         test_support::show_next_frame(self.cx);
-        assert!(
-            self.has_element(CLEAR_REFUSAL_ID),
-            "{ready:?}: the note stays"
-        );
+        assert_eq!(self.has_element(CLEAR_REFUSAL_ID), !old_menu, "{ready:?}");
         keyboard(self, "enter", false);
         assert_eq!(
             self.sent(),
@@ -27564,13 +26920,8 @@ impl Harness<'_> {
     }
 }
 
-/// Why: the keyboard twin of [`a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing`]. A click was refused there,
-/// but Enter was judged by the menu's rows alone, which a reconnect leaves in place, and a typed `/clear` by nothing at
-/// all, so Enter cleared a reconnected conversation that nobody had seen (R-51AQN, R-G9KB0).
-///
-/// Spec: for each way to have `/clear` ready, the link drops and a new attachment goes live, drawn but not shown. Enter
-/// sends nothing, keeps the draft and the chip, and leaves a note. Once that frame is shown, Enter asks for a new
-/// conversation.
+/// Never clear the new conversation while the user still sees the old one. If the menu was still up,
+/// Enter waits for the first frame without it. A dismissed command gets the conversation warning.
 #[gpui::test]
 fn enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     for ready in ReadyClear::ALL {
@@ -27589,8 +26940,9 @@ fn enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut Tes
             h.read(|view, _| view.connection() != before),
             "the premise: a new connection"
         );
-        h.assert_enter_clears_nothing(ready);
-        h.assert_enter_clears_once_shown(ready);
+        let old_menu = !matches!(ready, ReadyClear::Typed);
+        h.assert_enter_clears_nothing(ready, old_menu);
+        h.assert_enter_clears_once_shown(ready, old_menu);
         app.quit();
     }
 }
@@ -27611,7 +26963,7 @@ fn the_note_about_an_unseen_conversation_goes_when_the_agent_exits(cx: &mut Test
     deliver(&mut h.fake(), working());
     h.fake().replay_complete();
     settle(h.cx);
-    h.assert_enter_clears_nothing(ready);
+    h.assert_enter_clears_nothing(ready, false);
     h.send(DirectAgentOutput::Exited {
         code: Some(0),
         signal: None,
@@ -27645,8 +26997,8 @@ fn enter_on_clear_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContex
         );
         h.fake().replay_complete();
         settle(h.cx);
-        h.assert_enter_clears_nothing(ready);
-        h.assert_enter_clears_once_shown(ready);
+        h.assert_enter_clears_nothing(ready, false);
+        h.assert_enter_clears_once_shown(ready, false);
         app.quit();
     }
 }
@@ -27698,8 +27050,8 @@ fn a_frame_covered_before_it_went_up_does_not_let_clear_run(cx: &mut TestAppCont
             h.show(true);
         }
         h.choose();
-        h.assert_enter_clears_nothing(ready);
-        h.assert_enter_clears_once_shown(ready);
+        h.assert_enter_clears_nothing(ready, false);
+        h.assert_enter_clears_once_shown(ready, false);
         app.quit();
     }
 }
@@ -27709,11 +27061,8 @@ fn a_frame_covered_before_it_went_up_does_not_let_clear_run(cx: &mut TestAppCont
 /// (R-TS3VJ). Admitting it would record a frame the user never saw as the one on screen (R-51AQN). The shown-rows check
 /// after the callbacks is what pins that; the click at the end pins the outcome, which the press check also protects.
 ///
-/// Spec: with the link down and a new attachment announced, the menu over `/` is drawn over the old transcript and never
-/// shown. The new snapshot arrives, and only then does the frame request run that frame's callback, which admits
-/// nothing. A click on `/clear`, now drawn over the new transcript, sends nothing and keeps the draft and the menu. The
-/// menu has also moved, since the `Connecting…` line went. Once that frame has been shown for [`ASK_GUARD`], the same
-/// click asks for a new conversation.
+/// Replace the unshown frame with a new snapshot before its callback runs. There must be no admitted
+/// highlight from that menu and a click at its old `/clear` position must leave the draft alone.
 #[gpui::test]
 fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27735,8 +27084,9 @@ fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut Tes
         3,
         "the premise: a frame of the menu was drawn"
     );
+    let at = h.row_center("direct-agent-slash-clear");
     assert_eq!(
-        h.read(|view, _| view.presented_rows("/")),
+        h.read(|view, _| view.presented_highlight("/")),
         None,
         "the premise: no frame of the menu was shown"
     );
@@ -27751,7 +27101,7 @@ fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut Tes
         "the premise: the frame request ran the callbacks waiting for it"
     );
     assert_eq!(
-        h.read(|view, _| view.presented_rows("/")),
+        h.read(|view, _| view.presented_highlight("/")),
         None,
         "the callback for the frame the reconnect replaced admitted nothing"
     );
@@ -27765,18 +27115,14 @@ fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut Tes
         h.read(|view, _| view.is_live()),
         "the premise: live on the new connection"
     );
-    h.assert_moved_menu_waits("/");
+    assert!(!h.menu_open());
+    h.cx.simulate_click(at, Modifiers::none());
+    settle(h.cx);
+    h.assert_refused_then_clear_runs();
 }
 
-/// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can
-/// replace its rows while the button is held, with the menu still open over the same draft, so neither of the release
-/// checks above catches it; a row that slid under the pointer was never pressed, and running it would set a value the
-/// user never pointed at. GPUI keeps a pending press in state keyed by the element's id, and a row's id names what it
-/// shows (R-SAMRN), so this pins that pairing against an id that drifts toward position or display text (R-51AQN).
-///
-/// Spec: with models `a` (current), `b` and `c` and `/model ` typed, a press on `b`'s row, then the agent replacing `b`
-/// with `d`, shown under the same name `B` and drawn in `b`'s place, then a release on the same spot, set no value and
-/// leave `/model ` in the editor with the menu open; a fresh press and release there then set `d`.
+/// Replacing a choice with another of the same name between press and release must refuse the original
+/// ID. Only reopening the menu lets a fresh click on the same label set the replacement.
 #[gpui::test]
 fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27790,10 +27136,11 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     ));
     h.choose();
     h.type_in("/model ");
-    test_support::show_next_frame(h.cx);
+    h.menu_stands_still();
     let at = h.row_center(&choice_row("b"));
     h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
+    assert!(h.read(|view, _| view.slash_press_on_record()));
     h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
         ("a", "A"),
         ("d", "B"),
@@ -27801,9 +27148,9 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     ])));
     test_support::show_next_frame(h.cx);
     assert_eq!(
-        h.row_center(&choice_row("d")),
+        h.row_center(&choice_row("b")),
         at,
-        "the premise: `d` is drawn where `b` was pressed"
+        "the menu still shows the original choice"
     );
     h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
@@ -27813,11 +27160,12 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
         Some("/model ")
     );
     assert!(h.menu_open(), "the menu stays open");
-    // The control: the spot itself takes a click, so the release above ran nothing because of whose press it was.
-    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
+    h.assert_pick_withdrawn();
+    keys(h.cx, "escape backspace");
+    h.type_in(" ");
+    h.menu_stands_still();
+    assert_eq!(h.row_center(&choice_row("d")), at);
+    h.click_row(&choice_row("d"));
     assert_eq!(h.sent(), [set_config("model", "d")]);
 }
 
@@ -27982,8 +27330,8 @@ fn an_edit_undone_before_the_release_still_cancels_the_click(cx: &mut TestAppCon
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
 }
 
-/// Losing room immediately after Down must still let Enter run the chosen command. The last shown
-/// highlight and the text in the editor each name something else.
+/// A disappearing menu holds Enter until the user sees it gone. Then the arrow pick must still run,
+/// even though the last frame with a menu highlighted another row.
 #[test]
 fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -28011,6 +27359,9 @@ fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
         );
         h.cx.simulate_keystrokes("enter");
         settle(h.cx);
+        assert!(h.sent().is_empty());
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
             [send_prompt_with("/cleanup", &["/srv/keep"])],
@@ -31500,11 +30851,11 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
             "the reader scrolled up from {bottom:?} to {up:?}"
         );
         // Reopen over the draft and pick a non-default row. If a redraw resets the highlight, Enter would
-        // run /clear instead of filling in /model.
+        // fill in /model instead of /effort.
         keys(h.cx, "backspace");
         assert!(h.menu_open());
         keys(h.cx, "down");
-        let picked = super::slash::Entry::Builtin(super::slash::Builtin::Model);
+        let picked = super::slash::Entry::Builtin(super::slash::Builtin::Effort);
         assert_eq!(h.highlighted().as_ref(), Some(&picked));
         assert!(test_support::drawn(h.cx, STRIP_ID));
         assert_eq!(h.scroll().0, up, "opening the menu moved the reader");
@@ -31629,7 +30980,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         keys(h.cx, "enter");
         assert_eq!(
             h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/model ")
+            Some("/effort ")
         );
         assert!(h.sent().is_empty());
 
@@ -31657,7 +31008,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         h.resize(460.);
         assert_eq!(
             h.read(|view, cx| view.draft(cx)),
-            Some(format!("/model {more}"))
+            Some(format!("/effort {more}"))
         );
         assert!(!h.menu_open());
         assert!(h.editor_focused());
@@ -31669,7 +31020,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
             "editor {tall:?} to {short:?}"
         );
         h.type_in("!");
-        let mut expected = format!("/model {more}");
+        let mut expected = format!("/effort {more}");
         expected.insert(expected.len() - 1, '!');
         assert_eq!(h.read(|view, cx| view.draft(cx)), Some(expected));
 

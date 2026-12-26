@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-51AQN, R-P8XKC) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. Changing
+  the rows under a key or click could run a different command or send an unfinished prompt. Keeping the rows for one
+  opening replaces asking the user to choose again when a default moves. An action still needs the row shown, with the
+  early-key exception, and the agent still has to offer it. Without a highlight the hint offers only Escape.
+
 - 2026-12-26 (R-51AQN, R-P8XKC, R-F8PMQ, R-A70GF, R-04EA0, R-67S0N, R-F20D9, R-7Q1B1) On 2026-12-24 the maintainer chose
   the rebuild in `slash-menu-keeps-the-pick`, superseding the same day's acceptance of
   `recalled-agent-clear-runs-farhelm-clear.md`. A draft carries its meaning into history. This replaces the 2026-12-22

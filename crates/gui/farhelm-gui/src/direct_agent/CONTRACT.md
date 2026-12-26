@@ -65,11 +65,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a picked row or a typed built-in, or answers
-  a waiting request when empty. It runs the open menu's highlight subject to R-51AQN's presentation checks. A
-  still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no form
-  waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The key hint names the menu's keys while it
-  is drawn. While a form waits (R-YC4WY) it sends no prompt and that hint is left out, and with the form open Enter is
-  the form's.
+  a waiting request when empty. It runs the open menu's highlight only when R-51AQN's presentation and availability
+  checks pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room
+  and no form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
+  Tab only with a highlight, otherwise just Esc. While a form waits (R-YC4WY), Enter sends no prompt and the ordinary
+  send hint stays hidden. With the form open Enter is the form's.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -404,15 +404,15 @@ Shift+Enter inserts a line break while Enter sends the editor's text as one prom
 once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). When no slash-command
 menu is drawn, the fallback hint on the prompt strip (there only while the strip has no setting, queued prompt or picked
 command to show, never on a closed or inert surface, and not while a form waits, minimized or open) says Enter sends,
-which holds for immediate send and queueing alike; while the slash-command menu is open and drawn, the fallback hint
-names the open menu's keys instead. While the slash-command menu is drawn Enter runs the highlighted row, or holds back
-as R-51AQN says. On a typed part of a command whose menu went away without Escape it opens the menu again and does
-nothing else, where there is room. While a form waits it says so instead (R-YC4WY). Otherwise Enter goes by what the
-draft is (R-51AQN). A picked row runs. A message that came back or was dictated goes to the agent. Typed text that is
-one line and exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces aside), runs that
-command. Send any other text as typed, even a built-in's name with a line break (U+2028 and U+2029 included) or with
-spaces before its slash. Only with neither draft text nor completed attachments does Enter answer a waiting permission
-request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
+which holds for immediate send and queueing alike. When shown for a drawn menu, the hint says Esc closes it. Only with a
+highlight does it say what Enter and Tab do. Enter runs that row or holds back as R-51AQN says. On a typed part of a
+command whose menu went away without Escape it opens the menu again and does nothing else, where there is room. While a
+form waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A
+message that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`
+or `/effort` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
+built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. Only with neither draft
+text nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked
+(R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
 message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`.
@@ -427,6 +427,8 @@ cancelled turn, so it is left out for as long as a form waits, unless the slash-
 
 enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
+test:tests/slash_menu.rs::the_key_hint_offers_only_escape_without_a_highlight,
+test:tests/slash_menu.rs::enter_never_runs_a_default_that_only_just_fits,
 test:tests/questions.rs::the_key_hint_goes_while_a_form_waits,
 test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
 test:tests/draft_kind.rs::enter_follows_the_draft_across_edits_and_returns,
@@ -435,10 +437,9 @@ test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
 test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,
-test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
-test:tests.rs::a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
-test:tests.rs::a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it,
-test:tests.rs::a_pick_survives_losing_the_link, test:tests.rs::a_pick_over_a_fragment_survives_losing_the_link,
+test:tests.rs::a_change_of_current_model_does_not_redirect_enter,
+test:tests.rs::reordering_commands_before_a_key_keeps_the_default, test:tests.rs::a_pick_survives_losing_the_link,
+test:tests.rs::a_pick_over_a_fragment_survives_losing_the_link,
 test:tests.rs::a_completed_agent_clear_still_goes_to_the_agent_after_reconnect,
 test:tests.rs::a_view_made_again_keeps_the_menus_pick, test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
@@ -457,7 +458,7 @@ test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
-test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
+test:tests.rs::a_withdrawn_default_model_never_sends_the_draft_or_file,
 test:tests.rs::enter_sends_an_attachment_only_draft_rather_than_answering,
 test:tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,

@@ -116,10 +116,9 @@ impl Harness<'_> {
     }
 
     /// Up normally belongs to the open menu, so leave it with an outside press before walking history.
-    /// A reconnect here replaces the stream without a frame hiding the editor, so the live menu stays open.
+    /// Even a snapshot that arrives before the editor disappears closes the previous attachment's menu.
     fn leave_and_return(&mut self, step: Step) {
         use Step::*;
-        let stays_open = matches!(step, Reconnect) && self.menu_open();
         match step {
             Outside => outside(self),
             Hidden => {
@@ -154,7 +153,7 @@ impl Harness<'_> {
             _ => unreachable!("only steps that leave the menu"),
         }
         self.present();
-        assert_eq!(self.menu_open(), stays_open, "{step:?}");
+        assert!(!self.menu_open(), "{step:?}");
     }
 }
 

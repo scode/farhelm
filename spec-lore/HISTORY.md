@@ -58,6 +58,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   that loses the mark can expose the contents unmarked until then, and a crash or force-quit can leave them that way.
   The maintainer confirmed this in the `file-transfer-errors-and-banners` plan.
 
+- 2026-12-26 (R-QHC43) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick` and the order
+  `/model`, `/effort`, `/clear`. A bare slash used to highlight `/clear`. Keeping the rows still and preferring a
+  complete name keep Enter aimed at the command the user chose.
+
 - 2026-12-26 (R-QHC43, R-27FD6) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. The same
   `/clear` can be Farhelm's command, the agent's command or a message. The pick stays with the draft and the strip names
   it when the menu is out of sight. Enter on a fragment such as `/cl` then reopens the menu unless Escape dismissed it.
