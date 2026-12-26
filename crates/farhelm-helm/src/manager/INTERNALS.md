@@ -61,7 +61,7 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
   every 45 seconds, forever.
 - R-DG7E9: A re-probe is a single attempt that keeps the host's current state; a fresh active window comes only where
   something changed: startup, losing a live connection, resolving a freeze, host edits (R-H7FQC), a container host's
-  confirmed new address for its unconnected containers (R-S6JK2), provisioning attach, retrying a retired actor
+  confirmed new address for its unconnected containers (R-S6JK2), provisioning attach, replacing a retired actor
   (R-2K0SM), an environment Resume, or a hold released with a fresh retry (R-TYBE0).
 - R-8G6T1: Version-skewed entries are re-probed on the 45-second cadence, so an upgraded host resurfaces by itself.
 - R-Y54PP: Identity-mismatch, duplicate, ownership refusal and sign-in needed are never re-probed on a timer; they wait
@@ -302,7 +302,7 @@ test:crates/farhelm-helm/src/manager.rs::a_returning_host_reconnects_on_the_repr
 The two regimes are distinct rather than one repeating ladder. A fresh active window is granted only where something
 changed: startup, losing a live connection, resolving a freeze, editing a host's connection fields (R-H7FQC), a
 container host's confirmed new address (R-S6JK2), for each container on it that is not connected, whose own row did not
-change, provisioning's attach after starting or restarting a supervisor, retrying a retired actor (R-2K0SM), a
+change, provisioning's attach after starting or restarting a supervisor, replacing a retired actor (R-2K0SM), a
 successful environment Resume, and releasing a hold that asks for a fresh retry: a failed removal or environment delete
 (R-TYBE0), a failed suspend or resume, a Tailscale SSH mode change, a retarget whose reconcile failed, and Tensorlake
 provisioning steps.

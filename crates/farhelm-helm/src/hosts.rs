@@ -2300,8 +2300,8 @@ pub(crate) async fn take_over_host(
 /// exception is a consequence of the rule rather than a softening of it:
 /// the rule is about not hammering a host that is merely down, and a
 /// retired entry is not attempting anything at all. Without it, an actor
-/// that panicked left its host permanently dark behind a button that
-/// visibly did nothing.
+/// that panicked left its host dark until something else synced the
+/// registry, behind a button that visibly did nothing.
 ///
 /// 404 for an unknown id, decided by the manager rather than by a
 /// pre-check here: `retry_now` reports whether it found a host, so the two
@@ -5878,11 +5878,11 @@ mod tests {
     /// Retirement is what an actor's task ENDING looks like — it panicked,
     /// or its row was pulled out from under it — and nothing in the manager
     /// restarts one on a timer, because a timer cannot resurrect a task. So
-    /// without this, an actor that died left its host permanently dark
-    /// behind a control that visibly did nothing. The immediacy half is
-    /// asserted by pushing the re-probe cadence an hour out: anything that
-    /// reconnects within the test's own patience did so because retry made
-    /// it happen.
+    /// without this, an actor that died left its host dark until something
+    /// else synced the registry, behind a control that visibly did nothing.
+    /// The immediacy half is asserted by pushing the re-probe cadence an hour
+    /// out: anything that reconnects within the test's own patience did so
+    /// because retry made it happen.
     #[farhelm_testtrace::test]
     async fn retrying_a_retired_host_respawns_its_actor_and_reconnects() {
         let harness = lone_local_helm().await;
