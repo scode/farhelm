@@ -23,15 +23,86 @@ pub(super) const JS_SPACE: &str =
 /// the link. The address pattern and the path splitter both read this one list. It names only marks that close or
 /// separate: opening brackets and the full-width `！`, `？`, `：` and `；` are not in it.
 pub(super) const CJK_MARKS: &str = "。．｡、，､〉》」』】〕〗〙〛）］｝｠｣";
-// A table border can sit flush against a URL, including its last character (R-D3RVW), and so can a CJK mark.
+/// A printed address with whatever punctuation runs on after it; [`url_end`] says where the address in it ends.
+///
+/// `'`, `!`, `*`, `(` and `)` are legal in an address, but they also surround one in prose and Markdown. They match only
+/// after the host, that is from the first `/`, `?` or `#` on: a host never contains one, so there they are always the
+/// surrounding text's. A table border can sit flush against a URL (R-D3RVW), and so can a CJK mark.
 static URLS: LazyLock<Regex> = LazyLock::new(|| {
     constant_regex(
-        &r#"(?:https?|HTTPS?):[/]{2}[^%s"'!*(){}|\\^<>`]*[^%s"':,.!?{}|\\^~\[\]`()<>]"#.replace(
+        &r#"(?:https?|HTTPS?):[/]{2}[^%s"'!*(){}|\\^<>`/?#]*(?:[/?#][^%s"{}|\\^<>`]*)?"#.replace(
             "%s",
             &format!(r"{JS_SPACE}\u{{2500}}-\u{{259F}}{CJK_MARKS}"),
         ),
     )
 });
+
+/// Pairs of characters that practically never stand inside an address and close something around it: Markdown's `](`
+/// between a link's text and its target, a quoted string at the end of a statement or before the next one in a list,
+/// and emphasis before a semicolon. An address ends before the first of them.
+const CLOSERS: [&str; 4] = ["](", "';", "','", "*;"];
+
+/// Where the address at the start of `matched`, a [`URLS`] match, ends (R-D3RVW). `before` is the character printed
+/// directly before it.
+///
+/// Everything here answers one question: which of the characters an address may contain belong to the text around it.
+/// A quote or emphasis mark that opened directly before the address closes at the next one of its kind. A parenthesis
+/// belongs to the address only as part of a pair inside it, as in `/wiki/Rust_(programming_language)`. Trailing
+/// punctuation is the sentence's, but a paired `)` stays.
+///
+/// [`CLOSERS`] covers the marks that opened further back, as in `'See https://a.test/x';`, where nothing next to the
+/// address says so. Without it the address would take the closing mark and everything after it up to the next space.
+fn url_end(before: Option<char>, matched: &str) -> usize {
+    let mut end = matched.len();
+    if let Some(mark @ ('\'' | '*')) = before {
+        end = matched.find(mark).unwrap_or(end);
+    }
+    for closer in CLOSERS {
+        end = matched[..end].find(closer).unwrap_or(end);
+    }
+    // Where the outermost pair still open began, and how many are open.
+    let (mut open_at, mut open) = (0, 0_usize);
+    for (at, ch) in matched[..end].char_indices() {
+        match ch {
+            '(' => {
+                if open == 0 {
+                    open_at = at;
+                }
+                open += 1;
+            }
+            ')' if open == 0 => {
+                end = at;
+                break;
+            }
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    if open > 0 {
+        end = open_at;
+    }
+    // A `)` left at the end closes a pair, so it is not among these. Trimming stops at the scheme's slashes at the
+    // latest.
+    matched[..end]
+        .trim_end_matches(['\'', ':', ',', '.', '!', '?', '~', '[', ']', '*'])
+        .len()
+}
+
+/// The printed web addresses in `text`, as byte ranges in order. The search for the next one goes on from where an
+/// address ended, not from where the pattern stopped, so two addresses in one unbroken run of text both count.
+fn web_addresses(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(matched) = URLS.find_at(text, from) {
+        let start = matched.start();
+        let end = start + url_end(text[..start].chars().next_back(), matched.as_str());
+        if host_prefixed(&text[start..end]) {
+            found.push(start..end);
+        }
+        from = end;
+    }
+    found
+}
 
 /// OSC 8 owns its cells even when its URI scheme is inert; prose detection
 /// must never replace a program's explicit target with its visible label.
@@ -153,10 +224,7 @@ pub fn tunnel_port(uri: &str) -> Option<u16> {
 /// may open it. There are no hyperlinks, hidden runs or soft wraps in plain text, so none of the grid's ownership or
 /// continuation rules apply.
 pub(crate) fn text_web_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    URLS.find_iter(text)
-        .filter(|matched| host_prefixed(matched.as_str()))
-        .map(|matched| matched.range())
-        .collect()
+    web_addresses(text)
 }
 
 /// ECMAScript whitespace for the pinned policy, without locale or process state.
@@ -447,16 +515,15 @@ impl GridModel {
         let cells = self.word_cells(first, last, true);
         let text =
             String::from_utf16_lossy(&cells.iter().map(|cell| cell.unit).collect::<Vec<_>>());
-        for matched in URLS.find_iter(&text) {
-            let start = text[..matched.start()].encode_utf16().count();
-            let end = start + matched.as_str().encode_utf16().count();
+        for matched in web_addresses(&text) {
+            let start = text[..matched.start].encode_utf16().count();
+            let uri = &text[matched];
+            let end = start + uri.encode_utf16().count();
             let matched_cells = &cells[start..end];
-            if !matched_cells.iter().any(|cell| cell.position.line == line)
-                || !host_prefixed(matched.as_str())
-            {
+            if !matched_cells.iter().any(|cell| cell.position.line == line) {
                 continue;
             }
-            // A regex match here is never empty, so it always has a first and last cell.
+            // An address has at least its scheme, so it always has a first and last cell.
             let (Some(a), Some(b)) = (matched_cells.first(), matched_cells.last()) else {
                 continue;
             };
@@ -497,7 +564,7 @@ impl GridModel {
             if !ranges.is_empty() {
                 found.push(TerminalLink {
                     kind: LinkKind::Text,
-                    uri: matched.as_str().into(),
+                    uri: uri.into(),
                     ranges,
                     evidence: (first.saturating_sub(1)..=last.saturating_add(1)).collect(),
                     label: String::new(),

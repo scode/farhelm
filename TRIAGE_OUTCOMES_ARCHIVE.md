@@ -78776,3 +78776,50 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nomxlznxzoym`, bookmark
   `plan/terminal-links-open-whole/01-cjk-marks`,
   [#6573](https://github.com/scode/farhelm/pull/6573/changes).
+
+## parenthesis-cuts-printed-address.md
+
+- Outcome: `fix code`
+- Assessment: An agent or program prints a web address such as a Wikipedia link ending in 'Rust_(programming_language)'.
+  Clicking it opens the address only up to the parenthesis, so you land on another page or an error. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. links.rs URLS: the class for the middle of an address
+  excludes ! ' ( ) and *, so the match for https://en.wikipedia.org/wiki/Rust_(programming_language) ends at 'Rust_',
+  which host_prefixed accepts because only the site is compared. row_links (terminals) and text_web_ranges (the chat
+  view's transcript) share the pattern, and the click opens the matched text. Printed addresses get no hover (R-2VP7A),
+  so the only hint is where the underline stops. The one existing test with a parenthesis is a closing one after a
+  complete address (tests/links.rs prose_detection_and_native_browser_scheme_boundary), which must keep working. Not
+  verified: Not run. Bucket: `other`. other is defensible; high is arguable, because this is ordinary use and affects
+  both terminals and the chat view.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Allow these characters inside an address, and drop an unbalanced closing parenthesis or a
+  trailing quote, '!' or '*' from its end. This can share one change with the bold-address finding. About 55 lines,
+  tests included.
+- Execution: Fixed as decided. Change `nnvrrnmxqppn`, bookmark
+  `plan/terminal-links-open-whole/02-address-ends`,
+  [#6574](https://github.com/scode/farhelm/pull/6574/changes).
+
+## bold-markdown-address-keeps-asterisk.md
+
+- Outcome: `fix code`
+- Assessment: You view a Markdown file or a diff in a terminal and click a web address written in bold. The browser gets
+  the address with an extra asterisk, which usually leads to a missing page or an unknown site. A bold localhost address
+  with a port isn't clickable at all. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  links.rs URLS: the middle class excludes '*', but the class for the last character does not, so
+  **https://example.test/a** matches 'https://example.test/a*'. Without a path the asterisk lands in the site name;
+  after a port it makes the address invalid, so host_prefixed refuses the link. R-38NZE treats 'Markdown emphasis after
+  an address' as decoration, but only when judging a hyperlink's text. I found no test of a printed address followed by
+  '*'. Not verified: Not run. Bucket: `other`. other is right: the click visibly fails and nothing is lost.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Don't let an address end in an asterisk, with tests for the three examples. It is one character
+  in the pattern, best done together with the parenthesis finding. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `nnvrrnmxqppn`, bookmark
+  `plan/terminal-links-open-whole/02-address-ends`,
+  [#6574](https://github.com/scode/farhelm/pull/6574/changes).
