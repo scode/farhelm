@@ -344,10 +344,6 @@ consequences.
   Failed YOLO 'don't ask again' host write after a draft edit is silently dropped in the launcher and leaks raw refusal
   to Hosts panel (borderline `high`/`other`, elevated from `other`).
 
-- [`trailing-launcher-start-recents-slot-keyed.md`](trailing-launcher-start-recents-slot-keyed.md) — Empty-field recent
-  setups in launcher start pane remain slot-keyed (`launcher-recent-{index}`), allowing mid-press shift clicks and stale
-  hover tooltips.
-
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays

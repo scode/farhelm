@@ -1047,14 +1047,7 @@ fn search_option_id(row: &Row) -> String {
         Row::UsePath(path) => ("use-path", vec![path.clone()]),
         Row::BrowsePath(path) => ("browse-path", vec![path.clone()]),
         Row::Folder(folder) => ("folder", vec![folder.clone()]),
-        Row::Recent { entry, .. } => {
-            use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-            // The same fields `same_search_choice` compares. `DefaultHasher::new` uses fixed keys, so the id is the
-            // same in every frame of this process, which is all an element id needs.
-            let mut hasher = DefaultHasher::new();
-            format!("{:?} {:?}", entry.host, setup_key(entry)).hash(&mut hasher);
-            ("recent", vec![format!("{:016x}", hasher.finish())])
-        }
+        Row::Recent { entry, .. } => ("recent", vec![recent_id(entry)]),
         Row::Github(repo) => ("github", vec![repo.owner.clone(), repo.name.clone()]),
     };
     let mut id = format!("launcher-search-option-{kind}");
@@ -1062,6 +1055,23 @@ fn search_option_id(row: &Row) -> String {
         id.push_str(&format!("-{}-{part}", part.len()));
     }
     id
+}
+
+/// The part of an element id that names `entry`'s recent setup, in the search results and in the empty field's list
+/// alike. Two launches of one setup on one host share it and another setup does not, so a press or a tooltip on a row
+/// does not pass to the setup that takes its slot (R-SAMRN, R-WHFSN). It is hexadecimal, so no setup can produce the id
+/// of something else in the list, such as `launcher-recent-heading`.
+///
+/// It names the host by its registry id, so the same setup on a machine that replaced the host has the same id. A press
+/// does not survive that change because the old history is hidden before the new one is asked for, so at least one
+/// frame is drawn without the row.
+fn recent_id(entry: &LaunchHistoryEntry) -> String {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    // The same fields `same_search_choice` compares. `DefaultHasher::new` uses fixed keys, so the id is the same in
+    // every frame of this process, which is all an element id needs.
+    let mut hasher = DefaultHasher::new();
+    format!("{:?} {:?}", entry.host, setup_key(entry)).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// Why `row` cannot apply while a new environment is chosen, or `None` when it can (R-GMYWK: folder destinations "use

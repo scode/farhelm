@@ -26,7 +26,9 @@ use crate::session_list::SessionList;
 use crate::session_list::host_rail::tests::texts_within;
 use crate::session_list::tests::{listing, preferences_state, session, within};
 use crate::session_pane::header::CaretMenu;
-use crate::test_support::{click_before_redraw, meta, search_option, withdraw_presented_choice};
+use crate::test_support::{
+    click_before_redraw, meta, recent_row, search_option, withdraw_presented_choice,
+};
 
 /// Show the temporary capsule with the launcher hidden and the fake's Resume still outstanding.
 pub(super) fn launcher_wake_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
@@ -1808,9 +1810,7 @@ fn answer_new_reads(
         .iter()
         .any(|node| node.element_id.as_deref() == Some("launcher-template-Review a PR"));
     let nodes = window.driver_nodes();
-    let recent = nodes
-        .iter()
-        .find(|node| node.element_id.as_deref() == Some("launcher-recent-0"));
+    let recent = recent_row(nodes, 0);
     // Query scenes can return here with the results pane already replacing the template list.
     let shows_templates = !matches!(
         scene,
@@ -2246,14 +2246,14 @@ fn experimental_history() -> serde_json::Value {
 /// The row the experimental scenes picture, once it is drawn. The wide pane lists the recent setup first. The narrow
 /// popover's result is known by its name, since its place follows the search order.
 fn experimental_row(nodes: &[gpui::DriverNode], narrow: bool) -> Option<&gpui::DriverNode> {
+    if !narrow {
+        return recent_row(nodes, 0);
+    }
     nodes.iter().find(|node| {
-        let id = node.element_id.as_deref().unwrap_or_default();
-        if narrow {
-            id.starts_with("launcher-search-option-")
-                && node.label.as_deref() == Some("Harness: Antigravity (Farhelm) · Experimental")
-        } else {
-            id == "launcher-recent-0"
-        }
+        node.element_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("launcher-search-option-"))
+            && node.label.as_deref() == Some("Harness: Antigravity (Farhelm) · Experimental")
     })
 }
 
@@ -2344,15 +2344,13 @@ fn show_custom_recents(
         }
     }
     let nodes = window.driver_nodes();
-    // A typed result's id names its setup, not its slot, so the narrow popup's first result is found by position.
+    // A row's id names its setup, not its slot, so the first one is found by position.
     let row = if narrow {
-        search_option(nodes, 0).and_then(|node| node.element_id.as_deref().map(str::to_owned))
+        search_option(nodes, 0)
     } else {
-        nodes
-            .iter()
-            .any(|node| node.element_id.as_deref() == Some("launcher-recent-0"))
-            .then(|| "launcher-recent-0".to_owned())
-    };
+        recent_row(nodes, 0)
+    }
+    .and_then(|node| node.element_id.as_deref().map(str::to_owned));
     if !row.is_some_and(|row| {
         texts_within(nodes, &row)
             .iter()
@@ -2369,7 +2367,10 @@ fn apply_fixture_setup(
     window: &mut Window,
     cx: &mut App,
 ) {
-    assert!(click_control(window, cx, "launcher-recent-0"));
+    let row = recent_row(window.driver_nodes(), 0)
+        .and_then(|node| node.element_id.as_deref().map(str::to_owned))
+        .expect("the fixture's recent setup is drawn");
+    assert!(click_control(window, cx, &row));
     state.after.set(Some(type_launcher_query));
 }
 
@@ -2433,14 +2434,11 @@ fn highlight_recent_flags(
     };
     for (index, policy) in ["review-only", "ask-every-time"].into_iter().enumerate() {
         let nodes = window.driver_nodes();
-        // A typed result's id names its setup, so the narrow list is read by position; the wide pane's ids are slots.
+        // A row's id names its setup in either list, so the rows are read by position.
         let row = if narrow {
             search_option(nodes, index)
         } else {
-            let id = format!("launcher-recent-{index}");
-            nodes
-                .iter()
-                .find(|node| node.element_id.as_deref() == Some(id.as_str()))
+            recent_row(nodes, index)
         };
         let Some(row) = row.filter(|node| !node.visible_bounds.is_empty()) else {
             state.after.set(Some(highlight_recent_flags));
@@ -2476,12 +2474,7 @@ fn expect_recent_flags(
     let (row, last) = if narrow {
         (search_option(nodes, 1), "--policy=ask-every-time")
     } else {
-        (
-            nodes
-                .iter()
-                .find(|node| node.element_id.as_deref() == Some("launcher-recent-0")),
-            "--policy=review-only",
-        )
+        (recent_row(nodes, 0), "--policy=review-only")
     };
     assert!(row.is_some_and(|node| node.selected == Some(true)));
     let blocks = texts_within(nodes, "launcher-recent-permission-flags");

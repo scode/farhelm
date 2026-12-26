@@ -707,6 +707,22 @@ pub(crate) fn frame(cx: &mut VisualTestContext) -> Vec<gpui::DriverNode> {
 /// slot (R-SAMRN), so a test or golden that means "the first result" asks by position here instead of spelling an id.
 /// Only the rows themselves count: their text and help carry longer ids under the same prefix but no option role.
 pub(crate) fn search_option(nodes: &[gpui::DriverNode], index: usize) -> Option<&gpui::DriverNode> {
+    list_option(nodes, "launcher-search-option-", index)
+}
+
+/// The `index`th recent setup in the launcher's side column in `nodes`, in list order. Its id names the setup, as a
+/// search result's does ([`search_option`]), so a test that means "the first recent setup" asks by position here.
+pub(crate) fn recent_row(nodes: &[gpui::DriverNode], index: usize) -> Option<&gpui::DriverNode> {
+    list_option(nodes, "launcher-recent-", index)
+}
+
+/// The `index`th list option in `nodes` whose id starts with `prefix`, leaving out the parts of a row and the section
+/// titles, which share the prefix but are no options.
+fn list_option<'a>(
+    nodes: &'a [gpui::DriverNode],
+    prefix: &str,
+    index: usize,
+) -> Option<&'a gpui::DriverNode> {
     nodes
         .iter()
         .filter(|node| {
@@ -714,7 +730,7 @@ pub(crate) fn search_option(nodes: &[gpui::DriverNode], index: usize) -> Option<
                 && node
                     .element_id
                     .as_deref()
-                    .is_some_and(|id| id.starts_with("launcher-search-option-"))
+                    .is_some_and(|id| id.starts_with(prefix))
         })
         .nth(index)
 }

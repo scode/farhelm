@@ -2213,11 +2213,9 @@ fn enter_on_a_recent_setup_that_drops_a_template_launches_nothing(cx: &mut TestA
     );
     test_support::click(cx, "launcher-search-box");
     keys(cx, "down");
-    assert!(
-        frame(cx).iter().any(
-            |node| node.element_id.as_deref() == Some("launcher-recent-0")
-                && node.selected == Some(true)
-        ),
+    assert_eq!(
+        launcher::view_tests::recent_selected(cx, 0),
+        Some(true),
         "the premise: the key is for the setup"
     );
     chord(cx);

@@ -23,8 +23,8 @@ use super::entry::{open_clone, open_new};
 use super::entry_tests::{environment_window, window_on, window_with};
 use super::environment_launch_tests::catalog;
 use super::view_tests::{
-    Field, click_in_body, draft, fixture_hosts, focused, name_of, pick_host_menu_row, read,
-    shown_refusal,
+    Field, click_in_body, click_recent, draft, fixture_hosts, focused, name_of, pick_host_menu_row,
+    read, shown_refusal,
 };
 use crate::layers;
 use crate::test_support::{self, any_open, settle};
@@ -768,8 +768,7 @@ fn refused_after(
 /// authority through Launch").
 #[gpui::test]
 fn a_recent_setups_folder_refuses_launch_on_a_retargeted_host(cx: &mut TestAppContext) {
-    let (mut helm, cx, folder) =
-        refused_after_retarget(cx, |cx| test_support::click(cx, "launcher-recent-0"));
+    let (mut helm, cx, folder) = refused_after_retarget(cx, |cx| click_recent(cx, 0));
     assert_eq!(folder, "/tmp");
     // The draft edit the host picker makes (`LaunchDraft::choose_host`), made directly.
     edit_draft(cx, |draft| draft.choose_host(1, "~".into()));
@@ -851,7 +850,7 @@ fn a_recent_folder_click_after_a_retarget_keeps_the_offering_installation(cx: &m
 #[gpui::test]
 fn a_reconnect_to_the_same_installation_keeps_the_folder(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_with_history(cx);
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     assert!(
         draft(cx).folder_install.is_some(),
         "the premise: a bound folder"

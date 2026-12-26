@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::draft::{LaunchDraft, Tab};
 use super::search_view_tests::assert_stale_choice;
 use super::view_tests::{
-    click_in_body, codex, draft, fixture_hosts, launcher_with_hosts, name_of,
-    retarget_history_host, search_focused, search_option,
+    click_in_body, click_recent, codex, draft, fixture_hosts, launcher_with_hosts, name_of,
+    recent_name, recent_row, recent_selected, retarget_history_host, search_focused, search_option,
 };
 use crate::test_support::{self, keys, settle, withdraw_presented_choice};
 
@@ -154,22 +154,13 @@ fn repeated_flag_setups(repeats: usize) -> Value {
 fn wide_recents_show_custom_flags_before_enter(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx, &custom_flag_setups());
     assert!(test_support::drawn(cx, "launcher-command-pane"));
-    assert_recent_flag_choices(cx, ["launcher-recent-0", "launcher-recent-1"]);
+    let rows = [recent_row(cx, 0), recent_row(cx, 1)];
+    assert_recent_flag_choices(cx, rows);
     assert!(name_of(cx, "launcher-recent-permission-flags").is_none());
     keys(cx, "down");
-    assert_recent_flag_detail(
-        cx,
-        "launcher-recents",
-        "launcher-recent-0",
-        "--policy=review-only",
-    );
+    assert_recent_flag_detail(cx, "launcher-recents", rows[0], "--policy=review-only");
     keys(cx, "down");
-    assert_recent_flag_detail(
-        cx,
-        "launcher-recents",
-        "launcher-recent-1",
-        "--policy=ask-every-time",
-    );
+    assert_recent_flag_detail(cx, "launcher-recents", rows[1], "--policy=ask-every-time");
     assert!(creates(&mut helm, cx).is_empty());
     keys(cx, "enter");
     let sent = creates(&mut helm, cx);
@@ -248,7 +239,7 @@ fn assert_can_page_recent_flags(cx: &mut TestAppContext, narrow: bool) {
         settle(cx);
         assert!(test_support::drawn(cx, "launcher-command-pane"));
         assert!(search_focused(cx));
-        ("launcher-recent-0", "launcher-recent-1")
+        (recent_row(cx, 0), recent_row(cx, 1))
     };
     assert_recent_flag_choices(cx, [first, second]);
     if !narrow {
@@ -460,19 +451,17 @@ fn assert_recent_wrapper_detail(
 fn wide_recents_show_long_wrapper_prefixes_before_enter(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx, &wrapper_setups());
     assert!(test_support::drawn(cx, "launcher-command-pane"));
-    for (row, word) in [
-        ("launcher-recent-0", "--net=off"),
-        ("launcher-recent-1", "--net=on"),
-    ] {
+    let rows = [recent_row(cx, 0), recent_row(cx, 1)];
+    for (row, word) in rows.into_iter().zip(["--net=off", "--net=on"]) {
         let name = name_of(cx, row).expect("both setups are offered");
         assert!(name.contains(word), "the premise: {name}");
     }
-    assert_rows_hide_network_word(cx, ["launcher-recent-0", "launcher-recent-1"]);
+    assert_rows_hide_network_word(cx, rows);
     assert!(name_of(cx, "launcher-recent-wrapper-prefix").is_none());
     keys(cx, "down");
-    assert_recent_wrapper_detail(cx, "launcher-recents", "launcher-recent-0", "--net=off");
+    assert_recent_wrapper_detail(cx, "launcher-recents", rows[0], "--net=off");
     keys(cx, "down");
-    assert_recent_wrapper_detail(cx, "launcher-recents", "launcher-recent-1", "--net=on");
+    assert_recent_wrapper_detail(cx, "launcher-recents", rows[1], "--net=on");
     assert!(creates(&mut helm, cx).is_empty());
     keys(cx, "enter");
     let sent = creates(&mut helm, cx);
@@ -531,9 +520,9 @@ fn narrowing_over_a_highlighted_recent_explains_the_lost_choice(cx: &mut TestApp
     assert!(test_support::drawn(cx, "launcher-command-pane"));
     keys(cx, "down");
     test_support::show_next_frame(cx);
-    assert!(recent_highlighted(cx, "launcher-recent-0"));
+    assert_eq!(recent_selected(cx, 0), Some(true));
     assert!(
-        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("enter-model")),
+        recent_name(cx, 0).is_some_and(|name| name.contains("enter-model")),
         "the premise: the highlighted setup saved a model the form does not have"
     );
     let before = draft(cx);
@@ -582,11 +571,11 @@ fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &two_setups());
     assert!(strip_shown(cx), "two setups match /tmp");
     assert_eq!(
-        name_of(cx, "launcher-recent-0").as_deref(),
+        recent_name(cx, 0).as_deref(),
         Some("/tmp · host1 · Codex · Model: enter-model · Effort: High · Permissions: YOLO")
     );
     assert_eq!(
-        name_of(cx, "launcher-recent-1").as_deref(),
+        recent_name(cx, 1).as_deref(),
         Some("/tmp · host1 · Claude · Model: Default · Effort: Default · Permissions: Guarded")
     );
     cx.simulate_input("claude");
@@ -598,13 +587,10 @@ fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
         "the premise: Claude is chosen"
     );
     assert!(
-        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("Claude")),
+        recent_name(cx, 0).is_some_and(|name| name.contains("Claude")),
         "Claude's setup is the row left"
     );
-    assert!(
-        name_of(cx, "launcher-recent-1").is_none(),
-        "and the only one"
-    );
+    assert!(recent_name(cx, 1).is_none(), "and the only one");
     click_in_body(cx, "launcher-folder");
     keys(cx, "backspace backspace backspace backspace");
     cx.simulate_input("/nowhere");
@@ -634,7 +620,7 @@ fn a_click_fills_and_enter_launches(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx, &two_setups());
     test_support::click(cx, "launcher-tabs-Command");
     assert_eq!(draft(cx).tab, Tab::Command, "the premise: the Command tab");
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     let filled = draft(cx);
     assert_eq!(filled.tab, Tab::Agent);
     assert_eq!(filled.agent.harness, Some(LaunchHarness::Codex));
@@ -654,10 +640,10 @@ fn a_click_fills_and_enter_launches(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-tabs-Command");
     test_support::click(cx, "launcher-search-row");
     keys(cx, "down");
-    assert!(recent_highlighted(cx, "launcher-recent-0"));
+    assert_eq!(recent_selected(cx, 0), Some(true));
     assert!(super::view_tests::search_focused(cx));
     keys(cx, "shift-enter ctrl-enter cmd-enter");
-    assert!(recent_highlighted(cx, "launcher-recent-0"));
+    assert_eq!(recent_selected(cx, 0), Some(true));
     assert_eq!(draft(cx).tab, Tab::Command, "modified Enter fills nothing");
     assert!(creates(&mut helm, cx).is_empty(), "and launches nothing");
     test_support::press(cx, "enter", true);
@@ -684,7 +670,7 @@ fn enter_on_a_withdrawn_empty_pane_recent_cannot_launch(cx: &mut TestAppContext)
     answer_history(&mut helm, cx, &two_setups());
     assert!(search_focused(cx));
     keys(cx, "down");
-    let row = "launcher-recent-0";
+    let row = recent_row(cx, 0);
     let setup = name_of(cx, row).expect("the old installation offers the setup");
     assert!(recent_highlighted(cx, row));
 
@@ -710,8 +696,9 @@ fn enter_on_a_withdrawn_empty_pane_recent_cannot_launch(cx: &mut TestAppContext)
 #[gpui::test]
 fn clicking_a_withdrawn_empty_pane_recent_warns(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx, &two_setups());
-    assert!(name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("enter-model")));
-    let at = test_support::center(cx, "launcher-recent-0");
+    assert!(recent_name(cx, 0).is_some_and(|name| name.contains("enter-model")));
+    let row = recent_row(cx, 0);
+    let at = test_support::center(cx, row);
     cx.update(|window, cx| {
         withdraw_presented_choice::<HostView>("1", cx);
         test_support::click_before_redraw(at, window, cx);
@@ -730,14 +717,15 @@ fn up_from_the_first_recent_restores_the_forms_enter(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_with_hosts(cx, draft, fixture_hosts(&[0]));
     answer_history(&mut helm, cx, &two_setups());
     keys(cx, "down");
-    assert!(recent_highlighted(cx, "launcher-recent-0"));
+    assert_eq!(recent_selected(cx, 0), Some(true));
     assert_eq!(
         name_of(cx, "launcher-recent-enter").as_deref(),
         Some("⏎"),
         "outside Replace with the cap is the bare key"
     );
     keys(cx, "up");
-    assert!(!recent_highlighted(cx, "launcher-recent-0"));
+    assert!(recent_name(cx, 0).is_some(), "the setup is still listed");
+    assert_ne!(recent_selected(cx, 0), Some(true));
     assert!(super::view_tests::search_focused(cx));
     keys(cx, "enter");
     let sent = creates(&mut helm, cx);
@@ -779,22 +767,21 @@ fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
         let (mut helm, cx) = launcher_with_hosts(cx, opened, fixture_hosts(&[0]));
         answer_history(&mut helm, cx, &answer);
         let before = draft(cx);
-        let row = test_support::frame(cx)
-            .into_iter()
-            .find(|node| node.element_id.as_deref() == Some("launcher-recent-0"))
-            .unwrap_or_else(|| panic!("{verb}: the recent row is shown"));
+        let row = recent_row(cx, 0);
         assert!(
-            !row.flags.click,
+            test_support::frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(row) && !node.flags.click),
             "{verb}: held rows cannot be taken by clicking"
         );
-        let help = recent_help(cx, "launcher-recent-0").unwrap_or_default();
+        let help = recent_help(cx, row).unwrap_or_default();
         assert!(
             help.contains(&format!(
                 "You can't change the destination during a {verb}."
             )),
             "{verb}: {help}"
         );
-        test_support::click(cx, "launcher-recent-0");
+        click_recent(cx, 0);
         test_support::click(cx, "launcher-search-row");
         // Two calls, since Enter counts only from a frame that has shown the highlight.
         keys(cx, "down");
@@ -806,7 +793,7 @@ fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
             "{verb}: Enter says why"
         );
         assert!(
-            recent_highlighted(cx, "launcher-recent-0"),
+            recent_selected(cx, 0) == Some(true),
             "{verb}: the refused row stays highlighted"
         );
         assert_eq!(
@@ -874,7 +861,7 @@ fn a_retired_container_setup_is_refused(cx: &mut TestAppContext) {
         test_support::click(cx, tab);
         let before = draft(cx);
         assert_eq!(before.tab, shown, "the premise: {tab} is open");
-        test_support::click(cx, "launcher-recent-0");
+        click_recent(cx, 0);
         assert_eq!(draft(cx), before, "{tab}: nothing changed");
         assert!(
             name_of(cx, "launcher-search-refusal")
@@ -892,12 +879,12 @@ fn a_retired_container_setup_is_refused(cx: &mut TestAppContext) {
 #[gpui::test]
 fn taking_a_usable_setup_clears_the_retired_container_refusal(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &retired_and_usable_setups());
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     assert!(
         name_of(cx, "launcher-search-refusal").is_some_and(|reason| reason.contains("Delete only"))
     );
-    assert!(name_of(cx, "launcher-recent-1").is_some_and(|label| label.contains("Claude")));
-    test_support::click(cx, "launcher-recent-1");
+    assert!(recent_name(cx, 1).is_some_and(|label| label.contains("Claude")));
+    click_recent(cx, 1);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
     assert_eq!(name_of(cx, "launcher-search-refusal"), None);
 }
@@ -910,7 +897,10 @@ fn taking_a_usable_setup_clears_the_retired_container_refusal(cx: &mut TestAppCo
 fn a_row_names_its_agent_and_only_explicit_choices(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &two_setups());
     let nodes = test_support::frame(cx);
-    let words = |id| {
+    let words = |index| {
+        let id = test_support::recent_row(&nodes, index)
+            .and_then(|row| row.element_id.as_deref())
+            .expect("both setups are listed");
         crate::session_list::host_rail::tests::within(&nodes, id)
             .iter()
             .flat_map(|node| node.texts.iter())
@@ -918,15 +908,15 @@ fn a_row_names_its_agent_and_only_explicit_choices(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let first = words("launcher-recent-0");
+    let first = words(0);
     assert!(first.contains("Codex") && first.contains("YOLO"), "{first}");
     assert!(first.contains("enter-model"), "{first}");
-    let full = name_of(cx, "launcher-recent-0").unwrap();
+    let full = recent_name(cx, 0).unwrap();
     assert!(
         full.contains("Effort: High"),
         "the truncated choice remains accessible: {full}"
     );
-    let second = words("launcher-recent-1");
+    let second = words(1);
     assert!(
         second.contains("Claude") && second.contains("Defaults"),
         "{second}"
@@ -950,7 +940,7 @@ fn a_remembered_permission_does_not_narrow_the_rows(cx: &mut TestAppContext) {
         "the premise: the remembered permission is the draft's"
     );
     assert!(
-        name_of(cx, "launcher-recent-1").is_some_and(|name| name.contains("Claude")),
+        recent_name(cx, 1).is_some_and(|name| name.contains("Claude")),
         "Claude's Guarded setup still shows"
     );
 }
@@ -965,7 +955,7 @@ fn a_checkout_setup_chooses_its_repository(cx: &mut TestAppContext) {
     );
     checkout["github_repo"] = json!({ "owner": "acme", "name": "bar" });
     let (_helm, cx) = new_in_tmp(cx, &history(vec![checkout]));
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     let repo = draft(cx).checkout.and_then(|checkout| checkout.repo);
     assert_eq!(
         repo.map(|repo| (repo.owner, repo.name)),
@@ -987,11 +977,11 @@ fn focus_follows_the_setup_when_the_rows_change(cx: &mut TestAppContext) {
     ]);
     let (mut helm, cx) = new_in_tmp(cx, &answer);
     assert!(
-        name_of(cx, "launcher-recent-1").is_some_and(|name| name.starts_with("/tmp · ")),
+        recent_name(cx, 1).is_some_and(|name| name.starts_with("/tmp · ")),
         "the premise: the Codex folder setup is the second row"
     );
     keys(cx, "down down");
-    assert!(recent_highlighted(cx, "launcher-recent-1"));
+    assert_eq!(recent_selected(cx, 1), Some(true));
     cx.update(|_, cx| {
         let launcher = crate::layers::last_opened::<super::view::Launcher>(cx).unwrap();
         launcher.update(cx, |launcher, cx| {
@@ -1003,11 +993,11 @@ fn focus_follows_the_setup_when_the_rows_change(cx: &mut TestAppContext) {
     });
     settle(cx);
     assert!(
-        name_of(cx, "launcher-recent-1").is_some_and(|name| name.starts_with("gh:acme/bar")),
+        recent_name(cx, 1).is_some_and(|name| name.starts_with("gh:acme/bar")),
         "the premise: the checkout setup now sits in the second place"
     );
     assert!(
-        recent_highlighted(cx, "launcher-recent-0"),
+        recent_selected(cx, 0) == Some(true),
         "the highlight moved with the setup"
     );
     keys(cx, "enter");
@@ -1037,7 +1027,7 @@ fn hidden_model_setup() -> serde_json::Value {
 #[gpui::test]
 fn a_row_names_a_custom_model_escaped(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &hidden_model_setup());
-    let name = name_of(cx, "launcher-recent-0").unwrap_or_default();
+    let name = recent_name(cx, 0).unwrap_or_default();
     assert!(name.contains("Model: m<U+202E>x"), "{name}");
     assert!(!name.contains('\u{202e}'), "{name}");
 }
@@ -1076,7 +1066,8 @@ fn recent_custom_agent_uses_its_current_name_in_both_layouts(cx: &mut TestAppCon
         );
         assert!(name_of(cx, row).is_some_and(|name| name.contains("Acme Code (acme-code)")));
     };
-    paints_name(cx, "launcher-recent-0");
+    let row = recent_row(cx, 0);
+    paints_name(cx, row);
     super::search_view_tests::type_in(cx, "recent:acme-code");
     let row = search_option(cx, 0);
     paints_name(cx, row);
@@ -1165,12 +1156,9 @@ fn recent_custom_agents_sharing_a_name_paint_their_ids_in_both_layouts(cx: &mut 
                 .find_map(|node| {
                     let id = node.element_id.as_deref()?;
                     let label = node.label.as_deref()?;
-                    let index = id.strip_prefix(prefix)?;
-                    // The wide column numbers its rows (other elements share the prefix), while typed results are keyed
-                    // by their choice, so a typed result is recognized as a list option instead.
-                    let is_row = index.chars().all(|c| c.is_ascii_digit())
-                        || node.role == Some(gpui::Role::ListBoxOption);
-                    (is_row
+                    // Other elements share the prefix, so the option role tells a row from its parts and the title.
+                    (id.starts_with(prefix)
+                        && node.role == Some(gpui::Role::ListBoxOption)
                         && label.contains(finds)
                         && (finds != "old-acme" || !label.contains("(acme-live)")))
                     .then(|| id.to_owned())
@@ -1210,7 +1198,7 @@ fn recent_custom_agents_sharing_a_name_paint_their_ids_in_both_layouts(cx: &mut 
 #[gpui::test]
 fn a_recent_model_fills_escaped_and_launches_verbatim(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx, &hidden_model_setup());
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     assert_eq!(super::view_tests::model_text(cx), "m<U+202E>x");
     assert!(
         creates(&mut helm, cx).is_empty(),
@@ -1228,16 +1216,17 @@ fn a_recent_model_fills_escaped_and_launches_verbatim(cx: &mut TestAppContext) {
 }
 
 /// The id of the first row a fresh frame draws under `prefix` whose accessible name contains `words`. Only the row
-/// itself matches, by its option role, not ids its parts derive from it (`launcher-recent-0-...`): a search result's id
-/// names its choice rather than an index (R-SAMRN), so the id's tail cannot tell a row from its parts.
-fn row_naming(cx: &mut VisualTestContext, prefix: &str, words: &str) -> Option<String> {
+/// itself matches, by its option role, not ids its parts derive from it (`launcher-recent-<setup>-...`): both lists'
+/// ids name the choice rather than an index (R-SAMRN), so the id's tail cannot tell a row from its parts. The id is
+/// leaked because the pointer helpers take `&'static str`.
+fn row_naming(cx: &mut VisualTestContext, prefix: &str, words: &str) -> Option<&'static str> {
     test_support::frame(cx).into_iter().find_map(|node| {
         let id = node.element_id?;
         let label = node.label?;
         (id.starts_with(prefix)
             && node.role == Some(gpui::Role::ListBoxOption)
             && label.contains(words))
-        .then(|| id.to_string())
+        .then(|| &*id.to_string().leak())
     })
 }
 
@@ -1275,22 +1264,17 @@ fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAp
     let acp = row_naming(cx, "launcher-recent-", marked)
         .expect("the ACP setup is named with its badge's word");
     assert!(
-        super::view_tests::shows_badge(cx, &acp),
+        super::view_tests::shows_badge(cx, acp),
         "the ACP setup paints its badge: {:?}",
-        super::view_tests::painted_under(cx, &acp)
+        super::view_tests::painted_under(cx, acp)
     );
     let codex_row = row_naming(cx, "launcher-recent-", "Codex").expect("the Codex setup is listed");
     assert!(
-        !super::view_tests::painted_under(cx, &codex_row)
+        !super::view_tests::painted_under(cx, codex_row)
             .iter()
             .any(|text| text.contains("Experimental")),
         "the Codex setup paints no badge"
     );
-    // The hover helper takes a static id, and the start column lists only these two setups.
-    let acp = ["launcher-recent-0", "launcher-recent-1"]
-        .into_iter()
-        .find(|id| *id == acp)
-        .expect("one of the two setups");
     let help = recent_help(cx, acp);
     assert!(
         help.as_deref().is_some_and(
@@ -1313,17 +1297,17 @@ fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAp
     let result = row_naming(cx, "launcher-search-option-", marked)
         .expect("the narrow result is named with the badge's word");
     assert!(
-        super::view_tests::shows_badge(cx, &result),
+        super::view_tests::shows_badge(cx, result),
         "the narrow result paints its badge: {:?}",
-        super::view_tests::painted_under(cx, &result)
+        super::view_tests::painted_under(cx, result)
     );
     let deep = row_naming(cx, "launcher-search-option-", "recorded-sessions")
         .expect("the deep folder's setup is listed");
     assert!(
-        super::view_tests::shows_badge(cx, &deep)
-            && super::view_tests::paints_words_whole(cx, &deep, "Antigravity (Farhelm)"),
+        super::view_tests::shows_badge(cx, deep)
+            && super::view_tests::paints_words_whole(cx, deep, "Antigravity (Farhelm)"),
         "the deep folder's result paints its badge and the agent's name whole: {:?}",
-        super::view_tests::painted_under(cx, &deep)
+        super::view_tests::painted_under(cx, deep)
     );
 }
 
@@ -1359,11 +1343,11 @@ fn an_experimental_recent_setups_folder_has_its_own_line_when_narrow(cx: &mut Te
         let row = row_naming(cx, "launcher-search-option-", folder)
             .unwrap_or_else(|| panic!("the setup in {folder} is listed"));
         assert!(
-            super::view_tests::shows_badge(cx, &row)
-                && super::view_tests::paints_words_whole(cx, &row, "Antigravity (Farhelm)")
-                && super::view_tests::paints_words_whole(cx, &row, folder),
+            super::view_tests::shows_badge(cx, row)
+                && super::view_tests::paints_words_whole(cx, row, "Antigravity (Farhelm)")
+                && super::view_tests::paints_words_whole(cx, row, folder),
             "the setup in {folder} paints its badge, the agent's name and the whole folder: {:?}",
-            super::view_tests::painted_under(cx, &row)
+            super::view_tests::painted_under(cx, row)
         );
     }
 }

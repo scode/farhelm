@@ -2918,6 +2918,9 @@ retired: R-0TFT7
   message in both cases, would have needed custom mouse tracking; the silent drop matches the empty field's templates.
   Until then a row's identity was its position, so the release clicked whatever slid into that slot; source:
   maintainer's planning answers of 2026-12-13 for the `experimental-agent-labels` plan
+- 2026-12-24 (R-WHFSN): the maintainer extended the silent drop of a press whose row is removed and redrawn before the
+  release to the empty field's recent setups, whose rows were still named by position; source: triage outcome
+  `trailing-launcher-start-recents-slot-keyed.md`, plan `launcher-lists-stay-steady`
 - 2026-12-13 (R-14Z7Z): the maintainer approved, word for word, limiting the tunnel notice's open failures to tunnel
   opens started from the desktop app (a terminal or a directly integrated agent's transcript), and saying that an
   approval card's Tunnel and open reports a failure after approval to the requesting `farhelm agent open-url` caller
