@@ -84335,3 +84335,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   changing their specified lifetimes. No detection, new warnings, blocking or code changes.
 - Execution: Implemented in `qolunxyykoyxuvyqynpszpqzrtxutruq` on `plan/checkout-lifetime/01-outcome`
   [#6908](https://github.com/scode/farhelm/pull/6908/changes).
+
+## restart-drops-last-printed-screen.md
+
+- Outcome: `discard`
+- Assessment: The Restart test in `crates/farhelm/tests/e2e/host_relaunches.rs` uses a stand-in agent that prints 60
+  lines. It checks that lines 1 and 20 survive and that line 60 is absent from both the new screen and its history. This
+  establishes what Farhelm copies. It does not show that a real agent fails to redisplay its conversation.
+- Decision: On 2026-12-26 the maintainer discarded only the Restart finding. An agent resuming a conversation is
+  responsible for showing it again, regardless of which terminal mode it uses. Farhelm need not compensate for an agent
+  failing to do so. A transient diagnostic might disappear, but no practical problem from that was demonstrated.
+- Completion criteria: Remove this finding and its index entry during execution. Leave Restart and its specification
+  unchanged. The two resize findings remain separate.
+- Execution: change `ntppuqnulpxmqywwsvxknxkxvnktvzwn`, bookmark `plan/close-restart-screen/01-outcome`.
+  [#6909](https://github.com/scode/farhelm/pull/6909/changes)
