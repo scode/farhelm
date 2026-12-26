@@ -137,7 +137,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   R-HG9BC) and reaches userspace peers via `tailscale nc` (falling back to
   `~/Applications/Tailscale.app/Contents/MacOS/Tailscale` then `/Applications/Tailscale.app/Contents/MacOS/Tailscale` on
   macOS and unconditionally setting `TAILSCALE_BE_CLI=1` on every Tailscale child), and OpenSSH verifies the host key
-  against a private known-hosts snapshot under the helm's state directory.
+  against a private known-hosts snapshot under the helm's state directory. A `Match host` block that names the host
+  doesn't apply then (accepted, in detail).
 - R-B9B3D: A missing Tailscale peer or advertised key stops the connection or provisioning attempt before SSH runs.
 
 **Podman and nested environments**
@@ -462,10 +463,15 @@ and the sessions connection that ends a setup or Update, still prepare their own
 a non-empty absolute path) and then `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, matching Apple's standard
 user-before-local Applications domain precedence. OpenSSH receives the resolved address and verifies the host key
 against an immutable, private known-hosts snapshot under the helm's state directory. OpenSSH still reads its config for
-credentials and ports. In Tailscale's userspace networking mode, OpenSSH reaches the peer through `tailscale nc`. Every
-Tailscale child invocation (`status --json` and `nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether
-the executable came from `PATH` or the macOS app-bundle fallback and independent of login-shell `PATH` discovery, so a
-unified macOS `Tailscale.app` binary runs in CLI mode without a wrapper or terminal variables.
+credentials and ports, with an accepted limit: Farhelm passes the peer's address as `HostName`, and OpenSSH compares
+`Match host` with that address. A `Match host` block written for the host's name then doesn't apply, so sign-in can fail
+or use the wrong user name, port or key. `Host` and `Match originalhost` blocks compare the name as entered and still
+apply. In Tailscale's userspace networking mode, OpenSSH reaches the peer through `tailscale nc`. Every Tailscale child
+invocation (`status --json` and `nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether the executable
+came from `PATH` or the macOS app-bundle fallback and independent of login-shell `PATH` discovery, so a unified macOS
+`Tailscale.app` binary runs in CLI mode without a wrapper or terminal variables.
+
+Why that limit is accepted: such blocks are uncommon, and writing the block as `Host` or `Match originalhost` avoids it.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
 test:/crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,
