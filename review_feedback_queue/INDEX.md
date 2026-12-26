@@ -254,10 +254,6 @@ consequences.
   (`farhelm-grid-model/src/links.rs`, `paths.rs`) don't know typographic quotes or the ellipsis character, so one
   directly after an address or path breaks the link.
 
-- [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
-  (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
-  code between them as Markdown (`R-Z6HX9`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that there was a problem restarting it (`launcher/launch.rs`) when the host link drops after the
   restart was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
