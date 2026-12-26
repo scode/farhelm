@@ -201,7 +201,7 @@ pub(super) fn answered(request: &QuestionRequest, content: &[QuestionAnswer]) ->
     }
 }
 
-/// Session metadata advertising a mode, a model and an effort choice, and a command.
+/// Session metadata with a context reading alongside the choices and command an older viewer still needs.
 fn meta() -> SessionMeta {
     SessionMeta {
         modes: vec![ModeInfo {
@@ -237,6 +237,7 @@ fn meta() -> SessionMeta {
             description: None,
         }],
         mid_turn_prompts: true,
+        context: ContextUsage::new(42, 100),
     }
 }
 
@@ -836,6 +837,68 @@ fn the_mid_turn_flag_is_pinned_and_absent_when_clear() {
     );
     let older: SessionMeta = serde_json::from_str(r#"{"current_mode":"auto"}"#).unwrap();
     assert!(!older.mid_turn_prompts);
+}
+
+/// Builds sharing a protocol version may disagree about whether context exists. A viewer that predates
+/// the field must still see the advertised command, and its peer must treat omission as unknown usage.
+#[test]
+fn context_is_additive_in_snapshots_and_live_metadata() {
+    // The part of a same-version viewer's metadata decoder that reads the command menu.
+    #[derive(Deserialize)]
+    struct EarlierMeta {
+        commands: Vec<CommandInfo>,
+    }
+
+    for (message, path) in [
+        (snapshot(), "/meta"),
+        (DirectAgentOutput::SessionMetaUpdated(meta()), ""),
+    ] {
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&message.encode().unwrap()).unwrap();
+        let metadata = wire.pointer_mut(path).unwrap();
+        assert_eq!(
+            metadata["context"],
+            serde_json::json!({"used":42,"size":100})
+        );
+        let earlier: EarlierMeta = serde_json::from_value(metadata.clone()).unwrap();
+        assert_eq!(earlier.commands, meta().commands);
+
+        metadata.as_object_mut().unwrap().remove("context");
+        let decoded = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        let current = match &decoded {
+            DirectAgentOutput::Snapshot(snapshot) => &snapshot.meta,
+            DirectAgentOutput::SessionMetaUpdated(meta) => meta,
+            _ => unreachable!(),
+        };
+        assert_eq!(current.context, None);
+        assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+    }
+}
+
+/// A viewer can compute a percentage as soon as either message arrives. Refuse impossible readings at
+/// the stream boundary, but preserve exact counts even for a full window at the limit of u64.
+#[test]
+fn context_is_checked_on_both_metadata_paths() {
+    for (message, path) in [
+        (snapshot(), "/meta/context"),
+        (DirectAgentOutput::SessionMetaUpdated(meta()), "/context"),
+    ] {
+        let mut wire = serde_json::to_value(message).unwrap();
+        for (used, size, valid) in [
+            (0, 1, true),
+            (u64::MAX, u64::MAX, true),
+            (0, 0, false),
+            (2, 1, false),
+        ] {
+            *wire.pointer_mut(path).unwrap() = serde_json::json!({"used":used,"size":size});
+            let result = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap());
+            if valid {
+                assert_eq!(serde_json::to_value(result.unwrap()).unwrap(), wire);
+            } else {
+                assert!(result.is_err(), "{path}: {used} of {size}");
+            }
+        }
+    }
 }
 
 /// Why: R-MG4R6. A Restart's separator is the one mark of where the current run's transcript starts, and checkpoints

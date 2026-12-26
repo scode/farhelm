@@ -307,6 +307,43 @@ fn a_stop_of_a_request_does_nothing_while_a_turn_is_open() {
 
 // ---- Setting changes --------------------------------------------------------------
 
+/// Why: the agent may have switched models although it never answered.
+/// The late answer is ignored, so nothing else would replace a reading of
+/// the old model's window until the agent reports usage again.
+///
+/// Spec: giving up on a model change clears the context reading for the
+/// viewers. Giving up on an effort or a mode change keeps it, since
+/// neither has a window of its own.
+#[test]
+fn giving_up_on_a_model_change_forgets_the_context_reading() {
+    for (change, kept) in [
+        (set_model("pro"), false),
+        (
+            DirectAgentInput::SetConfigOption {
+                option_id: "thinking".into(),
+                value: "low".into(),
+            },
+            true,
+        ),
+        (set_mode("auto"), true),
+    ] {
+        let mut agent = idle(plan());
+        agent.update(json!({"sessionUpdate": "usage_update", "used": 1, "size": 10}));
+        let reading = ContextUsage::new(1, 10);
+        assert_eq!(agent.driver.view().meta.context, reading, "premise");
+        agent.input(change.clone()).expect("a setting change");
+        let id = pending_id(&agent, PendingKind::Settings);
+        agent.events.clear();
+        agent.input(stop_pending(id)).expect("stop");
+        let meta = agent.driver.view().meta;
+        assert_eq!(meta.context, reading.filter(|_| kept), "{change:?}");
+        let published = agent
+            .events
+            .contains(&DirectAgentOutput::SessionMetaUpdated(meta));
+        assert_eq!(published, !kept, "{change:?}: {:?}", agent.events);
+    }
+}
+
 /// Why: a change the agent never answers refuses every `/clear` for the
 /// rest of the run (R-2G0T3). Until now only lost output or a Restart
 /// ended that. The user has to be able to, and to be told that the agent

@@ -89,10 +89,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
   line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
   idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt
-  strip fits its pane by moving labels above values, then cutting values (detail). Shrink permission details before
-  scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval
-  times, use one shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after
-  a waiting request, on the activity line and above the draft.
+  strip fits its pane by moving labels above values, then cutting values (detail). Fit context only in spare rule space,
+  dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep
+  the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at
+  a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the
+  activity line and above the draft.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -734,6 +735,12 @@ values. The editor's and the form's height budgets count the strip as it is draw
 padding goes before a line of the draft or an answer does, and values under their labels, with the far end beside them,
 take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the strip's
 height.
+
+Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right, one cell clear of
+the far end. Measure `Context 100%` at the strip's value size, including gaps and the eight segments (5 by 9 px with 2
+px between at reference size, then one cell before the text). Drop the segments first and the whole reading next. Never
+cut a number, reflow the strip or change its height for context. Keep the exact counts accessible even when the reading
+doesn't fit.
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.

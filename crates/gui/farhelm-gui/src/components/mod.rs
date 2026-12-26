@@ -130,6 +130,7 @@ pub use transition::{ENTRANCE, entrance};
 pub use transition::{outline_fade, slide_down};
 pub(crate) use warn_badge::warn_badge;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -204,6 +205,37 @@ pub(crate) fn capitalize_validation(mut reason: String) -> String {
 pub struct HoverHelp {
     help: Help,
     placement: HelpPlacement,
+    clearance: Option<Rc<HelpClearance>>,
+}
+
+/// One area ordinary pointer help should leave uncovered in this frame. Draw the control with help first, so
+/// only a waiting or showing tooltip pays for the extra tracker (R-V54WN). The protected area must prepaint
+/// before the control, whose tracker reads these bounds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct HelpClearance {
+    tracking: Cell<bool>,
+    bounds: Cell<Option<gpui::Bounds<Pixels>>>,
+}
+
+impl HelpClearance {
+    /// An absolute child of the protected area, so measuring the area costs it no space.
+    pub(crate) fn track(self: &Rc<Self>) -> Option<impl gpui::IntoElement + use<>> {
+        self.tracking.get().then(|| {
+            let area = self.clone();
+            gpui::canvas(
+                move |bounds, _, _| area.bounds.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        })
+    }
+
+    pub(crate) fn bounds(&self) -> Option<gpui::Bounds<Pixels>> {
+        self.bounds.get()
+    }
 }
 
 impl HoverHelp {
@@ -212,12 +244,19 @@ impl HoverHelp {
         HoverHelp {
             help,
             placement: HelpPlacement::Ordinary,
+            clearance: None,
         }
     }
 
     /// Help shown as a tooltip, in the app's own words.
     pub fn tooltip(text: impl Into<SharedString>) -> Self {
         HoverHelp::of(Help::Line(Line::App(text.into())))
+    }
+
+    /// Withhold the card only in frames in which ordinary placement would obscure this area.
+    pub(crate) fn avoiding(mut self, area: Option<Rc<HelpClearance>>) -> Self {
+        self.clearance = area;
+        self
     }
 
     /// Help that names host values: `sentence` mixes the app's words with them, and the tooltip draws it as a
@@ -380,6 +419,23 @@ impl HoverHelp {
     }
 }
 
+/// The same key must find the owner when the control disappears as when it drew its help.
+fn hover_owner(id: &str, window: &mut Window, cx: &mut App) -> gpui::Entity<TooltipOwner> {
+    TooltipOwner::for_control(
+        ElementId::Name(format!("{id}-tooltip-owner").into()),
+        window,
+        cx,
+    )
+}
+
+/// On the first frame without a control, keep its old help off a surface that might replace it.
+/// Looking up the owner keeps it alive for this frame, so end the hover explicitly.
+pub(crate) fn withdraw_hover_help(id: &str, window: &mut Window, cx: &mut App) {
+    let owner = hover_owner(id, window, cx);
+    owner.read(cx).hide_target();
+    layers::hover_ended(&owner, window, cx);
+}
+
 /// Give `element`, the control drawn under `id`, its hover help: the tooltip the layer manager shows while the pointer
 /// is over it, owned by this control so it closes when the control is gone, and the help as the control's accessible
 /// description where the element can carry one ([`HoverHelp::description`]: for help naming a host value, the
@@ -438,20 +494,20 @@ pub(crate) fn with_hover_help<'a, E: StatefulInteractiveElement + ParentElement>
     window: &mut Window,
     cx: &mut App,
 ) -> E {
-    let owner = TooltipOwner::for_control(
-        ElementId::Name(format!("{id}-tooltip-owner").into()),
-        window,
-        cx,
-    );
+    let owner = hover_owner(id, window, cx);
     let help = help.into();
     let element = match help {
         Some(help) if describe => element.aria_description(help.description()),
         _ => element,
     };
+    let clearance = help.and_then(|help| help.clearance.clone());
     let help = help.map(|help| Hint::placed(help.help.clone(), help.placement));
     // The bounds tracker only while this control's help waits or shows, so an idle frame draws nothing for it.
     let element = if layers::help_drawn(&owner, help.as_ref(), window, cx) {
-        element.child(owner.read(cx).track())
+        if let Some(area) = &clearance {
+            area.tracking.set(true);
+        }
+        element.child(owner.read(cx).track_avoiding(clearance))
     } else {
         element
     };

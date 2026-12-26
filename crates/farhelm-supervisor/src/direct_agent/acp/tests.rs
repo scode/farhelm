@@ -1234,8 +1234,8 @@ fn an_agent_that_cannot_continue_a_conversation_reports_none_for_capture() {
 /// replaces the plan; commands and mode updates update the session meta;
 /// an unknown update kind is one info notice, shown once, whose text is
 /// `unhandled <kind>` with no mark of its own (the viewer draws the notice
-/// mark). Neither `usage_update` nor `session_info_update` adds an event
-/// or takes a slot in the bounded record of unhandled kinds.
+/// mark). Usage replaces metadata, session info adds nothing, and neither
+/// takes a slot in the bounded record of unhandled kinds.
 #[test]
 fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     let mut agent = Agent::new(plan());
@@ -1276,11 +1276,11 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
         "title": "Edit a.rs",
         "updatedAt": "2026-12-21T12:00:00Z"
     }));
+    let meta = agent.driver.view().meta;
+    assert_eq!(meta.context, ContextUsage::new(1200, 200000));
     assert_eq!(
-        agent.events.len(),
-        before_routine_updates,
-        "routine updates added events to the stream: {:?}",
-        &agent.events[before_routine_updates..]
+        &agent.events[before_routine_updates..],
+        &[DirectAgentOutput::SessionMetaUpdated(meta)]
     );
 
     assert_eq!(
@@ -1349,6 +1349,175 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
         vec!["brand_new_thing".to_string()],
         "only the unknown kind is remembered, once"
     );
+}
+
+/// A window is a snapshot, so either count can decrease. A partial or
+/// unrelated sample must never supply half of the next reading.
+#[test]
+fn context_replaces_the_pair_only_for_valid_changes_in_this_conversation() {
+    let mut agent = idle(plan());
+    let sent = agent.sent.len();
+    for (used, size) in [(u64::MAX, u64::MAX), (24, 100), (24, 200), (0, 200)] {
+        agent.events.clear();
+        let sample = json!({"sessionUpdate":"usage_update","used":used,"size":size});
+        agent.update(sample.clone());
+        agent.update(sample);
+        let meta = agent.driver.view().meta;
+        assert_eq!(meta.context, Some(ContextUsage { used, size }));
+        assert_eq!(agent.events, [DirectAgentOutput::SessionMetaUpdated(meta)]);
+    }
+    agent.events.clear();
+    let view = agent.driver.view();
+    for bad in [json!(-1), json!(0.5), json!("5"), json!(true), Value::Null] {
+        agent.update(json!({"sessionUpdate":"usage_update","used":bad,"size":10}));
+        agent.update(json!({"sessionUpdate":"usage_update","used":0,"size":bad}));
+    }
+    for mut update in [
+        json!({"used":1}),
+        json!({"size":10}),
+        json!({"used":0,"size":0}),
+        json!({"used":11,"size":10}),
+        json!({"_meta":{"used":1,"size":10}}),
+    ] {
+        update["sessionUpdate"] = json!("usage_update");
+        agent.update(update);
+    }
+    let sample = json!({"sessionUpdate":"usage_update","used":1,"size":10});
+    for id in [json!("s2"), json!("s1 "), json!(1), Value::Null] {
+        agent.line(json!({"jsonrpc":"2.0","method":"session/update",
+            "params":{"sessionId":id,"update":sample}}));
+    }
+    agent.line(json!({"jsonrpc":"2.0","method":"session/update","params":{"update":sample}}));
+    assert_eq!(agent.driver.view(), view);
+    assert_eq!(agent.sent.len(), sent);
+    assert!(agent.events.is_empty());
+}
+
+/// Restart replays history under the very same conversation ID. Only
+/// the ready agent can tell us how much of it is in the window now.
+#[test]
+fn context_waits_for_live_usage_after_load_and_configuration() {
+    let mut agent = Agent::new(LaunchPlan {
+        model: Some("pro".into()),
+        ..continuing(true)
+    });
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({"agentCapabilities":{"loadSession":true}}),
+    );
+    agent.expect_request("session/load");
+    let report = update_in(
+        "c-42",
+        json!({"sessionUpdate":"usage_update","used":1,"size":10}),
+    );
+    agent.line(report.clone());
+    agent.answer("session/load", json!({"configOptions":config()}));
+    agent.expect_request("session/set_config_option");
+    agent.line(report.clone());
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    assert!(agent.driver.view().meta.context.is_none());
+    assert!(!agent.events.iter().any(|event|
+        matches!(event, DirectAgentOutput::SessionMetaUpdated(meta) if meta.context.is_some())));
+    agent.line(report);
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+}
+
+/// The model the agent reports determines the reading's lifetime.
+/// Changing effort or a label keeps it, as does refusing a switch.
+/// Both a full report and a bare success can confirm a new model.
+#[test]
+fn context_follows_the_active_model_across_updates_and_replies() {
+    let mut agent = idle(plan());
+    let sample = json!({"sessionUpdate":"usage_update","used":1,"size":10});
+    agent.update(sample.clone());
+    let mut options = config_at("flash", "high");
+    options[0]["name"] = json!("Renamed");
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":options}));
+    switch(&mut agent, "model", "pro");
+    agent.fail("session/set_config_option", "unavailable");
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+    switch(&mut agent, "model", "pro");
+    agent.answer("session/set_config_option", json!({}));
+    assert!(agent.driver.view().meta.context.is_none());
+    agent.update(sample.clone());
+    switch(&mut agent, "thinking", "low");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":config_at("pro","low")}),
+    );
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":config()}));
+    assert!(agent.driver.view().meta.context.is_none());
+    agent.update(sample.clone());
+    switch(&mut agent, "model", "pro");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":config_at("pro","low")}),
+    );
+    assert!(
+        matches!(agent.events.last(), Some(DirectAgentOutput::SessionMetaUpdated(meta)) if meta.context.is_none())
+    );
+
+    // A switch can still take effect after the agent withdrew its
+    // menu. A reading taken in between belongs to the earlier model.
+    switch(&mut agent, "model", "flash");
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[]}));
+    agent.update(sample);
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+    agent.answer("session/set_config_option", json!({}));
+    assert!(agent.driver.view().meta.context.is_none());
+}
+
+/// Losing output can hide a switch even while idle. Otherwise the last
+/// window survives turns and failed clears until the new conversation opens.
+#[test]
+fn context_survives_turns_and_failed_clears_but_not_a_gap_or_switch() {
+    let mut agent = idle(plan());
+    let sample = json!({"sessionUpdate":"usage_update","used":1,"size":10});
+    agent.update(sample.clone());
+    agent.input(prompt("work")).unwrap();
+    assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+    agent.answer("session/prompt", json!({"stopReason":"end_turn"}));
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    agent.fail("session/new", "busy");
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+    agent.events.clear();
+    agent.gap();
+    assert!(agent.driver.view().meta.context.is_none());
+    assert!(
+        agent
+            .events
+            .contains(&DirectAgentOutput::SessionMetaUpdated(
+                agent.driver.view().meta
+            ))
+    );
+    agent.update(sample.clone());
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    assert_eq!(agent.driver.view().meta.context, ContextUsage::new(1, 10));
+    agent.answer(
+        "session/new",
+        json!({"sessionId":"s2","configOptions":config()}),
+    );
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+    agent.update(sample);
+    assert!(agent.driver.view().meta.context.is_none());
+}
+
+/// Optional display data in a checkpoint cannot cost the resumed
+/// conversation its settings or change how prompts are delivered.
+#[test]
+fn invalid_saved_context_leaves_the_rest_of_metadata_alone() {
+    let agent = idle(plan());
+    let mut saved = agent.driver.save();
+    for pair in [json!({"size":10}), json!({"used":11,"size":10})] {
+        saved["meta"]["context"] = pair;
+        let restored =
+            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
+                .unwrap();
+        assert_eq!(restored.view().meta, agent.driver.view().meta);
+    }
 }
 
 /// Why: a viewer takes a `UserPrompt` as the relay of a prompt it sent and

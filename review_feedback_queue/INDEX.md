@@ -2559,9 +2559,6 @@ consequences.
   misses some of the agent's output, a command that is still running is shown as `cancelled`, and following the advice
   beside it, to cancel a stuck turn, would really end the command.
 
-- [`context-usage-never-shown.md`](context-usage-never-shown.md) — Antigravity reports its context usage throughout a
-  turn, but Farhelm discards it, so a user in a long conversation gets no hint that it is time to start a fresh one.
-
 - [`interrupted-checkout-error-gives-no-remedy.md`](interrupted-checkout-error-gives-no-remedy.md) — After Ctrl+C or a
   reboot during a new checkout's setup, the session says 'clone and post-clone hook will not be repeated automatically'
   (`service/status.rs:833`) in internal words, with no next step and no mention that the folder may be incomplete.

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingKind,
+    ContextUsage, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingKind,
     PermissionOutcome, RESTART_SEPARATOR,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
@@ -3380,7 +3380,13 @@ fn adoption_info(end: u64, child_exit: Option<ChildExit>) -> Info {
 /// Rebuild from just what the host would store, without carrying over
 /// the old core's transient knowledge of input or checkpoint acceptance.
 fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
-    let restored = checkpoint::decode(&checkpoint::encode(body)).expect("decodes");
+    from_checkpoint_blob(&checkpoint::encode(body), offset)
+}
+
+/// Read the bytes a host returns, including the initial checkpoint when
+/// no supervisor has taken over yet.
+fn from_checkpoint_blob(blob: &[u8], offset: u64) -> Core {
+    let restored = checkpoint::decode(blob).expect("decodes");
     let (driver, protocol) = crate::direct_agent::restore_driver(
         AgentKind::AntigravityAcp,
         &restored.protocol,
@@ -3569,6 +3575,20 @@ fn only_what_the_agent_does_dates_its_activity() {
             false,
         ),
         ("usage at rest", Start::Idle, usage, false, false),
+        (
+            "usage during a turn",
+            Start::Turn,
+            usage_line(42),
+            true,
+            false,
+        ),
+        (
+            "usage while waiting",
+            Start::TurnWithQuestion,
+            usage_line(42),
+            false,
+            false,
+        ),
         (
             "the reply to a changed model",
             Start::AskedForModelB,
@@ -4013,6 +4033,124 @@ fn queue_behind_question(core: &mut Core) {
     assert_eq!(listed(core), SessionStatus::Waiting);
     assert_eq!(snapshot_queue(core), ["held"]);
     assert!(core.status().turn.is_some());
+}
+
+/// One reading for the conversation opened by `idle_with_history`.
+fn usage_line(used: u64) -> Vec<u8> {
+    agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "usage_update", "used": used, "size": 100
+        }}
+    }))
+}
+
+/// A viewer can answer a request from the snapshot alone. Context arriving
+/// during that wait must change only the reading, both for a viewer already
+/// attached and for one attaching after the update.
+#[test]
+fn context_reaches_viewers_without_disturbing_a_wait() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let status = core.status();
+    let handle = serving(core);
+    let (snapshot, mut live, _) = handle.attach().expect("attached");
+    let DirectAgentOutput::Snapshot(mut expected) = snapshot else {
+        panic!("snapshot")
+    };
+    assert_eq!(expected.pending_permissions.len(), 1);
+    assert_eq!(expected.meta.context, None);
+    with_core(&handle, |core| {
+        stdout(core, &usage_line(42), 8);
+        assert_eq!(core.status(), status);
+    });
+    publish(&handle);
+    expected.meta.context = ContextUsage::new(42, 100);
+    let (after, _, _) = handle.attach().expect("second viewer");
+    let batch = live.try_recv().expect("live metadata");
+    assert_eq!(
+        &batch[..],
+        &[DirectAgentOutput::SessionMetaUpdated(expected.meta.clone())]
+    );
+    assert_eq!(after, DirectAgentOutput::Snapshot(expected));
+}
+
+/// The journal tail can contain a newer reading than the checkpoint, even
+/// a smaller one. Both belong to that run alone. Restart takes the same
+/// conversation and history but must wait for a reading of its own.
+#[test]
+fn context_follows_adoption_but_not_restart() {
+    let mut core = idle_with_history();
+    stdout(&mut core, &usage_line(92), 5);
+    let mut adopted = from_checkpoint(core.checkpoint_body(), core.offset());
+    assert_eq!(
+        adopted.driver.view().meta.context,
+        ContextUsage::new(92, 100)
+    );
+    let tail = usage_line(20);
+    let info = adoption_info(adopted.offset() + tail.len() as u64, None);
+    adopted.reconcile(&info);
+    assert!(!adopted.caught_up_with(&info));
+    stdout(&mut adopted, &tail, 6);
+    assert!(adopted.caught_up_with(&info));
+    assert_eq!(
+        adopted.driver.view().meta.context,
+        ContextUsage::new(20, 100)
+    );
+    let carry = adopted.carried_run();
+    assert_eq!(carry.conversation.as_deref(), Some("s1"));
+    assert!(!carry.transcript.is_empty());
+    let blob = initial_checkpoint(
+        AgentKind::AntigravityAcp,
+        LaunchPlan {
+            restart: true,
+            conversation: carry.conversation,
+            ..adopted.plan.clone()
+        },
+        carry.transcript,
+        crate::direct_agent::TEST_RUN_TAG,
+    )
+    .expect("direct");
+    let restarted = from_checkpoint_blob(&blob, 0);
+    assert_eq!(restarted.driver.view().meta.context, None);
+    assert_eq!(restarted.transcript_events(), adopted.transcript_events());
+}
+
+/// A viewer can receive more commands on attach than in a live event.
+/// A usage-only replacement would silently remove them even on a build
+/// that ignores context. Real command changes must still go out.
+#[test]
+fn context_never_replaces_a_larger_command_list_with_a_cut_one() {
+    let mut core = idle_with_history();
+    let commands: Vec<_> = (0..64)
+        .map(|n| {
+            serde_json::json!({
+                "name": format!("cmd-{n}"), "description": "\u{1}".repeat(400)
+            })
+        })
+        .collect();
+    let advertised = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "available_commands_update", "availableCommands": commands
+        }}
+    }));
+    stdout(&mut core, &advertised, 5);
+    assert!(
+        matches!(&core.take_fresh()[..], [DirectAgentOutput::SessionMetaUpdated(meta)] if meta.commands.is_empty())
+    );
+    let handle = serving(core);
+    let (before, mut viewer, _) = handle.attach().expect("attached");
+    assert!(
+        matches!(&before, DirectAgentOutput::Snapshot(state) if state.meta.commands.len() == 64)
+    );
+    with_core(&handle, |core| stdout(core, &usage_line(42), 6));
+    publish(&handle);
+    assert_eq!(handle.attach().expect("attached").0, before);
+    assert!(matches!(
+        viewer.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
 }
 
 /// Why: R-BWGME, R-QHC43. A refused `/clear` changes nothing, for anyone: the

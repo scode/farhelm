@@ -37,7 +37,9 @@ than a grid is R-HJEGZ.
   questions with the user's answers and how each was resolved, lost turn continuity (live signal and retained
   `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission, question and
   turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an approval or a
-  question.
+  question. Each live metadata update replaces the optional context reading. Tokens used and capacity are unsigned
+  64-bit counts with positive capacity and usage at most that capacity. Absence clears the reading. Omit it before
+  displacing other data.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -50,7 +52,9 @@ than a grid is R-HJEGZ.
   IDs, the pending change, pending requests with exact actions (times as space permits, older checkpoints in detail),
   waiting questions whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the
   newest suffix while starting or failed). No nested snapshot, replayed phase, queue, pending or uncertainty change,
-  live question or refusal. Replay and adoption never date history (prompt and turn ordering in detail).
+  live question or refusal. Replay and adoption never date history (prompt and turn ordering in detail). Snapshot
+  metadata supplies the current run's context reading (R-MG4R6) when available and space permits without displacing
+  other data. Absence clears any prior reading, regardless of transcript history.
 - R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
   changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
@@ -88,7 +92,9 @@ to them (a queue update), what the supervisor waits for between turns (an unansw
 conversation clear) with each change of it, the agent's exit, and the phase of its protocol session with each change of
 it. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the
 supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a neutral
-flag.
+flag. Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and
+capacity as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the
+reading. Omit the pair for space before displacing any other data.
 
 A question is a form: a message, optional title and description, and ordered fields that each take text, a yes or no, an
 integer, a number, or one or several of listed options, with the constraints and defaults the agent gave. A field left
@@ -144,6 +150,8 @@ change (R-HCKBW), answer a permission request, submit, decline or cancel a quest
 mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
@@ -245,7 +253,9 @@ the snapshot keeps follows them. It holds these within the output bound (R-7KWMV
 supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
 snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `PromptRefused`,
 `QuestionResponseRefused`, `ClearRefused` or a notice of the kind `InputRefused`. The first five of those live messages
-change state the snapshot already supplies, and a refusal answers one viewer's input.
+change state the snapshot already supplies, and a refusal answers one viewer's input. The snapshot's metadata supplies
+the current run's context reading (R-MG4R6) when available and space permits without displacing other data. Absence
+clears any prior reading, regardless of transcript history.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).
@@ -291,6 +301,8 @@ and knows of the turn that runs by the time it reads ready.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_reaches_viewers_once_a_checkpoint_holds_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,

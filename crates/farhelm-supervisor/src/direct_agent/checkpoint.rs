@@ -151,8 +151,8 @@ pub(crate) const FORMAT_V9: u16 = 9;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
-/// far smaller in practice, and an encoder that still meets this bound
-/// sheds the oldest transcript rather than stop checkpointing.
+/// far smaller in practice. An encoder that exceeds it sheds context,
+/// then the oldest transcript, so checkpointing can continue.
 pub(crate) const CHECKPOINT_BUDGET: usize = 12 * 1024 * 1024;
 
 /// The most output-line bytes a checkpoint carries per pipe, and so the
@@ -354,9 +354,9 @@ impl Unreadable {
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V9`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
-/// transcript until it fits, with the drop marked; the set-aside transcript
-/// of an interrupted history load goes first.
+/// [`FORMAT_V9`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// reading, then the set-aside transcript of an interrupted history load,
+/// then the oldest transcript events, marking the drop.
 ///
 /// Runs on the blocking pool (`super::runtime`): the body can be megabytes.
 pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
@@ -367,6 +367,11 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
+        }
+        // Only the serialized copy loses the reading. The running session
+        // can still serve it to viewers and save it in a later checkpoint.
+        if super::omit_driver_context(&body.protocol, &mut body.driver) {
+            continue;
         }
         // A bug in a budget above: the checkpoint still goes out, smaller.
         tracing::error!(

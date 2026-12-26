@@ -14,7 +14,8 @@
 //! the same events, and that mapping is the supervisor's (its protocol driver and harness adapter). The vocabulary
 //! is deliberately the intersection those protocols share: text and thought deltas, tool calls with a coarse
 //! [`ToolKind`] and a diff or text body, a plan, permission requests with option IDs, structured questions as forms
-//! ([`QuestionRequest`]), turns with a stop reason, and the session's advertised modes, configuration choices and commands.
+//! ([`QuestionRequest`]), turns with a stop reason, the session's advertised modes, configuration choices and commands,
+//! and reported context usage.
 //!
 //! ## Framing and bounds
 //!
@@ -413,7 +414,7 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at_ms: Option<u64>,
     },
-    /// The session's advertised modes, configuration options and commands changed; the new value replaces the old.
+    /// Replace all session metadata, including clearing any context reading the update omits.
     SessionMetaUpdated(SessionMeta),
     /// A line from Farhelm or the agent that is not part of the conversation.
     Notice { kind: NoticeKind, text: String },
@@ -518,7 +519,7 @@ pub struct DirectAgentSnapshot {
     /// the supervisor cannot say, and a viewer never takes it for the same run as anything. Required, like the phase:
     /// a peer that ignored it would deliver those prompts to whichever run answered.
     pub run: FailedRun,
-    /// The session's advertised modes, configuration options and commands.
+    /// Current session metadata. No reading from transcript history carries over to this snapshot.
     pub meta: SessionMeta,
     /// The agent's current plan, empty when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -765,7 +766,22 @@ pub enum StopReason {
     Error,
 }
 
-/// What the session advertises: the choices the viewer can offer and the commands it can complete.
+/// The last reported context window for the current run, conversation and model, in tokens.
+/// Both counts belong to the same observation. Usage can decrease between reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
+impl ContextUsage {
+    /// A window can be empty or full. A zero capacity or a count beyond capacity gives no usable reading.
+    pub fn new(used: u64, size: u64) -> Option<Self> {
+        (size > 0 && used <= size).then_some(Self { used, size })
+    }
+}
+
+/// The session's current choices, commands, prompt policy and optional context reading.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -785,6 +801,9 @@ pub struct SessionMeta {
     /// until the turn ends.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mid_turn_prompts: bool,
+    /// Display only. Older peers ignore this field, and the supervisor can omit it to fit the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUsage>,
 }
 
 /// `skip_serializing_if` for [`SessionMeta::mid_turn_prompts`], which is absent when false.
@@ -1113,8 +1132,13 @@ impl PermissionRequest {
 }
 
 impl SessionMeta {
-    /// Check every advertised mode, configuration option and command.
+    /// Snapshots and live replacements must both be safe to use, including the denominator of the context gauge.
     fn validate(&self) -> Result<(), DirectAgentError> {
+        if let Some(context) = self.context
+            && ContextUsage::new(context.used, context.size).is_none()
+        {
+            return Err(bound!("invalid context window usage"));
+        }
         check_list("modes", self.modes.len())?;
         for mode in &self.modes {
             check_id("mode id", &mode.id)?;

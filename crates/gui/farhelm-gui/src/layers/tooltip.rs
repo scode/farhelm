@@ -107,7 +107,22 @@ impl TooltipOwner {
     /// control's border. [`crate::components::with_hover_help`] draws it only while the control's help waits or shows
     /// ([`help_drawn`]), so a control whose help is not in play draws nothing extra.
     pub fn track(&self) -> impl IntoElement + use<> {
-        self.target.track()
+        self.track_avoiding(None)
+    }
+
+    /// Ordinary pointer help can reserve a nearby control's space. Keep its bounds with the target so they
+    /// follow the current frame even when the text on the card is frozen.
+    pub(crate) fn track_avoiding(
+        &self,
+        clearance: Option<Rc<crate::components::HelpClearance>>,
+    ) -> impl IntoElement + use<> {
+        self.target.track(clearance)
+    }
+
+    /// The overlay may have already been built with the previous frame's tooltip. Its prepaint sees
+    /// this change before the deferred hover cleanup can run.
+    pub(crate) fn hide_target(&self) {
+        self.target.0.set(TargetState::Hidden);
     }
 }
 
@@ -341,6 +356,18 @@ pub(super) struct Drawn {
     /// The clip in force where the control is drawn (its scrolling list's, say), which the ring is drawn inside, as the
     /// old ring, an inset shadow on the control, was clipped with it.
     pub(super) clip: Bounds<Pixels>,
+    /// Withhold ordinary pointer help where its final position would obscure this part of the page.
+    pub(super) avoid: Option<Bounds<Pixels>>,
+}
+
+/// Only a control without a measurement can fall back to the pointer. A control that explicitly
+/// disappeared must suppress the old card even if the overlay still has it for one frame.
+#[derive(Clone, Copy, Debug, Default)]
+enum TargetState {
+    #[default]
+    Unmeasured,
+    Drawn(Drawn),
+    Hidden,
 }
 
 /// Where a control was last drawn, as its owner token keeps it ([`TooltipOwner::track`]). It keeps the last bounds
@@ -348,7 +375,7 @@ pub(super) struct Drawn {
 /// control's bounds before the help is placed ([`help_drawn`]). Two are the same target only when they are one record,
 /// not two that happen to hold the same place.
 #[derive(Clone, Debug, Default)]
-pub(super) struct HelpTarget(Rc<Cell<Option<Drawn>>>);
+pub(super) struct HelpTarget(Rc<Cell<TargetState>>);
 
 impl PartialEq for HelpTarget {
     fn eq(&self, other: &Self) -> bool {
@@ -357,20 +384,35 @@ impl PartialEq for HelpTarget {
 }
 
 impl HelpTarget {
-    /// Where the control was last drawn, or `None` while its tracker has never been drawn.
+    /// Whether the control withdrew its help before this frame's overlay could paint it.
+    pub(super) fn hidden(&self) -> bool {
+        matches!(self.0.get(), TargetState::Hidden)
+    }
+
+    /// Where the control was last drawn, unless it has disappeared or was never measured.
     pub(super) fn drawn(&self) -> Option<Drawn> {
-        self.0.get()
+        match self.0.get() {
+            TargetState::Drawn(drawn) => Some(drawn),
+            TargetState::Unmeasured | TargetState::Hidden => None,
+        }
     }
 
     /// The tracker itself: a zero-cost child that records the control's bounds and the clip in force there, as
     /// [`super::Anchor::track`] records an anchor's.
-    fn track(&self) -> impl IntoElement + use<> {
+    fn track(
+        &self,
+        clearance: Option<Rc<crate::components::HelpClearance>>,
+    ) -> impl IntoElement + use<> {
         let drawn = self.0.clone();
         let record = move |bounds, window: &mut Window, cx: &mut App| {
             // Counted in test builds only, so a test sees which frames draw a tracker at all.
             crate::render_count::record(TRACKER, cx);
             let clip = window.content_mask().bounds;
-            drawn.set(Some(Drawn { bounds, clip }));
+            drawn.set(TargetState::Drawn(Drawn {
+                bounds,
+                clip,
+                avoid: clearance.as_ref().and_then(|area| area.bounds()),
+            }));
         };
         // Pinned to the control's corner, for the reason `Anchor::track` is.
         gpui::canvas(record, |_, _, _, _| {})

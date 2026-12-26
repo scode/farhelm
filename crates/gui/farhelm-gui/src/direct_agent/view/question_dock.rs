@@ -1257,6 +1257,11 @@ impl DirectAgentView {
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())
+            .children(
+                self.context_clearance
+                    .as_ref()
+                    .and_then(|area| area.track()),
+            )
             .role(Role::Group)
             .aria_label("Agent question")
             .flex()
