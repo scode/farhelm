@@ -86,7 +86,7 @@ fn delete_answered(
     test_support::settle(cx);
     let key = button.strip_prefix("session-menu-").unwrap_or(button);
     assert!(
-        cx.update(|_, cx| delete::deleted_here(key, cx)),
+        cx.update(|_, cx| delete::confirmed_gone(key, cx)),
         "the premise: {key}'s Delete completed"
     );
 }

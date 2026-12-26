@@ -3,7 +3,7 @@ summary = "A directly integrated agent's surface: the transcript view a session'
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
-implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ"]
+implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -39,9 +39,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 ## Summary
 
-- R-CZFGC: The surface opens one direct-agent stream through the terminal set, driven like an attached terminal, parking
-  the set while the attachment can settle submitted work or a note names or counts returned prompts outside the editor
-  (a closed run's note until the user returns). An answer to a form (R-YC4WY) counts until its outcome is known.
+- R-CZFGC: The surface opens one direct-agent stream through the terminal set. Recent visits retain the surface and its
+  lease (R-SXBM3). Independently, the pane parks the whole set while the attachment can settle submitted work or a note
+  names or counts returned prompts outside the editor (a closed run's note until the user returns). An answer to a form
+  (R-YC4WY) counts until its outcome is known. When protection ends only a recent hidden surface stays attached.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
   refused or taken back. A take-back waits for its own answer. For a saved prompt listed as undelivered or uncertain,
   use the host's text under Up, keeping local text if the host omitted it and only while listed. During a `/clear`, hold
@@ -111,32 +112,39 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 ### R-CZFGC: The set's main surface for a direct agent
 
-Beyond R-GB343 (a directly integrated session's main surface is this surface, never a terminal): the terminal set makes
-`DirectAgentView` from the session's agent kind's stream kind, and drives it through `MainSurface` in
-`crates/gui/farhelm-gui/src/terminal/set.rs` exactly as it drives a main terminal: the view's focus handle is the
-session's home for the focus coordinator, it holds back its own notices as the session view asks (`hold_notices`), draws
-dimmed and sends nothing while inert, skips a reconnect wait on Reconnect now, reports its pane's size after each frame
-so hidden shell tabs fit, and shares the session's tunnels with the tabs.
+When the stream kind calls for a direct-agent surface (R-GB343), the terminal set reuses the session's retained
+`DirectAgentView` or creates one. The set drives it through `MainSurface` in
+`crates/gui/farhelm-gui/src/terminal/set.rs` as it drives a main terminal. The view's focus handle is the session's home
+for the focus coordinator. The view holds back its own notices as the session view asks (`hold_notices`), draws dimmed
+and sends nothing while inert, skips a reconnect wait on Reconnect now and shares the session's tunnels with the tabs.
+The current set subscribes to the size the surface reports after layout (R-0M22M) so hidden shell tabs fit. A
+measurement from an earlier mount cannot size them.
 
-The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
-available to settle submitted work for that session and run even after the pane unmounts it: the session pane parks the
-set, attached and not inert, while it has an outbox entry this attachment can still settle, an answer to a form on its
-way (R-YC4WY), or a note naming or counting returned prompts outside the editor. The history and the outbox outlive the
-surface (R-F8PMQ, R-A70GF), so it can work out the note again. The pane drops the set once the work settles and no such
-note is left. Such a note on a run that can take prompts stays until the user's next send, and parks the set on every
-switch until then. One on a run that takes none (ended, failed to set up, or lost its protocol session) cannot be
-cleared, since that run refuses every send: it keeps a set already parked until the user comes back, and does not park
-it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening
-reuses that owner, on the same attachment. A UI-session reset or displacement still retires it, as does the store
-showing the session gone, retired or in its recovery card (the agent's surface never attaches behind that card,
-R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
-else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a contents
-copy goes on, and then writes the clipboard, for as long as the set is kept. A copy still reading when the set is
-dropped is cancelled. A download or a Cmd-click save goes on whether or not the set is parked. A download that ends
-while the chat isn't shown, or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3).
-A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is
-abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
-(R-2P4J5).
+The surface opens one stream at once. Recent visits independently retain the direct surface and its lease (R-SXBM3).
+When recency alone keeps the surface, the strip and shell viewers go on departure. The shells keep running. On return a
+new set takes that same surface and lease without opening another direct-agent stream. It restores the chosen tab under
+the ordinary rules (R-5H8MK, R-7HFD2).
+
+Only protection keeps the whole set. The pane parks it while an outbox entry can still settle on this attachment
+(including a take-back or a returned prompt awaiting placement), an answer to a form is on its way (R-YC4WY), or a note
+names or counts returned prompts outside the editor. The history and the outbox outlive the surface (R-F8PMQ, R-A70GF),
+so it can work out the note again. On a run that can take prompts the note stays until the user's next send and parks
+the set on every switch until then. A run that takes none (ended, failed to set up, or lost its protocol session)
+refuses every send, so its note keeps a set already parked until the user returns but doesn't park it on a later switch.
+Losing a place among the five never ends protection. Returning while protected reuses the whole set, including its
+attached shell tabs. When protection ends out of view, release the rest of the set and keep the surface only if still
+recent. A late settlement callback can release only the parked owner it watched.
+
+Both forms of parking end on reset, displacement, proven removal, retirement, recovery (R-S4T8H) or a known change to a
+terminal. While parked the surface stays attached and non-inert. It takes bounded updates as a hidden tab does, without
+drawing, ticking visible clocks, accepting new input, marking anything read or generating attention. Returning requires
+fresh presentation for guarded input (R-K1HWE). Actions already accepted can finish, including a startup interrupt. A
+download or a Cmd-click save goes on whether or not anything is parked. A contents copy goes on, and then writes the
+clipboard, for as long as its owner is kept: the surface for one started in the chat, the whole set for one started in a
+shell tab. A copy still reading when its owner is dropped is cancelled. A download that ends while the chat isn't shown,
+or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3). A mouse press still held on
+a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on a tab switch
+(R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
@@ -147,7 +155,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settl
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_chat_cancels_its_copy_when_the_prompt_settles,
 test:tests.rs::a_copy_that_fails_in_a_parked_chat_reports_in_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_switch_with_nothing_submitted_lets_the_stream_go,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_recent_conversation_restores_its_shell_with_a_fresh_grid,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::settling_a_recent_send_releases_only_the_shell,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_back_during_a_send_settles_it_without_resending,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_settles_after_a_reconnect_to_the_same_run,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_pending_retraction_keeps_the_parked_surface_until_it_settles,

@@ -26,10 +26,10 @@
 //!   once and rejected attach-on-choose, since each switch would pay a full replay. Only the chosen terminal is drawn
 //!   here; it hands its measured pane to the set, which fits the hidden ones to the same pane, so a hidden tab attaches,
 //!   replays its history and keeps real rows and columns (and is resized with the window and the text size).
-//! - **One lease for the view.** The agent terminal and every tab attach under one [`AttachmentLease`], minted when the
-//!   set is made, so the helm sees one viewer, and a reconnect of one is not a takeover of the others. They share one
-//!   tunnel list too, the agent terminal's, since tunnels belong to the session: a tunnel a tab opens shows in the top
-//!   row's pill.
+//! - **One lease for the view.** The main surface and every tab attach under one [`AttachmentLease`]. A recent
+//!   conversation can outlive its set (R-CZFGC). New shell viewers must use the lease that came back with it or
+//!   their first attach would displace it (R-CQ5K5). They share its tunnel list too, since tunnels belong to the
+//!   session. A tunnel a tab opens shows in the top row's pill.
 //! - **Each terminal attaches on its own.** A tab the set learns about opens its stream at its first fit, whatever the
 //!   other terminals are doing, and a terminal whose stream stopped (a stalled viewer, a refused attach) waits for its
 //!   own Reconnect. One UI holds the helm at a time, and a window that loses it goes inert as a whole, so there is no
@@ -145,6 +145,7 @@ use crate::components::{
     Button, HoverHelp, IconButton, MenuItem, TERMINAL_TAB_CLOSE_SIDE, TERMINAL_TAB_INSET,
     TOOLBAR_ICON_GAP, Tier,
 };
+use crate::direct_agent::view::PaneMeasured;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView};
 use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
@@ -1150,6 +1151,13 @@ fn main_kind(key: &str, cx: &App) -> StreamKind {
         .unwrap_or(StreamKind::Grid)
 }
 
+/// What a recent visit keeps when no work protects the whole set. Dropping the set releases the shell viewers
+/// and the strip. The conversation keeps receiving output on its own stream.
+pub(crate) struct RetainedDirect {
+    view: Entity<DirectAgentView>,
+    lease: AttachmentLease,
+}
+
 /// The open session's terminals. See the module docs.
 pub struct TerminalSet {
     /// The UI session the terminals were made under, whose opener each new one takes.
@@ -1161,6 +1169,8 @@ pub struct TerminalSet {
     /// The main tab's surface: the agent terminal or a directly integrated agent's surface, attached, or the stand-in
     /// for the recovery card, which attaches nothing.
     main: MainSurface,
+    /// The direct view can move to another set. Only its current set should fit tabs from its layout.
+    _measured: Option<Subscription>,
     /// Whether the recovery card has the main tab's place ([`Self::set_card`]).
     card: bool,
     /// The session pane's focus handle for its cards, where focus rests while the recovery card has the main tab's
@@ -1300,6 +1310,51 @@ impl TerminalSet {
         } else {
             Self::make_main(session, &key, &lease, metrics, &hold, false, cx)
         };
+        Self::assemble(session, key, hold, card_focus, lease, main, cx)
+    }
+
+    /// Keep the direct view and its lease together, whether the pane releases the set on departure or later
+    /// when protected work settles. The pane owns the decision to keep them and the cleanup on departure.
+    pub(crate) fn retain_direct(&self) -> Option<RetainedDirect> {
+        Some(RetainedDirect {
+            view: self.main.direct_agent()?.clone(),
+            lease: self.lease.clone(),
+        })
+    }
+
+    /// Return to the same conversation without opening another direct stream. The pane parked it live, has
+    /// ruled out a recovery card and knows of no change of kind. A missing row can only delay tab restoration.
+    pub(crate) fn with_retained(
+        session: &Entity<UiSession>,
+        key: String,
+        hold: SharedHold,
+        card_focus: FocusHandle,
+        retained: RetainedDirect,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let RetainedDirect { view, lease } = retained;
+        Self::assemble(
+            session,
+            key,
+            hold,
+            card_focus,
+            lease,
+            MainSurface::DirectAgent(view),
+            cx,
+        )
+    }
+
+    /// Restore the strip and shell tabs the same way on every new set. The main surface and lease must already
+    /// be settled here, since the first roster can include the very tab the pane will show.
+    fn assemble(
+        session: &Entity<UiSession>,
+        key: String,
+        hold: SharedHold,
+        card_focus: FocusHandle,
+        lease: AttachmentLease,
+        main: MainSurface,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tabs_follow = session::observe_current(cx, |set: &mut Self, cx| set.follow_tabs(cx));
         let carried = cx.observe_global::<Carried>(|set, cx| set.take_carried(cx));
         let released = cx.on_release(|set, cx| set.post_refused_closes(|_| true, cx));
@@ -1311,8 +1366,9 @@ impl TerminalSet {
             session: session.downgrade(),
             key,
             lease,
+            card: matches!(main, MainSurface::Card { .. }),
             main,
-            card,
+            _measured: None,
             card_focus,
             tabs: Vec::new(),
             chosen: None,
@@ -1354,6 +1410,7 @@ impl TerminalSet {
             _carried: carried,
             _released: released,
         };
+        set.observe_direct(cx);
         set.follow_tabs(cx);
         set.take_carried(cx);
         set
@@ -1428,15 +1485,8 @@ impl TerminalSet {
                     session: key.to_owned(),
                     lease: lease.clone(),
                 };
-                let set = cx.weak_entity();
-                let hold = hold.clone();
                 MainSurface::DirectAgent(cx.new(|cx| {
                     let mut view = DirectAgentView::new(session, target, metrics, open, cx);
-                    view.hold_notices(Box::new(move |cx| hold(cx)));
-                    let shown = Some(cx.entity_id());
-                    view.on_measured(Rc::new(move |pane, scale, cx| {
-                        let _ = set.update(cx, |set, cx| set.measured(shown, pane, scale, cx));
-                    }));
                     if inert {
                         view.set_inert(true, cx);
                     }
@@ -1444,6 +1494,22 @@ impl TerminalSet {
                 }))
             }
         }
+    }
+
+    /// Bind a fresh or returning conversation to this set's notice policy and shell tabs. Replace the
+    /// subscription whenever the main surface changes, including when a card takes its place.
+    fn observe_direct(&mut self, cx: &mut Context<Self>) {
+        self._measured = self.main.direct_agent().map(|view| {
+            let hold = self.hold.clone();
+            view.update(cx, |view, _| {
+                view.hold_notices(Box::new(move |cx| hold(cx)))
+            });
+            cx.subscribe(view, |set, view, measured: &PaneMeasured, cx| {
+                if !set.parked && set.shows_main() && view.read(cx).still_shown(measured) {
+                    set.measured(Some(view.entity_id()), measured.pane, measured.scale, cx);
+                }
+            })
+        });
     }
 
     /// The main tab's surface.
@@ -1714,9 +1780,9 @@ impl TerminalSet {
         true
     }
 
-    /// The session pane is about to hold the set out of view while another session is open (`session_pane`). Until
-    /// [`Self::unpark`], nobody sees what the set would draw, so a refused close becomes a window notice at once,
-    /// those just refused included ([`Self::remember_refused_close`]).
+    /// The session pane is leaving this set. It can keep the set or only its direct view. Until [`Self::unpark`],
+    /// nobody sees what the set would draw, so a refused close becomes a window notice at once, those just refused
+    /// included ([`Self::remember_refused_close`]).
     ///
     /// It also forgets which terminal the user was last shown. The strip usually returns exactly as it was left, and
     /// drawing it would then reuse the old record as already on screen. A close shortcut pressed before the returning
@@ -1970,6 +2036,11 @@ impl TerminalSet {
     /// from the one made only for a set made before its session's row was listed. The old surface's stream closes as it
     /// is dropped, and a recording aimed at it ends, with what was said kept (R-2P4J5).
     fn follow_main_kind(&mut self, cx: &mut Context<Self>) {
+        // A parked set can only be kept for its direct view. A row changing the kind retires the set in
+        // the pane's store follower. Whichever follower runs first, never open a replacement in the background.
+        if self.parked {
+            return;
+        }
         let wanted = (!self.card).then(|| main_kind(&self.key, cx));
         if wanted == self.main.kind() {
             return;
@@ -1997,6 +2068,7 @@ impl TerminalSet {
             )
         };
         let old = std::mem::replace(&mut self.main, main);
+        self.observe_direct(cx);
         if let Some(target) = old.voice_target() {
             let why = if self.card {
                 Stopped::AgentEnded

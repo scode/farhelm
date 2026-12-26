@@ -1,6 +1,7 @@
 //! Tests of the main pane's terminal: which session it attaches and when it lets go of a stream, where focus goes when
 //! the user or the selection rules open a session, what a Delete of the open session draws over it, and what a reset
-//! does to the terminal.
+//! does to the terminal. The recent module exercises the same pane with both terminals and direct agents,
+//! including the cases where a session keeps receiving replies while another session is open.
 //!
 //! The window is the real main view over the helm client's fake channel, and its connection hands out the fake terminal
 //! (`Connection::serve_terminals`), which plays the helm's side of every stream the pane opens and records it. The
@@ -6537,5 +6538,643 @@ mod voice {
         assert_draining(&mut fleet, &mic, 2, &mut transfers);
         let answer = hand_off(&mut fleet, &mic, 2, false, &mut transfers);
         assert_delivery(&mut fleet, answer, true, "second Send");
+    }
+}
+
+/// Recent visits keep a direct agent's live conversation. Use ordinary switches throughout so the pane
+/// has to decide which owner to keep, including while a query for the new selection is still on its way.
+mod recent {
+    use super::*;
+    use crate::direct_agent::{
+        DirectAgentView,
+        tests::{deliver, snapshot},
+    };
+    use crate::session_list::{
+        selection,
+        tests::{Fixture, acknowledge_commands},
+    };
+    use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
+    use farhelm_helm_client::terminal::DirectAgentAttach;
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+    use gpui::WeakEntity;
+    use serde_json::json;
+
+    /// A row whose launch and current agent agree that its main surface is the conversation.
+    fn direct(key: &'static str) -> Fixture {
+        let row = session(key).agent_kind("antigravity-acp");
+        let mut launch = row.entry().value["launch"].take();
+        launch["selection"]["harness"] = json!("antigravity-acp");
+        row.launch(launch)
+    }
+
+    /// Keep the helm's end of each stream, including the closed ones. Keeping a handle to the GUI's
+    /// end would make a test of the pane's ownership pass even if the pane dropped the view.
+    type Agents = Rc<RefCell<Vec<(FakeDirectAgent, DirectAgentAttach)>>>;
+
+    /// Like open_main, with both kinds of stream installed before the startup selection can attach.
+    fn conversations<'a>(cx: &'a mut TestAppContext, rows: &[Fixture]) -> (Fleet<'a>, Agents) {
+        let (mut helm, connection) = started(cx);
+        let opened = serve_terminals(&connection, cx);
+        let agents = Agents::default();
+        let record = agents.clone();
+        cx.update(|cx| {
+            connection.update(cx, |connection, _| {
+                connection.serve_direct_agents(move |attach| {
+                    let (fake, handle, events) = FakeDirectAgent::open(&attach);
+                    record.borrow_mut().push((fake, attach));
+                    (handle, events)
+                });
+            })
+        });
+        let order: Vec<_> = rows.iter().map(|row| row.key).collect();
+        helm.connect(vec![listing(&order, rows), preferences(&order[..1], None)]);
+        cx.run_until_parked();
+        let (main, cx) = test_support::open_view(cx, MainView::new);
+        let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
+        let mut fleet = Fleet {
+            cx,
+            helm,
+            pane,
+            opened,
+        };
+        assert_eq!(fleet.selected().as_deref(), Some(order[0]));
+        (fleet, agents)
+    }
+
+    impl Fleet<'_> {
+        /// Switch as for a quick switcher pick. A key may be absent from the sidebar's current query.
+        fn visit(&mut self, key: &str) {
+            self.cx
+                .update(|window, cx| selection::switch_to(key, None, window, cx));
+            settle(self.cx);
+            assert_eq!(self.selected().as_deref(), Some(key));
+        }
+
+        /// Observe the mounted owner without extending its lifetime past the next switch.
+        fn conversation(&mut self) -> WeakEntity<DirectAgentView> {
+            self.cx.update(|_, cx| {
+                let set = self.pane.read(cx).mounted_set(cx).expect("mounted set");
+                set.read(cx)
+                    .main()
+                    .direct_agent()
+                    .expect("direct agent")
+                    .downgrade()
+            })
+        }
+
+        /// A stale key still consumes a slot even after the stream closes. Check the order separately.
+        fn recent_visits(&mut self) -> Vec<String> {
+            self.cx
+                .update(|_, cx| self.pane.read(cx).parked.read(cx).unwrap().recent.clone())
+        }
+
+        /// Only the test drives catch-up. A second open can never get a transcript by accident.
+        fn ready_agent(&mut self, agents: &Agents, index: usize) {
+            {
+                let mut streams = agents.borrow_mut();
+                let agent = &mut streams[index].0;
+                agent.attach();
+                deliver(agent, snapshot(vec![], None, vec![]));
+                agent.replay_complete();
+            }
+            settle(self.cx);
+            let view = self.conversation().upgrade().unwrap();
+            assert!(self.cx.update(|_, cx| view.read(cx).is_live()));
+        }
+
+        /// Leave a prompt on its way to the host. Until the host answers, leaving the session
+        /// should park the entire set even if the conversation loses its place among the five.
+        fn submit_prompt(&mut self) {
+            let view = self.conversation().upgrade().unwrap();
+            test_support::redraw(self.cx);
+            assert!(
+                self.cx
+                    .update(|window, cx| view.read(cx).voice_focused(window, cx))
+            );
+            keys(self.cx, "x enter");
+            assert!(self.cx.update(|_, cx| view.read(cx).holds_submitted_work()));
+        }
+    }
+
+    /// A reply with no prompt on its way from this window, so it can't count as protected work.
+    fn reply(text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: text.into(),
+        }
+    }
+
+    /// A reply that arrives while the user is elsewhere appears once on return. Two host entries
+    /// can have the same bare session id. Neither should see the other's transcript or mark it read.
+    #[gpui::test]
+    fn a_recent_agent_shows_the_hidden_reply_without_replay(cx: &mut TestAppContext) {
+        const A: &str = "00000000-0000-4000-8000-000000000002:same";
+        const B: &str = "00000000-0000-4000-8000-000000000003:same";
+        let (mut fleet, agents) =
+            conversations(cx, &[direct(A).host(2).blocked(), direct(B).host(3)]);
+        fleet
+            .cx
+            .update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        fleet.visit(B);
+        fleet.ready_agent(&agents, 1);
+        assert_ne!(fleet.conversation().entity_id(), a.entity_id());
+        assert_eq!(agents.borrow()[0].1.session, A);
+        assert_eq!(agents.borrow()[1].1.session, B);
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        agents.borrow_mut()[0].0.output(reply("snowdrop"));
+        fleet.helm.push(change(
+            listing_meta(&[A, B], 2, false),
+            &[direct(A).host(2).blocked().activity(101)],
+            &[],
+        ));
+        settle(fleet.cx);
+        // Count the transcript rows by their accessible names. A row can paint its text in several spans.
+        let replies = |nodes: &[gpui::DriverNode]| {
+            nodes
+                .iter()
+                .filter(|node| node.label.as_deref() == Some("snowdrop"))
+                .count()
+        };
+        assert_eq!(replies(&frame(fleet.cx)), 0);
+        let sent = acknowledge_commands(&mut fleet.helm);
+        assert!(
+            sent.iter()
+                .all(|command| !command.path.ends_with("/seen")
+                    && !command.path.ends_with("/attention")),
+            "{sent:?}"
+        );
+
+        fleet.visit(A);
+        assert_eq!(fleet.conversation().entity_id(), a.entity_id());
+        let view = a.upgrade().unwrap();
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| view.read(cx).is_live() && !view.read(cx).reconnecting())
+        );
+        let nodes = frame(fleet.cx);
+        assert_eq!(replies(&nodes), 1);
+        assert!(
+            !painted(&nodes)
+                .iter()
+                .any(|line| line.contains("Connecting…"))
+        );
+        assert_eq!(agents.borrow().len(), 2);
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+    }
+
+    /// Keeping a recent conversation attached mustn't let the shortcut change the shared text size
+    /// while only a recovery card is visible. On return the same view must take the shortcut again.
+    #[gpui::test]
+    fn a_parked_conversation_does_not_enable_the_text_size_shortcut(cx: &mut TestAppContext) {
+        use crate::actions::IncreaseTerminalTextSize;
+        use crate::session_pane::header_tests::size_writes;
+
+        let (mut fleet, agents) =
+            conversations(cx, &[direct("a"), session("b").terminal_missing()]);
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        fleet.visit("b");
+        test_support::redraw(fleet.cx);
+        assert!(fleet.drawn("session-interrupted-card"));
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| fleet.pane.read(cx).mounted_set(cx).is_none())
+        );
+        assert!(a.upgrade().is_some());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        assert_eq!(size_writes(&mut fleet.helm), []);
+
+        fleet.cx.dispatch_action(IncreaseTerminalTextSize);
+        settle(fleet.cx);
+        assert_eq!(size_writes(&mut fleet.helm), []);
+
+        fleet.visit("a");
+        test_support::redraw(fleet.cx);
+        assert_eq!(fleet.conversation().entity_id(), a.entity_id());
+        fleet.cx.dispatch_action(IncreaseTerminalTextSize);
+        settle(fleet.cx);
+        let writes = size_writes(&mut fleet.helm);
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].1, json!(15));
+    }
+
+    /// A visit counts even before the first byte. With five open streams, switching to a terminal
+    /// leaves all five alone. Returning to a twice promotes it once, so opening f evicts only b
+    /// despite b's new output. Coming back to b needs a fresh lease and a fresh replay.
+    #[gpui::test]
+    fn five_visits_count_the_open_agent_and_ignore_background_traffic(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(
+            cx,
+            &[
+                direct("a"),
+                direct("b"),
+                direct("c"),
+                direct("d"),
+                direct("e"),
+                direct("f"),
+                session("term"),
+            ],
+        );
+        assert_eq!(agents.borrow().len(), 1, "no preloading");
+        let a = fleet.conversation();
+        fleet.visit("b");
+        fleet.ready_agent(&agents, 1);
+        let b = fleet.conversation();
+        for key in ["c", "d", "e", "term"] {
+            fleet.visit(key);
+        }
+        assert_eq!(fleet.attached(), ["term"]);
+        assert_eq!(agents.borrow().len(), 5);
+        assert!(
+            agents
+                .borrow_mut()
+                .iter_mut()
+                .all(|(stream, _)| stream.phase() != FakePhase::Closed)
+        );
+        fleet.visit("a");
+        fleet.visit("a");
+        assert_eq!(fleet.phase(0), FakePhase::Closed);
+        assert_eq!(fleet.conversation().entity_id(), a.entity_id());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attaching);
+        fleet.ready_agent(&agents, 0);
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Attached);
+        agents.borrow_mut()[1].0.output(reply("still working"));
+        settle(fleet.cx);
+
+        fleet.visit("f");
+        assert!(b.upgrade().is_none());
+        let phases: Vec<_> = agents
+            .borrow_mut()
+            .iter_mut()
+            .map(|(stream, attach)| (attach.session.clone(), stream.phase()))
+            .collect();
+        use FakePhase::{Attached, Attaching, Closed};
+        assert_eq!(
+            phases,
+            [
+                ("a".into(), Attached),
+                ("b".into(), Closed),
+                ("c".into(), Attaching),
+                ("d".into(), Attaching),
+                ("e".into(), Attaching),
+                ("f".into(), Attaching)
+            ]
+        );
+        fleet.visit("b");
+        assert_ne!(fleet.conversation().entity_id(), b.entity_id());
+        assert_eq!(agents.borrow().len(), 7);
+        assert_eq!(agents.borrow()[6].1.session, "b");
+        assert_ne!(agents.borrow()[6].1.lease, agents.borrow()[1].1.lease);
+        assert_eq!(agents.borrow_mut()[6].0.phase(), Attaching);
+        assert_eq!(
+            agents.borrow_mut()[2].0.phase(),
+            Closed,
+            "c was next oldest"
+        );
+    }
+
+    /// A row can establish the direct kind after the selection. Subsequent rows can also end the
+    /// attachment while the user is elsewhere. Each cause must suffice without another switch.
+    #[gpui::test]
+    fn a_late_direct_kind_counts_until_the_hidden_session_becomes_ineligible(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::session_list::retired_tests::retired;
+        let (mut fleet, agents) = conversations(cx, &[session("a"), session("b")]);
+        assert_eq!(fleet.attached(), ["a"]);
+        assert!(agents.borrow().is_empty());
+        let listing = |row| change(listing_meta(&["a", "b"], 2, false), &[row], &[]);
+        for (index, replacement) in [
+            direct("a").terminal_missing(),
+            retired("a").agent_kind("antigravity-acp"),
+            session("a"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fleet.helm.push(listing(direct("a")));
+            settle(fleet.cx);
+            if index != 0 {
+                fleet.visit("a");
+            }
+            assert_eq!(agents.borrow().len(), index + 1);
+            assert_eq!(fleet.phase(0), FakePhase::Closed);
+            fleet.ready_agent(&agents, index);
+            let view = fleet.conversation();
+            fleet.visit("b");
+            assert_eq!(agents.borrow_mut()[index].0.phase(), FakePhase::Attached);
+            fleet.helm.push(listing(replacement));
+            settle(fleet.cx);
+            assert!(view.upgrade().is_none(), "replacement {index}");
+            assert_eq!(agents.borrow_mut()[index].0.phase(), FakePhase::Closed);
+        }
+    }
+
+    /// A filtered query can drop a hidden row before a quick switcher pick names it again. The
+    /// missing row supplies neither a new surface kind nor proof of deletion. Once the query has
+    /// answered, an uncut omission ends that visit (R-269TH). If the same key comes back, a
+    /// later cut must leave it open and filtering must preserve its new attachment and pending send.
+    #[gpui::test]
+    fn a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal(
+        cx: &mut TestAppContext,
+    ) {
+        let a = direct("a").status(json!({"state":"idle"}));
+        let (mut fleet, agents) = conversations(cx, &[a.clone(), session("b").host(3)]);
+        fleet.ready_agent(&agents, 0);
+        let original = fleet.conversation();
+        fleet.visit("b");
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        click(fleet.cx, "session-status-Running");
+        let (query, body) = one_query(&mut fleet.helm);
+        assert_eq!(body, json!({"status":"running", "selected":"b"}));
+        fleet.helm.push(change(filtered(&["b"], 2, 1), &[], &["a"]));
+        fleet.helm.reply(query.id, 204, None);
+        settle(fleet.cx);
+        assert!(node(&frame(fleet.cx), "session-row-a").is_none());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+
+        fleet.visit("a");
+        assert_eq!(fleet.conversation().entity_id(), original.entity_id());
+        assert_eq!(fleet.attached(), ["b"], "no speculative grid for a");
+        fleet
+            .helm
+            .push(change(carrying(filtered(&["b"], 2, 1), "a"), &[a], &[]));
+        // An in-flight query would also keep a selected, regardless of the cut. Make the helm
+        // answer the query naming a before each cut so both exercise the actual removal rule.
+        let cut_after_answer = |fleet: &mut Fleet<'_>| {
+            let sent = acknowledge_commands(&mut fleet.helm);
+            assert!(
+                sent.iter()
+                    .any(|c| c.body == Some(json!({"status":"running", "selected":"a"})))
+            );
+            settle(fleet.cx);
+            let mut cut = filtered(&["b"], 2, 1);
+            cut.selected_cut = true;
+            fleet.helm.push(change(cut, &[], &["a"]));
+            settle(fleet.cx);
+            assert_eq!(fleet.selected().as_deref(), Some("a"));
+        };
+        cut_after_answer(&mut fleet);
+        assert_eq!(fleet.conversation().entity_id(), original.entity_id());
+        assert_eq!(agents.borrow().len(), 1);
+
+        fleet.helm.push(change(filtered(&["b"], 1, 1), &[], &[]));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        assert!(original.upgrade().is_none());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+
+        // An identity-less host's rows vanish when it disconnects and can come back under
+        // their original keys (R-61YQM). The earlier absence says nothing about this visit.
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        fleet
+            .helm
+            .push(change(filtered(&["a", "b"], 2, 2), &[direct("a")], &[]));
+        settle(fleet.cx);
+        click(fleet.cx, "session-row-a");
+        fleet.ready_agent(&agents, 1);
+        let reopened = fleet.conversation();
+        assert_ne!(reopened.entity_id(), original.entity_id());
+        fleet.submit_prompt();
+        cut_after_answer(&mut fleet);
+        assert_eq!(fleet.conversation().entity_id(), reopened.entity_id());
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Attached);
+
+        fleet.visit("b");
+        fleet.helm.push(change(filtered(&["b"], 2, 1), &[], &[]));
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Attached);
+        fleet.visit("a");
+        assert_eq!(fleet.conversation().entity_id(), reopened.entity_id());
+        assert_eq!(agents.borrow().len(), 2);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| reopened.upgrade().unwrap().read(cx).holds_submitted_work())
+        );
+    }
+
+    /// Open b and act on a from its row under Running. The query names b, so the filtered
+    /// listing alone can't tell the pane whether a went idle or was removed.
+    /// Hold back the reply to distinguish that push from the successful command itself.
+    fn remove_from_row(
+        fleet: &mut Fleet<'_>,
+        action: &'static str,
+    ) -> farhelm_helm_client::fake::FakeCommand {
+        fleet.visit("b");
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        click(fleet.cx, "session-status-Running");
+        let (query, body) = one_query(&mut fleet.helm);
+        assert_eq!(body, json!({"status":"running", "selected":"b"}));
+        fleet
+            .helm
+            .push(change(filtered(&["a", "b"], 2, 2), &[], &[]));
+        fleet.helm.reply(query.id, 204, None);
+        settle(fleet.cx);
+        click(fleet.cx, "session-menu-a");
+        click(fleet.cx, action);
+        click(fleet.cx, "prompt-confirm");
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        let mut commands = fleet.helm.commands();
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        commands.remove(0)
+    }
+
+    /// No further push or selection change need follow a successful Delete. Its reply alone
+    /// must release even a protected conversation whose send was still outstanding.
+    #[gpui::test]
+    fn deleting_a_hidden_agent_releases_its_protected_set_on_success(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        fleet.submit_prompt();
+        let delete = remove_from_row(&mut fleet, "session-menu-delete");
+        assert_eq!(delete.method, Method::Delete);
+        assert_eq!(delete.path.split('?').next(), Some("/api/sessions/a"));
+        fleet.helm.push(change(filtered(&["b"], 1, 1), &[], &["a"]));
+        settle(fleet.cx);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| a.upgrade().unwrap().read(cx).holds_submitted_work())
+        );
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+
+        fleet.helm.reply(delete.id, 200, Some(json!({})));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        assert!(a.upgrade().is_none());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+        assert!(fleet.recent_visits().is_empty());
+    }
+
+    /// A successful Replace removes the source even when the user stays in another session.
+    /// Its stream and visit must go without selecting or attaching the replacement.
+    #[gpui::test]
+    fn replacing_a_hidden_agent_releases_the_source_without_opening_its_replacement(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        let replace = remove_from_row(&mut fleet, "session-menu-replace");
+        assert_eq!(replace.method, Method::Post);
+        assert_eq!(replace.path, "/api/sessions/a/replace");
+        fleet
+            .helm
+            .push(change(filtered(&["n", "b"], 2, 2), &[direct("n")], &["a"]));
+        settle(fleet.cx);
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+
+        fleet
+            .helm
+            .reply(replace.id, 200, Some(direct("n").entry().value));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        assert_eq!(agents.borrow().len(), 1);
+        assert!(a.upgrade().is_none());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+        assert!(fleet.recent_visits().is_empty());
+    }
+
+    /// Opening an unavailable conversation counts as a visit even though the card keeps its
+    /// surface off screen. The sixth visit must evict b. Once a can mount, its stream must
+    /// skip the reconnect wait without opening a second stream.
+    #[gpui::test]
+    fn an_unavailable_recent_agent_waits_for_its_host_then_retries_on_the_same_stream(
+        cx: &mut TestAppContext,
+    ) {
+        let keys = ["a", "b", "c", "d", "e", "f"];
+        let (mut fleet, agents) = conversations(cx, &keys.map(direct));
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        for key in &keys[1..5] {
+            fleet.visit(key);
+        }
+        let listing = |row| change(listing_meta(&keys, 6, false), &[row], &[]);
+        fleet.helm.push(listing(direct("a").stale()));
+        settle(fleet.cx);
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        agents.borrow_mut()[0].0.drop_link();
+        settle(fleet.cx);
+        fleet.visit("a");
+        assert!(node(&frame(fleet.cx), crate::session_pane::unavailable::CARD_ID).is_some());
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| fleet.pane.read(cx).mounted_set(cx).is_none())
+        );
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Reconnecting);
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Attaching);
+        fleet.visit("f");
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Closed);
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Reconnecting);
+        fleet.visit("a");
+
+        fleet.helm.push(listing(direct("a")));
+        settle(fleet.cx);
+        assert_eq!(fleet.conversation().entity_id(), a.entity_id());
+        assert_eq!(
+            agents.borrow_mut()[0].0.received(),
+            [FakeDirectAgentRequest::ReconnectNow]
+        );
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| a.upgrade().unwrap().read(cx).reconnecting())
+        );
+        fleet.ready_agent(&agents, 0);
+        assert_eq!(agents.borrow().len(), 6);
+    }
+
+    /// Neither the open conversation nor a hidden one can keep its stream across a UI session.
+    /// Even a reconnect with the same selection must open a new lease. Takeover leaves no viewer.
+    #[gpui::test]
+    fn reset_and_displacement_release_recent_conversations(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), direct("b")]);
+        for (index, next) in [(0, "b"), (2, "a")] {
+            fleet.ready_agent(&agents, index);
+            let first = fleet.conversation();
+            fleet.visit(next);
+            fleet.ready_agent(&agents, index + 1);
+            let second = fleet.conversation();
+            assert_eq!(agents.borrow_mut()[index].0.phase(), FakePhase::Attached);
+            if index == 0 {
+                fleet.helm.break_channel();
+            } else {
+                fleet.helm.displace();
+            }
+            settle(fleet.cx);
+            assert!(first.upgrade().is_none() && second.upgrade().is_none());
+            assert_eq!(agents.borrow().len(), index + 2);
+            assert!(
+                agents
+                    .borrow_mut()
+                    .iter_mut()
+                    .all(|(stream, _)| stream.phase() == FakePhase::Closed)
+            );
+            if index == 0 {
+                fleet.helm.connect(vec![
+                    listing(&["a", "b"], &[direct("a"), direct("b")]),
+                    preferences(&["b"], None),
+                ]);
+                settle(fleet.cx);
+                assert_eq!(fleet.selected().as_deref(), Some("b"));
+                assert_ne!(agents.borrow()[1].1.lease, agents.borrow()[2].1.lease);
+                assert_eq!(
+                    fleet.recent_visits(),
+                    ["b"],
+                    "only the restored selection has been visited"
+                );
+            }
+        }
+    }
+
+    /// A callback queued for an earlier set can't release the new one filed under the same key.
+    /// Exercise the callback's ownership check directly so the test doesn't depend on whether
+    /// dropping a subscription also canceled an already queued delivery.
+    #[gpui::test]
+    fn a_late_settlement_cannot_release_the_replacement_set(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let set = |fleet: &mut Fleet<'_>| {
+            fleet
+                .cx
+                .update(|_, cx| fleet.pane.read(cx).mounted_set(cx).unwrap().entity_id())
+        };
+        let old = set(&mut fleet);
+        fleet.visit("b");
+        fleet.visit("a");
+        let current = set(&mut fleet);
+        assert_ne!(old, current);
+        let view = fleet.conversation();
+        fleet.submit_prompt();
+        fleet.visit("b");
+        fleet.cx.update(|_, cx| {
+            fleet.pane.update(cx, |pane, cx| {
+                pane.parked.current(cx).settled("a", old, cx);
+            })
+        });
+        settle(fleet.cx);
+        fleet.visit("a");
+        assert_eq!(set(&mut fleet), current);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| view.upgrade().unwrap().read(cx).holds_submitted_work())
+        );
+        assert_eq!(agents.borrow().len(), 1);
     }
 }

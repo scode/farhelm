@@ -42,7 +42,7 @@ pub(super) const WIGGLE: Duration = Duration::from_millis(900);
 const KEYFRAMES: [f32; 6] = [0., -16., 12., -8., 4., 0.];
 
 /// Every Trash button the app has made, so a Delete's completion, which runs without a window, can reach the one it
-/// cues. The app has one window and one session list (the same assumption as the session list's `DeletedHere`), so in
+/// cues. The app has one window and one session list (the same assumption as the session list's `ConfirmedGone`), so in
 /// practice this is one button.
 #[derive(Default)]
 pub(super) struct Buttons(Vec<WeakEntity<TrashButton>>);

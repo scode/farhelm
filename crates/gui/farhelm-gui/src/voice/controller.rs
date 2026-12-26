@@ -638,8 +638,9 @@ pub(crate) fn cancel(cx: &mut App) {
 pub(crate) fn interrupt(why: Stopped, cx: &mut App) {
     if let Some(c) = current(cx) {
         c.update(cx, |state, cx| {
-            // Switching sessions drops the surface whose reattachment
-            // would end this wait. The pane also gets here when the
+            // This wait belongs to the session the user is leaving, so a switch
+            // ends it even when that session's surface stays attached (R-CZFGC).
+            // The pane also gets here when the
             // selected row goes stale. Keep waiting in that case, since
             // the host can still tell us why that recording ended.
             if let Some(Outage { destination, .. }) = &state.interrupted

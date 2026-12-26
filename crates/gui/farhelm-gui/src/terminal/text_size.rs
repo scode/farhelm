@@ -41,6 +41,7 @@ use crate::components::{
     BUTTON_JOIN_GAP, Button, Condensed, HoverHelp, IconButton, JoinSide, TOOLBAR_TEXT, Tier,
 };
 use crate::desktop::title_band;
+use crate::direct_agent::DirectAgentView;
 use crate::session;
 use crate::{operations, theme};
 
@@ -69,10 +70,8 @@ pub(crate) struct State {
 
 impl Global for State {}
 
-/// Every surface drawn at the terminal text size made so far (terminals and direct-agent surfaces), which the shortcut
-/// needs at least one live of ([`any_terminal_open`]); dropped ones are pruned as the next enrolls. A global of its own,
-/// apart from [`State`], so a surface opening does not wake every terminal's size observer: the surfaces step by
-/// observing [`State`], never through this list.
+/// Surfaces the shortcut checks in [`any_terminal_open`]. Dropped ones are pruned as the next enrolls.
+/// Keep this apart from [`State`] so a surface opening doesn't wake every terminal's size observer.
 #[derive(Default)]
 struct Terminals(Vec<AnyWeakEntity>);
 
@@ -109,10 +108,8 @@ pub(crate) fn current(cx: &App) -> TextSize {
     held.or(stored).map_or(TextSize::DEFAULT, TextSize::new)
 }
 
-/// Count `surface` among the open surfaces the shortcut steps, as it is made: an attached terminal, or a directly
-/// integrated agent's surface, whose transcript and editor are drawn at the terminal text size and which counts as an
-/// open terminal for the shortcut (R-Q52B9), since a direct-agent session may have no terminal at all. One that is
-/// dropped falls out on its own.
+/// Register an attached terminal or a direct agent's surface once. Returning to a parked view reuses
+/// its original entry, so [`any_terminal_open`] checks visibility at the time of the shortcut.
 pub(crate) fn enroll(surface: impl Into<AnyWeakEntity>, cx: &mut App) {
     let surfaces = &mut cx.default_global::<Terminals>().0;
     surfaces.retain(|surface| surface.upgrade().is_some());
@@ -134,14 +131,19 @@ pub(crate) fn open_terminals(cx: &App) -> Vec<gpui::Entity<super::attached::Atta
         .unwrap_or_default()
 }
 
-/// Whether any surface drawn at the terminal text size is open (a terminal, or a direct-agent surface: [`enroll`]),
-/// which the shortcut needs to do anything (R-WQ1JJ; a direct-agent surface counts as an open terminal, R-Q52B9).
+/// The shortcut needs an open terminal (R-WQ1JJ). A conversation counts even without shell tabs (R-Q52B9),
+/// but a parked conversation is still alive when the user sees only a recovery card. It follows size changes
+/// through [`State`] without enabling the shortcut. If a shell tab hides it, the shell itself counts.
 pub(crate) fn any_terminal_open(cx: &App) -> bool {
     cx.try_global::<Terminals>().is_some_and(|terminals| {
         terminals
             .0
             .iter()
-            .any(|terminal| terminal.upgrade().is_some())
+            .filter_map(AnyWeakEntity::upgrade)
+            .any(|surface| match surface.downcast::<DirectAgentView>() {
+                Ok(view) => !view.read(cx).is_hidden(),
+                Err(_) => true,
+            })
     })
 }
 

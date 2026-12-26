@@ -147,9 +147,9 @@ fn in_flight(cx: &mut VisualTestContext, key: &str) -> Option<Work> {
     })
 }
 
-/// Whether this window's own Delete of `key` succeeded (`delete::deleted_here`).
-fn deleted_here(cx: &mut VisualTestContext, key: &str) -> bool {
-    cx.update(|_, cx| delete::deleted_here(key, cx))
+/// Check the removal evidence the session list keeps even when a filter hides the row.
+fn confirmed_gone(cx: &mut VisualTestContext, key: &str) -> bool {
+    cx.update(|_, cx| delete::confirmed_gone(key, cx))
 }
 
 /// Push the hosts collection as a read that failed: its entries kept, its availability unavailable.
@@ -312,7 +312,7 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
         label_of(cx, KEPT_ID).as_deref(),
         Some("The sandbox stays: 2 other sessions are in it")
     );
-    assert!(deleted_here(cx, "a"));
+    assert!(confirmed_gone(cx, "a"));
     assert!(!drawn(cx, "session-outcome-a"));
 
     push_host_gone(&mut fake, cx);
@@ -392,7 +392,7 @@ fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestA
     let id = one_delete(&mut fake, "/api/sessions/a?delete_sandbox=true");
     fake.reply(id, 200, Some(json!({})));
     test_support::settle(cx);
-    assert!(deleted_here(cx, "a"));
+    assert!(confirmed_gone(cx, "a"));
     assert!(!drawn(cx, BAND_ID), "the whole Delete reports no count");
 }
 
@@ -695,7 +695,7 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
     let id = one_delete(&mut fake, "/api/sessions/a?delete_sandbox=true");
     fake.reply(id, 200, Some(json!({})));
     test_support::settle(cx);
-    assert!(deleted_here(cx, "a"));
+    assert!(confirmed_gone(cx, "a"));
 }
 
 /// The header's whole-sandbox question can arrive while the user waits for the session-lane reply. A fresh Enter
@@ -943,7 +943,7 @@ fn a_404_counts_as_deleted_and_retires_the_count(cx: &mut TestAppContext) {
     fake.reply(id, 404, Some(json!("no such session")));
     test_support::settle(cx);
     assert!(!drawn(cx, "session-outcome-a"));
-    assert!(deleted_here(cx, "a"));
+    assert!(confirmed_gone(cx, "a"));
     assert!(!drawn(cx, BAND_ID), "the count is retired");
 }
 

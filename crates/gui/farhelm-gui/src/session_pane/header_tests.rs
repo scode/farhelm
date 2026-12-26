@@ -4162,7 +4162,7 @@ fn readout(cx: &mut VisualTestContext) -> String {
 
 /// The text size writes the window sent since the last call, by their ids and sizes, left unanswered; anything else it
 /// sent (a seen mark) is answered with success at once.
-fn size_writes(fake: &mut FakeHelm) -> Vec<(u64, Value)> {
+pub(super) fn size_writes(fake: &mut FakeHelm) -> Vec<(u64, Value)> {
     let mut found = Vec::new();
     for command in fake.commands() {
         let body = command.body.clone().unwrap_or_default();

@@ -457,16 +457,18 @@ disconnected, never that the connection to the helm was lost.
 A copy ends with its terminal or chat. Whatever takes that away while the window stays connected, such as opening
 another session, closing the tab or deleting the session, cancels the copy, and a notice that stays until dismissed
 names the file and, when it has a nonempty title, the session, and says that nothing was copied. A chat kept running out
-of view goes on with its copy, and so do its shell tabs, but only for as long as it is kept (R-CZFGC). Letting it go
-cancels the copy with the same notice. A copy that fails while its terminal or chat isn't the one shown, or is dimmed
-under the unreachable-host card (R-WHJ9X), gives the reason in such a notice, and a copy's failure that is on the line
-when that card goes up moves to one, as a download's does (R-9XT34). No notice follows a copy that succeeds out of view,
-one that a newer clipboard write or copy had already cancelled (R-1JGRX), or one that a window reset or Quit ends.
+of view goes on with its copy, but only for as long as it is kept, and its shell tabs go on with theirs only while its
+unfinished work keeps them too (R-CZFGC). Letting either go cancels its copy with the same notice. A copy that fails
+while its terminal or chat isn't the one shown, or is dimmed under the unreachable-host card (R-WHJ9X), gives the reason
+in such a notice, and a copy's failure that is on the line when that card goes up moves to one, as a download's does
+(R-9XT34). No notice follows a copy that succeeds out of view, one that a newer clipboard write or copy had already
+cancelled (R-1JGRX), or one that a window reset or Quit ends.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_sessions_cancels_the_terminals_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::deleting_a_session_cancels_its_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_tab_cancels_its_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_chat_cancels_its_copy_when_the_prompt_settles,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_recent_chat_keeps_its_copy_until_it_leaves_the_five,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_copy_that_fails_in_a_parked_chat_reports_in_a_notice,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_copy_that_fails_in_a_dimmed_chat_reports_in_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_that_fails_in_a_dimmed_terminal_posts_its_reason,

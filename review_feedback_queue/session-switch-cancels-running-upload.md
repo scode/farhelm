@@ -15,19 +15,18 @@ user has to go back, drop the file again and stay there until it finishes.
 ## Details
 
 `SessionPane::sync` (`crates/gui/farhelm-gui/src/session_pane.rs:544-570`) replaces the mounted terminals when the
-selection changes. `park` (`:674-717`) keeps the old set only for a directly integrated agent whose `parks_on_switch()`
-is true (`crates/gui/farhelm-gui/src/direct_agent/view.rs:2727`). That counts submitted prompts, retractions, answers
-and notes about unsent prompts, and does not count uploads. The dropped view runs `Attachments::hand_over`
-(`crates/gui/farhelm-gui/src/terminal/attachments.rs:1073`), which drops the running upload's task, and so its request,
-and drains the queue. The files become an interrupted-upload notice, whose words are at
-`crates/gui/farhelm-gui/src/notices.rs:156-159` and whose only action is Dismiss.
+selection changes. A directly integrated agent's chat now keeps its uploads for as long as its session is one of the
+five most recently opened (`R-SXBM3`) or has unfinished work of its own, which doesn't count uploads. A terminal always
+loses them. The dropped view runs `Attachments::hand_over` (`crates/gui/farhelm-gui/src/terminal/attachments.rs:1073`),
+which drops the running upload's task, and so its request, and drains the queue. The files become an interrupted-upload
+notice, whose words are at `crates/gui/farhelm-gui/src/notices.rs:156-159` and whose only action is Dismiss.
 
 The terminal's own line for the same event says that no path was inserted (`attachments.rs`,
 `INTERRUPTED_UNKNOWN_TEXT`); the notice leaves that out. The guide's sentence is in
 `website/src/content/docs/docs/using/work-in-a-session.mdx:70`.
 
-Other work survives the same switch: lifecycle actions (R-FYHV7), tunnel openings, and, in a chat that happens to have a
-prompt on its way, uploads as well. So the outcome depends on something the user cannot see.
+Other work survives the same switch: lifecycle actions (R-FYHV7), tunnel openings, and, in a recently opened chat,
+uploads as well. So the outcome depends on something the user cannot see.
 
 Fix: let an upload belong to the session in the window and finish after the switch, then type nothing into a terminal
 the user left but keep the path or the chip for their return. In a chat, counting outstanding uploads in
