@@ -975,6 +975,91 @@ async fn an_erasure_and_a_restore_reset_the_viewers_history() {
     assert_eq!(viewer.history_texts(), lines(500, 517));
 }
 
+/// Once a program has erased the scrollback, a viewer is told the number of
+/// the next line although there is no line to send.
+///
+/// Why: the app numbers the lines on screen from the end of the history and
+/// holds a selection by those numbers. Without the number it counted from
+/// zero, and the first line to scroll off afterwards moved the selection to
+/// other text (R-ARNEJ). Spec: 60 lines on 24 rows push 37 off the screen
+/// and `CSI 3 J` erases them. A viewer attached all along then gets an empty
+/// `history` that says 37 is next, and so does one that attaches only now,
+/// with no reset. When one more line is printed, each gets `line 0037` as
+/// line 37 and no further reset.
+#[farhelm_testtrace::test]
+async fn an_erasure_leaves_viewers_knowing_the_next_lines_number() {
+    let (host, test_host) = host_with(1000).await;
+    let mut attached = Viewer::start(&host);
+    let output = numbered(0, 60);
+    test_host.output(&output);
+    attached
+        .until("converged", |viewer| viewer.converged(output.len() as u64))
+        .await;
+    test_host.output(b"\x1b[3J");
+    let erased = output.len() as u64 + 4;
+    attached
+        .until("the erasure", |viewer| {
+            viewer.client.history_next == Some(37)
+                && viewer.client.resets == 1
+                && viewer.converged(erased)
+        })
+        .await;
+    let mut late = Viewer::start(&host);
+    late.until("the late attach", |viewer| {
+        viewer.client.history_next == Some(37) && viewer.converged(erased)
+    })
+    .await;
+
+    let more = numbered(60, 1);
+    test_host.output(&more);
+    let end = erased + more.len() as u64;
+    for (viewer, resets) in [(&mut attached, 1), (&mut late, 0)] {
+        assert!(viewer.client.history.is_empty(), "the premise: erased");
+        viewer
+            .until("one more line", |viewer| viewer.converged(end))
+            .await;
+        assert_eq!(viewer.history_texts(), ["line 0037"]);
+        assert_eq!(viewer.client.history[0].0, 37);
+        assert_eq!(viewer.client.resets, resets);
+    }
+}
+
+/// A terminal whose output never filled the screen gets no `history` at all.
+///
+/// Why: its lines are numbered from zero, which is where a viewer starts
+/// anyway, so an empty message at each attach and resize would say nothing.
+/// Spec: with three lines printed on 24 rows, an attach, a resize and a line
+/// more send no `history`. The line comes last because its frame follows
+/// everything that the resize's cycle sent.
+#[farhelm_testtrace::test]
+async fn a_terminal_that_never_scrolled_sends_no_history() {
+    let (host, test_host) = host_with(1000).await;
+    let output = numbered(0, 3);
+    test_host.output(&output);
+    let mut viewer = Viewer::start(&host);
+    viewer
+        .until("converged", |viewer| viewer.converged(output.len() as u64))
+        .await;
+    host.resize(Size { cols: 50, rows: 24 })
+        .expect("a valid size");
+    viewer
+        .until("the resize", |viewer| {
+            viewer.client.cols == 50 && viewer.client.resets == 1
+        })
+        .await;
+    let more = numbered(3, 1);
+    test_host.output(&more);
+    let end = (output.len() + more.len()) as u64;
+    viewer
+        .until("one more line", |viewer| viewer.converged(end))
+        .await;
+    assert!(
+        !viewer.client.kinds.contains(&"history"),
+        "{:?}",
+        viewer.client.kinds
+    );
+}
+
 /// Output published between a read and the stream's bookkeeping of it, and
 /// then silence, still reaches the viewer, and so does an exit published
 /// there.

@@ -1,6 +1,6 @@
 +++
 summary = "Viewer pipeline: an emulator's screen and history as grid messages, viewer input as program bytes from the program's modes, and the grid stream sender's pacing, stall timeout and coalescing."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/terminal-host"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-terminal-emulator","crates/terminal-host"]
 wire_depends = ["crates/farhelm-helm-client"]
 implements = ["terminal-core","terminal-links","host-operation-waits","keyboard-focus"]
 implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF"]
@@ -63,7 +63,7 @@ reason = "mouse-encoding table pinned by grid_input tests; crate fixture dir"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "19 rule summaries come to 3.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "19 rule summaries come to 3.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The viewer pipeline
@@ -96,7 +96,8 @@ screen and history are paced to a viewer, and what happens to the input a viewer
 - R-X286W: While the writer queue is full or the viewer has paused, the sender sends nothing, and the next cycle starts
   from the emulator as it is then.
 - R-ARNEJ: History is never skipped: the viewer gets every line from the one it is owed, or a `history_reset` and the
-  held history when that line is gone or history changed shape.
+  held history when that line is gone or history changed shape; when no lines are held but some scrolled off before, an
+  empty `history` gives it the next line's number.
 - R-7MX1P: A change of history shape is acted on after it holds 250 ms, or 2 s after a run of changes began; after such
   a forced reset the next run waits until it settles.
 - R-N3K87: A history resend transfers the whole retained history like an attach; a redefined palette entry costs a
@@ -205,12 +206,18 @@ test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_full_writer_q
 Beyond R-1Q9ZE: lines are numbered by the vendored emulator's count of lines scrolled into history, and the viewer is
 sent every line from the one it is owed, unless that line scrolled off the far end or history changed shape (a rebuild
 or a size-changing resize, which the runtime counts; an erasure, which the emulator counts; or a redefined palette
-entry, which recolors rows already sent). In those cases it is sent `history_reset` and the history held.
+entry, which recolors rows already sent). In those cases it is sent `history_reset` and the history held. When no
+history is held after a reset or at an attach, and lines have scrolled off before, an empty `history` message tells the
+viewer the next line's number. Without it the viewer would number the screen from zero and renumber it at the next line,
+which moves a selection.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::eviction_at_the_cap_resets_the_viewers_history,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_resize_resets_the_viewers_history,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_erasure_and_a_restore_reset_the_viewers_history,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_erasure_leaves_viewers_knowing_the_next_lines_number,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_terminal_that_never_scrolled_sends_no_history,
+test:crates/gui/farhelm-gui/src/terminal/tests.rs::a_selection_made_after_the_scrollback_was_cleared_keeps_its_text,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_full_writer_queue_loses_no_history_line, review
 
 ### R-7MX1P: History resets wait for the change to settle

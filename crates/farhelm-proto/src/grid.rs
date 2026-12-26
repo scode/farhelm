@@ -216,7 +216,8 @@
 //!   joining soft-wrapped lines for selection keeps their trailing blanks
 //!   even when the screen is now a different width. `first` and the last
 //!   line's number are at most [`GRID_MAX_LINE_NUMBER`]; an empty `rows` is
-//!   allowed for a `first` within that bound. The first `history` after a
+//!   allowed for a `first` within that bound, and tells the client the
+//!   number of the screen's top line. The first `history` after a
 //!   `hello` or `history_reset` may start at any `L`; every later one starts
 //!   exactly where the previous one ended, and a discontinuity is a protocol
 //!   error. The client keeps at most `history_cap` lines, dropping the

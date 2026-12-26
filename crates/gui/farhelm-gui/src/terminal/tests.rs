@@ -999,6 +999,44 @@ fn a_selection_is_trimmed_by_dropped_history_and_cleared_by_a_reset(cx: &mut Tes
     assert_eq!(terminal.read_with(cx, |view, _| view.selected_text()), None);
 }
 
+/// Why: a selection made after a program cleared the scrollback is held by numbers that start where the erased lines
+/// left off. The first line to scroll off afterwards used to renumber the screen, so the highlight moved to other text
+/// and a copy took text the user never selected (R-ARNEJ, whose empty `history` message gives the number).
+///
+/// Spec: after a `history_reset` and an empty `history` naming the next line, the screen's `hello` is selected. A line
+/// then scrolls off, and the selection still covers `hello`, now a row higher.
+#[gpui::test]
+fn a_selection_made_after_the_scrollback_was_cleared_keeps_its_text(cx: &mut TestAppContext) {
+    let terminal = attached_with_history(cx);
+    let message = |json| serde_json::from_value::<GridOutput>(json).unwrap();
+    let apply = |cx: &mut TestAppContext, sent: Vec<GridOutput>| {
+        terminal.update(cx, |view, cx| {
+            let (_, applied) = view.apply(sent, cx);
+            applied.unwrap();
+        });
+    };
+    let numbered = serde_json::json!({"t":"history","first":44,"cols":20,"rows":[]});
+    apply(cx, vec![GridOutput::HistoryReset, message(numbered)]);
+    let line = terminal
+        .read_with(cx, |view, _| view.line_at_row(1))
+        .unwrap();
+    let hello = Selection::new(
+        Position { line, col: 0 },
+        Position { line, col: 5 },
+        SelectionMode::Linear,
+    );
+    terminal.update(cx, |view, cx| view.set_selection(Some(hello), cx));
+    let selected = |cx: &mut TestAppContext| {
+        terminal.read_with(cx, |view, _| (view.selected_text(), view.selected_rows()))
+    };
+    assert_eq!(selected(cx), (Some("hello".into()), vec![(1, 0..5)]));
+
+    let scrolled = serde_json::json!({"t":"frame","rev":2,"cols":20,"rows":4,"shift":1,
+        "cursor":{"x":2,"y":1,"visible":true,"shape":"block","blink":true}});
+    apply(cx, vec![history_line(44, "$ echo"), message(scrolled)]);
+    assert_eq!(selected(cx), (Some("hello".into()), vec![(0, 0..5)]));
+}
+
 /// Why: trimming moves only the row a selection starts on, and a linear selection resumes at column 0 there; a column
 /// selection must keep its left edge, or the history dropping its oldest line at the cap silently widens the rectangle
 /// and the next copy carries text the user never selected. Spec (old `grid-terminal.spec.ts`, "a column selection whose

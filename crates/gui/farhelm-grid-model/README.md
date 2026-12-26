@@ -18,8 +18,8 @@ complete; primary-selection writes are ignored.
 
 The helm's `replay_complete` text control is outside the grid payload format. Call `mark_replay_complete` on that
 notice, then use `is_visible` to release the catch-up placeholder. A complete first frame is required. History can be
-empty and needs no synthetic append. This flag tracks only the marker; the attachment owner decides other lifecycle
-policies that release or replace a placeholder, such as timeouts or failure endings.
+empty, and the marker needs no append to go with it. This flag tracks only the marker; the attachment owner decides
+other lifecycle policies that release or replace a placeholder, such as timeouts or failure endings.
 
 History retains at most the advertised cap, with original widths and resolved links. Each message's links are shared
 through `Arc<Link>`, so repeated cell references keep one target allocation rather than copying long strings for every

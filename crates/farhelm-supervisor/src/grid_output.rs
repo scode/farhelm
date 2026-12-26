@@ -37,7 +37,7 @@
 //!   from the oldest line held. [`HistoryCursor::layout_moved`] tells a
 //!   caller, before it reads, that a reset is coming, so that it can wait
 //!   for a resize drag to settle first.
-//! - **Packing** ([`rows_messages`], [`history_messages`]): rows go into
+//! - **Packing** ([`rows_messages`], [`batch_messages`]): rows go into
 //!   messages of about [`MESSAGE_TARGET`] bytes, each with the links its
 //!   rows use; a row whose links cannot all fit loses as many of them as it
 //!   must, keeping its text and styles.
@@ -984,7 +984,8 @@ pub fn rows_messages(rows: &[(u16, &CellRow)]) -> Vec<GridOutput> {
 
 /// History lines `first`, `first + 1`, ..., written at width `cols`, as
 /// `history` messages of about [`MESSAGE_TARGET`] bytes each. No message
-/// for no lines.
+/// for no lines, which is why a sender goes through [`batch_messages`]: a
+/// viewer that doesn't know the numbering yet needs one then too.
 pub fn history_messages(first: u64, cols: u16, lines: &[CellRow]) -> Vec<GridOutput> {
     let mut messages = Vec::new();
     let mut pack: Pack<Row> = Pack::new(18, 4);
@@ -1012,6 +1013,37 @@ pub fn history_messages(first: u64, cols: u16, lines: &[CellRow]) -> Vec<GridOut
             links: pack.links,
         });
     }
+    messages
+}
+
+/// What a sender owes the viewer for `batch`: a `history_reset` when it
+/// says so, then its lines. `unnumbered` matters only for a batch without
+/// lines: whether the viewer doesn't know the numbering even if the batch
+/// is no reset, which takes the numbering away as well. That is so for an
+/// attach's catch-up, whose only batch without lines is its first, and
+/// never for a live cycle.
+///
+/// The viewer numbers the screen's lines from the end of the history, and
+/// holds a selection by those numbers. With no history message it starts
+/// from 0, so when the batch has no lines although some have scrolled off
+/// before (the program erased the scrollback), it is sent an empty
+/// `history` with the next line's number. Otherwise the next line to scroll
+/// off would renumber the screen under a selection (R-ARNEJ).
+pub fn batch_messages(batch: &HistoryBatch, unnumbered: bool) -> Vec<GridOutput> {
+    let mut messages = Vec::new();
+    let reset = batch.reset.is_some();
+    if reset {
+        messages.push(GridOutput::HistoryReset);
+    }
+    if batch.lines.is_empty() && batch.first > 0 && (unnumbered || reset) {
+        messages.push(GridOutput::History {
+            first: batch.first,
+            cols: batch.cols,
+            rows: Vec::new(),
+            links: Vec::new(),
+        });
+    }
+    messages.extend(history_messages(batch.first, batch.cols, &batch.lines));
     messages
 }
 
