@@ -6,6 +6,12 @@ Protocol and schema changelog entries behind the protocol crate's rules. They ar
 changelog in `lore/2026-08-20-protocol-version-changelog.md` is frozen at the moment it was written (it stops at
 version 11) and is not maintained as the protocol grows; source: I0306.4
 
+## Permission requests in the snapshot
+
+- 2026-12-26 (R-6A50T): the snapshot leaves out a restored permission request with unusable choices until it is
+  cancelled. Cancellation normally precedes the first attachment. An adoption whose output waits for room can serve
+  viewers earlier. Source is the `chat-malformed-requests-and-transcript` plan.
+
 ## Protocol changelog
 
 - 2026-12-24 (R-MG4R6, R-6A50T, R-QEZRK, R-7KWMV, R-77XBE, R-BHMV9): the maintainer chose to keep messages the agent did

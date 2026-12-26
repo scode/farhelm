@@ -277,8 +277,9 @@ pub(crate) enum Rehydrate {
 /// together, newlines included ([`DirectAgentDriver::step_bound`]).
 ///
 /// The runtime admits a step (a line of the agent's stdout, an output gap,
-/// the last line when stdout closes, the protocol's start, a viewer's
-/// input) only while this much room is left below the checkpoint's bounds
+/// the last line when stdout closes, the protocol's start and settlement
+/// of saved requests, a viewer's input) only while this much room is left
+/// below the checkpoint's bounds
 /// on unwritten messages (`super::checkpoint::MAX_INTENTS`,
 /// `super::checkpoint::MAX_INTENT_BYTES`), and otherwise defers it until
 /// the agent has read enough of its input (`CONTRACT.md`, R-PS4ZX). So the
@@ -365,14 +366,15 @@ pub(crate) enum DriverPhase {
     Failed(String),
 }
 
-/// What the agent has open, as cheap to read as [`DriverPhase`]: the runtime
+/// What the agent has open, without building a [`DriverView`]. The runtime
 /// compares it around each line, and around lost output, to tell whether the
 /// agent did something ([`super::runtime`]'s `date_activity`, R-R1Z4Y).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OpenWork {
     /// The open turn's number, which no two turns of a run share.
     pub(crate) turn: Option<u64>,
-    /// How many permission requests and forms wait for the user.
+    /// How many permission requests and forms wait for the user. A
+    /// hidden request waiting for the supervisor to cancel it doesn't count.
     pub(crate) waiting: usize,
 }
 
@@ -550,9 +552,9 @@ pub(crate) trait DirectAgentDriver: Send {
     -> Result<(), String>;
 
     /// The most any one step of this driver adds to the write-ahead record:
-    /// [`Self::begin`], [`Self::on_line`], [`Self::on_input`],
-    /// [`Self::on_gap`] or [`Self::on_dropped`], whatever state the driver
-    /// is in ([`StepBound`]).
+    /// [`Self::begin`] together with [`Self::settle_restored`],
+    /// [`Self::on_line`], [`Self::on_input`], [`Self::on_gap`] or
+    /// [`Self::on_dropped`], whatever state the driver is in ([`StepBound`]).
     /// A protocol's own figure, since only the driver knows how many
     /// messages one step of its protocol can send (held prompts let go at
     /// once, requests answered, the launch's opening).
@@ -573,6 +575,14 @@ pub(crate) trait DirectAgentDriver: Send {
     /// saved state does not account for, since its format could not
     /// (`Restored::unrecorded_loss`).
     fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects);
+    /// Whether a saved request is hidden from viewers but still needs an
+    /// answer. Until then, only stops confined to the queue are safe (R-PS4ZX).
+    fn has_unsettled_restored(&self) -> bool;
+    /// Settle hidden requests that survived replay and release any prompts
+    /// they alone held. Unlike [`Self::on_restored`], this can send messages,
+    /// so it needs room for a step and must wait for the journal tail. The
+    /// agent may already have withdrawn the request or ended there.
+    fn settle_restored(&mut self, now_ms: u64, out: &mut Effects);
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;
