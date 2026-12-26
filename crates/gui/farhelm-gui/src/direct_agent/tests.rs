@@ -12875,6 +12875,116 @@ fn a_click_on_a_checked_path_saves_the_disclosed_file(cx: &mut TestAppContext) {
     );
 }
 
+/// A closed preview can fit just fine. Pin the remedy independently of the code that picks it (R-FAJVX).
+const FILE_NOT_SHOWN: &str = "Can't download file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
+
+/// Escape leaves the path underlined. Clicking it then used to suggest enlarging a window that had just shown
+/// the whole preview. Download and Open should both say to hover again, and Copy should say so about the copy.
+/// Neither the first click nor another in the same place may fetch the file (R-M5XPE, R-NY7J3).
+#[gpui::test]
+fn a_click_after_escape_closed_the_file_preview_says_to_hover_again(cx: &mut TestAppContext) {
+    let copy = Modifiers {
+        shift: true,
+        ..cmd()
+    };
+    for (modifiers, words) in [
+        (Modifiers::none(), FILE_NOT_SHOWN),
+        (cmd(), FILE_NOT_SHOWN),
+        (
+            copy,
+            "Can't copy file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again.",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on_a_mac();
+        h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+        let on = h.link_point(0, 1);
+        h.rest_on(on);
+        h.disclose_file("/work/notes/plan.md");
+        assert_eq!(
+            h.hover_visibility(),
+            Ok(()),
+            "the preview fit and was shown"
+        );
+        h.press_without_moving("escape");
+        assert!(!test_support::drawn(h.cx, FILE_DISCLOSURE));
+        assert!(h.points_at(0), "the path still invites a click");
+
+        h.click_with(on, modifiers);
+        assert_eq!(h.refusal().as_deref(), Some(words), "{modifiers:?}");
+        h.assert_repeat_click_refused(on, modifiers, words);
+        assert!(h.transfers.take().is_empty(), "{modifiers:?}");
+        app.quit();
+    }
+}
+
+/// A preview can cover the pointer because the pointer moved down a wrapped path while the host checked it.
+/// An approval card over the same spot after Escape can also start the hold, since the last bounds survive
+/// dismissal. In both cases a click must explain how to get the preview back without blaming the window
+/// (R-NFHM0). Measure the overlap on a successful hover first so the test exercises a preview known to fit.
+#[test]
+fn a_file_preview_held_back_over_a_moved_pointer_still_fits() {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    for card in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness_with(cx, vec![waiting(&[])]);
+            h.on_a_mac();
+            h.cx.update(crate::approvals::region::install);
+            // A long filename wraps without turning into a control that expands a shortened directory.
+            let path = format!("/{}plan.md", "notes-".repeat(40));
+            let on = h.reply_at_the_top(&path);
+            h.rest_on(on);
+            h.disclose_file(&path);
+            assert_eq!(
+                h.hover_visibility(),
+                Ok(()),
+                "the preview fit and was shown"
+            );
+            let display = test_support::bounds(h.cx, FILE_DISCLOSURE);
+            let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+            let there = points_across(display)
+                .into_iter()
+                .find(|at| {
+                    at.x > transcript.center().x && h.read(|view, _| view.links.on_link(0, *at))
+                })
+                .expect("the preview covers a later line of the path under the centered card");
+
+            if card {
+                h.press_without_moving("escape");
+                h.rest_on(there);
+                assert!(h.points_at(0), "still on the checked path");
+                assert!(!test_support::drawn(h.cx, FILE_DISCLOSURE));
+                push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+                settle(h.cx);
+                test_support::redraw(h.cx);
+                assert!(test_support::bounds(h.cx, "approval-region").contains(&there));
+                test_support::show_next_frame(h.cx);
+                push(&mut h.helm, &[], &["cover-fixture"]);
+                settle(h.cx);
+                test_support::redraw(h.cx);
+                assert!(!test_support::drawn(h.cx, "approval-region"));
+            } else {
+                // Start a fresh check at the same anchor. This time move before giving the answer.
+                h.rest_on(gpui::point(
+                    transcript.center().x,
+                    transcript.bottom() - px(4.),
+                ));
+                h.rest_on(on);
+                h.rest_on(there);
+                assert!(!test_support::drawn(h.cx, FILE_DISCLOSURE));
+                assert!(h.read(|view, _| view.links.on_link(0, there)));
+                h.disclose_file(&path);
+            }
+            assert!(h.read(|view, _| view.links.held_back()), "card={card}");
+            assert!(!test_support::drawn(h.cx, FILE_DISCLOSURE));
+            h.click_at(there);
+            assert_eq!(h.refusal().as_deref(), Some(FILE_NOT_SHOWN), "card={card}");
+            assert!(h.transfers.take().is_empty(), "card={card}");
+        });
+    }
+}
+
 /// Why: GPUI can draw a file's display just to dispatch a key, before it reaches the screen. A click that counted
 /// then could download and open a file the user was never shown, and a refusal would tell them to enlarge a window the
 /// display already fits (R-M5XPE, R-FAJVX, which the transcript shares with terminals by R-KJ5VF). The transcript has

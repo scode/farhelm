@@ -52,9 +52,11 @@ ideographic and full-width marks that end a printed path or web address.
 - R-M5XPE: A file transfer needs a press while the disclosure is fully visible and uncovered after having been presented
   on screen that way (re-arming if clipped or covered), and a release on the same unchanged link; a redraw that changes
   the link text, or clipping or a cover observed at press (or a cover at release), blocks it (details in detail). In a
-  terminal, only the first click of a double- or triple-click counts.
-- R-FAJVX: A click on a downloadable file whose disclosure painted but is clipped or covered is refused with an
-  explanation of how to move the pointer or enlarge the window.
+  terminal, only the first click of a double- or triple-click can transfer, open or copy.
+- R-FAJVX: Explain a refused click on a downloadable file whose disclosure is clipped, covered, closed after a clear
+  presentation (subject to re-arming, R-M5XPE) or held back, including repeat clicks while held back. Advise enlarging
+  the window only if the disclosure didn't fit in it or was too tall beside the pointer. Otherwise advise moving the
+  pointer away and hovering again. Over-limit files stay silent.
 - R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
   keyboard-answerable (accepted gap).
 
@@ -77,8 +79,9 @@ ideographic and full-width marks that end a printed path or web address.
 - R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
   images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
-  next click); a copy refused for a clipped or covered disclosure says it cannot copy, and a cancelled one says it was
-  skipped without falsely claiming a newer copy succeeded (R-1JGRX).
+  next click). A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
+  R-FAJVX) says it cannot copy. A cancelled one says it was skipped without falsely claiming a newer copy succeeded
+  (R-1JGRX).
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
@@ -283,19 +286,19 @@ enforced_by: review
 
 ### R-M5XPE: The press and release that authorize a transfer
 
-A click before the disclosure is presented does nothing (unless the painted disclosure was clipped or covered, R-FAJVX).
-To transfer or open the file, the user presses while that hover's disclosure is fully visible and uncovered and has been
-presented on screen that way, then releases on the same link before the disclosure is replaced. The link text must stay
-unchanged from hover. A disclosure drawn clipped or covered starts the wait again: once it is back in full view, a click
-does nothing until a frame showing it whole has been presented. The press closes the card. A partial redraw that changes
-the link text withdraws transfer and opening permission even if the terminal library retains its old target. A cover
-over the disclosure from another Farhelm surface, such as an approval card, a tunnel-error notice, or a display-only
-indicator (quick-launch sequence pill, launch pill, keyboard-focus tooltip), blocks the click if observed at press or
-release.
+A click while the disclosure has yet to paint or is only waiting for presentation does nothing. A painted disclosure
+that's clipped, covered, closed after presentation or held back gets the refusal in R-FAJVX. To transfer or open the
+file, the user presses while that hover's disclosure is fully visible and uncovered and has been presented on screen
+that way, then releases on the same link before the disclosure is replaced. The link text must stay unchanged from
+hover. A disclosure drawn clipped or covered starts the wait again: once it is back in full view, a click does nothing
+until a frame showing it whole has been presented. The press closes the card. A partial redraw that changes the link
+text withdraws transfer and opening permission even if the terminal library retains its old target. A cover over the
+disclosure from another Farhelm surface, such as an approval card, a tunnel-error notice, or a display-only indicator
+(quick-launch sequence pill, launch pill, keyboard-focus tooltip), blocks the click if observed at press or release.
 
-In a terminal, only the first click of a double- or triple-click can transfer, open or copy the file. The later ones do
-nothing and, as an exception to R-FAJVX, get no explanation, except on a file whose disclosure is held back over the
-pointer. A directly integrated agent's transcript judges each click on its own, as an exception to R-Z6HX9.
+In a terminal, only the first click of a double- or triple-click can transfer, open or copy the file. Later clicks get
+an explanation only on a downloadable file still held back after a refusal or over the pointer (R-FAJVX). A directly
+integrated agent's transcript judges each click on its own, as an exception to R-Z6HX9.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,
@@ -307,19 +310,31 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_before_the_file_d
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_second_click_before_the_file_display_is_shown_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_answer_landing_between_press_and_release_leaves_the_click_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_replacement_file_check_cannot_inherit_a_press,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_closed_file_preview_says_to_hover_again_on_every_click,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_click_saves_a_file_once,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_click_on_a_held_back_file_leaves_its_explanation,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_copy_click_leaves_the_files_contents_on_the_clipboard,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_right_after_output_changed_the_path_is_judged_on_the_new_text,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cover
 
-### R-FAJVX: A clipped or covered disclosure refuses the click
+### R-FAJVX: When a file click gets an explanation
 
-The refusal's visible explanation says how to move the pointer or enlarge the window and hover again. A file over the
-download limit has nothing to refuse: its disclosure is not clickable (R-F53V8), so a click on it does nothing and
-explains nothing, whether the disclosure is in full view, clipped or covered.
+Refuse a click on a downloadable file with a visible explanation if its disclosure is clipped or covered at the click
+(even before presentation), closed after a clear presentation (e.g. with Escape), or was held back over the pointer.
+Closing a disclosure while it waits for a clear frame to reach the screen leaves that wait in force, including when a
+cover restarted it (R-M5XPE). While the link stays held back, repeat clicks get the same reason. Download and Open both
+say the file can't be downloaded. Copy says it can't be copied (R-NY7J3).
+
+Advise enlarging the window and hovering again only if the disclosure extended outside the window's content area or was
+too tall to fit either above or below the pointer (R-5V0FF). Otherwise advise moving the pointer away and hovering
+again. If another panel covered the disclosure, say so. A file over the download limit is never clickable (R-F53V8).
+Clicks on it do nothing and explain nothing in all these cases.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_hold_over_a_dismissed_file_preview_says_to_hover_again,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_closed_file_preview_says_to_hover_again_on_every_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_file_preview_held_back_over_a_moved_pointer_still_fits,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_clipped_or_covered_panel_refuses_even_before_it_is_shown,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal,
@@ -423,12 +438,14 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exa
 
 A copy's status says "Copying…", then "Copied to clipboard", which fades like a save's success, or "Copy failed:" with
 the reason, which stays until the next click. "Copied" means Farhelm handed the contents to the system clipboard, which
-stays best-effort. A copy refused for a clipped or covered disclosure says it cannot copy. A copy cancelled by a newer
-clipboard write or by starting another file-contents copy says it was skipped and fades like a success, using wording
-that stays truthful even if a newer file-contents copy later fails (R-1JGRX). The copy shares the terminal's one status
-line with its saves (R-GJ3JZ), so a copy's success or skipped notice that finishes while a failure shows is not shown.
+stays best-effort. A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
+R-FAJVX) says it cannot copy. A copy cancelled by a newer clipboard write or by starting another file-contents copy says
+it was skipped and fades like a success, using wording that stays truthful even if a newer file-contents copy later
+fails (R-1JGRX). The copy shares the terminal's one status line with its saves (R-GJ3JZ), so a copy's success or skipped
+notice that finishes while a failure shows is not shown.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,

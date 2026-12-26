@@ -101,8 +101,10 @@ hovers and clicks) is in `INTERNALS.md`.
 
 **Link displays**
 
-- R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells; a click on its link there gets "not
-  visible", except on a file over the download limit, which stays silent.
+- R-8CCXS: A panel drawn over its pointer hides. A click on the web link or downloadable file advises enlarging the
+  window only if the panel was too tall beside the pointer, otherwise hovering again. A refused file keeps its reason
+  for repeat clicks until the pointer changes cells, output replaces the link or a newer file status takes over.
+  Over-limit files stay silent.
 - R-SZ05K: On macOS, links Farhelm handles (R-VSRPH) whose parsed host is loopback, tunnelable or not, require known
   session locality unchanged from mouse down through release and, in remote sessions, a remote-host display fully
   visible and uncovered after being presented on screen that way (re-arming if clipped or covered, R-E8249); a click
@@ -322,16 +324,25 @@ enforced_by: review
 
 ### R-8CCXS: A display pushed over its pointer is held back
 
-Beyond R-5V0FF: The layer manager's shared clamp pushes a display taller than the room above and below the pointer back
-over the pointer, which takes the hover from the terminal; clearing the hover then would close and reopen the display
-every frame. The terminal's hover listener (`AttachedTerminal::display_covers_pointer`) recognizes that case, an unmoved
-pointer inside the drawn display, and holds the display back until the pointer reaches another cell, so a click on that
-link finds no display and gets the "not visible" refusal, which advises enlarging the window (R-7RPY1). If output puts a
-link to a different address under the resting pointer meanwhile, that advice does not carry over to it. This is not the
-fit check (R-7RPY1) restated: such a display can fit the content area uncovered. The display of a file over the download
-limit is held back the same way, but a click there stays silent, since no click on it could act (R-FAJVX).
+Even a display that fits the window uncovered can be too tall to fit above or below the pointer (R-5V0FF). The layer
+manager pushes it back over the pointer, taking the hover from the terminal. Clearing the hover then would close and
+reopen the display every frame. When the terminal loses the hover with the pointer still inside the display's last drawn
+bounds (`AttachedTerminal::display_covers_pointer`), it holds the display back until the pointer changes cells or a
+newer file status takes over.
+
+Those bounds can outlast a dismissed display. For web links and downloadable files alike, a click during this hold
+advises enlarging the window only if the display was too tall beside the pointer where it opened
+(`disclosure::too_tall_beside`). Otherwise it advises moving the pointer away and hovering again (R-7RPY1, R-FAJVX). A
+file over the download limit gets the same hold but no explanation.
+
+A refusal on a downloadable file also holds the display back. Keep the reason so even a second click of a double-click
+explains the refusal. The hold ends when the pointer changes cells, output replaces the file link or a newer save or
+copy status takes over. Check a replacement path afresh (R-HDDB6). A web address that replaces another never inherits
+its advice either.
 
 enforced_by: test:files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal,
+test:files/tests.rs::a_hold_over_a_dismissed_file_preview_says_to_hover_again,
+test:files/tests.rs::output_replacing_a_refused_file_checks_the_new_path,
 test:files/tests.rs::a_held_back_over_limit_panel_refuses_nothing,
 test:attached/tests.rs::a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window
 

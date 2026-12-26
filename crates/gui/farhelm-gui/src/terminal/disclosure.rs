@@ -113,8 +113,7 @@ pub(crate) enum Hidden {
     /// does nothing at all (R-M5XPE). A web link still explains its refusal (R-7RPY1).
     Unpresented,
     /// No current panel was open for the link: none has been drawn yet, it was put away (by Escape or an earlier press),
-    /// it lacks the tunnel hint it needs now, or its link is held back for a reason other than the panel's size. A web
-    /// link's refusal can't blame the window's size for that. A file link's says the same as for `NotVisible`.
+    /// it lacks the tunnel hint it needs now, or its link is held back for a reason other than the panel's size.
     Absent,
 }
 
@@ -136,19 +135,24 @@ impl Hidden {
         }
     }
 
-    /// The same refusal for a file link, naming what the click asked for: the old app's download wording for a save
-    /// (an opening click saves first), and the same sentence saying "copy" for a copy of the contents. A click on an
-    /// unpresented file panel has no words, because it explains nothing.
+    /// A closed preview needs a fresh hover (R-FAJVX). A click still waiting for the first clear frame stays
+    /// silent. Open starts with a download even when the file type turns out not to open.
     pub(crate) const fn file_words(self, action: ClickAction) -> Option<&'static str> {
         Some(match (self, action) {
             (Self::Unpresented, _) => return None,
-            (Self::NotVisible | Self::Absent, ClickAction::Download | ClickAction::Open) => {
+            (Self::Absent, ClickAction::Download | ClickAction::Open) => {
+                "Can't download file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again."
+            }
+            (Self::NotVisible, ClickAction::Download | ClickAction::Open) => {
                 "Can't download file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Download | ClickAction::Open) => {
                 "Can't download file: the file preview is covered by another panel. Move the pointer and hover again."
             }
-            (Self::NotVisible | Self::Absent, ClickAction::Copy) => {
+            (Self::Absent, ClickAction::Copy) => {
+                "Can't copy file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again."
+            }
+            (Self::NotVisible, ClickAction::Copy) => {
                 "Can't copy file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Copy) => {
@@ -180,8 +184,8 @@ pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(),
     }
 }
 
-/// Whether a press on a file link is about the panel `drawn` records: either the panel admits it, or it was clipped or
-/// covered and the click explains why (R-FAJVX). Before the panel has painted, or while it waits to reach the screen,
+/// Whether a press on a file link is about the panel `drawn` records. Even a panel closed after presentation
+/// counts, so the click can explain how to get it back (R-FAJVX). Before paint or while waiting for a clear frame,
 /// the press is only a press on text, and its release does nothing (R-M5XPE).
 ///
 /// This asks about the panel itself rather than taking the press's saved visibility, which says `Absent` once an

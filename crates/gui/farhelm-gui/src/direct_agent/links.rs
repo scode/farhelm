@@ -449,7 +449,7 @@ pub(super) struct TranscriptLinks {
     /// ([`TranscriptLinks::click_visibility`]). Set whenever `refused` is and read only with it, so nothing clears it.
     refused_too_large: bool,
     /// The held-back link is a path whose check had found a downloadable file, and this is what was wrong with its
-    /// display when the hold began: it was drawn over its own pointer ("not visible"), or a click was refused for this
+    /// display when the hold began: it was drawn over its own pointer, or a click was refused for this
     /// reason. No display is open during the hold, so a click there is refused for the same reason again (R-NFHM0). The
     /// reason and not its words, since the next click may ask for something else. A file over the download limit is held
     /// back too, but its click stays silent, as nothing could act on it (R-8CCXS). Ends with the hold.
@@ -1109,8 +1109,8 @@ impl TranscriptLinks {
     /// NOTE: The hold also begins with a display that fits, in two cases. One put away with Escape leaves its last
     /// bounds behind, so something else drawn over the pointer there (an approval card, say) is taken for it. And a
     /// display opens by the point where the pointer reached the link, so one that opens late, once the tunnels are read,
-    /// can land on a pointer that has moved down a wrapped address since. Neither display was too large, so a click on
-    /// a web address doesn't advise a larger window.
+    /// can land on a pointer that has moved down a wrapped address since. For files and web addresses alike,
+    /// check the original room beside the pointer before advising a larger window (R-FAJVX, R-7RPY1).
     pub(super) fn left(&mut self, window: &Window, cx: &mut Context<DirectAgentView>) {
         self.over = false;
         let pointer = window.mouse_position();
@@ -1121,15 +1121,22 @@ impl TranscriptLinks {
                 .and_then(|shown| shown.drawn.get())
                 .is_some_and(|panel| panel.bounds.contains(&pointer));
         if let Some(hover) = self.hover.as_ref().filter(|_| covered) {
-            self.held_back_file = match &hover.target {
-                LinkTarget::File(link) => self.file_ready(link, cx).then_some(Hidden::NotVisible),
-                LinkTarget::Web(_) | LinkTarget::Label => None,
-            };
-            self.refused = Some((hover.row, hover.link, hover.target.clone()));
             self.refused_too_large = self
                 .disclosure
                 .as_ref()
                 .is_some_and(|shown| disclosure::too_tall_beside(&shown.drawn, shown.at));
+            self.held_back_file = match &hover.target {
+                LinkTarget::File(link) => {
+                    self.file_ready(link, cx)
+                        .then_some(if self.refused_too_large {
+                            Hidden::NotVisible
+                        } else {
+                            Hidden::Absent
+                        })
+                }
+                LinkTarget::Web(_) | LinkTarget::Label => None,
+            };
+            self.refused = Some((hover.row, hover.link, hover.target.clone()));
             cx.notify();
             return;
         }

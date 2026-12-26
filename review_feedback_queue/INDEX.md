@@ -1342,10 +1342,6 @@ consequences.
   `refusal_text` (`farhelm-helm/src/sessions.rs:884`) tells every kind of host to fix or change its destination, which
   sandboxes and containers don't have (R-0GZCQ, R-NEN0F).
 
-- [`terminal-second-click-refused-file-silent.md`](terminal-second-click-refused-file-silent.md) — `link_released`
-  (`terminal/attached.rs:2890`) doesn't mark a refused file link as held back, so a second click without moving the
-  pointer clears the explanation and shows nothing (R-FAJVX; R-M5XPE read strictly allows it).
-
 - [`host-suspend-dropped-when-session-starts.md`](host-suspend-dropped-when-session-starts.md) — `ask` and `send`
   (`hosts/lifecycle.rs:176`, `:257`) drop a Suspend without a message when a launch takes the host during the activity
   check, so the sandbox keeps billing (R-ETMN8, R-97RYH, R-0GZCQ).
@@ -3064,10 +3060,6 @@ consequences.
 - [`failed-rebuild-fails-waiting-launch.md`](failed-rebuild-fails-waiting-launch.md) — A container launch made while its
   recipe is being rebuilt waits for the rebuild and fails if it fails. The previous image still works and launching
   again would use it, but the error does not say so.
-
-- [`closed-file-preview-says-enlarge-window.md`](closed-file-preview-says-enlarge-window.md) — After Escape closes a
-  file preview, the path still looks clickable, and a click says to enlarge the window, which does not help; moving the
-  pointer off the path and back does.
 
 - [`unchecked-file-path-stays-silent.md`](unchecked-file-path-stays-silent.md) — When the host is slow or a file path's
   check fails, pointing at or clicking the path does nothing and says nothing, so the user cannot tell a connection

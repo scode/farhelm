@@ -2752,6 +2752,9 @@ retired: R-M5WZD
   leaves that file behind; no such drive was seen. Marking the saved file a moment after it appeared would break the
   rule. Taking the name with an empty file, as on a drive without hard links, would keep the mark but spread R-SH24Q's
   accepted gap, which the maintainer confirmed only for drives without hard links. Source: plan `files-arrive-whole`.
+- 2026-12-26 (R-FAJVX, R-NY7J3): the maintainer confirmed "Can't download file" for both Download and Open, and "Can't
+  copy file" for Copy. Open starts with a download even for a file type that won't open (R-EDXZZ). Source: the
+  `file-link-refusal-advice` plan.
 
 ## Notifications and alerts
 
