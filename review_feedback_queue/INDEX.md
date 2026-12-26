@@ -1931,10 +1931,6 @@ consequences.
   (`settings/editing.rs:932`) shows the failed page after a refused footer Save even when the user has moved to another
   page and is typing, moving focus and clearing search (`R-V4P1S`).
 
-- [`discard-not-withdrawn-from-close-save.md`](discard-not-withdrawn-from-close-save.md) — A page discarded while queued
-  in a closing Save (`settings/editing.rs:707`) is still sent: the save loop stops with no error, or the default file
-  types are stored as an explicit choice.
-
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't
   deliver to \<host>: \<reason>" since #5669.
