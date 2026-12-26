@@ -37,10 +37,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`trash-row-delete-asks-nothing.md`](trash-row-delete-asks-nothing.md) — In Trash, a row's Delete permanently deletes
-  the checkout at once, uncommitted and unpushed work included (`trash/dialog.rs:485`); Delete all beside it asks first,
-  and only hover help says that this one does not.
-
 - [`import-erases-remote-session-groups.md`](import-erases-remote-session-groups.md) — Restoring your own export
   permanently erases the groups, pins, mutes and read marks of all remote sessions, plus those hosts' recent folders,
   though the same hosts return. The question never mentions it (borderline `highest`/`high`).

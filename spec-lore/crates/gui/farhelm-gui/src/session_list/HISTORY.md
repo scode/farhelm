@@ -73,6 +73,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `trash-recheck-disables-buttons-and-moves-focus.md` and the maintainer's planning answers of 2026-12-24 for the
   `trash-counts-and-warnings` plan.
 
+- 2026-12-26 (R-TJJMT, R-3N7MJ) The maintainer reversed immediate deletion from a Trash row in the triage outcome for
+  `trash-row-delete-asks-nothing.md` (R-HVZFM). The settle pause still guards the initial press. The question now holds
+  the checkout ID and host incarnation through confirmation so a refresh cannot change the target.
+
 ## Rule moves
 
 - 2026-12-12 (R-RXT95, R-75PZX): R-RXT95 bound both the session list and the session pane; its pane half, which store

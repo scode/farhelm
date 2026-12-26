@@ -112,19 +112,6 @@
   uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
 - Execution: planned in `plans/queue/failed-first-message.md`
 
-## trash-row-delete-asks-nothing.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. A settled Trash row deletes immediately. Hover help says so, but only Delete
-  all asks first. Unpushed work can be lost. No live reproduction.
-- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
-  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
-  ordinary Undo visible and explain when it ends early. Medium change.” Reverse the immediate single-checkout deletion
-  rule. Update R-HVZFM, R-TJJMT.
-- Completion criteria: Name the checkout, warn that uncommitted or unpushed work will be lost permanently and default to
-  Cancel. Leave Delete all protected.
-- Execution: planned in `plans/queue/confirm-trash-row.md`
-
 ## unsavable-template-deleted-unasked.md
 
 - Outcome: `fix spec+code`

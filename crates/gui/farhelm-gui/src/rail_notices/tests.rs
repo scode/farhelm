@@ -27,7 +27,7 @@ use crate::local_time;
 use crate::session_list::tests::{Fixture, listing, open_main, painted, session};
 use crate::test_support::{self, any_open, focused_id, frame, meta};
 use crate::theme;
-use crate::trash::tests::{checkout, local, remote};
+use crate::trash::tests::{checkout, epoch, local, push_hosts, remote};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
@@ -1025,19 +1025,42 @@ fn clear_resolved_is_unavailable_with_nothing_resolved(cx: &mut TestAppContext) 
 
 // ---- The trash cleanup notice's actions ------------------------------------------------------------------------------
 
-/// R-8P5AM: Retry now "asks for one attempt through the existing cleanup checks; it is unavailable without a current
-/// connected host listing showing that same checkout stuck, or while another guarded operation prevents it". A Retry
-/// that went out past those guards could act on a checkout the host no longer has. Specified: with `build-box`'s
-/// listing showing `c1` stuck, Retry now is available and sends one trash delete of `["c1"]` on host 2's connection,
-/// and is unavailable while that delete is in flight; once the host lists `c1` without a failure, it stays unavailable.
+/// R-8P5AM: Retry now asks the Trash row's question, then makes one attempt through the existing checks. It is
+/// unavailable without a current connected listing showing that checkout stuck, or while a guarded operation blocks it. A Retry
+/// that went out past those guards could act on a checkout the host no longer has. It also permanently deletes what is
+/// left of the checkout, so it asks what a Trash row's Retry asks (R-KJ5VF). Specified: with `build-box`'s listing
+/// showing `c1` stuck, Retry now closes the panel, opens the question on Cancel and sends nothing; Cancel sends nothing
+/// and returns focus where it was. Confirming a second one sends one trash delete of `["c1"]` on host 2's connection.
+/// Retry now is unavailable while that delete is in flight, and stays so once the host lists `c1` without a failure.
 #[gpui::test]
 fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
+    // macOS's click rule, under which the bell takes no focus of its own.
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let before = focused_id(cx);
     open_panel(cx);
     let retry = "rail-notice-retry-1";
     assert_eq!(retry, format!("{RETRY_ID_PREFIX}1"));
     assert!(!disabled(cx, retry), "the listing shows c1 stuck");
     test_support::click(cx, retry);
+    assert!(node(&frame(cx), PANEL_ID).is_none(), "the panel closed");
+    assert_eq!(
+        test_support::label(cx, "trash-confirm-entry").as_deref(),
+        Some("Permanently delete c1-20261113T174055Z on build-box?")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::keys(cx, "enter");
+    assert!(!any_open(cx), "Cancel closed the question");
+    assert_eq!(focused_id(cx), before);
+    // Only the closed panel's read mark went out.
+    assert_eq!(
+        marks(&mut fake, cx, 200),
+        [json!({ "action": "read", "ids": [1] })]
+    );
+
+    open_panel(cx);
+    test_support::click(cx, retry);
+    test_support::click(cx, "prompt-confirm");
     let deletes: Vec<_> = fake
         .commands()
         .into_iter()
@@ -1049,6 +1072,8 @@ fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
         json!({ "host": 2, "expected_incarnation": 1, "ids": ["c1"] })
     );
     test_support::settle(cx);
+    assert!(!any_open(cx), "confirming closed the question");
+    open_panel(cx);
     assert!(
         disabled(cx, retry),
         "unavailable while the delete is in flight"
@@ -1061,6 +1086,51 @@ fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
     test_support::settle(cx);
     answer_trash(&mut fake, cx, false);
     assert!(disabled(cx, retry), "the listing no longer shows c1 stuck");
+}
+
+/// R-2805S: the question Retry now asks goes with the checkout it names, as the Trash dialog's does. Left up, it could
+/// only answer with a refusal. Specified: with the question open, `build-box` being read again changes nothing, and its
+/// new listing without `c1` closes the question. No delete goes out.
+#[gpui::test]
+fn retry_nows_question_closes_once_its_checkout_is_unlisted(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
+    open_panel(cx);
+    test_support::click(cx, "rail-notice-retry-1");
+    assert!(node(&frame(cx), "prompt-confirm").is_some(), "the premise");
+    push_hosts(&mut fake, &[local(), epoch(remote(), 1)]);
+    test_support::settle(cx);
+    assert!(any_open(cx), "a read under way proves nothing gone");
+    let mut lists = 0;
+    for command in fake.commands() {
+        assert_ne!(command.path, "/api/checkout-trash/delete");
+        let list = command.path == "/api/checkout-trash/list";
+        lists += usize::from(list);
+        let reply = list.then(|| crate::trash::tests::listing(&[], false));
+        fake.reply(command.id, 200, reply);
+    }
+    assert_eq!(lists, 1, "the epoch made the button read build-box again");
+    test_support::settle(cx);
+    assert!(!any_open(cx));
+}
+
+/// R-2805S's other way to lose the subject: the host leaves the list. Specified: with the question open, dropping
+/// `build-box` closes it, and no delete goes out.
+#[gpui::test]
+fn retry_nows_question_closes_once_its_host_is_gone(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
+    open_panel(cx);
+    test_support::click(cx, "rail-notice-retry-1");
+    assert!(node(&frame(cx), "prompt-confirm").is_some(), "the premise");
+    crate::trash::dialog::tests::drop_host(&mut fake, &[local()], 2);
+    test_support::settle(cx);
+    assert!(!any_open(cx));
+    let deleting = |path: &str| path == "/api/checkout-trash/delete";
+    assert!(
+        !fake
+            .commands()
+            .iter()
+            .any(|command| deleting(&command.path))
+    );
 }
 
 /// R-J7ZH8: "**Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are
@@ -1117,8 +1187,8 @@ fn open_trash_opens_the_dialog_and_closing_it_returns_focus_where_it_was(cx: &mu
 /// stay on screen. Both actions call into the button's owner, so neither may depend on the button being drawn, as the
 /// archive cue does. Specified: with `a` marked and the Trash button not drawn, Open Trash opens the Trash dialog with
 /// focus on its footer Close, and Escape closes it with focus where it was before the click on the bell (R-DK175, under
-/// macOS's click rule); Retry now on the reopened panel is available and sends one trash delete of `["c1"]` on host 2's
-/// connection; `a` stays marked.
+/// macOS's click rule); Retry now on the reopened panel is available and, once confirmed, sends one trash delete of
+/// `["c1"]` on host 2's connection; `a` stays marked.
 #[gpui::test]
 fn open_trash_and_retry_work_while_marks_hide_the_trash_button(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_over(cx, &[session("a")], &[notice(1, 2, "c1", 10, false, false)]);
@@ -1158,6 +1228,7 @@ fn open_trash_and_retry_work_while_marks_hide_the_trash_button(cx: &mut TestAppC
     let retry = "rail-notice-retry-1";
     assert!(!disabled(cx, retry), "the listing shows c1 stuck");
     test_support::click(cx, retry);
+    test_support::click(cx, "prompt-confirm");
     let deletes: Vec<_> = fake
         .commands()
         .into_iter()

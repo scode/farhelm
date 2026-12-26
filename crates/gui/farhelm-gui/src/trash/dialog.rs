@@ -1,4 +1,4 @@
-//! The Trash dialog: archived checkouts grouped by host, newest first, each with its own immediate Delete.
+//! The Trash dialog: archived checkouts grouped by host, newest first, each with its own Delete.
 //!
 //! `CONTRACT/checkouts-trash.md` (the Trash dialog and deleting from the trash). Ported from the dialog half of the old
 //! app's `list/trash.rs` and its `.checkout-trash-*` and `.trash-*` rules in `app.css`, at reference commit `24bc0580`.
@@ -10,14 +10,12 @@
 //!   outcomes kept for it. An unreachable host stays visible, dimmed, and offers nothing. Totals that miss a size, a
 //!   host still being read or an entry the host could not check say "measured · partial". Every value a host supplied
 //!   is drawn as host text.
-//! - **An entry's own Delete acts at once,** without a question, and the dialog stays open; a failed removal offers
-//!   Retry instead, through the same command. It is unavailable under the host's guards
-//!   ([`super::listing::HostSnapshot::entry_target`]: connected, its listing settled and within the batch limit, the
-//!   entry not already removing, the host's own key free), while the registry cannot be read, and while any trash
-//!   delete of this window's is in flight. A capable host's accepted row stays, marked removing, until a later listing
-//!   confirms it gone.
-//! - **Rows moving under the pointer pause the deletes.** An entry's Delete has no question, so a click aimed at one
-//!   row must not delete the row a re-read moved under the pointer. Whenever what decides where rows are drawn changes
+//! - **Delete and Retry ask about one checkout in its host's card.** Focus starts on Cancel. Confirming leaves
+//!   Trash open. Opening requires a settled listing ([`HostSnapshot::entry_target`]). Confirming rechecks the
+//!   last listing, connection and operation guards even if another read has started. A capable host's accepted row
+//!   stays, marked removing, until a later listing confirms it gone.
+//! - **Rows moving under the pointer pause the deletes.** A click aimed at one row must not
+//!   ask about the row a re-read moved under the pointer. Whenever what decides where rows are drawn changes
 //!   ([`layout`]), every entry's Delete is unavailable for [`SETTLE`] (the old app's `SETTLE_MS`, matching the approval
 //!   cards' answer pause). The end of the pause is not enough on its own: a Delete acts only once a frame showing it
 //!   available has been presented ([`entry`]).
@@ -33,7 +31,7 @@
 //!   region above the footer's actions ([`DialogFrame::notices`]), which scrolls on its own and is drawn only while
 //!   that question is open. Page Up, Page Down, Home and End scroll that region from an answer inside it
 //!   ([`DialogFrame::notices_stop`]), so a warning taller than the region stays readable by keyboard (R-SD38R: "a
-//!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: permanent
+//!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: bulk
 //!   trash deletion starts on its confirming answer), scrolled into view by the focus coordinator; Cancel or Escape on
 //!   the question returns focus to where it was before the question opened (R-DK175, R-SD38R), read from before the
 //!   press for a click that focused nothing ([`TrashDialog::ask`]). Whichever Trash button that was, asking or not, is
@@ -42,8 +40,8 @@
 //!   unreachable hosts ([`Snapshot::global_batches`]). Confirming closes the dialog at once and sends one request per
 //!   host with its frozen IDs ([`TrashButton::delete_batches`]). A confirmation the guards refuse when pressed (another
 //!   trash delete of this window's running, a host reconnected or busy, the registry unreadable) sends nothing, leaves
-//!   the dialog open and says why above the footer's actions ([`super::Refused`]), until another question opens or an
-//!   entry's own Delete goes out (R-0GZCQ: a failed operation surfaces its error). The settle pause does not hold these
+//!   the dialog open and says why above the footer's actions ([`super::Refused`]), until another question
+//!   opens (R-0GZCQ: a failed operation surfaces its error). The settle pause does not hold these
 //!   buttons: a question stands between them and a delete.
 //! - **An open question holds the rest of the dialog,** as the old band did: the entries' own Deletes are unavailable,
 //!   and Close, the header's close and Escape dismiss the question first, returning focus to where it was before the
@@ -81,7 +79,7 @@ use gpui::{
 };
 
 use super::listing::{self, Batch, HostSnapshot, Notice, Snapshot, Target};
-use super::{Refused, TrashButton};
+use super::{Refused, Selection, TrashButton};
 use crate::assets::Icon;
 use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
 use crate::focus::{self, Mark};
@@ -131,8 +129,8 @@ pub(crate) struct TrashDialog {
     asked: Option<Asked>,
     /// The control the latest question returns focus to. If it is an entry's Delete or a host's "Delete all on", it is
     /// drawn busy rather than disabled while unavailable, because a disabled button cannot take focus: the move would
-    /// wait for the button to become available, and then pull focus from wherever the user is onto a Delete that asks
-    /// nothing (R-SD38R, R-DK175, R-1AA63). Once the button has focus, it stays busy for that reason alone
+    /// wait for the button to become available, and then pull focus from wherever the user is
+    /// (R-SD38R, R-DK175, R-1AA63). Once the button has focus, it stays busy for that reason alone
     /// ([`Drawing::offered`]); this is for the time before.
     ///
     /// It outlives the question, since closing one starts the settle pause that keeps every entry's Delete
@@ -141,8 +139,7 @@ pub(crate) struct TrashDialog {
     return_focus: Option<WeakFocusHandle>,
     /// Why the last confirmation sent nothing ([`TrashButton::delete_batches`]), shown in the frame's notices region
     /// above the footer's actions, which the frame keeps in view whatever the body's scroll. The old band said nothing
-    /// in this case; R-0GZCQ does not allow a silent refusal. Cleared when the next question opens or an entry's own
-    /// Delete goes out, so it never sits beside a delete that did start; it lives no longer than the dialog.
+    /// in this case; R-0GZCQ does not allow a silent refusal. Opening another question clears it.
     refused: Option<Refused>,
     /// Set right after the layer opens.
     pub(super) layer: Option<LayerId>,
@@ -160,11 +157,11 @@ pub(crate) struct TrashDialog {
 
 /// The dialog's open question and what closing it needs.
 struct Asked {
-    /// The host it is about: `Some` for a host's "Delete all on", `None` for the footer's Delete all.
+    /// The host it is about: `Some` for a row or its host's "Delete all on", `None` for the footer's Delete all.
     host: Option<i64>,
     /// What it asks to delete, frozen as it opened: the dialog's copy of what a confirmation sends.
-    targets: Vec<Target>,
-    question: Inline<Vec<Target>>,
+    selection: Selection,
+    question: Inline<Selection>,
     /// Where focus was before the question opened ([`TrashDialog::prior_focus`]), which its answers return focus to
     /// (the prompt keeps its own copy) and so does [`TrashDialog::dismissed`]. Weak, as the prompt's is: a control
     /// gone since returns nothing, and a replacing question carries this forward only while it is still there.
@@ -212,7 +209,7 @@ impl TrashDialog {
         let Some(button) = self.button.upgrade() else {
             return false;
         };
-        let snapshot = button.update(cx, |button, cx| button.snapshot(cx));
+        let snapshot = button.read(cx).snapshot(cx);
         if !snapshot.hosts_known || snapshot.delete_in_flight {
             return false;
         }
@@ -228,18 +225,70 @@ impl TrashDialog {
         let Some(batches) = batches else {
             return false;
         };
+        self.ask_selection(host, confirmation(&batches), window, cx);
+        true
+    }
+
+    /// Only a press on a settled, presented row can open its question. A reconnect between
+    /// drawing and pressing must not give the old button a new connection's checkout.
+    fn ask_entry(
+        &mut self,
+        host: i64,
+        incarnation: u64,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settled || self.open_question(cx).is_some() {
+            return;
+        }
+        let Some(button) = self.button.upgrade() else {
+            return;
+        };
+        let snapshot = button.read(cx).snapshot(cx);
+        if !snapshot.hosts_known || snapshot.delete_in_flight {
+            return;
+        }
+        let Some(shown) = snapshot
+            .hosts
+            .iter()
+            .find(|h| h.id == host && h.incarnation == incarnation)
+        else {
+            return;
+        };
+        let Some(target) = shown.entry_target(id) else {
+            return;
+        };
+        let Some(question) = entry_question(shown, target) else {
+            return;
+        };
+        self.ask_selection(Some(host), question, window, cx);
+    }
+
+    /// A row and its host's Delete all share the same band and focus history. Keep a copy
+    /// of the question's IDs so a refresh can dismiss it when its last checkout disappears.
+    fn ask_selection(
+        &mut self,
+        host: Option<i64>,
+        question: Question<Selection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = question.frozen().clone();
         let prior = self.prior_focus(window, cx);
         let mark = Mark::take(cx);
         let dialog = cx.weak_entity();
         let button = self.button.clone();
         let inline = prompt::ask_inline_returning_to(
-            confirmation(&batches),
+            question,
             prior.clone(),
             &mark,
-            move |targets: Vec<Target>, window, cx| {
+            move |selection: Selection, window, cx| {
+                let bulk = matches!(selection, Selection::Bulk(_));
                 // R-3Q9K1: "Confirming a bulk trash delete closes the dialog and sends one request per host". A
                 // confirmation the guards refuse sends nothing and leaves the dialog open on what changed, saying why.
-                match button.update(cx, |button, cx| button.delete_batches(targets, cx)) {
+                match button.update(cx, |button, cx| button.delete_batches(selection, cx)) {
+                    Ok(Ok(())) if !bulk => {}
                     Ok(Ok(())) => {
                         let layer = dialog.upgrade().and_then(|dialog| dialog.read(cx).layer);
                         if let Some(layer) = layer {
@@ -263,13 +312,12 @@ impl TrashDialog {
         self.return_focus = prior.clone();
         self.asked = Some(Asked {
             host,
-            targets: batches.into_iter().map(|batch| batch.target).collect(),
+            selection,
             question: inline,
             prior,
         });
         self.refused = None;
         cx.notify();
-        true
     }
 
     /// Where focus was before the question being asked now opened, in R-DK175's sense, for its answers and a
@@ -385,14 +433,14 @@ impl TrashDialog {
 /// it is about, `None` inside for Delete all's), the registry's state and error, a delete in flight, which hosts have a
 /// card, and the words of everything drawn in a card.
 ///
-/// An entry's Delete asks nothing, so whatever can move a row has to be in here (R-3N7MJ); something new drawn above or
+/// Whatever can move a row before a question opens has to be in here (R-3N7MJ); something new drawn above or
 /// between the rows has to be added. That includes words that only change, since a longer text can take one more line.
 /// Two things are left out on purpose. A host's read being out ([`HostSnapshot::pending`]) is not itself a move, and a
 /// host freeing space is read every few seconds. Sizes and totals change with almost every such read, so they are drawn
 /// where they can't move a row instead ([`SIZE_WIDTH`], and the totals' own line in [`host_section`]).
 ///
 /// The open question alone is enough, with no count of questions asked: a question replaced by one for another host
-/// changes it, and one replaced by a question for the same host moves nothing (the entries are held throughout).
+/// changes it, and one replaced by a question for the same host needs no new pause (the entries are held throughout).
 fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
     let mut hasher = DefaultHasher::new();
     // A host's question opening moves the rows under it, and its closing moves them back.
@@ -457,7 +505,7 @@ fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
 /// Which deletes the dialog as a whole allows in this frame. A host's own guards come on top.
 #[derive(Clone, Copy)]
 struct Allowed {
-    /// The entries' own Deletes, which ask nothing: they wait for the settle pause and for any open question.
+    /// The entries' own Deletes: they wait for the settle pause and for any open question.
     entries: bool,
     /// The Delete all buttons. They ask first, so neither the settle pause nor an open question holds them.
     asks: bool,
@@ -478,7 +526,6 @@ impl Allowed {
 /// What the dialog's controls need to act, cloned into each handler.
 #[derive(Clone)]
 struct Handles {
-    button: WeakEntity<TrashButton>,
     dialog: WeakEntity<TrashDialog>,
 }
 
@@ -505,33 +552,18 @@ impl Handles {
         }
     }
 
-    /// Delete the checkout `target` names (its host, then its id) at once, unless its Delete has not been presented
-    /// yet as this frame offers it ([`entry`]), the rows have moved since the frame this press was aimed at, or a
-    /// question is open (the press may come before the frame that draws the Delete unavailable).
+    /// Keep the presented host connection and checkout ID together through mouse and keyboard dispatch.
     fn delete(
         &self,
-        target: ShownAction<(i64, String)>,
+        target: ShownAction<(i64, u64, String)>,
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-        let Handles { button, dialog } = self.clone();
-        move |_, _, cx| {
-            let Some((host, id)) = target.shown() else {
-                return;
-            };
-            // Kept as defense: a held Delete is drawn unavailable, so no test reaches the open-question half, but a
-            // press delivered before the frame that draws it so would otherwise get through.
-            let held = dialog.upgrade().is_none_or(|dialog| {
-                let dialog = dialog.read(cx);
-                !dialog.settled || dialog.open_question(cx).is_some()
-            });
-            if held {
-                return;
+        let dialog = self.dialog.clone();
+        move |_, window, cx| {
+            if let Some((host, incarnation, id)) = target.shown() {
+                let _ = dialog.update(cx, |dialog, cx| {
+                    dialog.ask_entry(*host, *incarnation, id, window, cx)
+                });
             }
-            let _ = dialog.update(cx, |dialog, cx| {
-                if dialog.refused.take().is_some() {
-                    cx.notify();
-                }
-            });
-            let _ = button.update(cx, |button, cx| button.delete(*host, id, cx));
         }
     }
 }
@@ -573,7 +605,7 @@ impl Drawing<'_> {
 impl Render for TrashDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = match self.button.upgrade() {
-            Some(button) => button.update(cx, |button, cx| button.snapshot(cx)),
+            Some(button) => button.read(cx).snapshot(cx),
             None => Snapshot::default(),
         };
         let shown: Vec<_> = snapshot
@@ -583,7 +615,8 @@ impl Render for TrashDialog {
             .collect();
         let is_shown = |id| shown.iter().any(|host| host.id == id);
         let subject_gone = self.asked.as_ref().is_some_and(|asked| {
-            asked.host.is_some_and(|id| !is_shown(id)) || snapshot.all_gone(&asked.targets)
+            asked.host.is_some_and(|id| !is_shown(id))
+                || snapshot.all_gone(asked.selection.targets())
         });
         // A card can stay visible after the question's last target is gone, for a notice or for a checkout the question
         // never named (one that was already being removed, say). The question still has to release other Deletes and
@@ -603,7 +636,6 @@ impl Render for TrashDialog {
         let palette = theme::palette(cx);
         let zone = local_time::zone(cx);
         let handles = Handles {
-            button: self.button.clone(),
             dialog: cx.weak_entity(),
         };
         let asks = snapshot.hosts_known && !snapshot.delete_in_flight;
@@ -692,14 +724,10 @@ impl Render for TrashDialog {
                     self.entry_deletes.entry(key).or_insert(focus).clone()
                 })
                 .collect();
-            let asked = match &self.asked {
-                Some(Asked {
-                    host: Some(id),
-                    question,
-                    ..
-                }) if *id == host.id => Some(question.clone()),
-                _ => None,
-            };
+            let asked = self
+                .asked
+                .as_ref()
+                .filter(|asked| asked.host == Some(host.id));
             let controls = HostControls {
                 delete,
                 entries,
@@ -819,7 +847,7 @@ fn shows_host_section(host: &HostSnapshot) -> bool {
 /// Something added here above or between the entries goes into [`layout`] too, or somewhere it can't move them.
 fn host_section(
     host: &HostSnapshot,
-    controls: HostControls,
+    controls: HostControls<'_>,
     drawing: &Drawing,
     window: &mut Window,
     cx: &mut App,
@@ -887,6 +915,21 @@ fn host_section(
                 .child(div().flex_none().child(delete)),
         )
         .child(totals);
+    // Focus reveals only Cancel. With a long list, putting the question above the rows
+    // would scroll its warning off the top. Keep it just below the row that opened it.
+    // A failed read can leave the card without rows, in which case use the header.
+    let after_row = controls.asked.and_then(|asked| match &asked.selection {
+        Selection::Entry(target) => listing?
+            .checkouts
+            .iter()
+            .position(|row| Some(&row.id) == target.ids.first()),
+        Selection::Bulk(_) => None,
+    });
+    let mut question = controls.asked.map(|asked| {
+        band(palette)
+            .debug_selector(move || format!("trash-host-confirmation-{id}"))
+            .child(asked.question.clone())
+    });
     let mut card = div()
         .id(SharedString::from(format!("trash-host-{id}")))
         .debug_selector(move || format!("trash-host-{id}"))
@@ -899,13 +942,10 @@ fn host_section(
         .rounded(metrics::RADIUS_MD)
         .overflow_hidden()
         .when(!host.connected, |card| card.opacity(UNREACHABLE))
-        .child(header)
-        // The old band sat right under the header: a host's question stays inside its own card.
-        .children(controls.asked.map(|inline| {
-            band(palette)
-                .debug_selector(move || format!("trash-host-confirmation-{id}"))
-                .child(inline)
-        }));
+        .child(header);
+    if after_row.is_none() {
+        card = card.children(question.take());
+    }
     if !host.connected {
         card = card.child(paragraph(
             format!("trash-unreachable-{id}"),
@@ -937,8 +977,13 @@ fn host_section(
                 "This host has more than 10,000 items in Trash, so bulk deletion isn't available here.",
             ));
         }
-        for (checkout, focus) in listing.checkouts.iter().zip(&controls.entries) {
+        for (index, (checkout, focus)) in
+            listing.checkouts.iter().zip(&controls.entries).enumerate()
+        {
             card = card.child(entry(host, checkout, focus, drawing, window, cx));
+            if after_row == Some(index) {
+                card = card.children(question.take());
+            }
         }
         for (at, issue) in listing.issues.iter().enumerate() {
             card = card.child(issue_block(
@@ -978,13 +1023,13 @@ fn host_section(
 }
 
 /// The dialog's own state for one host's card.
-struct HostControls {
+struct HostControls<'a> {
     /// The focus of its "Delete all on".
     delete: FocusHandle,
     /// The focus of each listed checkout's button, in the listing's order.
     entries: Vec<FocusHandle>,
     /// The host's question while it is open.
-    asked: Option<Inline<Vec<Target>>>,
+    asked: Option<&'a Asked>,
 }
 
 /// The band an open question is drawn in (`.checkout-trash-confirm`): 10 by 12 pixels of padding on the red-tinted
@@ -1001,7 +1046,7 @@ fn band(palette: &Palette) -> gpui::Div {
 /// The confirmation for `batches`, frozen with their targets, in the prompt's plain look inside the dialog's own band:
 /// the old band's words, its first line as the question's title as the old band had no heading of its own; then
 /// Cancel and Delete permanently, where focus starts (R-YNKQ8).
-fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
+fn confirmation(batches: &[Batch]) -> Question<Selection> {
     let targets = batches.iter().map(|batch| batch.target.clone()).collect();
     let mut lines = listing::confirmation_text(batches).into_iter();
     // A batch always lists something, so there is a first line; the fallback names the band as the old one did.
@@ -1018,24 +1063,65 @@ fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
             ),
             Tier::Danger,
         ),
-        targets,
-    )
-    .cancel_answer(Answer::new(
-        "Cancel",
-        HoverHelp::tooltip("Cancel without deleting anything"),
-        Tier::Neutral,
-    ));
+        Selection::Bulk(targets),
+    );
     for line in lines {
         question = question.line(line);
     }
-    question
+    question.cancel_answer(cancel())
+}
+
+/// The harmless answer of every trash question.
+fn cancel() -> Answer {
+    Answer::new(
+        "Cancel",
+        HoverHelp::tooltip("Cancel without deleting anything"),
+        Tier::Neutral,
+    )
+}
+
+/// The question before deleting the one listed checkout `target` names on `host`, for a row's Delete or Retry and for
+/// the notices panel's Retry now, which do the same irreversible thing and so ask alike (R-HVZFM, R-KJ5VF). Focus starts
+/// on Cancel (R-4PAGG). `None` when the listing no longer has the checkout.
+pub(super) fn entry_question(host: &HostSnapshot, target: Target) -> Option<Question<Selection>> {
+    let [id] = target.ids.as_slice() else {
+        return None;
+    };
+    let checkout = host
+        .listed()?
+        .checkouts
+        .iter()
+        .find(|entry| &entry.id == id)?;
+    let title = HostSentence::new("trash-confirm-entry")
+        .text("Permanently delete ")
+        .host(&HostText::from_host(checkout.name.as_str()))
+        .text(" on ")
+        .host(&host.name)
+        .text("?");
+    Some(
+        Question::new(
+            title,
+            Answer::new(
+                "Delete permanently",
+                HoverHelp::tooltip("Permanently delete this checkout"),
+                Tier::Danger,
+            ),
+            Selection::Entry(target),
+        )
+        .line(
+            HostSentence::new("trash-confirm-warning")
+                .text("Uncommitted or unpushed work in this checkout will be permanently lost."),
+        )
+        .cancel_answer(cancel())
+        .starts_on_cancel(),
+    )
 }
 
 /// One archived checkout (`.checkout-trash-entry`): its name, measured size and own Delete, Retry or Removing… on the
 /// first line; the repository and archive time under it; then whether removal runs or why it failed. The archive and
 /// failure times are to the minute in the viewer's local time.
 ///
-/// Its button deletes without asking, so a press counts only once the button has been presented available (R-G9KB0).
+/// A press counts only once the button has been presented available (R-G9KB0).
 /// The settle pause or a re-read can end while the button has focus, and GPUI draws the newly available button in order
 /// to dispatch the very key that would press it, before anyone has seen it change. The offer passed to
 /// [`ActionFrame::capture`] is the availability, so each time the button becomes available it has to be presented
@@ -1068,13 +1154,13 @@ fn entry(
         (
             "Retry",
             named("Retry cleanup of ", ""),
-            "Try deleting this folder again",
+            "Try deleting this folder again (asks to confirm)",
         )
     } else {
         (
             "Delete",
             named("Delete ", " permanently"),
-            "Permanently delete this folder immediately without confirming. Uncommitted or unpushed work in it will \
+            "Permanently delete this folder (asks to confirm). Uncommitted or unpushed work in it will \
              be lost.",
         )
     };
@@ -1085,7 +1171,11 @@ fn entry(
             ActionFrame::default()
         });
     let target = frame.update(cx, |frame, _| {
-        frame.capture((host.id, checkout.id.clone()), available, window)
+        frame.capture(
+            (host.id, host.incarnation, checkout.id.clone()),
+            available,
+            window,
+        )
     });
     let action = Button::new(
         id,

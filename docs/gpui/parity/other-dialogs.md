@@ -205,7 +205,7 @@ The Trash button is `trash::TrashButton`, which the session list keeps and draws
 is `trash::dialog`; the rules both use are `trash::listing`. Ported: the button, its reads and rechecks, and the dialog
 with each checkout's own Delete and Retry, and the per-host and global confirmed deletes (each host's "Delete all on"
 and the footer's Delete all), the archive cue's wiggle (`trash::cue`), and the rail notices panel's Retry now and Open
-Trash, which call into the button (`TrashButton::retry`, `TrashButton::open`). The archive cue's flight is deferred
+Trash, which call into the button (`TrashButton::ask_retry`, `TrashButton::open`). The archive cue's flight is deferred
 (below, "### Archive cue").
 
 Replacing tests, in `crates/gui/farhelm-gui/src/trash/dialog/tests.rs` unless named otherwise (`trash/tests.rs` is the
@@ -220,12 +220,12 @@ button's, `trash/listing/tests.rs` the rules'):
   `components::tests::dialog`).
 - "stuck trash retries in place until its host confirms the files are gone":
   `a_failed_removal_offers_retry_through_the_same_delete`,
-  `an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone`, and in `trash/tests.rs`
+  `an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone`, and in `trash/tests.rs`
   `only_a_host_freeing_space_is_rechecked_until_it_reports_completion` and
   `a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going` (a failed read keeps the last removal report);
   `an_accepted_delete_keeps_a_capable_hosts_row_removing_until_a_later_listing` in `trash/listing/tests.rs`.
 - "one trash entry deletes immediately and preserves neighbours after ${success | failure}":
-  `an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone`,
+  `an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone`,
   `closing_the_dialog_leaves_a_running_delete_to_finish`, `a_refused_delete_stays_visible_on_the_next_opening`, and
   `each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing` (the unreachable host offers no Delete).
 - "deleting another trash entry preserves an earlier refusal" and "an unrelated trash success retains an uncertain
@@ -304,11 +304,11 @@ button's, `trash/listing/tests.rs` the rules'):
   `delete_all_sends_one_frozen_delete_per_reachable_host`, and a host's report of what it kept is shown as any delete's
   is (`a_refused_delete_stays_visible_on_the_next_opening`). "single trash delete removes one real archive and preserves
   its neighbour", partly: the frozen one-checkout command is
-  `an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone`; the real archive's removal end to
-  end is deferred, as the migration's coordinator decided on 2026-11-16: the bridge's fake fleet holds no managed
-  checkout (its sessions run in `/tmp`, and a checkout needs a repository source the bridge does not set up), and the
-  in-process tests named here cover the delete. The end-to-end smoke test's step 49 opens the dialog over the real helm
-  and supervisor with an empty trash.
+  `an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone`; the real archive's removal end to end is
+  deferred, as the migration's coordinator decided on 2026-11-16: the bridge's fake fleet holds no managed checkout (its
+  sessions run in `/tmp`, and a checkout needs a repository source the bridge does not set up), and the in-process tests
+  named here cover the delete. The end-to-end smoke test's step 49 opens the dialog over the real helm and supervisor
+  with an empty trash.
 - `tests/bulk-session-actions.spec.ts`, "a newly displayed retained mark preserves the open Trash dialog" and "archive
   cues require a visible Trash destination while marks remain": marking is the sidebar's, and that spec's entry in
   [Sidebar and session view](sidebar-and-session-view.md) holds both, with
@@ -558,8 +558,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   entries' Deletes (R-3N7MJ), so nothing it changes may move a row: the totals have a line of their own across the card,
   and each size has a slot of fixed width that keeps the last known size during the read.
 - **A dialog's scroll stop that has focus stays.** The old region stopped being a stop as soon as a control in it could
-  take focus. Here it waits until focus leaves it, so that nobody scrolling the list by keyboard lands on a Delete that
-  asks nothing when the hosts answer (R-1AA63, R-KNSJK).
+  take focus. Here it waits until focus leaves it, so that nobody scrolling the list by keyboard lands on a Delete when
+  the hosts answer, where Space would open its question (R-1AA63, R-KNSJK).
 - **The question's band is the old band with the prompt's plain text.** The band is the old strip, red-tinted under a
   red rule with 10 by 12 pixels of padding, drawn only while the question is open. The words inside are the prompt's
   plain look, 13-pixel text at a line height of 19.5, where the old band had the dialog's 12-pixel text at 1.6: the
@@ -586,11 +586,11 @@ Where the port does not match the old app, and why. Each stays until the work na
   its own work is taken: the question goes, nothing is sent, the dialog stays open, and the reason shows above the
   footer's actions ("Not deleted: another operation was in progress. Try again." for work in the way, the app's shared
   busy reason; the old dispatch's "The host connection changed. Wait for Trash to refresh before retrying." otherwise)
-  until another question opens or an entry's own Delete goes out. The old band's answer was unavailable while a delete
-  ran, and a refused band answer kept the band up, saying nothing; the old dispatch showed its refusal words only to the
-  rail's Retry. R-0GZCQ does not allow a refusal to be silent, and the prompt closes an inline question as its answer
-  runs. For a reconnected host the outcome otherwise matches the old app's, which closed the band and read the trash
-  again: the reconnect reads the host again here, and the dialog shows its trash afresh.
+  until another question opens. The old band's answer was unavailable while a delete ran, and a refused band answer kept
+  the band up, saying nothing; the old dispatch showed its refusal words only to the rail's Retry. R-0GZCQ does not
+  allow a refusal to be silent, and the prompt closes an inline question as its answer runs. For a reconnected host the
+  outcome otherwise matches the old app's, which closed the band and read the trash again: the reconnect reads the host
+  again here, and the dialog shows its trash afresh.
 - **Hosts progress independently in outcome, not in time.** Each host's delete is its own request on its own key, and
   one host's answer never waits on another's to be applied. But the helm answers the window's commands one at a time, so
   a host that does not answer delays the others' answers by up to the helm's 20-second host bound.

@@ -177,7 +177,7 @@ pub(crate) fn open_button(
 
 /// What the button and dialog would draw now.
 pub(crate) fn snapshot(button: &Entity<TrashButton>, cx: &mut VisualTestContext) -> Snapshot {
-    cx.update(|_, cx| button.update(cx, |button, cx| button.snapshot(cx)))
+    cx.update(|_, cx| button.read(cx).snapshot(cx))
 }
 
 /// The button's accessible name in a fresh frame.
@@ -538,7 +538,7 @@ fn an_answer_from_a_hosts_old_connection_is_dropped(cx: &mut TestAppContext) {
 /// up, after its first reads (the first docs capture showed the real, empty trash this way). Specified, with
 /// `build-box` staged by its alias: before it carries that alias both hosts are read; once a push gives it the alias,
 /// with no trash epoch moved, it is not read again but shows the staged listing at once, counted with the local
-/// host's; an entry's Delete on it sends nothing and leaves a refusal beside that entry, naming the staging.
+/// host's. Even a confirmed Delete on that entry sends nothing and leaves a refusal naming the staging.
 #[gpui::test]
 fn a_staged_hosts_trash_is_never_read_and_never_deleted_from(cx: &mut TestAppContext) {
     let pins = r#"{"sessions": [], "hosts": [{"alias": "build-box", "launches": [], "folders": [], "files": [],
@@ -577,7 +577,13 @@ fn a_staged_hosts_trash_is_never_read_and_never_deleted_from(cx: &mut TestAppCon
         [("staged-0", "/home/dev/work/.farhelm-trash/api-1")]
     );
 
-    cx.update(|_, cx| button.update(cx, |button, cx| button.delete(2, "staged-0", cx)));
+    let target = staged_host.entry_target("staged-0").unwrap();
+    cx.update(|_, cx| {
+        button.update(cx, |button, cx| {
+            button.delete_batches(super::Selection::Entry(target), cx)
+        })
+    })
+    .unwrap();
     test_support::settle(cx);
     assert!(take(&mut helm).is_empty(), "the delete was never sent");
     let notices = snapshot(&button, cx)

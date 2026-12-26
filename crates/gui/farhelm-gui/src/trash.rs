@@ -32,8 +32,8 @@
 //!   host again.
 //! - **[`TrashButton::open`] is the entry point** for the dialog, with the return target the caller names: the
 //!   button's own press names the button, and the rail notices panel's Open Trash names the rail's bell
-//!   ([`crate::rail_notices`]). That panel's Retry now goes through [`TrashButton::retry`], the dialog's Retry with the
-//!   panel's own availability rule ([`Snapshot::retry_target`]).
+//!   ([`crate::rail_notices`]). That panel's Retry now goes through [`TrashButton::ask_retry`], which asks the
+//!   dialog's Retry question under the panel's own availability rule ([`Snapshot::retry_target`]).
 //! - **The archive cue** ([`cue`]): the can wiggles when this window's session Delete moved a checkout into the trash.
 //! - **A staged run's hosts** (agent builds with a pins file only): a staged host's listing comes from the pins file
 //!   instead of a read, through the same answer path, and a delete from it is refused before anything is sent, with a
@@ -74,8 +74,9 @@ use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::HostText;
-use crate::layers::{self, Dialog, LayerId};
+use crate::layers::{self, Dialog, LayerId, Subject};
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome as Answer, Settled, Work};
+use crate::prompt;
 use crate::session::{self, PerSession};
 use crate::theme;
 use crate::ticker;
@@ -92,14 +93,33 @@ pub(crate) const BUTTON_ID: &str = "checkout-trash-button";
 /// cleanup may still go on ([`TrashButton::deleted`]).
 const HOST_TIMEOUT: u16 = 504;
 
+/// The button that asked matters even when Delete all found only one checkout. Only a row needs
+/// a fresh eligible listing at confirmation and keeps the dialog open after dispatch.
+#[derive(Clone)]
+pub(crate) enum Selection {
+    Entry(Target),
+    Bulk(Vec<Target>),
+}
+
+impl Selection {
+    /// Both kinds of question track the same host connections and disappear when all their IDs are gone.
+    fn targets(&self) -> &[Target] {
+        match self {
+            Self::Entry(target) => std::slice::from_ref(target),
+            Self::Bulk(targets) => targets,
+        }
+    }
+}
+
 /// Why a confirmed delete sent nothing ([`TrashButton::delete_batches`]), which the dialog shows until its next question.
-/// The old band said nothing in either case, so neither line ports one of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
     /// Another trash delete of this window's runs, or a confirmed host's own key is busy.
     Busy,
     /// The registry cannot be read, or a confirmed host left the connection its batch was listed on.
     Connection,
+    /// A change in the listing made a row unavailable while the question was open.
+    Entry,
 }
 
 impl Refused {
@@ -110,6 +130,7 @@ impl Refused {
     /// them only to the rail's Retry).
     pub(crate) fn words(self) -> String {
         match self {
+            Refused::Entry => "Trash changed. Check the list before trying again.".to_owned(),
             Refused::Busy => format!("Not deleted: {}", NotStarted::BUSY_REASON),
             Refused::Connection => {
                 "The host connection changed. Wait for Trash to refresh before retrying.".to_owned()
@@ -412,7 +433,7 @@ impl TrashButton {
 
     /// Everything the button and the dialog draw, from the kept reads, the store's registry and the operation store's
     /// work at this moment.
-    pub(crate) fn snapshot(&mut self, cx: &App) -> Snapshot {
+    pub(crate) fn snapshot(&self, cx: &App) -> Snapshot {
         let Some(store) = session::current_store(cx) else {
             return Snapshot::default();
         };
@@ -434,7 +455,7 @@ impl TrashButton {
                 .read(cx)
                 .any_in_flight(|work| work == Work::TrashDelete)
         });
-        let kept = self.current.current(cx);
+        let kept = self.current.read(cx);
         let hosts = collections
             .ordered::<HostView>()
             .into_iter()
@@ -442,8 +463,7 @@ impl TrashButton {
                 let key = HostView::key(view.id);
                 let connected = listing::connected(view);
                 let state = kept
-                    .hosts
-                    .get(&view.id)
+                    .and_then(|kept| kept.hosts.get(&view.id))
                     .filter(|state| connected && state.incarnation == view.incarnation);
                 HostSnapshot {
                     id: view.id,
@@ -455,7 +475,10 @@ impl TrashButton {
                     removing: state.is_some_and(|state| state.removing),
                     deleting: in_flight(&OpKey::trash(&key)).is_some(),
                     notice_error: state.and_then(|state| state.notice_error.clone()),
-                    notices: kept.notices.get(&view.id).cloned().unwrap_or_default(),
+                    notices: kept
+                        .and_then(|kept| kept.notices.get(&view.id))
+                        .cloned()
+                        .unwrap_or_default(),
                     busy: in_flight(&OpKey::host(&key)).is_some(),
                 }
             })
@@ -541,53 +564,85 @@ impl TrashButton {
         self.measure(cx);
     }
 
-    /// Delete checkout `id` on `host` at once, as an entry's Delete or Retry does: frozen from the state drawn now, and
-    /// sent only while every guard allows it (the registry read, no other trash delete of this window's, and the
-    /// host's own [`HostSnapshot::entry_target`]). A press the guards refuse does nothing; the dialog draws the button
-    /// unavailable then.
-    pub(crate) fn delete(&mut self, host: i64, id: &str, cx: &mut Context<Self>) {
-        let snapshot = self.snapshot(cx);
-        if !snapshot.hosts_known || snapshot.delete_in_flight {
+    /// Ask the dialog's Retry question about checkout `id` on `host` from the notices panel (R-8P5AM), and once
+    /// confirmed retry its failed cleanup through the same command and guards. The question stands on its own, because
+    /// the Trash dialog reads every host as it opens and can't ask about a checkout until those reads end.
+    ///
+    /// [`Snapshot::retry_target`] says when it may be asked; a press it refuses does nothing. The question closes by
+    /// itself once the host or its listing no longer has the checkout ([`Snapshot::all_gone`]), as the dialog's does
+    /// (R-2805S). A confirmation the guards refuse keeps it up with the reason. The host's answer is applied as any delete's is
+    /// ([`TrashButton::deleted`]): a refusal is kept for the dialog and the panel, and acceptance alone never resolves
+    /// the notice (the helm resolves it from a later listing).
+    ///
+    /// It takes the button's handle rather than `&mut self`, because opening the question reads the button at once to
+    /// see whether the checkout is still there.
+    pub(crate) fn ask_retry(
+        trash: &WeakEntity<Self>,
+        host: i64,
+        id: &str,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(trash) = trash.upgrade() else {
             return;
-        }
-        let Some(target) = snapshot
+        };
+        let snapshot = trash.read(cx).snapshot(cx);
+        let Some(target) = snapshot.retry_target(host, id) else {
+            return;
+        };
+        let named = [target.clone()];
+        let Some(question) = snapshot
             .hosts
             .iter()
             .find(|shown| shown.id == host)
-            .and_then(|shown| shown.entry_target(id))
+            .and_then(|shown| dialog::entry_question(shown, target))
         else {
             return;
         };
-        self.send(target, cx);
-        cx.notify();
+        let button = trash.downgrade();
+        let subject = Subject::when(trash, move |trash, cx| trash.snapshot(cx).all_gone(&named));
+        prompt::ask_fallible(
+            question.keeps_focus_on_empty_click(),
+            Some(subject),
+            mark,
+            move |selection, attempt, _, cx| {
+                match button.update(cx, |button, cx| button.delete_batches(selection, cx)) {
+                    Ok(Err(Refused::Busy)) => attempt.failed(Refused::Busy.words(), cx),
+                    // The question keeps the connection and checkout it was asked about, so it can't go ahead later.
+                    Ok(Err(Refused::Connection)) => attempt.failed(
+                        "Not deleted: the host connection changed. Cancel this dialog and reopen Notifications to retry.",
+                        cx,
+                    ),
+                    Ok(Err(Refused::Entry)) => attempt.failed(
+                        "Not deleted: Trash changed. Cancel this dialog and open Trash to check this checkout.",
+                        cx,
+                    ),
+                    // Without the button its window has gone, and nothing is left to tell.
+                    Ok(Ok(())) | Err(_) => attempt.succeeded(cx),
+                }
+            },
+            window,
+            cx,
+        );
     }
 
-    /// Retry the failed cleanup of checkout `id` on `host` from the notices panel, through the same command and guards
-    /// as the dialog's Retry ([`Snapshot::retry_target`] says when it goes ahead); a press the guards refuse does
-    /// nothing. Its answer is applied as any delete's is ([`TrashButton::deleted`]): a refusal is kept for the dialog
-    /// and the panel, and acceptance alone never resolves the notice (the helm resolves it from a later listing).
-    pub(crate) fn retry(&mut self, host: i64, id: &str, cx: &mut Context<Self>) {
-        if let Some(target) = self.snapshot(cx).retry_target(host, id) {
-            self.send(target, cx);
-            cx.notify();
-        }
-    }
-
-    /// Send a confirmed delete's frozen `batches`, one request per host, each host progressing on its own (R-3Q9K1:
+    /// Send a confirmed delete's frozen `selection`, one request per host, each host progressing on its own (R-3Q9K1:
     /// "sends one request per host with frozen IDs"; "The hosts progress independently"). The batches are what the
     /// question showed, never a selection made again now. They go out only while the registry is read, no other trash
     /// delete of this window's runs (the trash control prevents overlapping deletes of its own), and every host is
     /// still on the connection its batch was listed on, with its own key free (R-HVZFM puts bulk cleanup under the
     /// host-listing and operation guards, and the old dispatch rechecked them when pressed); otherwise nothing is sent,
     /// as the old dispatch refused a frozen selection whose host had reconnected (the reconnect's read then shows the
-    /// host's trash afresh). Only batches that went out close the dialog, as the old one stayed open on a refused
+    /// host's trash afresh). Only bulk requests that went out close the dialog, as the old one stayed open on a refused
     /// answer; a refusal is the reason the dialog shows ([`Refused`]).
     pub(crate) fn delete_batches(
         &mut self,
-        batches: Vec<Target>,
+        selection: Selection,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
         let snapshot = self.snapshot(cx);
+        let batches = selection.targets();
         let shown = |target: &Target| snapshot.hosts.iter().find(|host| host.id == target.host);
         // The old dispatch's order: work in the way first, then whether the frozen hosts are still current.
         if snapshot.delete_in_flight
@@ -604,8 +659,27 @@ impl TrashButton {
         if !snapshot.hosts_known || !current {
             return Err(Refused::Connection);
         }
-        for target in batches {
-            self.send(target, cx);
+        match selection {
+            Selection::Entry(target) => {
+                // A row can now be removing even on the original connection. Never turn a
+                // stale press into another attempt or select a replacement from the new list.
+                let [id] = target.ids.as_slice() else {
+                    return Err(Refused::Entry);
+                };
+                if shown(&target)
+                    .and_then(|host| host.listed_target(id))
+                    .as_ref()
+                    != Some(&target)
+                {
+                    return Err(Refused::Entry);
+                }
+                self.send(target, cx);
+            }
+            Selection::Bulk(batches) => {
+                for target in batches {
+                    self.send(target, cx);
+                }
+            }
         }
         cx.notify();
         Ok(())

@@ -31,8 +31,9 @@
 //!   failed best-effort mark may leave it loud until another close).
 //! - **Clear resolved removes only the resolved notices the panel showed**, as a keyless send whose refusal the panel
 //!   shows (R-0GZCQ: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
-//! - **The trash cleanup notice's actions belong to the Trash.** Retry now asks the Trash for one attempt through the
-//!   dialog's own command and guards ([`TrashButton::retry`]), drawn unavailable whenever those guards refuse
+//! - **The trash cleanup notice's actions belong to the Trash.** Retry now closes the panel and asks the
+//!   Trash row's Retry question ([`TrashButton::ask_retry`], R-8P5AM); confirming it makes one attempt through the
+//!   dialog's own command and guards. It is drawn unavailable whenever those guards refuse
 //!   ([`listing::Snapshot::retry_target`]); a refusal the Trash keeps for that checkout shows on the notice too. Open Trash
 //!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell, so
 //!   closing it returns focus to where it was before the panel opened (R-J7ZH8, R-DK175): the bell only if it held
@@ -550,7 +551,7 @@ impl Render for NoticesPanel {
         let trash = self
             .trash
             .upgrade()
-            .map(|trash| trash.update(cx, |trash, cx| trash.snapshot(cx)));
+            .map(|trash| trash.read(cx).snapshot(cx));
         let zone = local_time::zone(cx);
         let mut body = div()
             .id("rail-notices-entries")
@@ -1059,7 +1060,8 @@ fn feedback_notice_entry(
     )
 }
 
-/// A notice's actions (`.rail-notice-actions`): Retry now, while the notice is unresolved, and Open Trash.
+/// A notice's actions (`.rail-notice-actions`): Retry now, while the notice is unresolved, and Open Trash. Each closes
+/// the panel for the dialog it opens.
 fn actions_row(
     notice: &Notice,
     checkout_id: &str,
@@ -1069,7 +1071,7 @@ fn actions_row(
     trash: &WeakEntity<TrashButton>,
 ) -> impl IntoElement {
     let (host, checkout) = (notice.host, checkout_id.to_owned());
-    let retry_trash = trash.clone();
+    let (retry_button, retry_trash) = (button.clone(), trash.clone());
     let retry = host.filter(|_| !notice.resolved).map(|host| {
         Button::new(
             format!("{RETRY_ID_PREFIX}{}", notice.id),
@@ -1084,8 +1086,11 @@ fn actions_row(
         )
         .tier(Tier::Neutral)
         .disabled(!actions.retry)
-        .on_click(move |_, _, cx| {
-            let _ = retry_trash.update(cx, |trash, cx| trash.retry(host, &checkout, cx));
+        .on_click(move |_, window, cx| {
+            // Taken in the handler, after the focus coordinator counted this press or key.
+            let mark = Mark::take(cx);
+            let _ = retry_button.update(cx, |button, cx| button.close(window, cx));
+            TrashButton::ask_retry(&retry_trash, host, &checkout, &mark, window, cx);
         })
     });
     let (button, bell, trash) = (button.clone(), bell.clone(), trash.clone());
