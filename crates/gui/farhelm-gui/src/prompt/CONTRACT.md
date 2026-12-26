@@ -70,7 +70,9 @@ never on what is current when the answer arrives.
 - R-JJ9F1: A body control is not an answer and sits in Tab order between the text and the answers.
 - R-RAYAX: A body's host values are drawn by the feature through the host-text element.
 - R-N8YZF: What a body view reads beyond the frozen value is the feature's to keep frozen.
-- R-4V48E: Only centered questions take a body, header tile, footer note and width.
+- R-4V48E: Only centered questions take a body, top band, header tile, footer note, width and scroll stop. The top band
+  keeps plain, non-interactive warnings above the scrolling body, readable without live announcements (whole-frame
+  fallback per R-GN61V).
 - R-DQ0GN: An option set on a question asked a way that ignores it fails a debug build.
 - R-0WP18: A question is centered over a veil, anchored beside its control, or inline in its owner, with the same rules.
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
@@ -296,19 +298,21 @@ enforced_by: review
 
 ### R-4V48E: Options only centered questions take
 
-A centered question also takes the host dialogs' header tile, footer note and width, passed through to the dialog frame.
-Anchored and inline questions take none of the four (body, tile, note, width): no question asked those ways needs them,
-the anchored look would restyle a body, and an inline question returns focus itself only from its answers.
+A centered question can put short warnings in the dialog frame's top band so that even a consequence of the last row is
+visible before scrolling. The warnings are plain app text, read before the body (R-R6TZG), with no controls or live
+announcements. The frame also takes the header tile, footer note, width and scroll stop (R-16YDR). Anchored and inline
+questions take none of these or the body. The anchored look would restyle a body, and an inline question returns focus
+itself only from its answers.
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_questions_tile_note_and_width_reach_its_dialog_frame
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_questions_tile_note_and_width_reach_its_dialog_frame,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_top_band_stays_above_the_rows_and_changes_with_them
 
 ### R-DQ0GN: Ignored options fail loudly
 
-The four centered-only options (body, header tile, footer note, width), the loud look (inline only) and the empty-click,
-Escape-home, and named-control return (`Question::returns_to`) rules (the layers only; an inline question leaves empty
-space and Escape to its owner's dialog and returns focus via its own opener) fail a debug build when set on a question
-asked a way that ignores them, so a question moved to another presentation fails a debug run, and its tests, instead of
-losing an option unseen.
+The six centered-only options (body, top band, header tile, footer note, width, scroll stop), the loud look (inline
+only) and the empty-click, Escape-home and named-control return (`Question::returns_to`) rules (the layers only) fail a
+debug build when set on a question asked a way that ignores them. The check catches a move that would silently drop an
+option.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_centered_question_with_an_option_it_ignores_fails_a_debug_build,
@@ -407,12 +411,13 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_p
 
 ### R-DAVT7: What a reword replaces
 
-A reword replaces the title, the summary and lines, the body and the confirming answer's label and help together with
-the frozen value, so what is drawn and what the answers act on still match. The layer, the answers and their focus
-handles stay, so focus does not move.
+A reword replaces the title, the summary and lines, the top band, the body and the confirming answer's label and help
+together with the frozen value, so what is drawn and what the answers act on still match. The layer, the answers and
+their focus handles stay, so focus does not move.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_top_band_stays_above_the_rows_and_changes_with_them
 
 ### R-MND9D: When a reword does nothing
 

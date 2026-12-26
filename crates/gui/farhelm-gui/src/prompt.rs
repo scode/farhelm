@@ -86,7 +86,8 @@
 //! A centered question whose text can outgrow the dialog (the bulk question's row per session) can give it a keyboard
 //! scroll stop ([`Question::scroll_stop`]), the dialog frame's own, since R-FSJA7 keeps Tab within a modal's "visible,
 //! enabled controls and keyboard scroll regions" and otherwise the keyboard could not bring the lines below the fold
-//! into view before answering for them.
+//! into view before answering for them. [`Question::top_band`] keeps the consequences that matter across the whole
+//! list above that scroll region. The warnings change with the frozen value on a reword.
 //!
 //! A question shows in one of three ways, with every rule above the same in all. [`ask`] centers it over a veil in the
 //! dialog frame. [`ask_anchored`] draws it beside the control it is about, as the old app did for the questions a row
@@ -139,7 +140,7 @@
 //! presentation: R-1FQYB's sandbox question, asked inline in the launcher, links Tensorlake pricing there. It opens in
 //! the browser and is not an answer. Approved by the GPUI migration's orchestrator on 2026-11-16.
 //!
-//! Some options belong to some presentations only: the body, tile, note, width and scroll stop to the centered
+//! Some options belong to some presentations only: the body, top band, tile, note, width and scroll stop to the centered
 //! question, the loud look to the inline one, and the empty-click rule and the Escape-home and named-control returns
 //! to the two layers. A debug build asserts, as the question opens, that none is set on a question asked a way that
 //! ignores it; a release build ignores it. Otherwise a question moved from centered to anchored, or a helper that
@@ -294,6 +295,8 @@ pub struct Question<T> {
     link: Option<Link>,
     /// Builds the feature's body from the frozen value when the question opens ([`Question::body`]).
     body: Option<BuildBody<T>>,
+    /// Warnings that stay above the body as the user scrolls it ([`Question::top_band`]).
+    top_band: Vec<Line>,
     /// Draws the header's icon tile ([`Question::tile`]).
     tile: Option<DrawTile>,
     /// The footer note beside the answers ([`Question::note`]).
@@ -343,6 +346,7 @@ impl<T: Clone + 'static> Question<T> {
             loud: false,
             link: None,
             body: None,
+            top_band: Vec::new(),
             tile: None,
             note: None,
             width: None,
@@ -519,7 +523,7 @@ impl<T: Clone + 'static> Question<T> {
     /// the prompt draws the body as given and cannot check that it did.
     ///
     /// Only the centered question draws a body: a debug build asserts that an anchored or inline question has none, as
-    /// it does for the tile, the note and the width. No question asked those ways needs one, and each would need more
+    /// it does for the other centered-only options. No question asked those ways needs one, and each would need more
     /// than drawing it: the anchored question's amber 12-pixel prose would restyle it, and an inline question returns
     /// focus itself only from its answers, so Escape with focus on a body control would let focus fall elsewhere in the
     /// owner's dialog.
@@ -530,6 +534,16 @@ impl<T: Clone + 'static> Question<T> {
         self.body = Some(Box::new(move |frozen, window, cx| {
             build(frozen, window, cx).into()
         }));
+        self
+    }
+
+    /// Keep short warnings above a centered question's scrolling body. A consequence in the last row of a long
+    /// list might otherwise never be seen. In a very short window the whole frame still scrolls (R-GN61V).
+    ///
+    /// Give each warning once, in the app's own words. Keep host values in the rows, where they can be escaped.
+    /// An empty list leaves out the band. [`Open::reword`] replaces it with the rest of the question's words.
+    pub fn top_band(mut self, warnings: Vec<String>) -> Self {
+        self.top_band = warnings.into_iter().map(Line::from).collect();
         self
     }
 
@@ -642,9 +656,9 @@ impl<T: Clone + 'static> Question<T> {
     }
 
     /// The options set on this question that a question shown as `shown` ignores, by builder name, in the order the
-    /// builders are declared: the body, tile, note, width and scroll stop outside the centered question, the loud look
-    /// outside the inline one, and inside it the empty-click rule and the focus returns its owner's dialog keeps. This
-    /// is the one list of what each presentation ignores, which [`build`] asserts empty in a debug build (see the
+    /// builders are declared. Only a centered question takes a body, top band, tile, note, width or scroll stop.
+    /// Only the inline one takes the loud look. It ignores the layers' empty-click and focus return options.
+    /// This is the one list of what each presentation ignores, which [`build`] asserts empty in a debug build (see the
     /// module docs). An answer that can fail is not here: a question that may not carry one refuses to open, in every
     /// build ([`Question::may_fail_when`]).
     fn ignored_by(&self, shown: Shown) -> Vec<&'static str> {
@@ -656,6 +670,7 @@ impl<T: Clone + 'static> Question<T> {
             ),
             ("Question::loud", !inline && self.loud),
             ("Question::body", !centered && self.body.is_some()),
+            ("Question::top_band", !centered && !self.top_band.is_empty()),
             ("Question::tile", !centered && self.tile.is_some()),
             ("Question::note", !centered && self.note.is_some()),
             ("Question::width", !centered && self.width.is_some()),
@@ -1073,6 +1088,7 @@ impl<T: Clone + 'static> Prompt<T> {
             .map(|build| build(&question.frozen, window, cx));
         open.title = question.title;
         open.summary = question.summary;
+        open.top_band = question.top_band;
         open.lines = question.lines;
         open.confirm.label = question.confirm.label;
         open.confirm.help = question.confirm.help;
@@ -1255,6 +1271,26 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         }
         if let Some(summary) = &question.summary {
             frame = frame.summary(summary.clone());
+        }
+        if !question.top_band.is_empty() {
+            // As in the body, each line is readable on its own. A reword can happen on every listing update,
+            // so making the band a live region would interrupt someone reading the rows (R-AMCX3).
+            frame = frame.top_band(
+                div()
+                    .id("prompt-top-band")
+                    .debug_selector(|| "prompt-top-band".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .px(metrics::DIALOG_PAD.1)
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(theme::color(palette.warn_border))
+                    .bg(theme::color(palette.warn_bg))
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.warn_bright))
+                    .children(body_lines(&question.top_band)),
+            );
         }
         if let Some(tile) = &question.tile {
             frame = frame.tile(tile(window, cx));
@@ -1700,7 +1736,7 @@ impl<T: Clone + 'static> Open<T> {
     }
 
     /// Replace the open question's words and the value its answers act on with `question`'s, in place: its title, its
-    /// summary and lines, its body (built afresh from `question`'s builder and frozen value, as at asking), and the
+    /// summary, top band and lines, its body (built afresh from the new frozen value, as at asking), and the
     /// Confirm answer's label and help. From the next frame on the question shows them, and every answer acts on
     /// `question`'s frozen value: the confirming action passed when it was asked runs with it, and so do the extra
     /// answers' actions. Returns whether it did.
@@ -1803,7 +1839,7 @@ pub fn ask_anchored<T: Clone + 'static>(
 /// docs for focus, Escape and the looks.
 ///
 /// [`Question::keeps_focus_on_empty_click`] and [`Question::returns_home_on_escape`] do not apply here, and a debug build
-/// asserts neither is set (nor a centered question's body, tile, note or width): an inline question's empty space
+/// asserts neither is set (nor any of the centered-only options): an inline question's empty space
 /// belongs to its owner's dialog, which has its own rule, and Escape on it keeps focus in that dialog, returning it as
 /// any answer does. On the page, with no dialog open (a plain Replace's YOLO question), the same holds against the
 /// page: Escape cancels and returns focus to what held it when the question opened, and a press on the question's empty
