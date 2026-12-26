@@ -515,12 +515,14 @@ pub(crate) fn kept_bar(
                 .child(detail),
         );
     let id = kept.id;
-    // A button that can't work now explains what to do instead of what it would have done.
+    // The per-recording ID below protects a press across a redraw. Discard, Continue and Send also have to
+    // ignore a whole second click on the bar that took this one's place (R-6V6DF).
     let button = |name: &'static str,
                   label: &'static str,
                   help: &str,
                   tier: Tier,
                   allowed: &Result<(), String>| {
+        // A button that can't work now explains what to do instead of what it would have done.
         let help = allowed.as_ref().err().map_or(help, String::as_str);
         Button::new(
             name,
@@ -531,6 +533,7 @@ pub(crate) fn kept_bar(
         .compact()
         .on_dark(!terminal)
         .tier(tier)
+        .first_click_only(true)
         .disabled(allowed.is_err())
     };
     let accepts = accepts.map_err(Refusal::help);

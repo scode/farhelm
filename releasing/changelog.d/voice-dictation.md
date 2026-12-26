@@ -45,6 +45,9 @@ Choosing a microphone in Settings or the session bar switches a live recording a
 microphone problem interrupted you, you can resume with **Continue** or choose a microphone from the recording's own
 **Mic** menu.
 
+Double-clicking **Discard**, **Continue** or **Send** on a kept recording leaves the next recording alone.
+**Hide notice** keeps the recording in its session, while **Discard** deletes it immediately.
+
 If you press Send while Farhelm is listening and macOS doesn't close the microphone within 10 seconds, Farhelm sends
 nothing, says so and keeps the recording, which may lack the last moment of speech. You can send it from its session or
 record again.

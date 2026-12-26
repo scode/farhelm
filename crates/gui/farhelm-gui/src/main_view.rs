@@ -793,7 +793,8 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         Notice::InterruptedUpload(_) | Notice::CopyInterrupted(_) | Notice::TabCloseRefused(_) => {
             Banner::new(words).flush_wrapped_actions()
         }
-        // Not always dismissable, and its Dismiss has to be remembered with the recording.
+        // Only a session that still exists can show the recording again if we hide its notice.
+        // Remember that choice with the recording.
         Notice::KeptRecording(kept) => {
             return crate::voice::notice::banner(kept, words).into_any_element();
         }
