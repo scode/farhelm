@@ -150,6 +150,34 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
+- **Agent commands, setup and checkouts.** Clarify agent command help, restart guidance and checkout errors. Limit work
+  to the 13 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`.
+  Plan: `plans/queue/agent-command-guidance.md`.
+
+- **Containers and sandboxes.** Explain container and sandbox setup, deletion and Resume. Limit work to the 9 reports
+  named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/container-sandbox-guidance.md`.
+
+- **Conversations, credentials and files.** Clarify chat status, credential settings and file errors. Limit work to the
+  10 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/chat-and-file-guidance.md`.
+
+- **Hosts, installation and updates.** Clarify host controls, installation and uninstall messages. Limit work to the 12
+  reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/host-install-guidance.md`.
+
+- **Accessibility, templates and launcher.** Match launcher, template and accessibility labels to the controls. Limit
+  work to the 9 reports named in the plan and their small presentation fixes. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/launcher-labels.md`.
+
+- **Notifications, prompts, approvals and sessions.** Explain notifications, prompt limits, approvals and session
+  actions. Limit work to the 9 reports named in the plan and their small presentation fixes. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-action-wording.md`.
+
+- **Settings, terminals and tunnels.** Clarify custom agent and file settings, terminal stalls and tunnel limits. Limit
+  work to the 5 reports named in the plan and their small presentation fixes. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-terminal-guidance.md`.
+
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
   create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
   to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
