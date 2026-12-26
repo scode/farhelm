@@ -928,7 +928,7 @@ impl Supervisor {
     /// ignores that, and hides its marker, is reachable only from this root
     /// (R-KQHJK, R-SB991).
     ///
-    /// Unlike with [`Self::end_agent_host_rooted`], a child that runs but
+    /// Unlike on a failed direct Restart, a child that runs but
     /// cannot be read does not keep the host running. A failed start leaves no
     /// terminal host behind it (R-FPGPW, R-RZQAY), so the host is ended
     /// anyway and [`EndedStart::child`] says that the cleanup cannot be

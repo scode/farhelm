@@ -17087,8 +17087,8 @@ impl Supervisor {
     /// The host itself is the caller's to end
     /// ([`Self::unwind_unpublished_launch`]).
     ///
-    /// The sweep is [`Self::sweep_failed_start`], which a failed Restart of a
-    /// terminal agent shares; this adds the create's fault seam.
+    /// Both kinds of Restart share [`Self::sweep_failed_start`]. This adds
+    /// the create's fault seam.
     async fn sweep_failed_create(
         &self,
         session_id: &str,
@@ -17102,8 +17102,9 @@ impl Supervisor {
     }
 
     /// End the processes of a start that did not become a session's run: a
-    /// create's or a terminal Restart's. [`Self::sweep_failed_create`] says
-    /// what the arguments and an `Err` mean.
+    /// create's or a Restart's. [`Self::sweep_failed_create`] says what the
+    /// arguments and an `Err` mean. A failed direct Restart passes an
+    /// unread child as an error only once its host has ended (R-KQHJK).
     async fn sweep_failed_start(
         &self,
         session_id: &str,
