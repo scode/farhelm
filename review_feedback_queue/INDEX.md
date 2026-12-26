@@ -1258,10 +1258,6 @@ consequences.
   open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
   the question can be scrolled out of view (what is left of a finding fixed otherwise).
 
-- [`narrow-row-test-cannot-see-age-pushed-out.md`](narrow-row-test-cannot-see-age-pushed-out.md) — Test gap:
-  `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
-  compares clipped bounds, so it passes even when a long title pushes the age out.
-
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
   unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
   the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>

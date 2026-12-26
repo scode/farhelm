@@ -83244,3 +83244,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 12 lines, tests included.
 - Execution: Fixed as decided. Change `qxpmzwplzmup`, bookmark `plan/tests-gui-sessions/02-focus-moved-on`,
   [#6730](https://github.com/scode/farhelm/pull/6730/changes).
+
+## narrow-row-test-cannot-see-age-pushed-out.md
+
+- Outcome: `fix code`
+- Assessment: Each sidebar row shows how long ago the session was active, also in the narrowest sidebar with a long
+  title. The test that promises this would still pass if a later change pushed the age off the edge, so users could lose
+  it without anyone noticing before release. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. row_tests.rs, a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar (about 690):
+  the containment loop compares text.visible_bounds, which is already clipped to the list. The title check compares with
+  a track laid out after the title, and the age tracks and ages are compared only between two rows with the same long
+  title. Nothing places the age inside the row or requires the title to be cut. The error-wrap and folder checks do
+  work. Not verified: The clipping in the vendored drawing code was taken from the finding. The mutation was not run,
+  and a long-title screenshot golden was not searched for. Bucket: `other`. 'other' is right: the shipped layout reads
+  correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert that the age track's right edge lies inside the row's item, and that the painted title
+  ends in an ellipsis. About 10 lines, tests included.
+- Execution: Fixed as decided. The old test did notice an age pushed out whole; it missed one pushed out in part. Change
+  `rnzywmyukvnm`, bookmark `plan/tests-gui-sessions/03-narrow-row-age`,
+  [#6731](https://github.com/scode/farhelm/pull/6731/changes).
