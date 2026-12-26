@@ -120,12 +120,14 @@ error rule and its full list of best-effort exceptions are in the global part.
 **Export & import**
 
 - R-5YFKT: Settings → Export & import saves this helm's configuration to a file and replaces it from one, to move to
-  another machine. Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in
-  (defaults, locking and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is
-  unknown is reported as one that may have replaced the configuration. Each card shows its own progress and results and
-  scrolls them into view as they change on the open, uncovered page (Import also under its own question). A failed
-  export nobody has seen marks the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or
-  file chosen after Settings has gone exports or imports nothing, and a notice says so.
+  another machine. Explain that export omits remote session organization. Before import warn that remote group
+  memberships, pins and their order, mutes, read marks and recent remote folders go away even for hosts that come back.
+  Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in (defaults, locking
+  and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is unknown is reported
+  as one that may have replaced the configuration. Each card shows its own progress and results and scrolls them into
+  view as they change on the open, uncovered page (Import also under its own question). A failed export nobody has seen
+  marks the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or file chosen after
+  Settings has gone exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a **Clear cache** started since Settings opened and still running, an unanswered Tensorlake key
   question, a launch or a host-registry change is in flight, or, once its file is chosen, while a question, dialog or
@@ -603,6 +605,8 @@ enforced_by: review
 danger banner says the file is not encrypted, what it holds, and to delete it after the move. If Settings closes or the
 window resets while the Save or Open panel is open, choosing a destination or a file there exports or imports nothing
 and a notice says so; cancelling the panel says nothing. The page warns that only same-version imports are guaranteed.
+The export help explains that the file leaves out session groups, pins and their order, mutes, read marks and recent
+folders, including those on remote hosts.
 
 Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
 that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
@@ -611,12 +615,13 @@ accessible (R-R6TZG) and Settings search finds the option (R-JTDBW). Export uses
 active on the page.
 
 **Import configuration…** has the helm inspect a file from the Open panel and asks first (R-D49ES), starting on Cancel
-(R-4PAGG). Its confirming answer is **Replace configuration**, or, when another version wrote the file, **Import
-anyway** under a blunt warning. A confirmed import replaces the configuration as R-CC2S1 says (blockers and Take over
-included) and resets desktop localhost tunnel consent, closing those tunnels (R-Z0J91). Once an import may have replaced
-it, the question closes and other pages read it again, dropping the drafts it named; when the helm's answer leaves it
-unknown whether the import committed (a lost connection, a server error), the page says the configuration may have been
-replaced, never that nothing was imported.
+(R-4PAGG). The question warns that even importing this machine's own export loses remote sessions' group memberships,
+pins and pin order, mutes, read marks and the list of recent remote folders. Its confirming answer is **Replace
+configuration**, or, when another version wrote the file, **Import anyway** under a blunt warning. A confirmed import
+replaces the configuration as R-CC2S1 says (blockers and Take over included) and resets desktop localhost tunnel
+consent, closing those tunnels (R-Z0J91). Once an import may have replaced it, the question closes and other pages read
+it again, dropping the drafts it named; when the helm's answer leaves it unknown whether the import committed (a lost
+connection, a server error), the page says the configuration may have been replaced, never that nothing was imported.
 
 An export's progress and result appear in the Export card under its button, an import's in the Import card under its
 own, and each scrolls into view when it changes while the page is on screen with nothing over it (the import's also
@@ -629,6 +634,7 @@ Why: moving to a new laptop otherwise means redoing every host, template, recipe
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_asks_where_to_save_and_sends_the_credentials_choice,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_and_import_explain_what_remote_sessions_lose,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::each_card_shows_its_own_progress_and_result,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_export_path_is_revealed_without_its_button,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_import_refusal_is_visible_after_cancel,

@@ -726,6 +726,38 @@ fn a_path_that_is_not_utf8_is_refused_before_anything_is_sent(cx: &mut TestAppCo
 
 // ---- The import question ---------------------------------------------------------------------------------------------
 
+/// Importing a file exported on this machine can bring the same hosts back without their session organization.
+/// Both the export help and the question must make that loss clear before the user commits to either action.
+#[gpui::test]
+fn export_and_import_explain_what_remote_sessions_lose(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let help = label_of(cx, "settings-transfer-export-help").expect("accessible export help");
+    assert!(
+        help.contains(
+            "leaves out local and remote sessions (including their groups, pins and their order, mutes and read marks), recent folders"
+        ),
+        "{help}"
+    );
+
+    import_and_inspect(&mut fake, cx, inspection("1", "1"));
+    let warning = label_of(cx, "settings-import-remote-losses").expect("accessible import warning");
+    assert!(
+        warning.contains(
+            "Even if this file includes the same hosts, remote sessions lose their groups, pins and their order, \
+             mutes and read marks. Empty groups disappear. Farhelm clears the list of recent remote folders."
+        ),
+        "{warning}"
+    );
+    let kept = label_of(cx, "settings-import-keeps").expect("what remains after import");
+    assert!(
+        kept.contains("Remote sessions and files stay on their hosts")
+            && kept.contains(
+                "local sessions keep running with their groups, pins, mutes and read marks intact"
+            ),
+        "{kept}"
+    );
+}
+
 /// Import grants remote access even when credentials were left out. Count just the hosts with mappings so the
 /// user can tell how many of the imported SSH hosts gain that access.
 #[gpui::test]
@@ -769,8 +801,8 @@ fn the_import_question_warns_when_ssh_tunnels_will_be_cleared(cx: &mut TestAppCo
 ///
 /// Specified, on the real text system (R-VE9DD) at `MIN_WINDOW_SIZE`:
 /// - For both a same-version file and a mismatched-version file with no blockers (Confirm enabled), the replacement
-///   banner (and the version-mismatch banner when versions differ) is wholly visible on open without scrolling, with
-///   the exact sentence announced once to a screen reader, and stays wholly visible after a refusal notice appears.
+///   banner, remote session losses and any version mismatch are wholly visible on open without scrolling.
+///   A screen reader gets the replacement banner once. That banner stays wholly visible after a refusal.
 /// - With four sandbox blockers making the body scroll, the replacement banner still starts wholly visible on open,
 ///   and Tab to the scroll region plus Down brings the lower `keeps` note wholly into view.
 #[test]
@@ -806,6 +838,10 @@ fn the_import_question_names_trust_permissions_and_commands() {
                     "{exported}: version-mismatch warning must be wholly visible without scrolling at MIN_WINDOW_SIZE"
                 );
             }
+            assert!(
+                shows_whole(cx, "settings-import-remote-losses", "prompt-body"),
+                "{exported}: remote session losses must be visible before confirming"
+            );
 
             // Confirming and receiving a refusal keeps the replacement warning wholly visible without scrolling.
             click(cx, "prompt-confirm");

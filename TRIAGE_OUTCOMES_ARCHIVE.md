@@ -84141,3 +84141,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   saved credential, even if the user just pasted new text. Default to Cancel.
 - Execution: change `xyrvwllosqkykusnpkmsupzlnsmpkywr`, bookmark `plan/confirm-tensorlake-key/01-outcome`,
   [#6899](https://github.com/scode/farhelm/pull/6899/changes).
+
+## import-erases-remote-session-groups.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. Import recreates remote host records even for returning hosts. Pins, groups,
+  read marks and mutes disappear with the old records. Local sessions are unaffected. No live reproduction.
+- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
+  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
+  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Keep import as
+  replacement and disclose the loss before proceeding. Update R-YQD2C, R-C17C9, R-JM5AR.
+- Completion criteria: Say that exports omit remote session organization. The import question must name lost groups, pin
+  order, mutes, read marks and recent remote folders even when the same hosts come back. Keep existing replacement
+  behavior.
+- Execution: change `wvmpxnnswywrqmomrppqlnyouuzwxwls`, bookmark `plan/import-losses/01-outcome`
+  [#6901](https://github.com/scode/farhelm/pull/6901/changes)

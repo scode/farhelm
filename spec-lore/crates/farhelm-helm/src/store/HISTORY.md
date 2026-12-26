@@ -35,6 +35,10 @@ rule.
 
 ## Decisions
 
+- 2026-12-26 (R-YQD2C) The maintainer chose to disclose the loss of remote session organization and recent folders on
+  import and keep replacing SSH entries even for the same machines. This leaves local session organization intact.
+  Source is the triage outcome for `import-erases-remote-session-groups.md` in plan `import-losses`.
+
 - 2026-12-26 (R-YQD2C) The maintainer approved disabling container templates on an imported SSH host whose identity
   matches this computer's. Hosts that never had a recorded identity keep their templates. Source: plan
   `container-host-and-lifecycle-follow-ups`.
