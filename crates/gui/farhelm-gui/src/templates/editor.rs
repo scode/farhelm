@@ -31,31 +31,23 @@
 //!   as it arrives, and the draft gets the characters that the codes stand for (R-YQCPT; `components::spelling`). An
 //!   input counts as edited ([`Input::edited`]) from the first edit that reaches the draft until something other than
 //!   typing replaces its value or its field goes. A custom agent's effort is left out: its box shows no codes.
-//! - **Saving.** Save is the one write: `PUT /api/templates/{name}` with the whole template, as work on the template's
-//!   key in the operation store (a stored name holding `/` or `\` goes in the query instead, [`template_path`]). It
-//!   refuses first, in the old order: a new or changed name the new-name rule refuses (R-G1759), the helm's own shape
-//!   check, the draft's own reason ([`Draft::refusal`]), then a name another template has ([`name_refusal`]). A refusal
-//!   or a failed save is said in the dialog's status line under the panes, where the old dialog said it; a failed save
-//!   keeps the draft for the user to correct and is never retried. While the save is in flight Save is busy (it keeps
-//!   focus and ignores presses), every input is read-only, and every other edit is refused. Once it succeeds, the saved
-//!   draft is the baseline.
+//! - **Saving.** Save sends the whole draft as one write on the template's key in the operation store. Creating or
+//!   replacing a template uses `PUT` at [`template_path`]. Before sending, Save checks a new or changed name against
+//!   the new-name rule (R-G1759), then applies the draft's own checks ([`Draft::refusal`]), the helm's shape check
+//!   and finally the check for a name another template has ([`name_refusal`]). The dialog shows the first refusal or
+//!   a failed save in the status line under the panes, where the old dialog did. A failed save keeps the draft for the
+//!   user to correct and is never retried. While the save is in flight Save is busy (it keeps focus and ignores
+//!   presses), every input is read-only, and every other edit is refused. Success makes the saved draft the baseline.
 //! - **Names are read from the store.** The templates the helm pushed are the list a new name is checked against.
 //!   A change this window makes is pushed before the reply to the command that made it (`ui_channel::run` in the helm
 //!   crate sends a command's changes, then its reply), so the list already holds a template just saved, which closes
 //!   the old dialog's gap where a reload could still lack it. While the helm reports the collection unavailable, or
 //!   before its first snapshot, a new name cannot be proven free and is refused.
-//! - **Renaming.** Saving a stored template under a changed name saves it under the new name, gives the new name the ⚡
-//!   mark if the old one held it, moves the old name's number key to the new name, then deletes the old name (R-TSDZ2:
-//!   "a rename saves that draft under the new name and then deletes the old one"; R-ERVXQ: "The rename repoints the
-//!   mark before deleting the old name"; R-NE523: "Renaming a template keeps its key"). Each step is its own write, on
-//!   its own key, started when the step before it has settled; a step that fails stops the rename with the old dialog's
-//!   words for it, and the old template stays, so nothing is lost; the copy under the new name stays too. The editor
-//!   remembers the name it stored, so pressing Save again runs the same steps and finishes the rename (R-Y3VFW); the
-//!   old dialog refused that name as taken. If the old template has been deleted meanwhile, Save only writes the new
-//!   name. The whole rename counts as one save for Save's busy state and the dialog's.
+//! - **Renaming.** Keep the save on the old name's key until the reply succeeds (R-Y3VFW, R-HQ281). The editor
+//!   needs no separate shortcut writes or retry state (R-ERVXQ, R-NE523).
 //! - **Duplicate** (stored templates only) opens an unsaved copy of the template as it was opened or last saved, not of
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
-//! - **Delete** (stored templates only) sends `DELETE` to the same path at once, unsaved edits or not (R-F116A:
+//! - **Delete** (stored templates only) sends `DELETE` to [`template_path`] at once, unsaved edits or not (R-F116A:
 //!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
 //!   fails the store's shape check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
 //!   which the helm would refuse. The enabled button must have appeared for this editor, stored name and
@@ -66,7 +58,7 @@ use std::collections::HashMap;
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::launcher::{
-    LaunchCatalogModel, LaunchTemplate, TemplateDestination, TemplateFields,
+    LaunchCatalogModel, LaunchTemplate, RenameTemplateRequest, TemplateDestination, TemplateFields,
     check_new_template_name, check_template_save_values, check_template_shape,
     quick_launch_eligible,
 };
@@ -173,15 +165,8 @@ pub(super) fn helm_said(message: &HostText) -> HostSentence {
 /// The write the editor has in flight. While one is, the editor takes no edits and the dialog no other write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Writing {
-    /// The save of the draft under `name`: a new template's, a stored one's under its own name, or a renamed one's whose
-    /// old template is gone, which leaves nothing to move or delete.
+    /// The name to adopt on success. On a rename this differs from the key the write runs on.
     Save { name: String },
-    /// A stored template saved under a new name: `step` is the step in flight ([`Editor::rename_from`]).
-    Rename {
-        old: String,
-        new: String,
-        step: Step,
-    },
     /// The stored template's Delete: `undo` is the copy to offer Undo for once it is deleted (none for "Delete
     /// permanently"), `mark` the user's press, which focus moves for.
     Delete {
@@ -193,9 +178,7 @@ enum Writing {
 /// How one of the editor's writes ended, for the dialog to act on what reaches beyond the editor: a departure that
 /// waited for a save, or the editor's own end once its template is deleted.
 pub(super) enum Ended {
-    /// Not yet: a rename's next step is in flight.
-    Going,
-    /// The draft is saved (a rename's every step included).
+    /// The draft is saved and the editor has adopted its name.
     Saved,
     /// Refused or stopped; the status line says why, and the draft is kept.
     Stopped,
@@ -217,51 +200,10 @@ pub(super) enum DeleteKind {
     Permanent,
 }
 
-/// A rename's steps, in order: the template saved under its new name, the ⚡ mark moved, the number key moved, the old
-/// name deleted. The two moves happen only when the old name held the mark or a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Put,
-    Mark,
-    Keys,
-    Delete,
-}
-
-impl Step {
-    /// The step after this one, or `None` after the last.
-    fn next(self) -> Option<Step> {
-        match self {
-            Step::Put => Some(Step::Mark),
-            Step::Mark => Some(Step::Keys),
-            Step::Keys => Some(Step::Delete),
-            Step::Delete => None,
-        }
-    }
-
-    /// What the status line says when this step is refused: the helm's words for the save under the new name and for
-    /// the deletion of the old one, the old dialog's own words for the moves, which say the old template was kept.
-    fn refused(self, message: &HostText) -> HostSentence {
-        match self {
-            Step::Put | Step::Delete => helm_said(message),
-            Step::Mark => said(
-                "Saved under the new name, but couldn't move the ⚡ quick-launch mark. The old template was kept.",
-            ),
-            Step::Keys => said(
-                "Saved under the new name, but couldn't move its number shortcut. The old template was kept.",
-            ),
-        }
-    }
-}
-
 /// One open template. See the module docs.
 pub(super) struct Editor {
     /// The stored template's name this editor opened or last saved, or `None` for a new template.
     previous: Option<String>,
-    /// The new name this editor's unfinished rename has already stored. The template there is this editor's own copy,
-    /// so Save writes over it and goes on with the rename rather than refusing the name as taken. It is dropped once a
-    /// save has moved the editor to another name, after which it is another template's name like any other. A save
-    /// under the old name keeps it, since the copy is still there.
-    stored_as: Option<String>,
     /// The raw stored template, or an empty template before the first save. Differences after trimming enable Save.
     baseline: Draft,
     /// What the editor showed on opening or just after Save. Leaving asks only when the draft differs from this and
@@ -341,7 +283,6 @@ impl Editor {
                 baseline.clone()
             },
             previous,
-            stored_as: None,
             baseline,
             draft,
             stored_delete: None,
@@ -895,21 +836,15 @@ impl Editor {
             return Some(said(capitalize_validation(reason)));
         }
         let names = available_names(cx);
-        let names: Option<Vec<&str>> = names.as_ref().map(|names| {
-            names
-                .iter()
-                .map(String::as_str)
-                // The copy an unfinished rename of this editor's stored is not another template.
-                .filter(|stored| self.stored_as.as_deref() != Some(*stored))
-                .collect()
-        });
+        let names: Option<Vec<&str>> = names
+            .as_ref()
+            .map(|names| names.iter().map(String::as_str).collect());
         name_refusal(self.previous.as_deref(), name, names.as_deref())
     }
 
-    /// Save: with unsaved changes and no write in flight, check the draft and write it whole. A stored template saved
-    /// under another name is renamed ([`Editor::rename_from`] takes it from there), unless it has been deleted
-    /// meanwhile: then only the new name is written, since a rename's last step would be refused as not found every
-    /// time. See the module docs. Returns whether the write was sent, so a departure can wait for it.
+    /// Send the checked draft in one write and tell a pending departure whether to wait for its reply.
+    /// If the catalog already lost the old template, save under the free new name as a new template (R-Y3VFW).
+    /// Otherwise a rename would keep failing on the missing source, trapping the user's edits.
     pub(super) fn save(
         &mut self,
         catalog: Option<&[LaunchCatalogModel]>,
@@ -925,23 +860,26 @@ impl Editor {
             return false;
         }
         let template = self.draft.template();
-        let Some(command) = save_command(&template) else {
+        let (key, command) = match self.previous.as_deref() {
+            Some(old) if old != template.name && self.stored(cx).is_some() => {
+                (OpKey::template(old), rename_command(old, &template))
+            }
+            _ => (OpKey::template(&template.name), save_command(&template)),
+        };
+        let Some(command) = command else {
             self.status = Some(said("This template can't be saved as written."));
             cx.notify();
             return false;
         };
-        let writing = match self.previous.clone() {
-            Some(old) if old != template.name && self.stored(cx).is_some() => Writing::Rename {
-                old,
-                new: template.name.clone(),
-                step: Step::Put,
-            },
-            _ => Writing::Save {
-                name: template.name.clone(),
-            },
-        };
         self.status = None;
-        let sent = self.start(&OpKey::template(&template.name), command, writing, cx);
+        let sent = self.start(
+            &key,
+            command,
+            Writing::Save {
+                name: template.name,
+            },
+            cx,
+        );
         if sent {
             self.sync_inputs(window, cx);
         }
@@ -999,7 +937,6 @@ impl Editor {
         };
         let weak = cx.weak_entity();
         let window = self.window;
-        let preference = *key == OpKey::preferences();
         let started = operations.update(cx, |operations, cx| {
             operations.start(key, command, cx, move |settled, cx| {
                 let outcome = settled.outcome.clone();
@@ -1007,12 +944,6 @@ impl Editor {
                 // free to enter. A closed window has closed the dialog with it.
                 let _ = window.update(cx, |_, window, cx| {
                     weak.update(cx, |dialog, cx| {
-                        // A rename's preference writes are the editor's: the line under the panes that reports a
-                        // refused ⚡ or number-key write from the list must not take them for its own. Writes on a
-                        // template's key leave that line alone.
-                        if preference {
-                            dialog.forget_preference_write();
-                        }
                         dialog.write_settled(outcome, window, cx);
                         cx.notify();
                     })
@@ -1031,11 +962,8 @@ impl Editor {
         }
     }
 
-    /// The editor's write in flight settled. A save that succeeded makes the draft as sent the new baseline and the
-    /// stored template this editor holds; a refused one puts the helm's words in the status line and keeps the draft
-    /// for correction. A rename goes on to its next step, or stops with its step's words, the old template kept. Once
-    /// nothing is in flight the inputs take edits again, and focus stays on Save unless the user moved it. A
-    /// deletion that succeeded is handed to the dialog, which drops this editor.
+    /// Only a successful save advances the baseline. A refusal leaves the draft editable against the same
+    /// stored name and puts the helm's words in the status line. A successful deletion retires the editor.
     pub(super) fn settled(
         &mut self,
         outcome: Outcome,
@@ -1045,130 +973,31 @@ impl Editor {
         let Some(writing) = self.writing.take() else {
             return Ended::Stopped;
         };
-        // The template route answers a write at once and never accepts one as long work (202); the preference route
-        // neither. Both mean done.
-        let refused = match outcome {
-            Outcome::Done(_) | Outcome::Accepted(_) => None,
-            Outcome::Refused(refusal) => Some(refusal.words),
-        };
-        let ended = match (writing, refused) {
-            (Writing::Save { name }, None) => {
+        // The Accepted arms are unreachable for these commands (R-HQ281, R-JXQ38).
+        let ended = match (writing, outcome) {
+            (_, Outcome::Refused(refusal)) => {
+                self.status = Some(helm_said(&refusal.words));
+                Ended::Stopped
+            }
+            (Writing::Save { name }, Outcome::Done(_) | Outcome::Accepted(_)) => {
                 self.finish_save(name);
                 Ended::Saved
             }
-            (Writing::Rename { old, new, step }, None) => {
-                if step == Step::Put {
-                    self.stored_as = Some(new.clone());
-                }
-                match step.next() {
-                    Some(next) => {
-                        self.rename_from(old, new, next, cx);
-                        if self.writing.is_some() {
-                            Ended::Going
-                        } else {
-                            Ended::Stopped
-                        }
-                    }
-                    None => {
-                        self.finish_save(new);
-                        Ended::Saved
-                    }
-                }
-            }
-            (Writing::Delete { undo, mark }, None) => return Ended::Deleted { undo, mark },
-            (Writing::Save { .. } | Writing::Delete { .. }, Some(message)) => {
-                self.status = Some(helm_said(&message));
-                Ended::Stopped
-            }
-            (Writing::Rename { step, .. }, Some(message)) => {
-                self.status = Some(step.refused(&message));
-                Ended::Stopped
+            (Writing::Delete { undo, mark }, Outcome::Done(_) | Outcome::Accepted(_)) => {
+                return Ended::Deleted { undo, mark };
             }
         };
-        if self.writing.is_none() {
-            // A successful save can change what the Model box should show as well as unlocking the inputs.
-            self.sync_inputs(window, cx);
-        }
+        // A successful save can change what the Model box should show as well as unlocking the inputs.
+        self.sync_inputs(window, cx);
         ended
     }
 
-    /// A save, or the last step of a rename, succeeded: the draft as sent is the baseline, and `name` the stored
-    /// template the editor holds.
+    /// The draft cannot change during a save, so it is also the new baseline for the leave question.
     fn finish_save(&mut self, name: String) {
         self.draft.fields.trim_model();
         self.baseline = self.draft.clone();
         self.leave_baseline = self.draft.clone();
-        // A save under the name it already had finishes no rename, so the copy an unfinished one stored stays its own.
-        if self.previous.as_deref() != Some(name.as_str()) {
-            self.stored_as = None;
-        }
         self.previous = Some(name);
-    }
-
-    /// Go on with the rename of `old` to `new` (already saved under `new`) from the first step at or after `step` that
-    /// has something to do, in the old dialog's order: give `new` the ⚡ mark if `old` holds it, move `old`'s number key
-    /// to `new` (the whole map, written as the list writes it, so a key `new` still held from an earlier template is
-    /// freed and the map never names it twice, which the helm refuses (R-W02KS)), then delete `old` (R-ERVXQ: "The
-    /// rename repoints the mark before deleting the old name"; R-NE523: "Renaming a template keeps its key"). Each step
-    /// is read from the store as it stands when the step before it settles, which already holds that step's result, and
-    /// each is work on its own key. A step that cannot go on stops the rename with its own words, and the old template
-    /// stays.
-    fn rename_from(
-        &mut self,
-        old: String,
-        new: String,
-        step: Step,
-        cx: &mut Context<TemplatesDialog>,
-    ) {
-        // Without the bindings the rename cannot tell whether the old name holds ⚡ or a key, and moving on would delete
-        // the old name and with it its mark and key (the old dialog's "shortcut bindings could not be read").
-        let bindings = match Bindings::read(cx) {
-            Ok(bindings) => bindings,
-            // The deletion, the last step, reads no binding: the match below goes straight to it.
-            Err(_) if step == Step::Delete => Bindings::default(),
-            Err(unread) => {
-                self.status = Some(unread.appended_to(said(
-                    "Saved under the new name, but couldn't load your shortcuts to move them, so the old template was \
-                     kept: ",
-                )));
-                return;
-            }
-        };
-        let key_held = bindings.key_of(&old);
-        let (key, command, step) = match step {
-            Step::Mark if bindings.is_marked(&old) => (
-                OpKey::preferences(),
-                shortcuts::mark_command(Some(&new)).ok(),
-                Step::Mark,
-            ),
-            Step::Mark | Step::Keys if key_held.is_some() => (
-                OpKey::preferences(),
-                shortcuts::keys_command(&bindings.keys_with(&new, key_held)).ok(),
-                Step::Keys,
-            ),
-            Step::Put | Step::Mark | Step::Keys | Step::Delete => {
-                (OpKey::template(&old), delete_command(&old), Step::Delete)
-            }
-        };
-        let started = command.is_some_and(|command| {
-            self.start(
-                &key,
-                command,
-                Writing::Rename {
-                    old: old.clone(),
-                    new: new.clone(),
-                    step,
-                },
-                cx,
-            )
-        });
-        // Only a retired store refuses to start a step here (the editor's busy state keeps every other write off these
-        // keys), so this is the old relay's wording for a write cut short, kept for the delete as for the moves.
-        if !started {
-            self.status = Some(said(
-                "Saved under the new name, but updating its shortcuts was interrupted. The old template was kept.",
-            ));
-        }
     }
 
     // ---- Drawing ----------------------------------------------------------------------------------------------------
@@ -1768,10 +1597,11 @@ fn make_input(
     }
 }
 
-/// The path a template write is sent to: `/api/templates/{name}`, or `/api/templates?name=` for a name holding `/` or
+/// The path for PUT and DELETE is `/api/templates/{name}`, or `/api/templates?name=` for a name holding `/` or
 /// `\`, since the UI channel refuses a path segment that encodes a separator (R-B39R9) and the helm serves both forms
-/// alike (R-HQ281). No new name can hold one (R-G1759), but a stored one has to stay saveable, renameable and
-/// deletable. `None` for a name that cannot be a path segment, which the shape check refuses first.
+/// alike (R-HQ281). New names cannot hold separators (R-G1759), but a stored one must stay editable and deletable.
+/// Returns `None` for an empty name, `.` or `..`. None can identify a path segment. Save's shape check rejects all
+/// three before building a path. Delete sends no command for them.
 fn template_path(name: &str) -> Option<ApiPath> {
     if name.contains(['/', '\\']) {
         ApiPath::api(&["templates"])
@@ -1782,9 +1612,7 @@ fn template_path(name: &str) -> Option<ApiPath> {
     }
 }
 
-/// `DELETE` at [`template_path`]: Delete, and a rename's last step, removing the old name. Work on the name's key, of
-/// the save kind, since the store treats every editor write alike (busy on its own key, never superseded). `None` for a
-/// name that cannot be a path segment, which a stored name never is.
+/// Delete runs as a save on the stored name's key so another editor write cannot supersede it.
 fn delete_command(name: &str) -> Option<Command> {
     let path = template_path(name)?;
     Some(Command::new(
@@ -1796,9 +1624,25 @@ fn delete_command(name: &str) -> Option<Command> {
     ))
 }
 
-/// `PUT` at [`template_path`] with the template's fields, whole: the editor's save (and a new template's, with no
-/// previous name). `None` for a template whose name cannot be a path segment or whose fields do not serialize, which
-/// the shape check refuses first.
+/// Send both names in the body so even a stored name containing a path separator works (R-HQ281, R-B39R9).
+/// Leave shortcuts out of the request so a stale preferences snapshot cannot affect the rename (R-HQ281).
+fn rename_command(from: &str, template: &LaunchTemplate) -> Option<Command> {
+    let body = serde_json::to_value(RenameTemplateRequest {
+        from: from.to_owned(),
+        to: template.name.clone(),
+        fields: template.fields.clone(),
+    })
+    .ok()?;
+    Some(Command::new(
+        Work::Save,
+        Method::Post,
+        ApiPath::api(&["template-rename"]).ok()?,
+        Some(body),
+        "POST /api/template-rename",
+    ))
+}
+
+/// Create or replace one template with the whole draft. PUT takes no precondition (R-TY8RF).
 pub(super) fn save_command(template: &LaunchTemplate) -> Option<Command> {
     let path = template_path(&template.name)?;
     let body = serde_json::to_value(&template.fields).ok()?;

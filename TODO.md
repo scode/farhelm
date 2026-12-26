@@ -564,16 +564,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Keep the current number when reapplying the same already-numbered base. From plan `templates-apply-what-they-show`.
   Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
-- **Make template renames a single atomic operation on the helm.** Replace the client's multi-step template rename
-  sequence and half-saved retry state with one atomic helm rename that writes the new name, moves its quick-launch mark
-  and number shortcut, and removes the old name in one transaction — or leaves everything unchanged on failure (refusing
-  to overwrite another existing template) while keeping the editor's changes ready to retry. That prevents stranded
-  duplicates from third-name saves, closed editors, and dropped connections, and eliminates the incomplete delete-step
-  error. If the helm change has to wait, apply a one-sentence interim wording fix on the delete step telling the user
-  that the new name was saved, giving the removal error, and noting that pressing **Save** again in the open editor
-  retries finishing the rename (without claiming the old template is still present). From plan
-  `templates-apply-what-they-show`. Plan: `plans/queue/atomic-template-rename.md`.
-
 - **Run existing process-tracking and cleanup unit tests in automated macOS CI checks.** Add `farhelm-supervisor`'s
   existing `procs::` and `service::sweep::` unit tests to the automated macOS checks in `.github/dist-build-setup.yml`
   and `.github/workflows/ci.yml` (`uninstall-macos`), updating `.agents/validation.md` and `.agents/run-all-tests.md` in

@@ -2666,6 +2666,13 @@ retired: R-M5WZD
   refuse every time, including Custom permission flags. The helm names all the problems before asking for approval so
   the agent can fix or explicitly clear those fields in one edit. As with the editor, these checks have no bearing on
   Undo.
+- 2026-12-26 (R-TSDZ2, R-ERVXQ, R-EAS4J): a template rename became one helm transaction that writes the new name, moves
+  the ⚡ mark and number key, and deletes the old name. Until then the app saved the new name, moved the mark and key
+  and deleted the old name in separate writes, so a failure partway left both templates. The last-write-wins exception
+  the maintainer confirmed on 2026-10-21 stands for field edits and number-key writes. A rename refuses to overwrite
+  another template. The agent-write rule stopped calling itself the only exception to last-write-wins. What an agent's
+  approval covers did not change. Source: the maintainer's TODO entry from plan `templates-apply-what-they-show`, plan
+  `atomic-template-rename`.
 
 ## Settings and shared preferences
 

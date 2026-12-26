@@ -61,8 +61,7 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
 - `templates::dialog_tests::escape_from_the_key_menu_returns_focus_where_it_was` (the same case)
 - `templates::dialog_tests::closing_returns_focus_where_it_was_before_the_templates_button` ("unsaved departures support
   keep editing, discard and save before leaving", its closing)
-- `templates::editor_tests::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name` ("number keys move, follow
-  rename")
+- `templates::editor_tests::a_rename_with_both_shortcuts_sends_one_save` ("number keys move, follow rename")
 - `templates::shortcuts_tests::a_bolt_click_writes_what_the_drawn_bolt_meant` (the same case)
 - `templates::shortcuts_tests::writes_patch_only_their_own_field` (the same case)
 - `templates::shortcuts_tests::hover_help_names_the_behavior_and_the_choice` ("model-only number key opens New", the key
@@ -81,7 +80,7 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
   suggestions and phone departure controls remain reachable")
 - `templates::editor_tests::new_template_opens_an_empty_draft` ("the Templates dialog creates, edits, renames, deletes
   and undoes")
-- `templates::editor_tests::a_rename_with_nothing_bound_goes_straight_to_the_deletion` (the same case)
+- `templates::editor_tests::a_rename_with_both_shortcuts_sends_one_save` (the same case)
 - `templates::editor_tests::save_refusals_come_in_the_old_order_and_send_nothing` ("long summaries stay reachable and
   taken names refuse save and undo")
 - `templates::editor_tests::duplicate_opens_an_unsaved_copy_of_the_saved_template` ("session name kind survives
@@ -320,8 +319,7 @@ naming (`templates::naming_tests::escape_and_cancel_on_a_changed_name_send_no_re
   does not close the dialog while the mark's write is held, and closes it once the write is answered)
 - `templates::dispatch_tests::the_chord_launches_the_marked_template_unseen` (the same case: the chord afterwards
   launches the mark the helm stored)
-- `templates::editor_tests::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name` ("the template mark moves,
-  survives rename")
+- `templates::editor_tests::a_rename_with_both_shortcuts_sends_one_save` ("the template mark moves, survives rename")
 - `templates::leave_tests::delete_takes_effect_at_once_and_undo_restores_the_loaded_copy` (the same case's "stays
   cleared after undo")
 - `templates::dialog_tests::an_ineligible_bolt_is_unavailable_unless_it_is_lit` ("a marked template that became
@@ -734,16 +732,11 @@ orchestrator.
   environment entered with no recipe the provider can run shows "Choose a recipe" in its Recipe select, where the old
   select showed "Unavailable recipe (retained)" for the empty name. Tested by
   `templates::editor_tests::retained_choices_and_an_unusable_only_host_stay_in_reach` (the empty recipe).
-- **A rename's bindings are read from the pushed preferences.** The old rename read the preferences again after saving
-  the new name and said "shortcut bindings could not be read" when that read failed. Here the store is that read, so the
-  message is said while the helm reports its preferences unavailable, or before they have arrived. Tested by
-  `templates::editor_tests::unreadable_bindings_stop_the_rename_before_any_move`; the moves and their refusals by
-  `a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name`,
-  `a_rename_with_nothing_bound_goes_straight_to_the_deletion`,
-  `a_refused_mark_move_stops_the_rename_and_keeps_the_old_template` and
-  `a_refused_key_move_stops_the_rename_and_keeps_the_old_template`. The old "a shortcut write was interrupted" words are
-  kept for a step that cannot start, which here only a retired store refuses (a reset closes the dialog with it), so no
-  test reaches them.
+- **A rename moves the shortcuts on the helm.** The old app read preferences after saving the new name and moved the
+  mark and number key separately. Now the helm moves them in the same transaction as the rename, even when the app
+  cannot read preferences. Tested by `templates::editor_tests::a_rename_with_both_shortcuts_sends_one_save`,
+  `a_rename_succeeds_without_readable_preferences` and the helm store's
+  `rename_moves_the_mark_and_key_with_the_template`.
 - **Save as template's checklist values.** The old checklist wrapped each checkbox and its "Label: value" in one
   `label`, so a click on the value toggled it too. Here the checkbox is the shared component, labelled with the field's
   name, and the value beside it is host-supplied text drawn through the host-text element (escaped and
@@ -764,10 +757,11 @@ orchestrator.
   control just into view, so here the name field sits at the body's bottom edge with the checklist below the fold.
   Showing more needs the coordinator to reveal an area around a control, which it does not offer. Tested by
   `templates::save_tests::opening_the_panel_brings_its_name_field_into_view`.
-- **A refused deletion of a renamed template's old name.** As in the old app, the status line then shows only the helm's
-  words, not which step of the rename failed; by then the template is saved under the new name with the mark and key
-  moved, and the old one is still there. Tested by
-  `templates::editor_tests::a_refused_delete_of_the_old_name_shows_the_helms_words`.
+- **A refused rename.** The old app could leave both names when deleting the old one failed. A refusal now leaves
+  templates and shortcuts unchanged, with the helm's words in the editor's status line and the draft ready to correct.
+  If the list already shows the original is gone, Save creates a template under the free new name. Tested by
+  `templates::editor_tests::a_refused_rename_keeps_the_draft_and_the_list_refusal` and
+  `a_missing_source_before_save_creates_the_new_template`.
 - **The leave question.** The old question was a band at the editor's foot, in place of its buttons, with the fields
   still editable under it; it stayed up through its Save and after a refusal, and it asked whenever the draft differed
   from the stored template, so an older template's inferred switch alone made every close ask. Here it opens over the
@@ -908,17 +902,16 @@ orchestrator.
 - **Unreadable bindings refuse in the pushed state's words.** The old app read the preferences again for each ⚡ or
   number-key write and each quick launch, and refused when that read failed, with the read's message alone in the list
   and "Couldn't prepare quick launch:" or, in the launcher, "Couldn't load templates:" before it. Here the store is that
-  read, so the refusal comes while the helm reports its preferences unavailable or before they arrive: the list says
-  "The number key was not saved; shortcut bindings could not be read:" (or the quick-launch mark) with the reason, in
-  the rename's words; the ⚡ chord, the number keys and the Quick launch row keep the old dispatcher's words. The old
-  app refused every press on a failed read, a sequence of words and a Cmd+J pick included; here a press that names its
-  templates by name reads no binding and is not refused, so a sequence is refused only when it holds a number key or ⚡.
-  And a sequence is judged by whether the bindings were known when its prefix was accepted, since its copy of them is
-  what Enter resolves (R-BK6BT: "Bindings refresh when the prefix starts"), where the old app judged it by its read at
-  Enter: one armed while they were unknown is refused after they come back, and one armed while they were known launches
-  its keys even if they become unknown before Enter. The Quick launch row's label follows the old row, which showed its
-  own copy of the preferences: "Quick launch: Mark a template" before they arrive, and the last mark the helm pushed
-  while they are unavailable, since the store keeps the last preferences it had. Tested by
+  read, so the refusal comes while the helm reports its preferences unavailable or before they arrive. The list says
+  which shortcut it couldn't save and why. The ⚡ chord, the number keys and the Quick launch row keep the old
+  dispatcher's words. The old app refused every press on a failed read, a sequence of words and a Cmd+J pick included;
+  here a press that names its templates by name reads no binding and is not refused, so a sequence is refused only when
+  it holds a number key or ⚡. And a sequence is judged by whether the bindings were known when its prefix was accepted,
+  since its copy of them is what Enter resolves (R-BK6BT: "Bindings refresh when the prefix starts"), where the old app
+  judged it by its read at Enter: one armed while they were unknown is refused after they come back, and one armed while
+  they were known launches its keys even if they become unknown before Enter. The Quick launch row's label follows the
+  old row, which showed its own copy of the preferences: "Quick launch: Mark a template" before they arrive, and the
+  last mark the helm pushed while they are unavailable, since the store keeps the last preferences it had. Tested by
   `templates::dialog_tests::unreadable_bindings_refuse_a_key_or_mark_write`,
   `bindings_that_never_arrived_refuse_a_key_write`,
   `templates::dispatch_tests::unreadable_bindings_refuse_the_chord_and_number_keys_on_the_page`,

@@ -263,7 +263,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retai
 Beyond R-EAS4J (an approved write lands only on what the card showed): the conditional store operations
 `put_launch_template_if` and `delete_launch_template_if` compare the stored template with the expected one and write in
 one immediate transaction. A mismatch is refused with a message saying the template changed while this request waited,
-and nothing is written. The GUI's own template writes still carry no precondition (last write wins).
+and nothing is written. The GUI's ordinary template saves and deletes still carry no precondition (last write wins). Its
+atomic rename checks only that the old name exists and the new one is free (R-HQ281).
 
 Why: the approval covers exactly what the card showed.
 

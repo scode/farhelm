@@ -23,8 +23,8 @@ terminal-core part.
   marked template that does not qualify can still be unmarked.
 - R-6Q7WN: An agent may set or clear the ⚡ mark via `farhelm agent template create`/`edit` behind an approval card; the
   helm applies the Templates editor's eligibility rule.
-- R-ERVXQ: Renaming the marked template repoints the mark first; deleting it clears the mark, and Undo never restores
-  the mark.
+- R-ERVXQ: Renaming the marked template moves the mark to the new name atomically with the rename. Deleting it clears
+  the mark, and Undo never restores the mark.
 - R-NRZS2: The shortcut reads the mark and templates fresh on each use, so agent or command-line changes take effect at
   once.
 - R-G2G6C: Templates' hover and a separate quick-switcher row advertise the quick-launch chord and the marked template's
@@ -178,10 +178,11 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_shortcut_only_edi
 
 ### R-ERVXQ: The mark through rename and delete
 
-The rename repoints the mark before deleting the old name; deleting clears the mark through the shared delete path.
+Renaming the marked template moves the mark to the new name in the same helm transaction as the rename. Deleting clears
+the mark through the shared delete path.
 
-enforced_by:
-test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name,
+enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_rename_with_both_shortcuts_sends_one_save,
+test:crates/farhelm-helm/src/store.rs::rename_moves_the_mark_and_key_with_the_template,
 test:crates/farhelm-helm/src/store.rs::quick_launch_mark_follows_template_deletion_not_undo
 
 ### R-NRZS2: Fresh reads on every use
@@ -379,7 +380,9 @@ review
 
 ### R-W02KS: Bindings are one-to-one
 
-enforced_by: test:crates/gui/farhelm-gui/src/templates/shortcuts_tests.rs::choosing_a_key_moves_it_and_frees_the_old_one
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/shortcuts_tests.rs::choosing_a_key_moves_it_and_frees_the_old_one,
+test:crates/farhelm-helm/src/store.rs::rename_frees_a_stale_key_on_the_destination
 
 ### R-S53ZM: Partial templates on number keys
 
@@ -416,8 +419,8 @@ enforced_by: test:crates/farhelm-helm/src/preferences.rs::template_shortcuts_val
 
 The two delete paths are the Templates dialog and the agent or command line.
 
-enforced_by:
-test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name,
+enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_rename_with_both_shortcuts_sends_one_save,
+test:crates/farhelm-helm/src/store.rs::rename_moves_the_mark_and_key_with_the_template,
 test:crates/farhelm-helm/src/store.rs::template_shortcuts_follow_both_delete_paths_not_undo
 
 ### R-9NHHZ: An agent's number-key writes

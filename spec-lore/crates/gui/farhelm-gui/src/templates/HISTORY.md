@@ -28,6 +28,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-Y3VFW, R-TY8RF): the editor sends a rename as one helm operation. Until then it saved, moved the
+  shortcuts and deleted in separate writes, and remembered the name a stopped rename had stored so that Save could
+  finish it. That could strand a duplicate when the editor closed or saved under a third name. Source: the maintainer's
+  TODO entry from plan `templates-apply-what-they-show`, plan `atomic-template-rename`.
+
 - 2026-12-24 (R-TZDNA): the rule said that a hook-setup answer made on a frame without the last applied template "does
   nothing". The answer launches nothing, but it is no longer always silent: R-5BEXS says when the launcher gives a
   reason and when the question just stays. Source: triage outcome `launch-without-setup-does-nothing-silently.md`, plan
