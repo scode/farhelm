@@ -61,6 +61,7 @@ pub(super) fn approval_yolo_actions(_: &SceneState, _: &mut Window, cx: &mut App
 /// A proposed shell template shows the incompatible mode and flag words that the write would store.
 pub(super) fn shell_template_approval(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
     let mut approval = approval_spawn();
+    approval.own_host_session_action = false;
     approval.action = farhelm_proto::approvals::ApprovalAction::TemplateWrite {
         name: "shell-profile".into(),
         replaces_existing: false,
@@ -77,6 +78,7 @@ pub(super) fn unavailable_template_permission(
     cx: &mut App,
 ) -> AnyElement {
     let mut approval = approval_spawn();
+    approval.own_host_session_action = false;
     approval.action = farhelm_proto::approvals::ApprovalAction::TemplateWrite {
         name: "review".into(),
         replaces_existing: false,
@@ -188,7 +190,8 @@ pub(super) fn approval_card_narrow(_: &SceneState, _: &mut Window, cx: &mut App)
     approval_scene(approval, 284., cx)
 }
 
-/// The inherited spawn the approval card scenes start from.
+/// The inherited spawn the approval card scenes start from. It qualifies for the own-host grant.
+/// Fixtures that substitute a template write or a prompt to a running agent must clear that flag.
 fn approval_spawn() -> farhelm_proto::approvals::PendingApproval {
     use farhelm_proto::approvals::{ApprovalAction, ApprovalSession, LaunchVerb, PendingApproval};
     PendingApproval {

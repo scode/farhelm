@@ -1702,6 +1702,20 @@ fn in_a_tiny_window_a_chosen_header_scrolls_to_the_focused_control(cx: &mut Test
     );
 }
 
+/// Keep the body short for tests that need the entire request visible in a small window. A preapproved link
+/// offers no lasting permission, so it has no grant explanation to wrap.
+fn short_request(id: &str) -> PendingApproval {
+    PendingApproval {
+        action: ApprovalAction::OpenUrl {
+            url: "https://example.com/".into(),
+            local_network: false,
+            preapproved: true,
+            tunnel_available: false,
+        },
+        ..stop(id, "box")
+    }
+}
+
 /// The other half of the test above: a card that jumps for no reason loses the user's place, and moving focus scrolls
 /// by the least distance, so not at all when the control already shows (R-4XB1H).
 ///
@@ -1712,7 +1726,7 @@ fn in_a_tiny_window_a_chosen_header_scrolls_to_the_focused_control(cx: &mut Test
 fn a_chosen_header_scrolls_nothing_when_the_focused_control_shows(cx: &mut TestAppContext) {
     let queue: Vec<_> = ["a", "b", "c", "d", "e"]
         .into_iter()
-        .map(|id| stop(id, "box"))
+        .map(short_request)
         .collect();
     let (_helm, cx, window) = queued_with_the_late_notice(cx, &queue, 1200., 268.);
     let unscrolled = drawn_at(&frame(cx), "approval-a-from-copy");
@@ -2681,6 +2695,9 @@ fn a_box_says_how_many_lines_are_out_of_view(cx: &mut TestAppContext) {
         lines.join("\n")
     };
     let (mut helm, cx, _terminal) = open(cx, &[create_with_prompt("long", "/srv", &lines(12))]);
+    // Measure the box at its own cap, with room for the grant explanation below it.
+    cx.simulate_resize(size(px(1200.), px(1200.)));
+    settle(cx);
     let id = |request: &str| format!("approval-{request}-box-1");
     let said = |nodes: &[DriverNode], request: &str| {
         more(nodes, &format!("{}-more", id(request)), "Initial prompt")
@@ -2943,14 +2960,17 @@ fn a_card_with_more_below_says_so_directly_above_its_answers(cx: &mut TestAppCon
             let words = more(&nodes, &id("more"), "Request");
             let seen = &mut seen[usize::from(height < 900.)];
             let hidden = overflow_below(&nodes, &id("body"));
-            if hidden < px(1.) {
+            // A row missing only its last pixel counts as visible (components::more_mark). The Stop
+            // request can land exactly on that boundary when its grant explanation wraps.
+            if hidden <= px(1.) {
                 seen[1] += 1;
                 assert_eq!(words, None, "{at}: all of the body shows");
                 continue;
             }
             seen[0] += 1;
-            let words =
-                words.unwrap_or_else(|| panic!("{at}: the card says that its body goes on"));
+            let words = words.unwrap_or_else(|| {
+                panic!("{at}: the card says that its body goes on ({hidden:?} hidden)")
+            });
             let (count, unit) = words.split_once(' ').expect("a number and its unit");
             let count: usize = count.parse().expect("a number");
             assert_eq!(
@@ -3034,7 +3054,7 @@ fn fixed_and_body(cx: &mut VisualTestContext, id: &str) -> (Pixels, Pixels) {
 /// and the waiting requests around a short card.
 #[gpui::test]
 fn the_line_above_the_answers_never_moves_the_region_back_and_forth(cx: &mut TestAppContext) {
-    let queue: Vec<PendingApproval> = ["a", "b", "c", "d"].map(|id| stop(id, "box")).into();
+    let queue = ["a", "b", "c", "d"].map(short_request);
     let (_helm, cx, _window) = queued_with_the_late_notice(cx, &queue, 1200., 900.);
     let (fixed, body) = fixed_and_body(cx, "a");
     // The cap is three quarters of the window here, so it lies between the fixed parts without the line and with it.

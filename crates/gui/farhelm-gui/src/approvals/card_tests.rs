@@ -244,8 +244,8 @@ fn escaped(raw: &str) -> String {
 // ---- What the card paints -------------------------------------------------------------------------------------------
 
 /// R-FAE6X: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
-/// line, the labelled facts and the answers. Every one of them is painted from the model, in the old app's words.
-/// Assistive technology gets the full folder name and the same Permissions warning before the answer buttons.
+/// line, the labelled facts and the answers. Assistive technology gets the full folder name, the Permissions
+/// warning and the consequences of both lasting choices before the answer buttons.
 #[gpui::test]
 fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut TestAppContext) {
     let mut approval = launch("build");
@@ -315,6 +315,28 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
         permissions < allow,
         "consent details precede the first answer"
     );
+    // The two buttons can sit beside each other. Both scopes must be readable without hovering before Allow.
+    for (part, scope, setting) in [
+        (
+            "local-grant",
+            "doesn't cover other hosts or launch templates",
+            "Manage sessions on this host without asking",
+        ),
+        (
+            "grant",
+            "sessions on any host and change or delete launch templates",
+            "Run farhelm commands without asking",
+        ),
+    ] {
+        let id = format!("approval-req-1-{part}");
+        let label = node(&nodes[..allow], &id).label.as_deref().unwrap();
+        assert!(
+            label.contains(scope) && label.contains(setting) && label.contains("Permissions"),
+            "{label}"
+        );
+        assert_fact_label(&nodes, label);
+        assert_eq!(painted_as_words(&nodes, &id), [label]);
+    }
     assert!(
         texts.iter().any(|text| text == "12345678…ijkl"),
         "the From line shows the bare ID shortened: {texts:?}"

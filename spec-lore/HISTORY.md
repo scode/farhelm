@@ -19,6 +19,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   and Cancel take back just the new part. The old recording is back with a fresh notice and the same host copy or
   warning about a possible second copy. Discard still deletes the whole recording.
 
+- 2026-12-26 (R-Q0PSB, R-J5RH7) The maintainer chose to explain what a lasting grant covers, and where to turn it off,
+  before the user chooses Always allow. A request to rename one session could otherwise give agents lasting control of
+  sessions on every host and of launch templates without saying so. The permissions themselves did not change. Source:
+  triage outcome `always-allow-hides-fleet-reach.md`.
+
 - 2026-12-26 (R-3J7J9) Quitting right after Discard or delivery could bring the recording back as unsent. Quit waits for
   local deletions, within the 200 ms GPUI allows. A failed or slow deletion can still leave a recording for the next
   start. This follows the council's recommendation in

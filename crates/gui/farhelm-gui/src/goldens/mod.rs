@@ -1357,39 +1357,41 @@ static SCENES: &[Scene] = &[
         draw: upgrade_highlights_opt_out_notice,
         setup: no_setup,
     },
+    // Keep the grant explanations and the entire answer bar in view, including where both wrap.
+    // Only approval-more-below deliberately gives the card too little height.
     Scene {
         name: "approval-card",
-        size: (684., 500.),
+        size: (684., 620.),
         draw: approval_card,
         setup: no_setup,
     },
     Scene {
         name: "approval-card-narrow",
-        size: (308., 900.),
+        size: (308., 1200.),
         draw: approval_card_narrow,
         setup: no_setup,
     },
     Scene {
         name: "approval-yolo-actions",
-        size: (1088., 614.),
+        size: (1088., 824.),
         draw: approval_yolo_actions,
         setup: no_setup,
     },
     Scene {
         name: "approval-shell-template",
-        size: (684., 570.),
+        size: (684., 630.),
         draw: shell_template_approval,
         setup: no_setup,
     },
     Scene {
         name: "approval-template-unavailable-permission",
-        size: (684., 570.),
+        size: (684., 630.),
         draw: unavailable_template_permission,
         setup: no_setup,
     },
     Scene {
         name: "approval-hidden-text",
-        size: (544., 690.),
+        size: (544., 840.),
         draw: approval_hidden_text,
         setup: no_setup,
     },

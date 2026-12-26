@@ -17,10 +17,6 @@ consequences.
   with a template that starts a sandbox says the template "sets a host" and to use `farhelm agent create --host`, which
   starts the session on that host without the sandbox.
 
-- [`always-allow-hides-fleet-reach.md`](always-allow-hides-fleet-reach.md) — 'Always allow from <host>' lets that host's
-  agents stop and delete sessions on every host and rewrite launch templates. The button's help says only that it stops
-  asking about commands from this host, and nothing names the setting that undoes it.
-
 - [`stopping-turn-ends-background-commands-unsaid.md`](stopping-turn-ends-background-commands-unsaid.md) — Pressing
   Escape to stop an Antigravity (Farhelm) turn also ends commands left running from earlier turns, such as a dev server;
   the transcript says only 'Turn cancelled' and no help text warns of it.

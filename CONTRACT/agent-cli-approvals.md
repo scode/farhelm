@@ -70,8 +70,9 @@ inside a sandbox or container in agent-cli-environments.
   narrower one is redundant.
 - R-M9ZA5: A qualifying session card adds "Always allow on <host> only", which grants only the same-host permission to
   the requesting install and approves that request.
-- R-Q0PSB: The on-host button names the requesting host as peer text and says other-host requests still ask; it is
-  absent on cards that do not qualify and on cards that need a direct Allow.
+- R-Q0PSB: The on-host button names the requesting host as peer text. Before the choice, the card explains that only
+  eligible session actions there are covered, excluding other hosts and templates, and how to revoke access in that
+  host's settings. Ineligible and direct-Allow cards omit the button.
 - R-1G8HH: The helm refuses an on-host grant answer on an ineligible card without settling the card, and grants only to
   the install identity that asked.
 - R-8W504: If storing the on-host grant fails, the request stays answerable; cards already waiting still need their own
@@ -138,8 +139,10 @@ inside a sandbox or container in agent-cli-environments.
 
 - R-KWAT6: A card offers Allow, Always allow from the requesting host, and Deny, or Open and Dismiss for a preapproved
   web link (exceptions in detail).
-- R-J5RH7: Always allow turns the host's setting on, then approves only that request; if the setting fails, nothing is
-  approved and the card stays.
+- R-J5RH7: Before Always allow, the card explains the scope (eligible session actions across hosts and template changes,
+  subject to confinement, or just the link category) and how to revoke it in the requesting host's settings. Always
+  allow turns the setting on, then approves only that request. If the setting fails, nothing is approved and the card
+  stays.
 
 **Waits and refusals**
 
@@ -425,10 +428,12 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_cards_offer_th
 ### R-Q0PSB: The on-host button's wording and presence
 
 The button sits beside the fleet-wide Always allow and uses the requesting host's display name, escaped, as peer text.
+The explanation distinguishes this permission from the broader one even when a request would qualify for either.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_cards_offer_the_own_host_grant_only_when_eligible,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_host_stays_whole_inside_both_always_allow_buttons_in_a_narrow_pane
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_host_stays_whole_inside_both_always_allow_buttons_in_a_narrow_pane,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_card_paints_its_badge_heading_count_from_line_facts_and_answers
 
 ### R-1G8HH: Ineligible on-host answers
 
@@ -701,10 +706,17 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_template_write_leavi
 
 ### R-J5RH7: Always allow
 
+The scope is the permission the user would leave on for agents on the requesting host, even when the current request
+concerns a single session. A sandbox or container session confined to its own host stays confined (R-JGA9J). For links,
+explain only the category the user would allow (R-SFYZQ).
+
 When turning the setting on fails, the card stays up with the reason. Other cards already waiting from that host stay
 until they are answered.
 
-enforced_by: test:crates/farhelm-helm/src/approvals.rs::always_allow_turns_the_host_setting_on_and_approves, review
+enforced_by: test:crates/farhelm-helm/src/approvals.rs::always_allow_turns_the_host_setting_on_and_approves,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_card_paints_its_badge_heading_count_from_line_facts_and_answers,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::link_cards_offer_the_answers_their_kind_and_platform_allow,
+review
 
 ### R-6AHKM: No window, no wait
 
