@@ -2516,6 +2516,8 @@ fn asked_through(call: &str) -> Vec<Event> {
 
 fn call(id: &str, kind: ToolKind, title: &str) -> Event {
     Event::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: id.into(),
         kind,
@@ -2527,6 +2529,8 @@ fn call(id: &str, kind: ToolKind, title: &str) -> Event {
 
 fn done(id: &str, outcome: ToolOutcome, output: Option<&str>) -> Event {
     Event::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: id.into(),
         outcome,

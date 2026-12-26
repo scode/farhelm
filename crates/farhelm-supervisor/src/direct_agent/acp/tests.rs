@@ -1306,6 +1306,8 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     );
     match &agent.events[2] {
         DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             id,
             kind,
             title,
@@ -1321,6 +1323,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
             assert_eq!(
                 body[0],
                 ToolBody::Diff {
+                    truncated: false,
                     path: "/work/a.rs".to_string(),
                     old_text: Some("a".to_string()),
                     new_text: "b".to_string(),
@@ -1332,6 +1335,8 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[3],
         DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: Some(finished),
             id: call(0),
             outcome: ToolOutcome::Completed,
@@ -3339,6 +3344,8 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                           "status": "completed" }),
     );
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: Some(agent.now),
         id: call(0),
         outcome: ToolOutcome::Completed,
@@ -3625,6 +3632,8 @@ fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     agent.input(prompt("now check it")).expect("two");
     cancel_latest_prompt(&mut agent, 2);
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: call(0),
         outcome: ToolOutcome::Cancelled,
@@ -3707,6 +3716,8 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         events_since(&agent, from),
         [DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: Some(agent.now),
             id: newer.clone(),
             outcome: ToolOutcome::Completed,
@@ -3725,6 +3736,8 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: carried.clone(),
             outcome: ToolOutcome::Cancelled,
@@ -3763,6 +3776,8 @@ fn a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: call(1),
             outcome: ToolOutcome::Cancelled,
@@ -4960,6 +4975,8 @@ fn a_call_started_between_turns_ends_with_the_run() {
             .collect();
         let [
             DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id,
                 outcome: ToolOutcome::Cancelled,
                 finished_at_ms: None,
@@ -7977,6 +7994,7 @@ fn a_request_about_a_running_call_shows_its_whole_action() {
         }]
     );
     let whole = ToolBody::Diff {
+        truncated: false,
         path: "/work/src/lib.rs".to_string(),
         old_text: Some(old_text),
         new_text,
@@ -8046,6 +8064,7 @@ fn a_pending_request_keeps_the_action_it_was_asked_with() {
     agent.input(prompt("edit")).expect("prompt");
     let diff = |new: &str| json!({ "type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": new });
     let kept = |new: &str| ToolBody::Diff {
+        truncated: false,
         path: "/work/a.rs".to_string(),
         old_text: Some("one".to_string()),
         new_text: new.to_string(),
@@ -8074,6 +8093,8 @@ fn a_pending_request_keeps_the_action_it_was_asked_with() {
     assert_eq!(asked.body, [kept("three")], "the request's own diff");
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: call(0),
             title: None,
             locations: None,
@@ -8169,6 +8190,8 @@ fn a_request_retitling_its_call_still_shows_the_calls_own_title() {
     assert_eq!(requests_shown(&events), std::slice::from_ref(&asked));
     assert!(
         events.contains(&DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: call(0),
             title: Some("Run shell command".to_string()),
             locations: None,
@@ -8366,6 +8389,7 @@ fn a_call_a_request_started_keeps_that_requests_title() {
 fn a_repeated_start_keeps_what_it_leaves_out() {
     let diff = |new: &str| json!({ "type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": new });
     let shown_diff = |new: &str| ToolBody::Diff {
+        truncated: false,
         path: "/work/a.rs".to_string(),
         old_text: Some("one".to_string()),
         new_text: new.to_string(),
@@ -8411,6 +8435,8 @@ fn a_repeated_start_keeps_what_it_leaves_out() {
         assert_eq!(
             events_since(&agent, from),
             [DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 started_at_ms: None,
                 id: call(0),
                 kind: ToolKind::Edit,
@@ -8564,6 +8590,7 @@ fn the_agents_start_keeps_the_diff_a_request_brought() {
     assert_eq!(
         second.body,
         [ToolBody::Diff {
+            truncated: false,
             path: "/work/a.rs".to_string(),
             old_text: Some("one".to_string()),
             new_text: "two".to_string(),
@@ -9209,6 +9236,8 @@ fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
     agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": {} }));
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: replayed.clone(),
             outcome: ToolOutcome::Cancelled,
@@ -9273,6 +9302,7 @@ fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
     assert_eq!(
         pending[1].body,
         [ToolBody::Diff {
+            truncated: false,
             path: "/work/c.rs".to_string(),
             old_text: Some("old\n".to_string()),
             new_text: "this run\n".to_string(),
@@ -9454,6 +9484,7 @@ fn a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not() {
     assert_eq!(pending.len(), 1, "held");
     let [
         ToolBody::Diff {
+            truncated: false,
             path,
             old_text,
             new_text,
@@ -9530,10 +9561,13 @@ fn a_request_repeating_its_call_adds_nothing_to_the_drawer() {
     ));
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: call(0),
             title: None,
             locations: None,
             body: Some(vec![ToolBody::Diff {
+                truncated: false,
                 path: "/work/a.rs".to_string(),
                 old_text: Some("one".to_string()),
                 new_text: "three".to_string(),
@@ -9675,6 +9709,7 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
         assert_eq!(
             held[0].body,
             [ToolBody::Diff {
+                truncated: false,
                 path: "/work/a.rs".to_string(),
                 old_text: old_text.map(str::to_string),
                 new_text: new_text.to_string(),
@@ -9865,6 +9900,8 @@ fn a_call_message_with_an_unreadable_field_leaves_no_action_to_approve() {
     assert_eq!(
         events_since(&agent, from),
         [DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: call(0),
             title: Some("rm -rf ~".to_string()),
             locations: None,
@@ -11805,6 +11842,8 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
     assert_eq!(
         finished,
         [DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id: before.clone(),
             finished_at_ms: None,
             outcome: ToolOutcome::Cancelled,

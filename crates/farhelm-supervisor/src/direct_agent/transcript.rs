@@ -43,11 +43,11 @@
 use std::collections::{HashMap, VecDeque};
 
 use farhelm_proto::direct_agent::{
-    ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_LIST,
-    DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS,
-    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest,
-    PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody, ToolLocation, ToolOutcome, diff_as_drawn,
-    diff_common_lines,
+    CUT_DIFF_TEXT, ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES,
+    DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES,
+    DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
+    NoticeKind, PermissionRequest, PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody,
+    ToolLocation, ToolOutcome, diff_as_drawn, diff_common_lines,
 };
 use sha2::Digest as _;
 
@@ -313,6 +313,8 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             vec![notice(clamp_text(&text, text_room(notice)))]
         }
         DirectAgentOutput::ToolCallStarted {
+            diff_totals,
+            omitted_parts,
             started_at_ms,
             id,
             kind,
@@ -320,6 +322,8 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             locations,
             body,
         } => vec![cut_tool_event(DirectAgentOutput::ToolCallStarted {
+            diff_totals,
+            omitted_parts,
             started_at_ms,
             id,
             kind,
@@ -328,23 +332,31 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             body: shrink_body(body),
         })],
         DirectAgentOutput::ToolCallUpdated {
+            diff_totals,
+            omitted_parts,
             id,
             title,
             locations,
             body,
         } => vec![cut_tool_event(DirectAgentOutput::ToolCallUpdated {
+            diff_totals,
+            omitted_parts,
             id,
             title,
             locations,
             body: body.map(shrink_body),
         })],
         DirectAgentOutput::ToolCallFinished {
+            diff_totals,
+            omitted_parts,
             id,
             outcome,
             body,
             finished_at_ms,
         } => {
             vec![cut_tool_event(DirectAgentOutput::ToolCallFinished {
+                diff_totals,
+                omitted_parts,
                 finished_at_ms,
                 id,
                 outcome,
@@ -537,6 +549,7 @@ fn cut_body_text(mut body: Vec<ToolBody>, total: usize) -> Vec<ToolBody> {
         .into_iter()
         .map(|part| match part {
             ToolBody::Diff {
+                truncated,
                 path,
                 old_text,
                 new_text,
@@ -544,6 +557,7 @@ fn cut_body_text(mut body: Vec<ToolBody>, total: usize) -> Vec<ToolBody> {
                 let (old_text, new_text, cut) = cut_diff(old_text.as_deref(), &new_text, share / 2);
                 diff_cut |= cut;
                 ToolBody::Diff {
+                    truncated,
                     path,
                     old_text,
                     new_text,
@@ -559,20 +573,6 @@ fn cut_body_text(mut body: Vec<ToolBody>, total: usize) -> Vec<ToolBody> {
     }
     body
 }
-
-/// What the last part of a tool call's body says when a diff in it lost
-/// changed lines (R-BGGMT). The user would otherwise take the lines shown,
-/// and the `+N −M` counted from them, for the whole edit. An ordinary text
-/// part, not a field of the diff, so that every build draws it and a
-/// checkpoint holds it as any other part.
-///
-/// It has to be true wherever it can appear, because a checkpoint keeps it
-/// with the call. A viewer counts the lines of the diffs that are left, over
-/// all files of the call, and draws the counts above the body. "Any" is for
-/// a call without such counts: an older checkpoint can hold one whose first
-/// diff comes after the parts that are kept ([`cut_tool_event`]).
-const CUT_DIFF_TEXT: &str =
-    "This edit is too long to show in full. Any +/− counts above only include the lines shown.";
 
 /// [`CUT_DIFF_TEXT`] as a body part.
 fn cut_diff_text() -> ToolBody {
@@ -807,7 +807,13 @@ fn has_too_many_parts(event: &DirectAgentOutput) -> bool {
 /// text ([`cut_tool_event`]).
 fn without_text(part: &ToolBody) -> ToolBody {
     match part {
-        ToolBody::Diff { path, old_text, .. } => ToolBody::Diff {
+        ToolBody::Diff {
+            path,
+            old_text,
+            truncated,
+            ..
+        } => ToolBody::Diff {
+            truncated: *truncated,
             path: path.clone(),
             old_text: old_text.as_ref().map(|_| String::new()),
             new_text: String::new(),
@@ -1250,6 +1256,8 @@ pub(crate) fn open_call_endings<'a>(
     open.sort_unstable();
     open.into_iter()
         .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id: id.to_string(),
             outcome: ToolOutcome::Cancelled,
             finished_at_ms: None,
@@ -2150,6 +2158,8 @@ mod tests {
         }
 
         let tool = fit_event(DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: "t1".into(),
             outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,
@@ -2249,12 +2259,15 @@ mod tests {
             .collect();
         let body: Vec<ToolBody> = (0..MAX_KEPT_LIST)
             .map(|index| ToolBody::Diff {
+                truncated: false,
                 path: path(index),
                 old_text: Some(control(4 * 1024)),
                 new_text: control(4 * 1024),
             })
             .collect();
         let started = DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: Some(10),
             id: "c1".into(),
             kind: ToolKind::Edit,
@@ -2263,12 +2276,16 @@ mod tests {
             body,
         };
         let updated = DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "c1".into(),
             title: None,
             locations: Some(locations.clone()),
             body: None,
         };
         let finished = DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: Some(30),
             id: "c1".into(),
             outcome: ToolOutcome::Completed,
@@ -2358,6 +2375,8 @@ mod tests {
 
         // Over the bound by its text alone: the usual cut, nothing more.
         let wordy = DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "c2".into(),
             kind: ToolKind::Execute,
@@ -2457,6 +2476,7 @@ mod tests {
             ),
         ] {
             let body = fit_body(vec![ToolBody::Diff {
+                truncated: false,
                 path: "/a.rs".into(),
                 old_text: Some(file.concat()),
                 new_text,
@@ -2510,6 +2530,7 @@ mod tests {
         ];
         for (name, old_text, new_text, removed, added) in cases {
             let mut body = fit_body(vec![ToolBody::Diff {
+                truncated: false,
                 path: "/a.rs".into(),
                 old_text,
                 new_text,
@@ -2551,6 +2572,7 @@ mod tests {
         let huge = "x".repeat(100 * 1024) + "\n";
         let fit = |old: String, new: String| {
             fit_body(vec![ToolBody::Diff {
+                truncated: false,
                 path: "/a.js".into(),
                 old_text: Some(old),
                 new_text: new,
@@ -2594,6 +2616,7 @@ mod tests {
     #[test]
     fn the_sentence_about_a_cut_diff_is_no_part_of_the_call() {
         let diff = |path: String, lines: usize| ToolBody::Diff {
+            truncated: false,
             path,
             old_text: Some("a\n".into()),
             new_text: numbered("new", lines).concat(),
@@ -2619,6 +2642,8 @@ mod tests {
         assert_eq!(body.len(), MAX_KEPT_LIST + 1);
         assert_eq!(body.last(), Some(&cut_diff_text()));
         let event = DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: "c1".into(),
             outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,
@@ -2646,6 +2671,8 @@ mod tests {
         let mut full = vec![ToolBody::Text { text: "t".into() }; DIRECT_AGENT_MAX_LIST - 1];
         full.push(diff("/late".into(), 5000));
         let late = fit_event(DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: "c2".into(),
             outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,

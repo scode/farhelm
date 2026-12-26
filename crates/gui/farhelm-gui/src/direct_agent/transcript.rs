@@ -1255,6 +1255,7 @@ impl Transcript {
                 locations,
                 body,
                 started_at_ms,
+                ..
             } => {
                 // The supervisor leaves repeats undated. A supplied start belongs to a new call
                 // even if it shares an ID with a legacy drawer (R-5B6V2).
@@ -1287,6 +1288,7 @@ impl Transcript {
                 title,
                 locations,
                 body,
+                ..
             } => {
                 let reported = self.event_number;
                 self.update_tool(&id, false, |call| {
@@ -1307,6 +1309,7 @@ impl Transcript {
                 outcome,
                 body,
                 finished_at_ms,
+                ..
             } => self.update_tool(&id, true, |call| {
                 // Even an undated completion settles the span. Later reports can still amend the result.
                 if call.outcome.is_none() {
@@ -2822,6 +2825,7 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
             path,
             old_text,
             new_text,
+            ..
         } => {
             out.push(BodyLine::Plain(path.clone()));
             let old = old_text.as_deref().map(diff_lines).unwrap_or_default();
@@ -3061,6 +3065,7 @@ fn item_bytes(item: &Item) -> usize {
                             path,
                             old_text,
                             new_text,
+                            ..
                         } => path.len() + old_text.as_ref().map_or(0, String::len) + new_text.len(),
                         ToolBody::Text { text } => text.len(),
                     })
@@ -4182,6 +4187,8 @@ mod tests {
 
     fn read_call(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: id.into(),
             kind: ToolKind::Read,
@@ -4195,6 +4202,8 @@ mod tests {
 
     fn finished(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: id.into(),
             outcome: ToolOutcome::Completed,
@@ -4416,6 +4425,8 @@ mod tests {
         };
         *started_at_ms = Some(100);
         let end = |ms| DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "x".into(),
             outcome: ToolOutcome::Completed,
             body: None,
@@ -4427,6 +4438,8 @@ mod tests {
         assert_eq!(timings(&mut t), [Timing::ToolStarted(100)]);
         t.apply(end(123));
         t.apply(DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "x".into(),
             outcome: ToolOutcome::Failed,
             body: None,
@@ -4486,6 +4499,8 @@ mod tests {
         let mut events = vec![
             timed("old"),
             DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: "old".into(),
                 outcome: ToolOutcome::Completed,
                 body: None,
@@ -4577,6 +4592,8 @@ mod tests {
     /// read as one (R-K9N6P).
     fn command(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: Some(10),
             id: id.into(),
             kind: ToolKind::Execute,
@@ -4590,6 +4607,8 @@ mod tests {
 
     fn ended(id: &str, outcome: ToolOutcome) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: Some(20),
             id: id.into(),
             outcome,
@@ -4998,6 +5017,8 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    diff_totals: None,
+                    omitted_parts: 0,
                     finished_at_ms: None,
                     id: "middle".into(),
                     outcome: ToolOutcome::Failed,
@@ -5007,6 +5028,8 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    diff_totals: None,
+                    omitted_parts: 0,
                     finished_at_ms: None,
                     id: "middle".into(),
                     outcome: ToolOutcome::Cancelled,
@@ -5030,6 +5053,8 @@ mod tests {
     /// A short tool with a distinct title, so an expanded group can be checked by the order of its members.
     fn tool(id: &str, kind: ToolKind) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: id.into(),
             kind,
@@ -5250,6 +5275,8 @@ mod tests {
             DirectAgentOutput::Snapshot(state)
         };
         let update = || DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "a".into(),
             title: Some("new".into()),
             locations: None,
@@ -5584,6 +5611,8 @@ mod tests {
             }]
         };
         let start = |id: &str| DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: id.into(),
             kind: ToolKind::Read,
@@ -5592,6 +5621,8 @@ mod tests {
             body: body(3),
         };
         let end = |id: &str, outcome, lines| DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms: None,
             id: id.into(),
             outcome,
@@ -5604,6 +5635,8 @@ mod tests {
         let events = [
             start("r1"),
             DirectAgentOutput::ToolCallUpdated {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: "r1".into(),
                 title: None,
                 locations: None,
@@ -5684,6 +5717,7 @@ mod tests {
             title: "Edit".into(),
             locations: Vec::new(),
             body: vec![ToolBody::Diff {
+                truncated: false,
                 path: "/work/a.txt".into(),
                 old_text,
                 new_text,
@@ -5752,12 +5786,15 @@ mod tests {
         ];
         for (old, new, stat, lines) in cases {
             let body = vec![ToolBody::Diff {
+                truncated: false,
                 path: "Makefile".into(),
                 old_text: Some(old.into()),
                 new_text: new.into(),
             }];
             let mut transcript = Transcript::default();
             transcript.apply(DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 started_at_ms: None,
                 id: "e1".into(),
                 kind: ToolKind::Edit,
@@ -6006,12 +6043,15 @@ mod tests {
         let mut transcript = Transcript::default();
         let new_text: String = (0..20).map(|n| format!("line {n}\n")).collect();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "e1".into(),
             kind: ToolKind::Edit,
             title: "src/lib.rs".into(),
             locations: Vec::new(),
             body: vec![ToolBody::Diff {
+                truncated: false,
                 path: "src/lib.rs".into(),
                 old_text: None,
                 new_text,
@@ -6797,6 +6837,8 @@ mod tests {
     fn a_multi_line_title_heads_its_drawer_and_leads_its_body() {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "x1".into(),
             kind: ToolKind::Execute,
@@ -6814,6 +6856,8 @@ mod tests {
         let mut transcript = Transcript::default();
         let output: String = (0..12).map(|n| format!("out {n}\n")).collect();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "x2".into(),
             kind: ToolKind::Execute,
@@ -6835,6 +6879,8 @@ mod tests {
 
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "r1".into(),
             kind: ToolKind::Read,
@@ -7431,6 +7477,8 @@ mod tests {
     #[test]
     fn a_restart_closes_the_earlier_runs_open_tool_calls() {
         let edit = |id: &str| DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: id.into(),
             kind: ToolKind::Edit,
@@ -7651,6 +7699,8 @@ mod tests {
     #[test]
     fn a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id() {
         let earlier = DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "t1".into(),
             kind: ToolKind::Edit,
@@ -7660,6 +7710,7 @@ mod tests {
                 line: None,
             }],
             body: vec![ToolBody::Diff {
+                truncated: false,
                 path: "/work/a.rs".into(),
                 old_text: Some("old\n".into()),
                 new_text: "earlier run\n".into(),

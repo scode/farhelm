@@ -341,6 +341,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-26 (R-3YGV0, R-BHMV9): protocol 120 adds `clear` to `AgentVerb::TemplateEdit`. An older helm could otherwise
   ignore the request to remove fields and save them again. The stored template format stays the same. Source is the
   `template-validation-and-stacking` plan.
+- 2026-12-26 (R-MG4R6, R-77XBE, R-BHMV9): Protocol 121 lets a tool call mark each shortened diff and report its line
+  counts before the cut and how many parts it left out. An older viewer would ignore those fields and show what remains
+  as the whole edit. A permission request with a shortened diff is refused, as is an update or finish with counts for a
+  body it doesn't supply. The fields default on read so earlier checkpoints stay readable. Source is the
+  `chat-shortened-file-edits` plan.
 
 - 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now has
   an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on the echo,

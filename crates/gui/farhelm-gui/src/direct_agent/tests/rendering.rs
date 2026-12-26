@@ -236,6 +236,8 @@ pub(super) fn work(turn: usize) -> Vec<DirectAgentOutput> {
     for call in 0..6 {
         let id = format!("{turn}-{call}");
         events.push(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             id: id.clone(),
             started_at_ms: Some(0),
             kind: ToolKind::Read,
@@ -244,6 +246,8 @@ pub(super) fn work(turn: usize) -> Vec<DirectAgentOutput> {
             body: vec![],
         });
         events.push(DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             id,
             finished_at_ms: Some(1000),
             outcome: ToolOutcome::Completed,

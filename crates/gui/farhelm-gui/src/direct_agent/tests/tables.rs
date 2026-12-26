@@ -1279,6 +1279,8 @@ fn columns_hold_still_under_a_press() {
                 settle(h.cx);
                 if on_link {
                     h.send(DirectAgentOutput::ToolCallUpdated {
+                        diff_totals: None,
+                        omitted_parts: 0,
                         id: "c1".into(),
                         title: Some("another plan".into()),
                         locations: None,
@@ -1350,6 +1352,8 @@ fn a_row_that_lifts_a_pressed_link_frees_the_columns() {
         h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
         settle(h.cx);
         h.send(DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "c1".into(),
             title: Some("another plan".into()),
             locations: None,

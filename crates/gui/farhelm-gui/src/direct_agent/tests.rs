@@ -870,12 +870,15 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
                 text: "line one\nline \u{202e}two".into(),
             },
             DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 started_at_ms: None,
                 id: "e1".into(),
                 kind: ToolKind::Edit,
                 title: "src/\u{202e}a.rs".into(),
                 locations: Vec::new(),
                 body: vec![ToolBody::Diff {
+                    truncated: false,
                     path: "src/a.rs".into(),
                     old_text: Some("keep\n".into()),
                     new_text: "keep\nrm -rf \u{202e}/\n".into(),
@@ -5773,6 +5776,8 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "e1".into(),
             kind: ToolKind::Edit,
@@ -5791,6 +5796,8 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
     h.click_drawer(1);
     assert_eq!(h.rows().len(), 2, "folded to its head");
     h.send(DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: "e1".into(),
         outcome: ToolOutcome::Failed,
@@ -9263,6 +9270,8 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
 fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let command = |output: &str| DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: None,
             id: "t1".into(),
             kind: ToolKind::Execute,
@@ -9285,6 +9294,8 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
             vec![
                 command("EARLIER"),
                 DirectAgentOutput::ToolCallFinished {
+                    diff_totals: None,
+                    omitted_parts: 0,
                     finished_at_ms: None,
                     id: "t1".into(),
                     outcome: ToolOutcome::Completed,
@@ -9320,6 +9331,8 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
         assert!(!showing(&shown, "RUNNING"), "{shown:?}");
 
         h.send(DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "t1".into(),
             title: None,
             locations: None,
@@ -9351,6 +9364,8 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
 /// entire pane to itself.
 fn long_edit() -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Edit,
@@ -9364,6 +9379,7 @@ fn long_edit() -> DirectAgentOutput {
 fn long_edit_body() -> Vec<ToolBody> {
     let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
     vec![ToolBody::Diff {
+        truncated: false,
         path: "notes.md".into(),
         old_text: None,
         new_text,
@@ -9375,6 +9391,7 @@ fn long_edit_body() -> Vec<ToolBody> {
 /// The edit [`trimmed_ask`] asks about: `/work/notes.txt`, changing `Draft` to `Approved`.
 fn notes_edit() -> Vec<ToolBody> {
     vec![ToolBody::Diff {
+        truncated: false,
         path: "/work/notes.txt".into(),
         old_text: Some("Draft\n".into()),
         new_text: "Approved\n".into(),
@@ -9478,6 +9495,8 @@ fn a_waiting_request_outlives_trims(
     h.choose();
     h.show(false);
     h.send(DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Edit,
@@ -12076,6 +12095,8 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
 fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let read = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Read,
@@ -12086,6 +12107,8 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         }],
     };
     let done = DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: "t1".into(),
         outcome: ToolOutcome::Completed,
@@ -12177,6 +12200,8 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
         assert_eq!(copied(&mut h), expected);
     }
     h.send(DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Read,
@@ -12200,6 +12225,8 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
 fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let read = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Read,
@@ -12234,6 +12261,8 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         "the premise: the copy key copies the selection"
     );
     h.send(DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: "t1".into(),
         outcome: ToolOutcome::Failed,
@@ -13725,6 +13754,8 @@ fn a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones(cx: &mut Tes
 /// never a link's.
 fn running_read(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: id.into(),
         kind: ToolKind::Read,
@@ -13739,6 +13770,8 @@ fn running_read(id: &str) -> DirectAgentOutput {
 /// The read call `id` finishing as completed, its body unchanged.
 fn read_finished(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: id.into(),
         outcome: ToolOutcome::Completed,
@@ -13749,6 +13782,8 @@ fn read_finished(id: &str) -> DirectAgentOutput {
 /// The call `id` failing, its body unchanged.
 fn call_failed(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: id.into(),
         outcome: ToolOutcome::Failed,
@@ -13889,6 +13924,8 @@ fn reads_joining_as_one_finishes_leave_the_pill_counting_what_arrives(cx: &mut T
 /// Command `id`, running, with `lines` numbered lines of output so far.
 fn running_command(id: &str, title: &str, lines: usize) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: id.into(),
         kind: ToolKind::Execute,
@@ -14466,6 +14503,8 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
     h.attach(snapshot(
         vec![
             DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 started_at_ms: None,
                 id: "t1".into(),
                 kind: ToolKind::Read,
@@ -14474,6 +14513,8 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
                 body: Vec::new(),
             },
             DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 finished_at_ms: None,
                 id: "t1".into(),
                 outcome: ToolOutcome::Completed,
@@ -17737,6 +17778,8 @@ fn a_double_click_on_the_message_line_folds_no_heading_under_it(cx: &mut TestApp
     h.attach(snapshot(
         vec![
             DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
                 started_at_ms: None,
                 id: "t1".into(),
                 kind: ToolKind::Read,
@@ -17745,6 +17788,8 @@ fn a_double_click_on_the_message_line_folds_no_heading_under_it(cx: &mut TestApp
                 body: Vec::new(),
             },
             DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 finished_at_ms: None,
                 id: "t1".into(),
                 outcome: ToolOutcome::Completed,
@@ -30838,6 +30883,8 @@ fn the_startup_state_and_catch_up_line_reach_assistive_technology(cx: &mut TestA
 fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "command".into(),
         kind: ToolKind::Execute,
@@ -30887,6 +30934,8 @@ fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppCont
     h.send(read_finished("b"));
     assert_eq!(name(&mut h), "Turn 2 · run one     <U+202E>two");
     h.send(DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: "command".into(),
         outcome: ToolOutcome::Completed,
@@ -30899,6 +30948,8 @@ fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppCont
     assert_eq!(name(&mut h), "Turn 2 · Thinking");
     // A blank first line leaves the action alone, without a separator or a later line of host text.
     h.send(DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "blank".into(),
         kind: ToolKind::Read,
@@ -30951,6 +31002,8 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
             Vec::new(),
         ));
         h.send(DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "b".into(),
             title: Some(title.clone()),
             locations: None,
@@ -32718,6 +32771,8 @@ fn narrow_folded_command(seconds: u64, duration: &str) {
 fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let failed = DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: "failed".into(),
         outcome: ToolOutcome::Failed,
@@ -32953,6 +33008,8 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
     use super::view::{DRAWER_ID, SELECTION_ID};
     let mut h = harness(cx);
     let repeated = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "same".into(),
         kind: ToolKind::Read,
@@ -33008,6 +33065,8 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
 fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "x".into(),
         kind: ToolKind::Execute,
@@ -33049,6 +33108,8 @@ fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext)
 fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "x".into(),
         kind: ToolKind::Execute,
@@ -33104,6 +33165,8 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
 fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: None,
         id: "command".into(),
         kind: ToolKind::Execute,
@@ -34122,6 +34185,8 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
         resolved_at_ms: Some(end),
     });
     h.send(DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         id: "a".into(),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -34457,6 +34522,8 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let now = h.pin_timing();
     let done = |id: &str, end| DirectAgentOutput::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         id: id.into(),
         outcome: ToolOutcome::Completed,
         body: None,

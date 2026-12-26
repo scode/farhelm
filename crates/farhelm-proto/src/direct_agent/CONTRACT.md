@@ -72,8 +72,9 @@ than a grid is R-HJEGZ.
 
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
   every identifier, label and list bounded (a permission request or a choice offers at least one option, a question asks
-  at least one field); identifiers refuse control characters; a question's handles, answers and defaults are checked
-  against its form (detail).
+  at least one field, a permission request has no shortened diff, and an event without a body has no counts for one);
+  identifiers refuse control characters; a question's handles, answers and defaults are checked against its form
+  (detail).
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
   response. The prompt queue, record, undelivered list and waiting questions have shared bounds (detail).
@@ -85,18 +86,19 @@ than a grid is R-HJEGZ.
 ### R-MG4R6: Protocol-neutral events
 
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
-body, a plan, permission requests with option IDs and labels, questions that ask the user to fill in a form, turns with
-a stop reason, the session's advertised modes, configuration options (model, effort and others) and commands, whether
-the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors, and the
-refusal of any other input of a viewer that has no ID to name), an output gap, the user's prompt as sent or as a load
-replays it, the refusal of a prompt or of a `/clear` a viewer sent, the prompts waiting for the agent with each change
-to them (a queue update), what the supervisor waits for between turns (an unanswered mode or setting change, or a
-conversation clear) with each change of it, the agent's exit, and the phase of its protocol session with each change of
-it. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the
-supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a neutral
-flag. Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and
-capacity as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the
-reading. Omit the pair for space before displacing any other data.
+body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number
+of parts left out (R-BGGMT, R-77XBE), a plan, permission requests with option IDs and labels, questions that ask the
+user to fill in a form, turns with a stop reason, the session's advertised modes, configuration options (model, effort
+and others) and commands, whether the agent takes a prompt while a turn is open, notices (checkout preparation,
+information, warnings, errors, and the refusal of any other input of a viewer that has no ID to name), an output gap,
+the user's prompt as sent or as a load replays it, the refusal of a prompt or of a `/clear` a viewer sent, the prompts
+waiting for the agent with each change to them (a queue update), what the supervisor waits for between turns (an
+unanswered mode or setting change, or a conversation clear) with each change of it, the agent's exit, and the phase of
+its protocol session with each change of it. The experimental callout is the viewer's own, not an event. Whether the
+agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol reports, and the
+session metadata carries it as a neutral flag. Each live metadata update replaces the optional context reading. It holds
+the agent's reported tokens used and capacity as unsigned 64-bit counts. Reject a zero capacity or usage above capacity
+on decode. Absence clears the reading. Omit the pair for space before displacing any other data.
 
 A viewer learns what became of its prompts from the record on attach and from live events. `PromptsSaved` names the
 prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). It also names a
@@ -161,6 +163,8 @@ open. If the prompt waits instead, `if_waiting` says to take it back or to stop 
 `if_waiting`, a waiting prompt and the older turn are both left alone.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::shortened_edits_round_trip,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::whole_edits_omit_default_fields,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
@@ -429,8 +433,10 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_
 
 ### R-77XBE: Hardened decode
 
-A permission request offers at least one option. Free text (prompts, replies, diffs, notices) is bounded by the message
-size alone, and is escaped by its renderer, never here (R-TVR0D).
+A permission request offers at least one option, and none of its diffs is marked `truncated`. What the user approves is
+never shortened (R-2G0T3). A tool call update or finish without a body carries neither `diff_totals` nor a nonzero
+`omitted_parts`, which describe a body. Free text (prompts, replies, diffs, notices) is bounded by the message size
+alone, and is escaped by its renderer, never here (R-TVR0D).
 
 The prompt ledger, each recorded or saved prompt ID and each ID used to place a prompt in recall order are identifiers
 too. The bounds on the record and undelivered list apply to individual messages and to the entire catch-up (R-7KWMV). An
@@ -448,6 +454,8 @@ none twice, and each such answer has its field's type. Decoding stops there: whe
 constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_requests_reject_shortened_diffs,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::bodyless_events_reject_diff_totals_and_omitted_parts,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_updates_obey_the_same_bounds_as_catch_up,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::missing_files_replace_the_paths_of_an_undelivered_prompt,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::identifiers_are_bounded,
