@@ -149,3 +149,134 @@ zsh. This plan doesn't touch what it checks.
 - **Wording review:** seven suggestions, of which I took three. One gives the folder refusal the app's usual words, one
   removes brackets inside brackets from the refusal of a wrong machine number, and one stops calling a message read from
   standard input a file. I left the other four, because they would make a line differ from the texts around it.
+
+### Landing
+
+#### What else landed
+
+Six plans landed together in this round.
+
+- Before this one: `recipes-and-containers-settings` (#6683 to #6690); `screen-readers-hear-changes` (#6660 to #6670);
+  `screen-readers-reach-controls` (#6651 to #6659); `launcher-finds-agents-and-models` (#6649, #6650, #6682, #6704,
+  #6705, #6707, #6710 and #6711); `replies-match-session-changes` (#6712 to #6720).
+
+One of the other plans meets this one: `replies-match-session-changes` changes one of the same files of rules, about
+tunnels. This plan's change there is about opening links.
+
+Main had gained all fifteen plans of the round before this one (#6540 to #6695, with gaps), and `tests-helm-store` of
+the round before that one. `tests-direct-agent` had changed the code that saves an agent's thoughts, near this plan's
+fix (#6703). The two fit. No line of this plan's code had to change. One entry that the plan had added to a list of
+rules was already on main, so it is no longer part of the plan. While I checked the round, you merged two more fixes in
+the app. #6734 ignores the later clicks of a double-click on permission requests, forms and approval cards. #6739 puts
+the warning at the top of the question about importing settings. Neither touches what this plan changes. The rest that
+main gained is one small correction to a message, and bookkeeping.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read all six plans against each other and against what main gained, partly in samples. They worked by
+reading, before #6734 and #6739 came in. I read those two against the round myself. They found no broken rule, no bug,
+and nothing that needs a decision from you.
+
+I changed nothing in this plan. No words on screen changed at landing, so the wording review was not repeated.
+
+#### What changed in the report
+
+- The PRs are no longer drafts. The test results in the report are from before the landing's rebase onto a newer main,
+  also those it calls "final". The results below are from after it.
+
+#### Leftovers
+
+The executor's four open points still stand, with the reasons and recommendations given in the report:
+
+- The list for a wrong machine number includes the sandboxes and containers of single sessions, unmarked. The executor
+  recommends marking them, and this one needs your answer.
+- Long listings and `farhelm-desktop --licenses` still end with a crash message when their output is closed early. That
+  is in the review queue.
+- The helper process for a remote host could crash while printing its last line.
+- The manual for agents says "card".
+
+The landing's reviewers added two notes about the code. I left both, because nothing is wrong today and they matter only
+to a developer who changes these limits later. The message about a link that is too long spells out the limit of 4,096
+bytes beside the constant for it. A test catches it if only one of them is changed. And the check of an agent's request
+to create or edit a template would not remind a developer to limit a new text. All of today's texts are limited.
+
+#### Checks
+
+Checks run now, on the six plans of this round together. What lands is the content of commit 581f6aec, which includes
+#6734 and #6739. Merging gives the commits new ids. A few runs are from earlier states of the round, and each says so.
+Between those states and 581f6aec, the landing changed only tests, comments, the text of rules, a release entry and
+review records. The only other difference is #6734, #6739 and a TODO entry from main. Both of these PRs change only the
+app. #6741 reached main while this round was landing and is not in 581f6aec. It changes only an explanation in
+`vendor/README.md`, next to one that `screen-readers-hear-changes` adds, so I rebased the plans that were still to land
+and kept both texts. What lands otherwise equals 581f6aec. After that rebase I repeated only the checks that read the
+documentation, and they passed.
+
+On the test worker (Linux on arm64):
+
+- On 581f6aec: all unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6277 passed, and
+  the 19 others are ignored by design (run 16b1f8bc-52a9-4768-8463-b4b42adf1d0a).
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On an earlier state, 9c6722f2: the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 steps in the first, 48 passed, and the one that pastes
+  is always skipped on Linux (run ca8e533b-a334-4799-9f7b-49e21540c289). Every step of the second passed (run
+  77df37e3-720b-4946-a460-3254976e628e).
+- On an earlier state, 0274a3b7: Farhelm's own tests of the interface toolkit,
+  `cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support` with the test files that
+  `.agents/validation.md` lists; all passed (run c72167ce-c649-4714-b044-3162b98dc9cd). The toolkit has not changed
+  since.
+
+Two earlier runs of the app's tests, while I fitted the plans to main, failed: 5 of 6274 tests (run
+b68987b9-7795-43fe-986b-eb5399ac1d86), then one (run 582861ab-1900-439c-a1a2-a13c6b5af790). These tests, some from main
+and some from the plans, still expected what one side alone did. I adapted them, and they pass in the run above.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On an earlier state, fa014cc6: all tests except the app's,
+  `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7654 passed, one failed, and the 180 others are
+  ignored by design (run 2630b34c-4530-4b36-b402-10fe82e6406b). The end-to-end tests are among them, also the one that
+  builds a real container image. One of those that passed checked nothing, because it needs zsh and the machine had
+  none.
+- **The one failure is a known fault in a test, not in this round's work.** The test is
+  `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`. It looks too early whether tmux has moved its
+  program to a place of its own, and fails before it reaches what it is about. FLAKES.md and TODO.md already describe it
+  with that cause, and no plan of this round changes the test. On the final tree I ran it alone on the same machine, and
+  it passed (run b73f8a20-da23-4c37-a02b-e8039bc9175a).
+
+On a Mac hosted by GitHub, started for this landing because `screen-readers-reach-controls` changes how the interface
+toolkit reports to a screen reader on each system:
+
+- On 581f6aec: the tests of the app, of the desktop program around it, of the terminal's text model and of the key
+  mapping, `cargo nextest run --locked -p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping`
+  (run 75456827-84eb-4da1-8d91-26f5a3ce2ca9). It started 6653 tests, left out the 19 that are ignored by design, and
+  ended as a success. GitHub's copy of the log lost lines, the closing summary among them: it shows 5543 of the tests
+  passing and none failing, so for the rest the evidence is the run's own successful result. Also the tests of the
+  interface toolkit's Mac part, `cargo test --locked -p gpui_platform_macos --lib` (run
+  63521959-de1d-4184-b6dc-7410d9c94129): 23 passed, and one is ignored because it needs someone logged in at the Mac.
+  Both are in GitHub's run 51893164635.
+
+On the development machine, all on 581f6aec:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  497ffb48-2eb8-45f3-93b7-e2e9119ca8c7).
+- `python3 -B scripts/test-gui-agent.py`, the tests of the tool with which agents drive the app; 98 of 98 passed (run
+  843c9257-f174-43b9-9ff7-c1598ee7f79d).
+- These passed: `python3 -B scripts/spec-for check` (0 errors, also at each of the round's 51 commits),
+  `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter. Farhelm's patches to the interface toolkit
+  still rebuild the changed files from the originals.
+- `dprint check` (Markdown formatting) on the changed files names only two files that main already had unformatted.
+
+Skipped:
+
+- A real screen reader. An unattended run can't judge what one says.
+- Trying the changes by hand, on Linux or on a Mac. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- A real Tensorlake account. Tests imitate it.
+- The tests of the installer. The round changes nothing that they cover.
+- Repeating the deliberate mistakes with which the plans showed that their new tests can fail. Those runs are from
+  before the rebase. The reviewers judged only by reading that the tests can still fail.
+- The project's own on-demand CI. Landing does not require it. The run on a hosted Mac above was a separate one, made
+  for this landing.
