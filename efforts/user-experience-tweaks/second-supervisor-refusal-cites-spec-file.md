@@ -1,4 +1,4 @@
-# Starting Farhelm's service by hand while it runs is refused by citing SPEC.md
+# Starting a second supervisor fails with a reference to an obsolete spec file
 
 Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
@@ -6,14 +6,14 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 A host's row once told the user to start Farhelm there with a command, or they found it in the help. Later the host
 shows as unreachable for another reason, such as the network, and they run the command again. It warns that it is
-"starting read-only" and then fails with "SPEC.md allows at most one supervisor per user per host". There is no such
+"starting read-only" and then says the old root spec "allows at most one supervisor per user per host". There is no such
 file on their machine. Nothing says that Farhelm is already running there, that this is fine, or to look at the
 connection instead.
 
 ## Details
 
 The warning is at `crates/farhelm-supervisor/src/service/core.rs:6867-6873` and the refusal at `core.rs:8880-8888`. The
-root `SPEC.md` it cites has also been replaced by the module spec tree. A user gets the command from the remedy on an
+root spec file it names has also been replaced by the module spec tree. A user gets the command from the remedy on an
 unreachable host's row (`remote_supervisor_remedy`, `crates/farhelm-helm/src/manager.rs:7589-7611`).
 
 Fix: when `supervisor run` finds the state directory held, print one line and stop: "Farhelm is already running on this
