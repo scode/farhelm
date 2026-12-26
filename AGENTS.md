@@ -5,8 +5,8 @@ module directory; the root's CONTRACT is the product spec), which is authoritati
 behavior it specifies without surfacing the conflict. Before planning, changing or judging behavior, run
 `scripts/spec-for <paths>` (`--diff <base>` for a change, `--part <part>` for a product promise, `--old` for a citation
 of the old root specs), read its must-read list in full, then the details your work touches; give a delegate the
-command, not its output. A new file in a `mixed` directory needs a module manifest's claim. Planning, execution and
-landing run the spec-compliance review (`.agents/spec-compliance-review.md`); other work runs it when asked. The old
+command, not its output. A new file in a `mixed` directory needs a module manifest's claim. See
+`.agents/spec-compliance-review.md`, "When it runs", for planning, execution, landing and other work. The old
 build-order docs (PLAN.md / PLAN_M*.md, cited throughout code comments) are archived, unmaintained, under lore/.
 
 This project is public or may become public. No content in it should contain personal information such as usernames,
