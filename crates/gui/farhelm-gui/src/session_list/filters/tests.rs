@@ -30,7 +30,7 @@ use crate::session_list::host_rail::tests::{
 use crate::session_list::tests::{
     carrying, change, collections, listing, open_main, painted, preferences, selected, session,
 };
-use crate::test_support::{click, focused_id, frame, keys};
+use crate::test_support::{self, click, focused_id, frame, keys};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
@@ -399,7 +399,8 @@ fn a_cut_empty_answer_says_only_what_could_be_read(cx: &mut TestAppContext) {
 /// The old app kept the title and the segments usable while the first read was pending (the old `sidebar.spec.ts` and
 /// `filters.spec.ts` cases), so a user can narrow the list before it arrives. Specified: over a snapshot without the
 /// sessions collection, the frame paints the title "Recently active" and "Loading sessions…", draws the segments with
-/// All checked, and a click on Running sends `{"status": "running"}`.
+/// All checked, and a click on Running sends `{"status": "running"}`. A screen reader can read "Loading sessions…" in
+/// the list and in the pane beside it (R-R6TZG).
 #[gpui::test]
 fn the_heading_and_segments_are_drawn_before_the_first_listing(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, vec![preferences(&[], None), hosts(&fleet_hosts())]);
@@ -408,6 +409,10 @@ fn the_heading_and_segments_are_drawn_before_the_first_listing(cx: &mut TestAppC
     let texts = painted(&nodes);
     for line in ["Recently active", "Loading sessions…"] {
         assert!(texts.iter().any(|text| text == line), "{line}: {texts:?}");
+    }
+    for id in ["session-list-status", "main-loading-sessions"] {
+        let read = test_support::label(cx, id);
+        assert_eq!(read.as_deref(), Some("Loading sessions…"), "{id}");
     }
     assert!(pressed(&nodes, "session-status-All"));
     click(cx, "session-status-Running");

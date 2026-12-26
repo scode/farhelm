@@ -197,6 +197,7 @@ use gpui::{
 use crate::components::{Spinner, status_card, status_heading};
 use crate::desktop::title_band::{self, Row};
 use crate::focus::{self, Mark};
+use crate::host_text::HostSentence;
 use crate::local_state::{self, LocalState};
 use crate::local_time;
 use crate::session::{self, PerSession, UiSession};
@@ -1434,7 +1435,7 @@ fn empty(welcome: &WelcomeContent, cx: &mut App) -> AnyElement {
         EmptyState::Loading => Some(
             div()
                 .text_color(theme::color(theme::palette(cx).fg_2))
-                .child("Loading sessions…")
+                .child(HostSentence::new("main-loading-sessions").text("Loading sessions…"))
                 .into_any_element(),
         ),
         EmptyState::Blank => None,

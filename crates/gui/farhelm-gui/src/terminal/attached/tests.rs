@@ -576,7 +576,8 @@ fn the_fit_is_the_old_apps() {
 
 /// Fit before attach: the stream is opened only after the pane was measured, and at the size it will be drawn at, so
 /// the replay is rendered for the real size. An eager default-size attach followed by a resize lost replayed lines in
-/// the prototype. Until a screen arrives the pane shows the old app's catch-up placeholder and no status line.
+/// the prototype. Until a screen arrives the pane shows the old app's catch-up placeholder, which a screen reader can
+/// read (R-R6TZG), and no status line.
 #[gpui::test]
 fn the_stream_opens_at_the_fitted_size(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -598,7 +599,8 @@ fn the_stream_opens_at_the_fitted_size(cx: &mut TestAppContext) {
             resize_on_open: None,
         }
     );
-    assert!(h.cx.debug_bounds("terminal-connecting").is_some());
+    let placeholder = test_support::label(h.cx, "terminal-connecting");
+    assert_eq!(placeholder.as_deref(), Some(super::CONNECTING_TEXT));
     assert_eq!(h.status(), None);
     assert_eq!(h.text(), None);
     assert_eq!(h.fake().received(), []);
@@ -1633,7 +1635,8 @@ impl Harness<'_> {
 /// the screen and focus alone: the user may be reading the screen, and their typing belongs in the terminal once it is
 /// back. Specified: with a live, focused terminal showing "screen", a dropped link draws the card with the heading, the
 /// explanation and Reconnect now, whose hover help is the old tooltip; no red band is drawn and there is no status line;
-/// "screen" is still the shown screen, the terminal keeps focus, and a typed key is not sent.
+/// "screen" is still the shown screen, the terminal keeps focus, and a typed key is not sent. A screen reader can read
+/// the explanation and how the retry is going, but neither is announced: every attempt would interrupt (R-AMCX3).
 #[gpui::test]
 fn a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1658,6 +1661,16 @@ fn a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen(cx: &mut TestA
             "{words:?} once in {painted:?}"
         );
     }
+    let explanation = test_support::label(h.cx, RECONNECT_EXPLANATION_ID);
+    assert_eq!(explanation.as_deref(), Some(RECONNECT_EXPLANATION));
+    let line = test_support::label(h.cx, RECONNECT_LINE_ID).expect("the attempt can be read");
+    assert!(painted.contains(&line), "{line} in {painted:?}");
+    for id in [RECONNECT_EXPLANATION_ID, RECONNECT_LINE_ID] {
+        assert_eq!(test_support::announced(h.cx, id), None, "{id}");
+    }
+    // Whatever is inside a live element is live too, so nothing around the lines may be.
+    let tree = test_support::accessibility_tree(h.cx);
+    assert!(tree.iter().all(|node| node["aria"]["live"].is_null()));
     assert!(!h.banner_drawn(), "no red band");
     assert_eq!(h.status(), None);
     assert_eq!(h.text().as_deref().map(first_line), Some("screen"));

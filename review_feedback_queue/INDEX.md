@@ -1324,10 +1324,6 @@ consequences.
   their hover help, so a screen reader isn't told why a host's Suspend or Resume is off, or that Adopt clears its
   credentials and tunnels (`components/menu_item.rs:441`; `R-R6TZG`).
 
-- [`reconnect-card-details-silent.md`](reconnect-card-details-silent.md) — A dropped session's reconnect card exposes
-  its heading but not that it retries by itself, the attempt count or the wait; 'Loading sessions…' lines are silent too
-  (`terminal/chrome.rs:289`; `R-R6TZG`).
-
 - [`quick-launch-pill-silent-to-screen-readers.md`](quick-launch-pill-silent-to-screen-readers.md) — The quick-launch
   sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
   keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).

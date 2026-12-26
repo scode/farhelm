@@ -1670,12 +1670,13 @@ pub(crate) fn empty_fleet(collections: &Collections) -> bool {
         && selection::listed(collections).is_empty()
 }
 
-/// One of the list's own one-line states ("Loading sessions…", "No sessions"): the old `.status` line.
+/// One of the list's own one-line states ("Loading sessions…", "No sessions"): the old `.status` line, as a sentence
+/// that a screen reader can read (R-R6TZG).
 fn status_line(text: &'static str) -> impl IntoElement {
     div()
         .p(metrics::LIST_STATUS_PAD)
         .text_size(metrics::TEXT_ROW_TITLE)
-        .child(text)
+        .child(HostSentence::new("session-list-status").text(text))
 }
 
 /// A failure line across the list's column: 12-pixel red words (a read that failed, a query the helm refused), which

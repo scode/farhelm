@@ -23,10 +23,8 @@
 //! it is shared. The element ids stay the terminal's, so tests and the test bridge find a card or a band by one
 //! selector on either surface.
 //!
-//! The words stay the terminal's too. Reconnect now's and the status line's Reconnect's hover help and the probing
-//! phase lines say "this terminal", because they are the old app's terminal copy word for word, and a directly
-//! integrated agent's surface shows them unchanged. That is a known exception, not an oversight: wording them for any
-//! surface would change the terminal's copy, which this sharing was not meant to do.
+//! The words are shared too, so they speak of the session and never of "this terminal": a directly integrated agent's
+//! surface shows them unchanged.
 
 use std::time::Duration;
 
@@ -61,7 +59,10 @@ pub(crate) const RECONNECT_EXPLANATION: &str =
 const RECONNECT_LINE_TEXT: f32 = 11.5;
 const RECONNECT_LINE_GAP: f32 = 7.;
 
-/// The phase line's selector (the old `.terminal-reconnect-status`), for tests and the bridge.
+/// The explanation's id, for tests and the bridge.
+pub(crate) const RECONNECT_EXPLANATION_ID: &str = "terminal-reconnect-explanation";
+
+/// The phase line's id and selector (the old `.terminal-reconnect-status`), for tests and the bridge.
 pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
 
 /// The reason line's id and selector, for tests and the bridge.
@@ -285,6 +286,9 @@ fn rounded_seconds(wait: Duration) -> u128 {
 /// The card takes the pointer, so it hides the surface's own drop target under it; `dropped` is the surface's drop
 /// handler, so a file dropped on the card is refused (the surface is reconnecting) rather than lost.
 ///
+/// Its lines are there for a screen reader to read, and none is announced: the phase line changes with every attempt,
+/// and each would interrupt (R-AMCX3).
+///
 /// The button is the component layer's neutral tier in its compact geometry, the closest to the old
 /// `.terminal-reconnect-now` (12 pixels of text, `padding: 1px 8px`); it keeps the component's own text size and its
 /// 2-pixel padding.
@@ -325,7 +329,7 @@ pub(crate) fn reconnect_card(
                 .mt(px(9.))
                 .text_size(px(12.))
                 .text_color(theme::color(palette.fg_1))
-                .child(RECONNECT_EXPLANATION),
+                .child(HostSentence::new(RECONNECT_EXPLANATION_ID).text(RECONNECT_EXPLANATION)),
         )
         .child(
             div()
@@ -333,7 +337,7 @@ pub(crate) fn reconnect_card(
                 .mt(px(RECONNECT_LINE_GAP))
                 .text_size(px(RECONNECT_LINE_TEXT))
                 .text_color(theme::color(palette.fg_2))
-                .child(reconnect_line(recovery.status)),
+                .child(HostSentence::new(RECONNECT_LINE_ID).text(reconnect_line(recovery.status))),
         )
         // Right under the phase line, in its type, because it says how the attempt before that one ended.
         .when_some(recovery.reason.as_ref(), |card, reason| {
