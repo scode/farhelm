@@ -71,13 +71,15 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   `tl:`, `gh:`) filter case-insensitively; unknown labels and colons inside model IDs keep their ordinary meaning.
 - R-EYQVX: Launch-composer search matches harnesses, templates (`tl:`), harness-scoped models and efforts, permission
   words, host and name actions, folders and recent setups (list in detail).
-- R-6HS4Y: On the Agent tab Guarded and YOLO can be chosen before a harness; other permission actions appear only when
-  the harness can represent them; the Command tab offers none.
+- R-6HS4Y: On the Agent tab Guarded and YOLO can be chosen before a harness (an agent no longer offered counts as none,
+  but a choice equal to its default is still cleared on the switch, and while its saved Custom words are shown neither
+  is offered; detail); other permission actions appear only when the harness can represent them; the Command tab offers
+  none.
 - R-1EK0W: Bash and Zsh appear in a Shells group after the agent chips and in their own search group; typing `bash` or
   `zsh` preselects it, Enter picks it, a second Enter launches.
 - R-5N5HH: An exact family word in launcher search preselects its latest model (first matching owning harness if none
   chosen). A word naming both an agent (registration ID for custom agents) and a family picks the agent when none is
-  selected.
+  selected; a shell or an agent no longer offered counts as none.
 - R-1BKS4: `name:foo` sets the whole value as the session name; `host:foo` filters hosts and `host:local` picks the
   helm-local host even if aliased; its default label is `Local (this machine)`.
 - R-CZ78B: Unmatched unlabelled search text offers one visible Set session name row; accepting it sets the name and
@@ -326,11 +328,19 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_setups_match_th
 
 ### R-6HS4Y: Permission actions by tab
 
-On the Agent tab, Guarded and YOLO can be chosen before a harness by their bare words or `perms:` choices.
+On the Agent tab, Guarded and YOLO can be chosen before a harness by their bare words or `perms:` choices. An agent that
+Farhelm no longer offers counts as no harness here and in R-PZ31S, except that while its saved Custom words are shown
+(R-P2C21) neither is offered and the search asks for a harness first. A choice equal to such an agent's default is still
+cleared when the user switches (R-8RFZD), such as YOLO with old Cursor or Guarded with old Grok. A shell does not count
+as none: it takes no permission or effort (R-8TXJ4).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::bare_yolo_and_guarded_work_before_a_harness_on_the_agent_tab_only,
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::permission_rows_follow_the_agents_capabilities
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::permission_rows_follow_the_agents_capabilities,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::saved_custom_flags_of_a_retired_agent_hold_back_permission_words,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::yolo_from_search_leaves_a_retired_agents_custom_flags_shown,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_permission_equal_to_a_retired_agents_default_is_dropped_on_the_switch
 
 ### R-1EK0W: The Shells group
 
@@ -343,16 +353,18 @@ review
 
 When a word names both an agent and a model family, such as `grok`, typing it alone chooses that agent if none is
 selected, even while models are loading. For custom agents the exact word is the registration ID. The display name is
-searchable (R-DG1QC) but has no such priority. With an agent selected, the word searches for models on that agent.
-`model:grok` explicitly searches for the model family. An experimental variant that borrows another harness's catalog
-does not own its families: with no agent chosen, `neon` preselects Antigravity (TUI)'s model, never Antigravity
-(Farhelm)'s (R-98DHP).
+searchable (R-DG1QC) but has no such priority. With an agent selected, the word searches for models on that agent. A
+chosen shell, or a chosen agent that Farhelm no longer offers, counts as no agent here, for this and every other agent
+or model word. `model:grok` explicitly searches for the model family. An experimental variant that borrows another
+harness's catalog does not own its families: with no agent chosen, `neon` preselects Antigravity (TUI)'s model, never
+Antigravity (Farhelm)'s (R-98DHP).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::exact_family_words_preselect_current_models_without_reordering,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::bare_grok_can_choose_its_agent_before_the_catalog_arrives,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_registered_agent_id_and_a_family_word_share_the_bare_shortcut,
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::neon_prefers_antigravity_tui_until_its_farhelm_variant_is_chosen
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::neon_prefers_antigravity_tui_until_its_farhelm_variant_is_chosen,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agent_and_model_words_work_over_a_retired_agent_or_a_shell
 
 ### R-1BKS4: `name:` and `host:`
 
@@ -389,12 +401,15 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::custom_from_searc
 ### R-PZ31S: Why a scoped query found nothing
 
 The reason shows in the results area: a missing name, no matching choice, a pending model or template list, or the
-owner/repo form a repository needs. Unknown model ids belong in the model field. On the Agent tab, an unmatched effort
-or permission word, or an `effort:` or `perms:` query with no offered row, asks for a harness first when none is chosen.
+owner/repo form a repository needs. Unknown model ids belong in the model field, which the reason names only where the
+form shows one. On the Agent tab, an unmatched effort or permission word, or an `effort:` or `perms:` query with no
+offered row, asks for a harness first when none is chosen (R-6HS4Y says when an agent no longer offered counts as none).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_before_a_harness_say_to_choose_one,
-test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_model_miss_names_the_model_field_only_where_there_is_one
 
 ### R-VPVPC: Invalid `gh:` input
 

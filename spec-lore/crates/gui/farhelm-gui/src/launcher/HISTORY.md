@@ -34,3 +34,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-EPZTY): the maintainer chose to state that a launch under the sandbox skip setting uses the recipe's
   current saved size, rather than have the launcher carry the size it last showed through the press and the hook-setup
   question; source: triage outcome `trailing-launcher-creation-question-reads-live-state.md` (Q10)
+- 2026-12-25 (R-T7TEN): the plan's executor changed this rule to match the product rule it serves (R-2456G). Search can
+  now set a permission over an agent that Farhelm no longer offers, and old Cursor never offered Guarded. Compared by
+  its effective permission, a switch from that Guarded to an agent in YOLO would have raised no notice. Source: plan
+  `launcher-finds-agents-and-models`.

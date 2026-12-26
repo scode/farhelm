@@ -332,8 +332,16 @@ pub fn permission_value(selection: &LaunchSelection) -> &'static str {
 
 /// Give both recent-setup surfaces the label and YOLO emphasis from the same effective permission. Each surface
 /// decides how to draw the words and whether to omit a default.
+///
+/// An agent Farhelm no longer offers launches nothing, so there is no effective permission to give. Its words name the
+/// permission the selection holds, such as Guarded picked in search over an old Cursor, and the agent's own default only
+/// while it holds none. R-8RFZD says what a switch keeps of it.
 pub(super) fn permission_presentation(selection: &LaunchSelection) -> (&'static str, bool) {
-    let permission = selection.harness.request_permission(selection.permissions);
+    let harness = selection.harness;
+    let permission = match selection.permissions {
+        Some(held) if harness.is_retired() => Some(held),
+        permissions => harness.request_permission(permissions),
+    };
     (
         permission_display(permission),
         permission == Some(LaunchPermission::Yolo),

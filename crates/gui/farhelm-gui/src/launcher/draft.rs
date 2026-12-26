@@ -1155,8 +1155,11 @@ impl LaunchDraft {
 
     /// Whether switching agents since `before` made the shown permission more dangerous (R-5RZZ4: "Chat and approve are
     /// safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group triggers the
-    /// banner"). Before the first agent, only a permission chosen deliberately counts. A switch made from the Command
-    /// tab, onto it, or between a shell and an agent compares no permissions for the shell.
+    /// banner"). Before the first agent, only a permission chosen deliberately counts. An agent Farhelm no longer offers
+    /// counts with what its form shows: the permission the draft holds, or its own default while the draft holds none.
+    /// Search can choose Guarded over an old Cursor, which never ran it, and reading that as Cursor's own YOLO would let
+    /// the next agent start with YOLO unannounced. A switch made from the Command tab, onto it, or between a shell and
+    /// an agent compares no permissions for the shell.
     ///
     /// Callers ask only after the agent type changed on the way here: a permission changed on one agent is a direct
     /// choice, which never warns, and this cannot see the difference. The two drafts may still name the same agent,
@@ -1174,6 +1177,9 @@ impl LaunchDraft {
             return None;
         }
         let from = match before.agent.harness {
+            Some(previous) if previous.is_retired() => {
+                before.agent.permissions.or(previous.omitted_permission())
+            }
             Some(previous) => previous.request_permission(before.agent.permissions),
             None if before.agent.permissions_explicit => before.agent.permissions,
             None => None,

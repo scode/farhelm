@@ -103,7 +103,9 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
   writes or preview waits, hook-setup through its setting write.
 - R-TBNWK: Escalation checks run on completed agent-switch transactions (including cross-agent model/search picks and
   full template replays).
-- R-T7TEN: Between harnesses compare effective permissions; before the first harness only explicit choices trigger it.
+- R-T7TEN: Between harnesses compare effective permissions, except that an agent no longer offered counts with the
+  permission the draft holds, or its own default while it holds none (detail); before the first harness only explicit
+  choices trigger it.
 - R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
   starts and ends on (R-4XYRN).
 - R-AVXBQ: Restart with identifies directly integrated agent launches by stream kind and words its required conversation
@@ -346,10 +348,14 @@ review
 ### R-T7TEN: What the escalation check compares
 
 Beyond R-2456G (the banner on an automatic move to a more dangerous permission), effective permissions include passive
-memory seeds; before the first harness a passive memory seed or a displayed default cannot trigger the notice.
+memory seeds; before the first harness a passive memory seed or a displayed default cannot trigger the notice. An agent
+no longer offered cannot be launched, so its side of the comparison is the permission the draft holds, which search can
+set to one that agent never offered (R-6HS4Y), or that agent's own default while the draft holds none.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice, review
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::guarded_picked_over_a_retired_agent_still_warns_on_the_switch,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_retired_agents_own_default_warns_on_the_switch, review
 
 ### R-T0FGA: Shells skip escalation
 

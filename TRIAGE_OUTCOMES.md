@@ -188,28 +188,6 @@
   test. The rule states the behavior.
 - Execution: planned in `plans/queue/stop-first-then-clear.md`
 
-## trailing-retired-grok-launcher-search-hides-grok-build.md
-
-- Outcome: `fix code`
-- Assessment: You choose Clone or "Replace with…" on an old Grok session, whose agent Farhelm no longer offers, and type
-  "grok" in the search box to pick the new one. Farhelm finds nothing and tells you to enter a model in a field that
-  isn't there. Clicking the new agent's button works. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. launcher/search.rs, search() (about 606-640): harness keeps a retired agent, so names_agent &&
-  harness.is_some() turns "grok" into a model query with no rows, and empty_message says "No model matches. Enter a
-  custom model ID in the Model field instead." The form hides that field for a retired agent (launcher/view.rs, the
-  is_retired branch at about 2225). offered_by (191-198) and needs_harness (111) likewise turn a bare "yolo" or
-  "guarded" into a session name. The code's comment gives the reason for the model scope ("a missing model cannot switch
-  agents"), which does not apply to an agent nobody can launch. Typing "grok b" or "harness:grok" works. Not verified:
-  Read from source, not run. Bucket: `high`. `other` fits better: only owners of old Grok sessions meet it, and the
-  visible agent button works.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Treat a retired agent as no agent chosen when the search decides what a word means, and add
-  search tests for "grok", a model and a permission word. The queued shell-chosen-search-cannot-switch-to-grok.md is in
-  the same lines and can be fixed with it. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## trailing-escape-frame-reuse-across-reconnect-and-overlays.md
 
 - Outcome: `fix code`
@@ -851,25 +829,6 @@
   that means `fix spec+code`. Rules to change: R-PZ31S.
 - Completion criteria: Pass the history's state to the search and say loading, failed or not connected instead of no
   match, as repositories and templates do. About 90 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
-## shell-chosen-search-cannot-switch-to-grok.md
-
-- Outcome: `fix code`
-- Assessment: You have a plain shell selected in the launcher and type "grok" to use that agent instead. The search says
-  that no model matches and suggests a custom model, though a shell has no model. You have to change the type by hand.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/search.rs:634: when a word
-  names both an agent and a model family and something is already chosen, the search treats it as a model query. Bash
-  and Zsh count as a chosen agent, but no model is offered for them (crates/farhelm-proto/src/launcher.rs:51), so the
-  list is empty with "No model matches. Enter a custom model ID in the Model field instead." `opus` similarly falls
-  through to the session name row. R-5N5HH: the word "chooses that agent if none is selected"; R-8TXJ4: "A shell launch
-  has no agent, model...". Bucket: `other`. `other` is right. The related
-  trailing-retired-grok-launcher-search-hides-grok-build.md is in `high` because it affects more people.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Treat a chosen shell as no agent when deciding whether the word names an agent or a model. About
-  20 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## effort-word-names-session-while-models-load.md

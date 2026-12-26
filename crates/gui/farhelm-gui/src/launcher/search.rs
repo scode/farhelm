@@ -15,7 +15,10 @@
 //!   the first colon leaves the whole query unlabelled, so `vendor:model:v2` still finds that model.
 //! - **A chosen harness scopes.** Models and efforts follow the draft's agent type; before one is chosen only YOLO and
 //!   Guarded are offered as permissions, and only on the Agent tab. Effort and permission words with no harness say
-//!   "Choose a harness first" rather than becoming a session name.
+//!   "Choose a harness first" rather than becoming a session name. An agent type Farhelm no longer offers counts as
+//!   none for every word, because nobody can launch it (R-5N5HH, R-6HS4Y), except that YOLO and Guarded are held back
+//!   while its saved Custom flags are shown (R-P2C21). A shell counts as none for agent and model words only: it takes
+//!   no permission or effort (R-8TXJ4), so those words must not put one on its draft.
 //! - **The name fallback.** Unlabelled text that matched nothing else offers "Set session name", so typing a name and
 //!   pressing Enter names the session.
 //!
@@ -106,8 +109,9 @@ pub fn scoped(query: &str) -> (Scope, &str) {
 }
 
 /// Whether `value` is a word that only makes sense once an agent type is chosen, asked on the Agent tab with none
-/// chosen: an effort or permission label, or one of their bare words (whole words only, so a name like "highway" stays
-/// a name). The words are the rows' own search words, so an effort added to the shared list is covered too.
+/// chosen, or with one Farhelm no longer offers, which counts as none (R-6HS4Y): an effort or permission label, or one
+/// of their bare words (whole words only, so a name like "highway" stays a name). A shell does not count as none here.
+/// The words are the rows' own search words, so an effort added to the shared list is covered too.
 fn needs_harness(scope: Scope, value: &str, agent_without_harness: bool) -> bool {
     if !agent_without_harness {
         return false;
@@ -190,11 +194,11 @@ impl SearchPermission {
     }
 
     /// Whether `harness` offers this choice; with no harness, only YOLO and Guarded, the two a draft can hold before an
-    /// agent type is chosen.
+    /// agent type is chosen. [`search`] passes `None` for an agent type no longer offered.
     fn offered_by(self, harness: Option<LaunchHarness>) -> bool {
         match harness {
             None => matches!(self, SearchPermission::Yolo | SearchPermission::Guarded),
-            Some(harness) => !harness.is_retired() && harness.offers_permission(self.permission()),
+            Some(harness) => harness.offers_permission(self.permission()),
         }
     }
 }
@@ -520,12 +524,15 @@ fn path_shaped(value: &str) -> bool {
 // The search
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// What the search reads besides the query: the draft's tab, agent type and model, the model catalog, and the
-/// registry's hosts.
+/// What the search reads besides the query: the draft's tab, agent type, permission and model, the model catalog, and
+/// the registry's hosts.
 pub struct Inputs<'a> {
     pub query: &'a str,
     pub tab: Tab,
     pub harness: Option<LaunchHarness>,
+    /// The draft's permission. It matters only for an agent type no longer offered: while its saved Custom flags are
+    /// shown, a permission row would remove them, so none is offered (R-P2C21, R-6HS4Y).
+    pub permissions: Option<LaunchPermission>,
     pub model: Option<&'a str>,
     /// The catalog's models, or `None` while there are none to offer: its read is out, or it failed.
     pub catalog: Option<&'a [LaunchCatalogModel]>,
@@ -605,13 +612,19 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     let (scope, value) = scoped(inputs.query);
     let agent_tab = inputs.tab == Tab::Agent;
     // Models and efforts follow the agent type only on the Agent tab; the Command tab searches every agent type's
-    // models.
-    let harness = inputs.harness.filter(|_| agent_tab);
-    let agent_without_harness = agent_tab && inputs.harness.is_none();
+    // models. An agent type nobody can launch, and a shell, which has no models, count as none: otherwise their words
+    // would search an empty scope, and the agent the user names to switch to would never be offered (R-5N5HH).
+    let retired = agent_tab && inputs.harness.is_some_and(LaunchHarness::is_retired);
+    let harness = inputs
+        .harness
+        .filter(|harness| agent_tab && !harness.is_retired() && !harness.is_shell());
+    // Not for a shell: it takes no permission or effort, so it must not be offered one (R-8TXJ4).
+    let agent_without_harness = agent_tab && (inputs.harness.is_none() || retired);
+    let saved_custom_flags = retired && inputs.permissions == Some(LaunchPermission::Custom);
     let family_word = is_catalog_family_word(value);
     // A word such as `grok` has two meanings. Match the first word so a versioned label like "Grok Build 2.x"
-    // still gets priority before an agent is set. With an agent set, use model scope so a missing model cannot
-    // switch agents or become a session name.
+    // still gets priority before an agent is set. With an agent that can be launched set, use model scope so a missing
+    // model cannot switch agents or become a session name.
     let bare_family = scope == Scope::All && family_word;
     let colliding_harness = bare_family
         .then(|| {
@@ -648,18 +661,10 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     let choosing_agent = names_agent && harness.is_none();
     if any(Scope::Model) && inputs.catalog.is_none() && !choosing_agent && family_word {
         // An exact family word waits for the release catalog. A history or name row could consume it first.
-        let pending = inputs.catalog_pending;
         return Results {
             rows,
             default: 0,
-            message: empty_message(
-                Scope::Model,
-                value,
-                false,
-                pending,
-                inputs.repository_history,
-                false,
-            ),
+            message: empty_message(Scope::Model, value, false, inputs),
             reason: None,
         };
     }
@@ -785,7 +790,13 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                 .map(|effort| Row::Effort(Some(effort))),
         );
     }
-    if any(Scope::Perms) && !blank_all && (harness.is_some() || agent_without_harness) {
+    // Guarded or YOLO would drop a retired agent's saved Custom flags, which stay readable until the user switches
+    // agents (R-P2C21), so while they are shown its words ask for a harness instead.
+    if any(Scope::Perms)
+        && !blank_all
+        && (harness.is_some() || agent_without_harness)
+        && !saved_custom_flags
+    {
         rows.extend(
             SearchPermission::ALL
                 .into_iter()
@@ -876,14 +887,7 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     });
     let default = default_index(scope, &lower, &rows, family, preferred_harness);
     let message = if rows.is_empty() && reason.is_none() {
-        empty_message(
-            scope,
-            value,
-            needs_harness,
-            inputs.catalog_pending,
-            inputs.repository_history,
-            inputs.query.is_empty(),
-        )
+        empty_message(scope, value, needs_harness, inputs)
     } else {
         None
     };
@@ -946,16 +950,25 @@ fn default_index(
         .unwrap_or(0)
 }
 
-/// The line shown when a query offers no rows (the old `empty_search_message`); `None` for an empty box.
+/// Whether the form shows a Model field: on the Agent tab, with no agent type yet or an offered one that takes a model.
+/// This asks the draft's own agent type. The one [`search`] scopes by reads a shell as none, though its form has no such
+/// field.
+fn model_field(inputs: &Inputs<'_>) -> bool {
+    inputs.tab == Tab::Agent
+        && inputs
+            .harness
+            .is_none_or(|harness| !harness.is_retired() && harness.offers_model())
+}
+
+/// The line shown when `value` under `scope` offers no rows (the old `empty_search_message`); `None` for an empty box.
+/// A model miss names the Model field only where the form shows one (R-PZ31S).
 fn empty_message(
     scope: Scope,
     value: &str,
     needs_harness: bool,
-    catalog_pending: bool,
-    repository_history: &RepositoryHistory,
-    box_empty: bool,
+    inputs: &Inputs<'_>,
 ) -> Option<Message> {
-    if box_empty {
+    if inputs.query.is_empty() {
         return None;
     }
     let (text, warning) = if needs_harness {
@@ -966,16 +979,19 @@ fn empty_message(
             Scope::Name => ("Type a session name after name:", false),
             Scope::Host => ("No host matches", true),
             Scope::Harness => ("No harness matches", true),
-            Scope::Model if catalog_pending => ("Loading models…", false),
-            Scope::Model => (
+            Scope::Model if inputs.catalog_pending => ("Loading models…", false),
+            Scope::Model if model_field(inputs) => (
                 "No model matches. Enter a custom model ID in the Model field instead.",
                 true,
             ),
+            Scope::Model => ("No model matches", true),
             Scope::Effort => ("No effort matches", true),
             Scope::Perms => ("No permissions match", true),
             Scope::Folder => ("No folder matches", true),
             Scope::Recent => ("No recent setup matches", true),
-            Scope::Github => return Some(repository_empty_message(value, repository_history)),
+            Scope::Github => {
+                return Some(repository_empty_message(value, inputs.repository_history));
+            }
             Scope::Templates => ("No template matches", true),
         }
     };

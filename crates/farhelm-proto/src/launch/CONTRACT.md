@@ -152,7 +152,8 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-0MJYJ: Catalog family names are the shorthand words; the latest marker picks each harness's current model, and the
   catalog sends family and marker with each row.
 - R-HX6HR: Before the catalog arrives the launcher waits on an exact family word in `CATALOG_FAMILIES` rather than
-  treating it as custom, except an unlabelled exact agent name with no agent selected; a helm test pins that list.
+  treating it as custom, except an unlabelled exact agent name with no agent selected (R-5N5HH says which chosen agents
+  count as none); a helm test pins that list.
 - R-YMH1Y: Desktop and CLI take a launch's YOLO answer from `effective_command_yolo`; a custom declaration supplies YOLO
   for its command without discarding the draft's explicit answer.
 
@@ -487,9 +488,11 @@ test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_use
 ### R-HX6HR: Family words wait for the catalog
 
 The list is `CATALOG_FAMILIES` in `crates/farhelm-proto/src/launcher.rs`, and the helm test pins it to the set the helm
-serves. An unlabelled exact agent name with no agent selected, such as `grok`, already has a meaning and need not wait.
+serves. An unlabelled exact agent name with no agent selected, such as `grok`, already has a meaning and need not wait;
+a chosen shell or an agent no longer offered counts as none (R-5N5HH).
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_reserved_words
+enforced_by: test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_reserved_words,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agent_and_model_words_work_over_a_retired_agent_or_a_shell
 
 ### R-YMH1Y: The effective YOLO answer
 

@@ -244,6 +244,7 @@ impl Launcher {
             query: &query,
             tab: self.draft.tab,
             harness: self.draft.agent.harness,
+            permissions: self.draft.agent.permissions,
             model: self.draft.agent.model.as_deref(),
             catalog: self.catalog.as_deref(),
             custom_agents: &self
@@ -1137,7 +1138,13 @@ fn draw_search_rows(
     let text = launcher.search.text(cx);
     let (_, query) = scoped(&text);
     let results = launcher.search_results(cx);
-    let harness = launcher.draft.agent.harness;
+    // For a Guarded row's help. An agent type no longer offered counts as none in search (R-6HS4Y), and the row must not
+    // explain a guarded mode nobody can start.
+    let harness = launcher
+        .draft
+        .agent
+        .harness
+        .filter(|harness| !harness.is_retired());
     let active = launcher.search_highlight(&results, cx);
     // With rows the area is a list box; with none, it holds only its message, which is the status line the old
     // area was (`role="status"`).

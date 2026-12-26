@@ -335,11 +335,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-retired-grok-launcher-search-hides-grok-build.md`](trailing-retired-grok-launcher-search-hides-grok-build.md)
-  — `launcher/search.rs:608` keeps a retired `inputs.harness` active for search scoping on the Agent tab, so typing
-  `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
-  matches" (borderline `high`/`other`).
-
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
@@ -1347,10 +1342,6 @@ consequences.
 - [`history-search-says-no-match-while-unread.md`](history-search-says-no-match-while-unread.md) — empty_message
   (launcher/search.rs:975) has no loading, failed or not-connected case for launch history, so `recent:` and `folder:`
   claim nothing matches when nothing was read (R-PZ31S, R-0GZCQ).
-
-- [`shell-chosen-search-cannot-switch-to-grok.md`](shell-chosen-search-cannot-switch-to-grok.md) — Launcher search
-  counts Bash and Zsh as a chosen agent (launcher/search.rs:633), so `grok` becomes a model search that can never match
-  and `opus` offers to name the session (R-5N5HH, R-8TXJ4).
 
 - [`effort-word-names-session-while-models-load.md`](effort-word-names-session-while-models-load.md) — With an agent
   chosen and the model list pending or failed, launcher search offers an effort word such as `high` as the session name,
@@ -4221,8 +4212,8 @@ consequences.
   an agent (`launcher/search.rs:867`).
 
 - [`search-empty-message-names-missing-control.md`](search-empty-message-names-missing-control.md) — `model:` with Grok
-  or a shell sends the user to a Model field that is not shown; `effort:` with Cursor, OpenCode or Grok and `perms:yolo`
-  on the Command tab say 'No ... matches' (`launcher/search.rs:968`).
+  or a shell, `effort:` with Cursor, OpenCode or Grok and `perms:yolo` on the Command tab say 'No ... matches', although
+  the agent or tab has no such setting (`launcher/search.rs:968`).
 
 - [`host-search-cannot-find-new-environments.md`](host-search-cannot-find-new-environments.md) — Typing `host:sandbox`
   or `host:container` in the launcher answers 'No host matches', while the Host picker in the same form lists New
