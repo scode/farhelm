@@ -639,9 +639,6 @@ consequences.
   feedback, or on a Mac its checkbox or Discord link, silently ends typing in the message, and the next Enter, meant as
   a new line, sends the half-written message for good.
 
-- [`late-restart-launch-failure-only-logged.md`](late-restart-launch-failure-only-logged.md) — If opening or closing a
-  terminal tab takes over 20 seconds, a later failure and its reason reach only a log file.
-
 - [`slow-replace-opens-another-session.md`](slow-replace-opens-another-session.md) — When Replace of the open session
   takes over 20 seconds, the old session later vanishes and Farhelm opens another existing session instead of the
   replacement, so the user's typing can go to an unrelated agent.
@@ -2994,10 +2991,6 @@ consequences.
 - [`file-scheme-hyperlinks-are-dead.md`](file-scheme-hyperlinks-are-dead.md) — File names that a tool marks as file://
   hyperlinks, as ls --hyperlink does, can't be hovered or downloaded and nothing says why, although the same name
   printed plainly can.
-
-- [`late-new-terminal-result-not-shown.md`](late-new-terminal-result-not-shown.md) — When a terminal tab takes over 20
-  seconds to open, the red "still being carried out" line stays after the tab appears unshown, and a late failure goes
-  only to a log.
 
 - [`tab-past-limit-opens-unviewable.md`](tab-past-limit-opens-unviewable.md) — The 33rd shell tab of a session opens but
   cannot be viewed, the notice's advice to close one tab can be untrue, and the tab shortcuts do nothing from there.

@@ -34,12 +34,18 @@ terminal-core part; process cleanup in general is the process-cleanup part.
   detached jobs (R-1TMAS).
 - R-Y7VXX: A shell that dies before the tab's open completes refuses the open loudly, with the shell's last words as the
   error.
+- R-Z6GFB: If New terminal is still waiting at the 20-second host reply bound, the session shows a neutral waiting line
+  with the lifetime R-FYHV7 gives it. A tab that opens late is listed without switching to it or taking focus. A late
+  failure or unconfirmed outcome appears in the Notifications bell.
 
 **Closing a tab that cannot confirm its cleanup**
 
 - R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
-  not confirm, keeps the tab (hidden once its host is confirmed ended, R-YDVED) and retries on its own, backing off to
-  about a minute apart; a user's close that fails while the shell still runs is reported and retried only by the user.
+  not confirm (in the Notifications bell once past the 20-second reply bound), keeps the tab (hidden once its host is
+  confirmed ended, R-YDVED) and retries on its own, backing off to about a minute apart. A user's close that fails while
+  the shell still runs is reported and retried only by the user. At the reply bound show a neutral line under the strip
+  and no window notice. Report late problems in Notifications even after a reset, except when the tab, session or host
+  was already gone.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs. After a supervisor restart, what remains is left to
   a new Close or Stop while the tab is still listed, and otherwise to the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux; for tabs without a
@@ -210,23 +216,39 @@ enforced_by:
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_shell_dead_at_open_is_refused_with_its_last_words_and_leaves_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_once_and_a_refusal_says_why
 
+### R-Z6GFB: A slow New terminal
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_that_opens_late_leaves_focus_and_selection_alone,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session
+
 ### R-W9PAV: An unconfirmed tab close retries
 
 This covers a close that cannot confirm that the tab's terminal host ended, that what outlived the host's hangup was
 reaped, or, for a tab whose shell had exited, that its processes were reaped. The close reports what it could not
-confirm, never that a sweep succeeded when it did not. If the tab leaves the strip before the refusal arrives or shortly
-after, or the user leaves the session, or the window resets, before it arrives or shortly after, the report is a window
-notice that stays until dismissed and names the session when its title is known. A refusal that a reset kept from
-reaching the window is covered by the connection-lost notice alone (R-2N7QS). A close refused because the tab was
-already gone, or because Farhelm no longer knows its session or host, gets no window notice; the strip shows that
-refusal only while it still lists the tab. Farhelm keeps the tab and tries again on its own: after a second or two, then
-less and less often, at most about a minute apart. While the tab still shows, closing it by hand tries again too; a tab
-whose host the close confirmed ended is hidden at once (R-YDVED), and only the automatic retry, Stop (R-R9KTJ) or Delete
-finish it. This is R-A2RY0 applied to tab close.
+confirm, never that a sweep succeeded when it did not.
+
+Within the 20-second host reply bound, if the tab leaves the strip, the user leaves the session or the window resets
+before the refusal arrives or shortly after, the report is a window notice that stays until dismissed and names the
+session when its title is known. A refusal within the bound that a reset kept from reaching the window is covered by the
+connection-lost notice alone (R-2N7QS). A close refused because the tab was already gone, or because Farhelm no longer
+knows its session or host, gets no window notice. The strip shows that refusal only while it still lists the tab.
+
+A close still waiting at the bound shows a neutral line under the strip and no window notice. The line goes when the tab
+does, when the close's late notice arrives, on the tab's next close, or on a window reset. A failure or unconfirmed
+outcome past the bound appears in the Notifications bell even if the window reset first (R-W9SPS). A close refused past
+the bound because the tab, session or host was already gone adds nothing there.
+
+For unconfirmed cleanup Farhelm keeps the tab and tries again on its own after a second or two, then less and less
+often, at most about a minute apart. While the tab still shows, closing it by hand tries again too; a tab whose host the
+close confirmed ended is hidden at once (R-YDVED), and only the automatic retry, Stop (R-R9KTJ) or Delete finish it.
+This is R-A2RY0 applied to tab close.
 
 A user's close (the close button or chord, confirmed or with the question skipped) whose first step, stopping what the
-still-running shell started, fails is the exception. The failure shows under the tab strip, or in that window notice,
-and the tab stays, but Farhelm does not try again on its own: the user retries by closing the tab again. If the shell
+still-running shell started, fails is the exception. The failure shows under the tab strip, in that window notice, or in
+the Notifications bell once past the bound, and the tab stays. Only the user retries by closing it again. If the shell
 later exits, the ordinary cleanup of an exited tab (R-X6VMT) closes it.
 
 Why: an automatic retry would end a shell that is still running without a click, perhaps after the user went back to
@@ -245,7 +267,14 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refusal_is_forgotten_on
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_follows_the_user_to_another_session_once,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_is_reported_when_its_session_loses_its_terminals,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_of_a_session_held_out_of_view_is_a_notice,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_closes_notice_outlives_a_reset, review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_closes_notice_outlives_a_reset,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::timed_out_closes_and_a_session_action_settle_independently,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_close_cut_off_by_reset_reports_only_in_the_bell,
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_close_of_an_absent_tab_adds_no_notice,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session,
+review
 
 ### R-BV9CM: The retry does not outlive the supervisor
 

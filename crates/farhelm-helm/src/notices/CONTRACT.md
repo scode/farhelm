@@ -3,7 +3,7 @@ summary = "App-wide messages and alerts: persistent condition notices (stable ke
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN","R-S3ZQR"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN","R-S3ZQR","R-W9PAV","R-Z6GFB"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -86,10 +86,10 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
 - R-068V0: Save each Delete or Replace cleanup notice once per host and session, best effort, whoever asked and however
   the reply went. Wake the feed on insert, preserve the original notice and read state on repeat, and include the saved
   ID in a timely app reply. Past the helm's reply deadline, also save why a Delete or Replace, or the app's plain Stop,
-  Restart, Rename or ordinary create, failed or could not be confirmed (a whole-environment Delete follows R-3575J), and
-  any tabs a late plain Stop could not close. Keep these problems separate from cleanup notices. A newer problem for the
-  same host, session and action replaces the old one with a fresh unread ID. Each create gets its own. A timely failure
-  adds nothing to the notice history.
+  Restart, Rename, ordinary create, tab open or tab close, failed or could not be confirmed (a whole-environment Delete
+  follows R-3575J), and any tabs a late plain Stop could not close. Keep these problems separate from cleanup notices. A
+  newer problem for the same host, session and action replaces the old one with a fresh unread ID. Each create attempt
+  gets its own entry, as does each tab's close. A timely failure adds nothing to the notice history.
 - R-T383X: Marking a notice about a finished event read also resolves it. This covers Delete and Replace cleanup
   notices, any late failure, unconfirmed outcome or unclosed-tab notice saved under R-068V0, a late whole-environment
   Delete that failed, and an agent's environment launch that failed with nobody waiting.
@@ -196,18 +196,23 @@ Replace that fails because its source was already gone before the replacement wa
 failure (one gone by the time it is removed is no failure: R-WBB7X). A timely failure carries its own text in the reply
 and adds nothing to this history.
 
-The helm saves late failures and unconfirmed outcomes of the app's plain Stop, Restart, Rename and ordinary create the
-same way, including bulk actions (R-W9SPS). A late plain Stop that succeeded but left tabs open saves its notice of
+The helm saves late failures and unconfirmed outcomes of the app's plain Stop, Restart, Rename, ordinary create, tab
+open and tab close the same way, including bulk actions (R-W9SPS). A late tab close's answer that the tab, session or
+host no longer exists adds nothing (R-W9PAV). A late plain Stop that succeeded but left tabs open saves its notice of
 those tabs (R-PHXYW) under Stop, so it never hides a Delete's or Replace's notice for the same session. A successful
 late Stop that closed every tab adds nothing. Stop and suspend (R-KND66) and an agent's Stop, Restart, Rename or create
 add nothing here.
 
 Each new problem notice carries the full public session reference from the resolved entry (R-C8037, R-E8PAW). The
-condition key uses the action and bare session ID within the host. A create has no session ID yet, so its notice carries
-only the intended name (R-RY0KN) to identify the session and each attempt gets a separate key.
+condition key uses the action and bare session ID within the host. A tab close also carries the tab ID and uses it in
+the key so each tab's close has a row of its own. A create has no session ID yet, so its notice carries only the
+intended name (R-RY0KN) to identify the session and each attempt gets a separate key.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_close_of_an_absent_tab_adds_no_notice,
+test:crates/farhelm-helm/src/notices.rs::late_closes_replace_only_the_same_tabs_problem,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
 test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read,

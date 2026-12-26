@@ -3,7 +3,7 @@ summary = "The sidebar's session list and host rail: rows, status marks, selecti
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
-implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK"]
+implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK","R-W9PAV","R-Z6GFB"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -151,10 +151,11 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   actions in detail).
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
   at dispatch.
-- R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete and Replace, only a 504 with `HelmMarker::HostReplyBound`
-  draws as a neutral waiting line. An unmarked 504 stays a failure. Late success or a matching late notice clears the
-  line. A bulk action that skips the session leaves it in place. Environment actions and an environment session's Delete
-  keep their own handling (R-VFSWX, R-P529B).
+- R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
+  `HelmMarker::HostReplyBound` draws as a neutral waiting line. An unmarked 504 stays a failure. Clear on newer evidence
+  for that session, action and, for a close, tab (missing rows, removals and accepted gaps in detail). A bulk action
+  that skips the session leaves it in place. Environment actions and an environment session's Delete keep their own
+  handling (R-VFSWX, R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
@@ -510,8 +511,10 @@ A row without a number counts as zero. With no row at all, the first value the a
 nothing. A filter can hide a queued bulk target before dispatch (R-7VQSH), and the returning row can carry an older
 success. A Delete's or Replace's line also goes when the listing proves the session gone.
 
-The session's next operation and a reset clear the waiting line. A bulk action that skips the session starts nothing on
-it, so the reason appears beside the line. R-FYHV7 lists the accepted gaps.
+A tab close has its own waiting line (R-W9PAV). Its notice must match the tab as well. The line also goes when the tab
+leaves the row's tab list or on the next close of that tab. The session's next operation clears the session's line, and
+a reset clears all lines. A bulk action that skips the session starts nothing on it, so the reason appears beside the
+line. R-FYHV7 lists the accepted gaps.
 
 enforced_by: test:lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
 test:lifecycle_tests.rs::a_late_stop_can_settle_before_the_timeout_reply,
@@ -519,6 +522,8 @@ test:lifecycle_tests.rs::only_a_new_problem_for_this_stop_clears_its_line,
 test:lifecycle_tests.rs::a_timed_out_replace_says_nothing_about_the_setting,
 test:bulk_tests.rs::a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns,
 test:bulk_tests.rs::a_skipped_bulk_stop_keeps_the_waiting_line,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_that_opens_late_leaves_focus_and_selection_alone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::timed_out_closes_and_a_session_action_settle_independently,
 test:outcome.rs::a_notice_uses_neutral_ink_off_the_selection_fill
 
 ### R-VFSWX: A failed Suspend can itself be a timeout

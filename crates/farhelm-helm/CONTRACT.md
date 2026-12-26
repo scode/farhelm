@@ -4,7 +4,7 @@ depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","cra
 wire_depends = ["crates/farhelm-supervisor","website"]
 exports = ["crates/farhelm-helm/src/launches"]
 implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection","environments-credentials","notifications-notices"]
-implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-C5RDQ","R-Q8HQG"]
+implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-C5RDQ","R-Q8HQG","R-W9PAV","R-Z6GFB"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 
 [[owns]]
@@ -120,8 +120,8 @@ requests, the store and so on) has its own contract.
 
 - R-97TAW: For authenticated helm HTTP routes, server ownership of the work is the router's default for methods other
   than GET and HEAD, starting after authentication and before typed request parsing.
-- R-TPNGF: Routes whose cancellation is intentional (read-only POSTs, tab operations, transfers, routes with narrower
-  boundaries) live outside the ownership layer.
+- R-TPNGF: Routes whose cancellation is intentional (read-only POSTs, transfers, routes with narrower boundaries) live
+  outside the ownership layer.
 - R-EZEH0: GET, its implicit HEAD companion and WebSocket upgrades keep their own (cancellable) lifetimes.
 
 **Bounded replies and the accepted form**
@@ -240,12 +240,14 @@ disconnects. Invalid requests still receive their existing rejection responses.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::authenticated_mutation_finishes_parsing_after_its_caller_is_cancelled,
 test:crates/farhelm-helm/src/lib.rs::unauthenticated_mutation_is_refused_without_polling_its_body,
-test:crates/farhelm-helm/src/middleware.rs::ownership_layer_finishes_mutation_after_caller_cancellation
+test:crates/farhelm-helm/src/middleware.rs::ownership_layer_finishes_mutation_after_caller_cancellation,
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number
 
 ### R-TPNGF: Routes outside the ownership layer
 
-The routes outside the layer are read-only POSTs, tab operations, transfers, and handlers with narrower admission or
-owned-work boundaries documented at their registrations.
+The routes outside the layer are read-only POSTs, transfers, and handlers with narrower admission or owned-work
+boundaries documented at their registrations.
 
 enforced_by: review
 
@@ -274,7 +276,7 @@ bounded reply, which the maintainer prefers (R-6EA17).
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,
-review
+test:crates/farhelm-helm/src/ui_channel_tests.rs::stalled_tab_requests_reply_before_the_ui_watchdog, review
 
 ### R-FECK4: Ordered commands wait only on bounded replies
 

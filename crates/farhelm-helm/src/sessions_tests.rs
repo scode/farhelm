@@ -2457,6 +2457,7 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
                 session_id: Some(late.harness.local_session_ref("sess-1")),
+                tab_id: None,
                 session_title: LateOperation::TITLE.into(),
             }),
         }
@@ -3394,6 +3395,10 @@ impl ActionHost {
         let path = match verb {
             "create" => "/api/sessions".to_owned(),
             "restart with" => self.helm.local_session_uri("/api/sessions/sess-1/restart"),
+            "open tab" => self.helm.local_session_uri("/api/sessions/sess-1/tabs"),
+            "close tab" => self
+                .helm
+                .local_session_uri("/api/sessions/sess-1/tabs/tab-1"),
             _ => self
                 .helm
                 .local_session_uri(&format!("/api/sessions/sess-1/{verb}")),
@@ -3406,11 +3411,15 @@ impl ActionHost {
             "rename" => r#"{"title":"renamed"}"#,
             _ => "{}",
         };
-        let request = axum::http::Request::post(path)
-            .header("host", "127.0.0.1:7433")
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(body))
-            .unwrap();
+        let request = if verb == "close tab" {
+            axum::http::Request::delete(path)
+        } else {
+            axum::http::Request::post(path)
+        }
+        .header("host", "127.0.0.1:7433")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body))
+        .unwrap();
         let router = self.helm.router();
         let mut call = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
         let request = tokio::select! {
@@ -3419,6 +3428,8 @@ impl ActionHost {
         };
         let id = match (verb, request) {
             ("create", ControlMsg::CreateSession { req_id, .. })
+            | ("open tab", ControlMsg::OpenTab { req_id, .. })
+            | ("close tab", ControlMsg::CloseTab { req_id, .. })
             | ("stop", ControlMsg::StopSession { req_id, .. })
             | (
                 "restart",
@@ -3481,7 +3492,8 @@ impl ActionHost {
 /// Once a reply has timed out, the bell is the only way to tell a refusal
 /// from a request that may have succeeded. Neither can advance the row's
 /// success number. Two identical creates must leave two distinct entries,
-/// including the one whose window disconnected before the deadline.
+/// including the one whose window disconnected before the deadline. Both
+/// tab routes must also retain a refusal after losing their caller.
 #[farhelm_testtrace::test]
 async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
     use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
@@ -3492,13 +3504,25 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
         ("restart with", LateAction::Restart),
         ("rename", LateAction::Rename),
         ("create", LateAction::Create),
+        ("open tab", LateAction::OpenTab),
+        ("close tab", LateAction::CloseTab),
     ] {
         let mut fixture = ActionHost::new().await;
         let create = action == LateAction::Create;
+        let close = action == LateAction::CloseTab;
+        // A missing tab already satisfies a close. Use a refusal that
+        // leaves the shell running to exercise the failure path instead.
+        let (kind, reason) = if close {
+            (ErrorKind::Conflict, "shell still running")
+        } else {
+            (ErrorKind::NotFound, "target disappeared")
+        };
         let failures = if create { 2 } else { 1 };
         for attempt in 0..=failures {
             let lost = attempt == failures;
-            let req_id = fixture.late(verb, create && attempt == 1).await;
+            let disconnect = (create && attempt == 1)
+                || (!lost && matches!(action, LateAction::OpenTab | LateAction::CloseTab));
+            let req_id = fixture.late(verb, disconnect).await;
             let h = &fixture.helm;
             let mut events = h.manager.events().subscribe();
             let previous = h.store.notices().await.unwrap().notices;
@@ -3510,8 +3534,8 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
                     .peer
                     .send(&ControlMsg::Error {
                         req_id,
-                        kind: ErrorKind::NotFound,
-                        message: "target disappeared".into(),
+                        kind,
+                        message: reason.into(),
                         create_unaccepted: false,
                     })
                     .await;
@@ -3542,6 +3566,7 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
                 panic!("{verb}: {notice:?}");
             };
             assert_eq!(problem.action, action);
+            assert_eq!(problem.tab_id.as_deref(), close.then_some("tab-1"));
             assert_eq!(
                 problem.session_id,
                 (!create).then(|| h.local_session_ref("sess-1"))
@@ -3568,7 +3593,7 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
                 }
             } else {
                 assert_eq!(problem.outcome, LateOutcome::Failed);
-                assert!(detail.contains("target disappeared"), "{verb}: {detail}");
+                assert!(detail.contains(reason), "{verb}: {detail}");
             }
             assert!(
                 h.manager
@@ -3586,7 +3611,15 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
 async fn timely_session_problems_stay_in_the_reply() {
     use axum::http::StatusCode;
     use farhelm_proto::{ControlMsg, ErrorKind};
-    for verb in ["stop", "restart", "restart with", "rename", "create"] {
+    for verb in [
+        "stop",
+        "restart",
+        "restart with",
+        "rename",
+        "create",
+        "open tab",
+        "close tab",
+    ] {
         let mut fixture = ActionHost::new().await;
         for lost in [false, true] {
             let (req_id, call) = fixture.start(verb).await;
@@ -3642,6 +3675,83 @@ async fn await_late_success(
     })
     .await
     .unwrap_or_else(|_| panic!("{action:?} did not advance past {previous}"))
+}
+
+/// After a disconnect there is no caller left to receive the new tab's
+/// ID. The next window must still find the tab in the list, and the
+/// session must record the same late success as for a connected caller.
+#[farhelm_testtrace::test]
+async fn a_late_open_after_disconnect_lists_the_tab_and_advances_its_number() {
+    use farhelm_proto::{ControlMsg, TabInfo, notices::LateAction};
+    let mut fixture = ActionHost::new().await;
+    let req_id = fixture.late("open tab", true).await;
+    let h = &fixture.helm;
+    let key = store::SessionKey::new(fixture.host, "sess-1");
+    // Hold back the fixture's unchanged listing. Only the reply can
+    // supply the new tab, and a later refresh could overwrite it.
+    let _held = h.fleet.hold_next_list(fixture.host);
+    assert!(listed(h, LateOperation::TITLE).await.1.is_empty());
+    assert!(h.manager.late_successes.get(&key).is_empty());
+    fixture
+        .peer
+        .send(&ControlMsg::TabOpened {
+            req_id,
+            tab: TabInfo {
+                id: "opened".into(),
+            },
+        })
+        .await;
+    let number = await_late_success(h, fixture.host, LateAction::OpenTab, 0).await;
+    assert_eq!(
+        h.manager.late_successes.get(&key),
+        [(LateAction::OpenTab, number)].into()
+    );
+    assert_eq!(listed(h, LateOperation::TITLE).await.1, ["opened"]);
+    assert!(h.store.notices().await.unwrap().notices.is_empty());
+}
+
+/// A tab that disappeared before Close reached it needs no notice
+/// (R-W9PAV). Wait for the helm to process the host's answer first.
+#[farhelm_testtrace::test]
+async fn a_late_close_of_an_absent_tab_adds_no_notice() {
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    let mut fixture = ActionHost::new().await;
+    let req_id = fixture.late("close tab", false).await;
+    let h = &fixture.helm;
+    let running = || h.manager.activity().snapshot(fixture.host).in_flight;
+    assert_eq!(running(), 1);
+    let mut events = h.manager.events().subscribe();
+    fixture
+        .peer
+        .send(&ControlMsg::Error {
+            req_id,
+            kind: ErrorKind::NotFound,
+            message: "tab already gone".into(),
+            create_unaccepted: false,
+        })
+        .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            events.changed().await.unwrap();
+            if running() == 0 {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "no wake after Close, {} operations still running",
+            running()
+        )
+    });
+    assert_feed_stays_empty(h, "tab already gone").await;
+    assert!(
+        h.manager
+            .late_successes
+            .get(&store::SessionKey::new(fixture.host, "sess-1"))
+            .is_empty()
+    );
 }
 
 /// Live-to-live Restart and a same-title Rename give the app no other way
@@ -13995,6 +14105,14 @@ async fn stop_and_tab_changes_are_listed_before_their_replies() {
         let tabs = harness.session_uri(host, "/api/sessions/worker/tabs");
         let (status, body) = post_text(&harness, &tabs, serde_json::json!({})).await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert!(
+            harness
+                .manager
+                .late_successes
+                .get(&store::SessionKey::new(host, "worker"))
+                .is_empty(),
+            "a timely open must not settle another window's waiting line"
+        );
         assert_eq!(
             listed(&harness, "worker").await,
             (

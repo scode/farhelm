@@ -287,6 +287,8 @@ impl Work {
             Self::Rename => Some(LateAction::Rename),
             Self::Delete(_) => Some(LateAction::Delete),
             Self::Replace => Some(LateAction::Replace),
+            Self::TabOpen => Some(LateAction::OpenTab),
+            Self::TabClose => Some(LateAction::CloseTab),
             Self::Save
             | Self::Seen { .. }
             | Self::Probe
@@ -302,8 +304,6 @@ impl Work {
             | Self::EnableLingering
             | Self::DismissHostWarning
             | Self::UninstallHost
-            | Self::TabOpen
-            | Self::TabClose
             | Self::RetryHost
             | Self::AdoptHost
             | Self::TakeOverHost { .. }
@@ -771,6 +771,11 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// Only the helm's own deadline leaves an answer outstanding. A supervisor timeout is final (R-JEEEJ).
+    pub(crate) fn waiting_for_host(&self) -> bool {
+        self.status == 504 && self.has(HelmMarker::HostReplyBound)
+    }
+
     /// Whether the reply carried `marker`.
     pub fn has(&self, marker: HelmMarker) -> bool {
         self.markers.contains(&marker)
@@ -1071,7 +1076,7 @@ struct Baseline {
 impl Baseline {
     /// Sample at send time, even for a request held since bulk confirmation. The filter may have changed since.
     fn capture(key: &OpKey, work: Work, cx: &App) -> Option<Self> {
-        let Key::Session(id) = &key.0 else {
+        let (Key::Session(id) | Key::Tab(id, _)) = &key.0 else {
             return None;
         };
         let action = work.late_action()?;
@@ -1325,18 +1330,17 @@ impl Operations {
                     work,
                     message: refusal.words.clone(),
                     detail: None,
-                    tone: baseline
-                        .filter(|_| {
-                            refusal.status == 504 && refusal.has(HelmMarker::HostReplyBound)
-                        })
-                        .map_or(Tone::Danger, |baseline| {
+                    tone: baseline.filter(|_| refusal.waiting_for_host()).map_or(
+                        Tone::Danger,
+                        |baseline| {
                             Tone::ReplyBound(ReplyBound {
                                 request,
                                 action: baseline.action,
                                 seen: baseline.seen,
                                 newest_notice: baseline.newest_notice,
                             })
-                        }),
+                        },
+                    ),
                     bulk_skip: None,
                     recipe_users: Vec::new(),
                     yolo_allowed_on: None,
@@ -1564,9 +1568,10 @@ impl Operations {
 
     /// Let the list compare waiting lines against one snapshot of the pushed state. Learning an unknown baseline
     /// changes no text, but removing a settled line must redraw every surface that shows it.
+    /// Pass the tab ID from the key so a close can settle independently of its siblings and the session.
     pub(crate) fn forget_settled(
         &mut self,
-        mut settled: impl FnMut(&mut ReplyBound, &str, &Collections) -> bool,
+        mut settled: impl FnMut(&mut ReplyBound, &str, Option<&str>, &Collections) -> bool,
         cx: &mut Context<Self>,
     ) {
         let Some(store) = crate::session::current_store(cx) else {
@@ -1576,7 +1581,10 @@ impl Operations {
         let count = self.failures.len();
         self.failures
             .retain(|key, line| match (&key.0, &mut line.tone) {
-                (Key::Session(id), Tone::ReplyBound(wait)) => !settled(wait, id, collections),
+                (Key::Session(id), Tone::ReplyBound(wait)) => !settled(wait, id, None, collections),
+                (Key::Tab(id, tab), Tone::ReplyBound(wait)) => {
+                    !settled(wait, id, Some(tab), collections)
+                }
                 _ => true,
             });
         if self.failures.len() != count {

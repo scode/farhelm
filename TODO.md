@@ -122,16 +122,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
   plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the Notifications
-  bell.** Whenever Stop, Restart, Rename, or session creation (including Clone and **Restart with…**; consider folding
-  in terminal-tab open/close, which shares the same 20-second wait) fails after the 20-second reply bound or cannot be
-  confirmed because the connection dropped, post an entry in the Notifications bell naming the action, host, intended
-  session, and reason, and distinguishing a known failure from an unconfirmed outcome. Update their 20-second timeout
-  messages to point to Notifications and retire stale "still being carried out" lines on the session once settled.
-  Addresses `review_feedback_queue/late-restart-launch-failure-only-logged.md` and
-  `review_feedback_queue/timed-out-action-line-never-settles.md`. From plan `deletes-finish-or-say-why`. Plan:
-  `plans/queue/late-action-bell-notifications.md`.
-
 - **Ask before closing a newly shown shell tab right after the previous shell tab exited on its own.** On both Mac and
   Linux, even when Skip session confirmations is turned on, ask once before closing the newly revealed shell tab when
   the previous shell tab disappeared on its own (for example after typing `exit`) and the close-tab shortcut is the very

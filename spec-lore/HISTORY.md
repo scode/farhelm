@@ -3057,6 +3057,12 @@ retired: R-M5WZD
   building, to say what R-2N7QS already requires. So was the clause that the strip shows a harmless refusal while it
   still lists the tab, where the approved text said only that such a refusal is not reported. Source: triage and
   planning answers for the `tab-closes-ask-and-report` plan.
+- 2026-12-26 (R-W9PAV, R-Z6GFB): Past the 20-second reply bound, the place that outlives the tab (2026-12-24) is the
+  Notifications bell. The maintainer confirmed that a close that finds the tab already gone still adds nothing and a tab
+  that opens late leaves selection and focus alone. See plan `late-action-bell-notifications`, the TODO "Report late
+  failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the Notifications bell." See also
+  the council's recommendation in `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`,
+  question 2.
 - 2026-12-24 (R-PT2FR): the maintainer added four cases to the closed list of accepted terminal differences that they
   had confirmed on 2026-11-21, so that they aren't reported again: a clipboard request that names several targets,
   writing over a half-erased wide character, cutting a wide character at the right edge, and insert mode with one there.

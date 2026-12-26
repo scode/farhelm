@@ -39,6 +39,5 @@ pressed again.
 
 The plan `failed-restart-keeps-conversation.md` works on the same path but changes the words only for an undo that could
 not be saved. R-KZ016 keeps the previous terminal with its agent stopped and R-DCCV6 accepts failures from a full disk.
-Neither covers the message, and R-0GZCQ asks for an actionable one. A start that times out usually never reports its
-reason at all: see `late-restart-launch-failure-only-logged.md`. This came from the whole-product user-experience
-review.
+Neither covers the message, and R-0GZCQ asks for an actionable one. R-S3ZQR covers where a late failure appears. This
+came from the whole-product user-experience review.
