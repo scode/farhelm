@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 6a8865] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
 - [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
 - [complete] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
-- [in-flight 457670] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
+- [complete] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [pending] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [complete] `approval-card-focus-and-shortcut.md` — Approval-card focus continuity, safe return to dialogs, global focus shortcut, and heading/refusal cleanups.
 - [complete] `sidebar-width-drag-and-read-state.md` — Narrow-window sidebar clamping, steady Shift-drag header, optimistic open-session read, and narrow click guards.
