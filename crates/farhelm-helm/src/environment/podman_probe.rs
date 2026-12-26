@@ -15,6 +15,10 @@ use crate::provisioning::{
     linger_log_stderr,
 };
 use crate::ssh::SharedConnection;
+use crate::ssh::startup_banner::{
+    EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, StdoutStartMarker, UnameOs,
+    classify_uname_os, other_uname_token,
+};
 use crate::store::{DialedAs, HelmStore, HostId, HostRow, PlaceClaim, PodmanPlaceIdentity};
 use crate::units::{MANAGER_ENVIRONMENT_BUSCTL_ARGS, ManagerEnvironment, ManagerValue};
 use anyhow::Context as _;
@@ -230,6 +234,11 @@ tokio::task_local! {
     /// Scoped to one status call or one background probe. Other callers
     /// of the command runner have no observer.
     static ACTIVE: Arc<Mutex<Pending>>;
+
+    /// One uncached identity check runs one command. Keep its reader's
+    /// handle until identify has classified even a cancelled or failed
+    /// capture. ACTIVE belongs to an actor or a shared refresh instead.
+    static IDENTITY_STARTUP: std::cell::OnceCell<StartupState>;
 }
 
 impl Pending {
@@ -417,7 +426,17 @@ impl Check {
                 stderr = stderr.replace(private, "");
             }
         }
-        let excerpt = check_excerpt(&stdout);
+        // Only a noisy OS reply gets a replacement excerpt. A genuine
+        // unsupported name still explains a failed connection in Hosts.
+        let excerpt = if ssh_started
+            && argv == ["uname", "-s"]
+            && visible.is_some_and(|o| {
+                o.code == Some(0) && classify_uname_os(&o.stdout) == UnameOs::Unexpected
+            }) {
+            String::new()
+        } else {
+            check_excerpt(&stdout)
+        };
         CommandFailure::new(
             step,
             ssh_started,
@@ -431,13 +450,18 @@ impl Check {
     }
 }
 
-/// Capture errors can carry a stderr prefix even when no exit status
-/// arrived. Apply the same privacy rule as for completed manager reads.
+/// Neither stream of a manager environment read belongs in a failure.
+/// This includes partial captures and failures before the command ran,
+/// when there's no way to verify where the output came from.
 fn reads_manager_environment(argv: &[String]) -> bool {
-    matches!(
-        argv.first().map(String::as_str),
-        Some("busctl" | "systemctl")
-    )
+    // Creation reads the same environment behind verified_argv's guard.
+    // Its outer command is sh even when neither stream may be quoted.
+    let argv = match argv {
+        [_, _, guard, _, _, _, inner @ ..] if guard == VERIFY_PLACE_AND_EXEC => inner,
+        _ => argv,
+    };
+    matches!(argv.first().map(String::as_str), Some("busctl"))
+        || argv == ["systemctl", "--user", "show-environment"]
 }
 
 /// A small command seam lets tests script each prerequisite without changing
@@ -570,8 +594,8 @@ pub(crate) enum PlaceAnswer {
     /// ([`sign_in_refused`]). It only changes what the user is told, never what
     /// is allowed.
     SignInRefused(String),
-    /// SSH signed in, but the machine would not open another session for the
-    /// command. It is there, and nothing is known about which one it is.
+    /// SSH reached the machine, but a session limit or shell startup output
+    /// prevented the check. The machine is there, but its identity is unknown.
     SessionRefused(String),
     /// Nothing answered: SSH could not connect, or time ran out. The reason is
     /// host text, for the user and not for a decision.
@@ -642,7 +666,7 @@ fn scrub_challenge(stderr: &str, wrapped: &[String], proof: &str) -> String {
 fn challenge_mask<'a>(
     argv: &'a [String],
     proof: Option<&'a str>,
-) -> Option<impl FnOnce(&str) -> String + 'a> {
+) -> Option<impl Fn(&str) -> String + 'a> {
     proof.map(|proof| move |stderr: &str| scrub_challenge(stderr, argv, proof))
 }
 
@@ -697,11 +721,89 @@ fn place_digest(identity: &PodmanPlaceIdentity, nonce: &str, domain: PlaceDigest
         .collect()
 }
 
+/// The identity check needs to distinguish a machine that answered with
+/// startup output from one that never answered (R-S6JK2). This message can
+/// reach an agent, so any stdout belongs only in CommandFailure.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(super) struct PlaceStartupFailure {
+    /// The proxy-directory script reads the whole manager environment.
+    /// Only the fixed diagnosis may survive that boundary.
+    noise: StartupBannerError,
+    /// For ordinary commands this can include status and masked stderr.
+    message: String,
+}
+
+/// When startup output explains the failure, Settings and the launcher
+/// can show the same short excerpt as Hosts (R-Q0BDK).
+fn startup_check_failure(
+    command: CommandFailure,
+    noise: StartupBannerError,
+    reason: String,
+    text: Option<PreNulExcerpt>,
+    mask: Option<impl Fn(&str) -> String>,
+) -> CommandFailure {
+    let public = noise.to_string();
+    let mut command = command.with_cause(&public).with_message(public);
+    let mut inline = reason.replace('\n', " ");
+    if let Some(text) = text {
+        command = with_startup_excerpt(command, text, mask, Some(&mut inline));
+    }
+    command.with_inline(inline)
+}
+
+/// Keep unexpected stdout in Hosts and Copy even when SSH itself failed.
+/// Pass an inline message only when the greeting explains the failure.
+/// Scrub before the cut in case the challenge straddles the display limit.
+fn with_startup_excerpt(
+    mut command: CommandFailure,
+    text: PreNulExcerpt,
+    mask: Option<impl Fn(&str) -> String>,
+    inline: Option<&mut String>,
+) -> CommandFailure {
+    let raw = String::from_utf8_lossy(text.bytes());
+    let masked = match mask {
+        Some(mask) => mask(&raw),
+        None => raw.into_owned(),
+    };
+    let excerpt = &masked[..masked.floor_char_boundary(EXCERPT_LIMIT)];
+    let truncated = text.truncated() || excerpt.len() < masked.len();
+    if !excerpt.is_empty() {
+        command = command.with_cause(excerpt);
+        if let Some(inline) = inline {
+            if !inline.ends_with('.') {
+                inline.push('.');
+            }
+            inline.push_str(" Host output: ");
+            inline.push_str(&crate::manager::peer_text(excerpt));
+            if truncated {
+                inline.push_str(" [truncated]");
+            }
+        }
+    }
+    // A leading NUL leaves no quote to label inline. Hosts still
+    // accounts for the omitted stdout in its command detail.
+    if truncated {
+        command = command.stdout_truncated();
+    }
+    command
+}
+
+/// A test can model a login that exits before the command or emits its
+/// marker and a scripted reply. Only verified checks supply a proof.
+#[cfg(test)]
+type TestLogin =
+    fn(&crate::access::ProcessCommand, &[String], Option<&str>) -> tokio::process::Command;
+
 /// Execute through the place's ordinary route while keeping the helm's private
 /// variables, and those of any tmux the caller runs in, away from helpers that
 /// Podman may leave running after the call.
 struct SystemPlaceCommands {
     control_dir: PathBuf,
+    /// Substitute a local shell for SSH while exercising the production
+    /// marker, capture and proof checks. No change to PATH or SSH config.
+    #[cfg(test)]
+    login: Option<TestLogin>,
 }
 
 #[async_trait::async_trait]
@@ -815,6 +917,16 @@ impl PlaceCommands for SystemPlaceCommands {
 }
 
 impl SystemPlaceCommands {
+    /// Use the host's own SSH client and share the control directory
+    /// with provisioning and supervisor connections.
+    fn new(control_dir: PathBuf) -> Self {
+        Self {
+            control_dir,
+            #[cfg(test)]
+            login: None,
+        }
+    }
+
     /// Both input policies use the same route and scrubbing. Keeping this
     /// description separate lets tests inspect every actual argv layer without
     /// starting an SSH connection or a container.
@@ -838,7 +950,7 @@ impl SystemPlaceCommands {
                 &self.control_dir,
                 connection,
                 RemoteCommand::Argv(&clean),
-                None,
+                Some(&StdoutStartMarker::new()),
             )
             .await?;
         if let BaseRoute::Ssh { .. } = route {
@@ -866,7 +978,7 @@ impl SystemPlaceCommands {
         input: Option<&[u8]>,
         timeout: Duration,
         check: Option<(Check, Option<&str>)>,
-        mask_error: Option<impl FnOnce(&str) -> String>,
+        mask_error: Option<impl Fn(&str) -> String>,
     ) -> anyhow::Result<Observation<CommandResult>> {
         let process = self.process(route, connection, argv).await?;
         let ssh = matches!(route, BaseRoute::Ssh { .. });
@@ -889,6 +1001,11 @@ impl SystemPlaceCommands {
                 }
             };
         let mut command = process.command();
+        #[cfg(test)]
+        if let Some(login) = self.login {
+            assert!(ssh);
+            command = login(&process, argv, check.and_then(|(_, proof)| proof));
+        }
         command
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -932,7 +1049,13 @@ impl SystemPlaceCommands {
             Ok::<_, std::io::Error>(())
         };
         tokio::pin!(send);
-        let capture = crate::provisioning::capture_child(child, timeout, "container host command");
+        let (capture, startup) = crate::provisioning::capture_child_with_marker(
+            child,
+            timeout,
+            "container host command",
+            process.marker.as_ref(),
+        );
+        let _ = IDENTITY_STARTUP.try_with(|slot| slot.set(startup.clone()));
         tokio::pin!(capture);
         let (result, sent) = tokio::select! {
             biased;
@@ -949,7 +1072,7 @@ impl SystemPlaceCommands {
             // command detail may include the failed drain's stderr.
             let failure = if reads_manager_environment(argv) {
                 e.map_stderr(|_| String::new())
-            } else if let Some(mask_error) = mask_error {
+            } else if let Some(mask_error) = &mask_error {
                 e.map_stderr(mask_error)
             } else {
                 e
@@ -960,13 +1083,67 @@ impl SystemPlaceCommands {
                 Some(failure.into_capture_output()),
             )
         })?;
-        let evidence =
-            check.map(|(c, proof)| c.evidence(&process, ssh, Some(&result), argv, proof));
+        let evidence = check.map(|(c, proof)| {
+            let command = c.evidence(&process, ssh, Some(&result), argv, proof);
+            // On exit 255 the SSH diagnosis wins, but an unmatched
+            // greeting is still evidence in Hosts (R-H3RQE). Never
+            // return those bytes to the proof check or Podman parser.
+            if result.code == Some(255)
+                && !reads_manager_environment(argv)
+                && startup.failure(false).is_some()
+            {
+                with_startup_excerpt(command, startup.excerpt(), mask_error.as_ref(), None)
+            } else {
+                command
+            }
+        });
         if let BaseRoute::Ssh { name, .. } = route
             && result.code == Some(255)
             && crate::transport::ssh_session_refused(result.stderr.as_bytes())
         {
             return Err(session_limit(name, check.map(|(c, _)| c), evidence));
+        }
+        // Leave 255 to the SSH failure paths (R-3WMEJ). Any other status before the
+        // marker can be the startup file's, even the 1 that Podman uses
+        // for absence. Fail before checking the proof or the stdin write.
+        if result.code != Some(255)
+            && let Some(noise) = startup.failure(false)
+        {
+            let private = reads_manager_environment(argv);
+            let mut output = result;
+            let public = noise.to_string();
+            let reason = if private {
+                public.clone()
+            } else {
+                if let Some(mask) = &mask_error {
+                    output.stderr = mask(&output.stderr);
+                }
+                command_failure(&public, &output)
+            };
+            let Some(command) = evidence else {
+                return Err(PlaceStartupFailure {
+                    noise,
+                    message: reason,
+                }
+                .into());
+            };
+            let command = startup_check_failure(
+                command,
+                noise,
+                reason,
+                (!private).then(|| startup.excerpt()),
+                mask_error.as_ref(),
+            );
+            // Only prerequisite readers replace the diagnosis with
+            // fixed text. Give them the typed cause to pass through.
+            return Err(if matches!(check, Some((Check::Probe, _))) {
+                anyhow::Error::new(command).context(PlaceStartupFailure {
+                    noise,
+                    message: public,
+                })
+            } else {
+                command.into()
+            });
         }
         // A child that refused the command before reading stdin can also
         // break the pipe. Let the caller check its proof and mask its stderr.
@@ -1007,11 +1184,9 @@ pub(super) async fn lowered_command_for_test(
     route: &BaseRoute,
     argv: &[String],
 ) -> anyhow::Result<crate::access::ProcessCommand> {
-    SystemPlaceCommands {
-        control_dir: control_dir.into(),
-    }
-    .process(route, SharedConnection::Supervisor, argv)
-    .await
+    SystemPlaceCommands::new(control_dir.into())
+        .process(route, SharedConnection::Supervisor, argv)
+        .await
 }
 
 /// Model the shell's admission before passing argv to a scripted engine.
@@ -1142,9 +1317,7 @@ pub(crate) struct PodmanPlaces {
 impl PodmanPlaces {
     /// Production commands use this helm's ordinary shared SSH control directory.
     pub(crate) fn new(control_dir: &Path) -> Arc<Self> {
-        Self::with_commands(Arc::new(SystemPlaceCommands {
-            control_dir: control_dir.into(),
-        }))
+        Self::with_commands(Arc::new(SystemPlaceCommands::new(control_dir.into())))
     }
 
     /// Tests inject command observations instead of process-global environment.
@@ -1264,11 +1437,28 @@ impl PodmanPlaces {
             }
         };
         let mut refused = false;
-        // The command has a bound of its own, but preparing a Tailscale route
-        // before it does not.
-        let reason = match tokio::time::timeout_at(deadline, run).await {
+        // The outer deadline also covers preparing the route. It can
+        // cancel capture after the shell printed a greeting. The machine
+        // answered in that case (R-S6JK2), whichever wait ended first.
+        // A greeting successfully skipped before a later stall doesn't count.
+        let (outcome, greeted) = IDENTITY_STARTUP
+            .scope(std::cell::OnceCell::new(), async {
+                let outcome = tokio::time::timeout_at(deadline, run).await;
+                let greeted = IDENTITY_STARTUP.with(|slot| {
+                    slot.get()
+                        .is_some_and(|startup| startup.failure(true).is_some())
+                });
+                (outcome, greeted)
+            })
+            .await;
+        let reason = match outcome {
+            Err(_) if greeted => return PlaceAnswer::SessionRefused("timed out".into()),
             Err(_) => "timed out".to_owned(),
-            Ok(Err(error)) if error.is::<crate::transport::SessionLimitRefusal>() => {
+            Ok(Err(error))
+                if greeted
+                    || error.is::<crate::transport::SessionLimitRefusal>()
+                    || error.is::<PlaceStartupFailure>() =>
+            {
                 return PlaceAnswer::SessionRefused(shown_failure(&format!("{error:#}")));
             }
             Ok(Err(error)) => shown_failure(&format!("{error:#}")),
@@ -1303,7 +1493,13 @@ impl PodmanPlaces {
             Some(cannot_ask) => format!("{}. {cannot_ask}", reason.trim_end_matches('.')),
             None => reason,
         };
-        if refused {
+        if greeted {
+            // SSH's failure stays the reason shown, but the login shell printed
+            // something, so the host did answer (R-S6JK2). This comes before
+            // the sign-in check, which only matches phrases: an `ssh` that a
+            // startup file runs itself can print the same ones.
+            PlaceAnswer::SessionRefused(reason)
+        } else if refused {
             PlaceAnswer::SignInRefused(reason)
         } else {
             PlaceAnswer::NoAnswer(reason)
@@ -2112,9 +2308,7 @@ pub async fn probe_local_podman_with_test_storage(
     }
 
     let commands = OwnedStoreProbe {
-        native: SystemPlaceCommands {
-            control_dir: control_dir.to_owned(),
-        },
+        native: SystemPlaceCommands::new(control_dir.to_owned()),
         storage_args,
     };
     probe(&commands, &BaseRoute::Local)
@@ -2236,6 +2430,23 @@ async fn run_within(
     reason: &'static str,
     timeout: Duration,
 ) -> anyhow::Result<Observation<String>> {
+    let observation = prerequisite(commands, route, argv, reason, timeout).await?;
+    let evidence = observation.evidence.clone();
+    let value = observation.validate_answer(true, |output| {
+        String::from_utf8(output.stdout).map_err(|_| anyhow::anyhow!(reason))
+    })?;
+    Ok(Observation { value, evidence })
+}
+
+/// Check the exit before interpreting stdout. Keep the bytes intact so
+/// even a non-UTF-8 greeting in the OS reply gets a useful diagnosis.
+async fn prerequisite(
+    commands: &dyn PlaceCommands,
+    route: &BaseRoute,
+    argv: &[impl AsRef<str>],
+    reason: &'static str,
+    timeout: Duration,
+) -> anyhow::Result<Observation<CommandResult>> {
     let argv = argv
         .iter()
         .map(|v| v.as_ref().to_owned())
@@ -2258,12 +2469,15 @@ async fn run_within(
                 .map(str::to_owned)
                 .unwrap_or_else(|| error.to_string());
             let inline = format!("{reason} — {}", shown_failure(&cause).replace('\n', " "));
-            anyhow::Error::new(command.with_inline(inline).with_message(reason.to_owned()))
+            let public = match error.downcast_ref::<PlaceStartupFailure>() {
+                Some(noise) => format!("{}. {noise}", reason.trim_end_matches('.')),
+                None => reason.to_owned(),
+            };
+            anyhow::Error::new(command.with_inline(inline).with_message(public))
         })?;
-    let evidence = observation.evidence.clone();
     if observation.value.code != Some(0) {
         let inline = command_failure(reason, &observation.value).replace('\n', " ");
-        let command = evidence.unwrap_or_else(|| {
+        let command = observation.evidence.unwrap_or_else(|| {
             CommandFailure::reason("Checking the container host", false, &inline)
         });
         return Err(command
@@ -2271,10 +2485,7 @@ async fn run_within(
             .with_message(reason.to_owned())
             .into());
     }
-    let value = observation.validate_answer(true, |output| {
-        String::from_utf8(output.stdout).map_err(|_| anyhow::anyhow!(reason))
-    })?;
-    Ok(Observation { value, evidence })
+    Ok(observation)
 }
 
 /// Read the machine, uid, account name and setting in the same login.
@@ -2342,31 +2553,91 @@ async fn probe_inner(
     commands: &dyn PlaceCommands,
     route: &BaseRoute,
 ) -> anyhow::Result<ReadyPlace> {
-    let os = run(
+    let os = prerequisite(
         commands,
         route,
         &["uname", "-s"],
         "could not identify the container host's operating system",
+        Duration::from_secs(20),
     )
     .await?;
-    os.validate(|os| {
-        anyhow::ensure!(os.trim() == "Linux", "containers require a Linux host");
-        Ok(())
-    })?;
-    let architecture = run(
+    match classify_uname_os(&os.value.stdout) {
+        UnameOs::Linux => {}
+        UnameOs::Darwin | UnameOs::Other => {
+            return Err(check_failure(
+                "containers require a Linux host".into(),
+                os.evidence,
+            ));
+        }
+        UnameOs::Empty => {
+            return Err(check_failure(
+                "the host did not report its operating system".into(),
+                os.evidence,
+            ));
+        }
+        UnameOs::Unexpected if matches!(route, BaseRoute::Ssh { .. }) => {
+            let noise = StartupBannerError::Unexpected;
+            let mut text = PreNulExcerpt::default();
+            text.append(&os.value.stdout);
+            let command = os.evidence.unwrap_or_else(|| {
+                CommandFailure::reason("Checking the container host", false, "")
+            });
+            // The OS check already succeeded at the process level.
+            // Hosts records that exit status even when the compact
+            // message only needs to explain the unexpected reply.
+            let inline = if os.value.stderr.is_empty() {
+                noise.to_string()
+            } else {
+                command_failure(&noise.to_string(), &os.value)
+            };
+            return Err(startup_check_failure(
+                command,
+                noise,
+                inline,
+                Some(text),
+                None::<fn(&str) -> String>,
+            )
+            .into());
+        }
+        UnameOs::Unexpected => {
+            return Err(check_failure(
+                "the container host returned unexpected text instead of its operating system"
+                    .into(),
+                os.evidence,
+            ));
+        }
+    }
+    let architecture_error = "could not identify the container host's architecture";
+    let architecture = prerequisite(
         commands,
         route,
         &["uname", "-m"],
-        "could not identify the container host's architecture",
+        architecture_error,
+        Duration::from_secs(20),
     )
     .await?;
-    let architecture = architecture.validate(|architecture| {
-        let architecture = architecture.trim().to_string();
-        anyhow::ensure!(
-            matches!(architecture.as_str(), "x86_64" | "aarch64"),
-            "the container host's architecture is unsupported"
-        );
-        Ok(architecture)
+    let architecture = architecture.validate(|output| {
+        // This is another login. Even after a clean uname -s, a late
+        // greeting can run into the architecture or use a different
+        // encoding. Keep both cases on the same SSH diagnostic path.
+        let Ok(architecture) = std::str::from_utf8(&output.stdout) else {
+            return Err(match route {
+                BaseRoute::Ssh { .. } => StartupBannerError::Unexpected.into(),
+                BaseRoute::Local => anyhow::Error::msg(architecture_error),
+            });
+        };
+        let name = architecture.trim();
+        let supported = ["x86_64", "aarch64"];
+        if supported.contains(&name) {
+            return Ok(name.to_owned());
+        }
+        if name.is_empty() {
+            anyhow::bail!("the container host did not report its architecture");
+        }
+        if matches!(route, BaseRoute::Ssh { .. }) && !other_uname_token(name, supported) {
+            return Err(StartupBannerError::Unexpected.into());
+        }
+        anyhow::bail!("the container host's architecture is unsupported")
     })?;
     let path = run(
         commands,
@@ -2487,11 +2758,19 @@ fn identity_prefix(lines: &mut std::str::Lines<'_>) -> Option<PodmanPlaceIdentit
 
 /// Neither stream from a manager read belongs in an error, even if a
 /// wrapper reports a transport failure with the environment in its message.
-/// Keep the local SSH hint and the guard's fixed remedy for a moved host.
+/// Keep the local SSH hint, startup advice and the guard's fixed remedy
+/// for a moved host. A direct read already has private command detail.
+/// The proxy-directory script has only a message that may include
+/// stderr, so recover the fixed advice from the typed error.
 pub(super) fn manager_read_failure(error: anyhow::Error) -> anyhow::Error {
     let reason = if let Some(limit) = error.downcast_ref::<crate::transport::SessionLimitRefusal>()
     {
         limit.to_string()
+    } else if let Some(startup) = error.downcast_ref::<PlaceStartupFailure>() {
+        return cached_failure(
+            startup.noise.to_string(),
+            error.downcast_ref::<CommandFailure>().cloned(),
+        );
     } else if is_place_unverified(&error) {
         error.to_string()
     } else {
@@ -2621,10 +2900,574 @@ fn validate_info(text: &str) -> anyhow::Result<String> {
 #[cfg(test)]
 mod lingering_tests;
 
+/// Stop the shell with both pipes still open. No descendant can keep
+/// either pipe open after the outer deadline drops the owned shell.
+/// Pause the clock only once the production reader has seen the greeting.
+/// The caller resumes it once identify returns. Give capture twice the
+/// budget so the outer deadline always wins.
+#[cfg(test)]
+pub(super) async fn hanging_login(
+    route: &BaseRoute,
+    argv: &[String],
+    timeout: Duration,
+    proof: Option<&str>,
+) -> anyhow::Result<CommandResult> {
+    let commands = SystemPlaceCommands {
+        login: Some(|_, _, _| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.args(["-c", "echo private-greeting; kill -STOP $$"]);
+            shell
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    };
+    let run = commands.run_bounded(route, argv, timeout * 2, proof);
+    tokio::pin!(run);
+    // identify bounds this wait, including the spawn and pipe read.
+    loop {
+        assert!(futures_util::poll!(run.as_mut()).is_pending());
+        if IDENTITY_STARTUP.with(|slot| slot.get().and_then(|state| state.failure(true)))
+            == Some(StartupBannerError::Timeout)
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    tokio::time::pause();
+    run.await
+}
+
+/// Model a startup file that exits before the requested command. The
+/// Forget, address-change and proxy fixtures use the actual capture
+/// failure, since all three rely on recognizing its type.
+#[cfg(test)]
+pub(super) fn interrupted_login() -> impl PlaceCommands {
+    SystemPlaceCommands {
+        login: Some(|_, _, _| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.args(["-c", "echo private-greeting; echo refused >&2; exit 1"]);
+            shell
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    }
+}
+
+/// Like [`interrupted_login`], but the login ends with SSH's own failure
+/// status, as when a startup file ends in a failing `ssh` of its own. Its
+/// error is worded like a refused sign-in to this host, which it isn't.
+#[cfg(test)]
+pub(super) fn login_failing_after_greeting() -> impl PlaceCommands {
+    SystemPlaceCommands {
+        login: Some(|_, _, _| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.args([
+                "-c",
+                "echo private-greeting; echo 'inner: Permission denied (publickey).' >&2; exit 255",
+            ]);
+            shell
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    /// Use the actual SSH command builder, replacing only the local process.
+    /// No test here needs a listening SSH server or a real container.
+    fn ssh_place() -> BaseRoute {
+        BaseRoute::Ssh {
+            destination: "place.example".into(),
+            access: crate::ssh::SshAccessKind::UserConfig,
+            name: crate::access::PlaceName::new("place.example"),
+        }
+    }
+
+    /// Print a greeting without a final newline, then the real login
+    /// shell prefix and a scripted command reply, both on the same pipe.
+    fn reply(process: &crate::access::ProcessCommand, text: &str) -> tokio::process::Command {
+        let prefix = process.marker.as_ref().unwrap().command_prefix();
+        assert!(process.args.last().unwrap().starts_with(&prefix));
+        let mut shell = tokio::process::Command::new("sh");
+        shell.args([
+            "-c",
+            &format!("printf hello; {prefix}printf '%s' \"$1\""),
+            "fixture",
+            text,
+        ]);
+        shell
+    }
+
+    /// Each prerequisite starts its own login. A greeting must neither
+    /// contaminate a parsed field nor displace the proof in a later check.
+    #[farhelm_testtrace::test]
+    async fn greetings_precede_both_the_place_check_and_its_proof() {
+        let commands = SystemPlaceCommands {
+            login: Some(|process, argv, proof| {
+                let text = match argv[0].as_str() {
+                    "uname" if argv[1] == "-s" => "Linux",
+                    "uname" => "x86_64",
+                    "sh" if argv[2] == VERIFY_PLACE_AND_EXEC => {
+                        return reply(process, &format!("{}payload", proof.unwrap()));
+                    }
+                    "sh" if argv[2] == PLACE_IDENTITY_READ => TEST_PLACE_IDENTITY,
+                    // The reading names the machine and account it came from, and counts only when they match.
+                    "sh" if argv[2] == LINGERING_READ => {
+                        return reply(process, &format!("{TEST_PLACE_IDENTITY}dev\nyes\n"));
+                    }
+                    "sh" => "/usr/bin/podman",
+                    "/usr/bin/podman" => {
+                        r#"{"version":{"Version":"4.9.3"},"host":{"security":{"rootless":true},"cgroupVersion":"v2","cgroupManager":"systemd"}}"#
+                    }
+                    "busctl" => r#"{"type":"as","data":["no_proxy=internal"]}"#,
+                    "systemd-run" | "systemctl" => "",
+                    _ => panic!("unexpected prerequisite {argv:?}"),
+                };
+                reply(process, text)
+            }),
+            ..SystemPlaceCommands::new(PathBuf::new())
+        };
+        let route = ssh_place();
+        let ready = probe_inner(&commands, &route).await.unwrap();
+        assert_eq!(ready.proxy["no_proxy"], "internal");
+        assert_eq!(ready.lingering, Lingering::On);
+        let output = PodmanPlaces::with_commands(Arc::new(commands))
+            .observe(
+                &route,
+                &["true".into()],
+                Some(&ready.identity.unwrap()),
+                Duration::from_secs(5),
+                Check::Exists,
+            )
+            .await
+            .unwrap();
+        assert_eq!(output.value.stdout, b"payload");
+        assert!(!output.evidence.unwrap().detail().contains("hello"));
+    }
+
+    /// An early exit 1 can look like confirmed absence. Overflow has
+    /// the same risk if the shell exits just as capture kills it. Neither
+    /// can be a command result, including over the setup connection or
+    /// with private input.
+    #[farhelm_testtrace::test]
+    async fn an_unmatched_greeting_never_answers_a_place_command() {
+        let route = ssh_place();
+        let argv = ["true".to_owned()];
+        let timeout = Duration::from_secs(10);
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        for noise in [StartupBannerError::Ended, StartupBannerError::Overflow] {
+            let commands = Arc::new(SystemPlaceCommands {
+                login: Some(if noise == StartupBannerError::Ended {
+                    |_, _, _| {
+                        let mut shell = tokio::process::Command::new("sh");
+                        shell.args([
+                            "-c",
+                            "printf 'private-greeting\\007'; echo password >&2; exit 1",
+                        ]);
+                        shell
+                    }
+                } else {
+                    |_, _, _| {
+                        let mut shell = tokio::process::Command::new("sh");
+                        shell.args(["-c", "printf 'private-greeting\\007'; i=0; while [ \"$i\" -lt 1024 ]; do printf '%080d' 0; i=$((i+1)); done"]);
+                        shell
+                    }
+                }),
+                ..SystemPlaceCommands::new(PathBuf::new())
+            });
+            let places = PodmanPlaces::with_commands(commands.clone());
+            let error = places
+                .observe(&route, &argv, Some(&identity), timeout, Check::Exists)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(format!("{error:#}"), noise.to_string());
+            assert!(!format!("{error:#?}").contains("private-greeting"));
+            let command = error.downcast_ref::<CommandFailure>().unwrap();
+            for text in [command.inline().unwrap(), command.detail()] {
+                assert!(
+                    text.contains("private-greeting") && !text.contains('\x07'),
+                    "{text}"
+                );
+                assert_eq!(
+                    text.contains("[truncated]"),
+                    noise == StartupBannerError::Overflow,
+                    "{text}"
+                );
+            }
+            for (result, expected) in [
+                (
+                    commands.run_bounded(&route, &argv, timeout, None).await,
+                    "password",
+                ),
+                (
+                    commands
+                        .run_on_setup_connection(&route, &argv, timeout, None)
+                        .await,
+                    "password",
+                ),
+                (
+                    commands
+                        .run_with_input(&route, &argv, b"input", timeout, &|s| {
+                            s.replace("password", "masked")
+                        })
+                        .await,
+                    "masked",
+                ),
+            ] {
+                let error = result.unwrap_err();
+                assert!(error.is::<PlaceStartupFailure>());
+                let reason = format!("{error:#}");
+                assert!(reason.contains(&noise.to_string()), "{reason}");
+                assert!(!reason.contains("private-greeting"));
+                if noise == StartupBannerError::Ended {
+                    assert!(reason.contains("exit status 1"), "{reason}");
+                    assert!(reason.contains(expected), "{reason}");
+                    assert_eq!(reason.contains("password"), expected == "password");
+                }
+            }
+        }
+    }
+
+    /// A wrapper can echo a digest across the display boundary. A cut
+    /// before the scrub would reveal the digest's first bytes.
+    #[farhelm_testtrace::test]
+    async fn a_greeting_is_scrubbed_before_it_is_cut() {
+        let commands = SystemPlaceCommands {
+            login: Some(|_, argv, proof| {
+                let mut shell = tokio::process::Command::new("sh");
+                shell.args([
+                    "-c",
+                    "printf '%s%s%090d%s%0128d' \"$1\" \"$2\" 0 \"$3\" 0",
+                    "fixture",
+                    &argv[4],
+                    &argv[5],
+                    proof.unwrap().trim(),
+                ]);
+                shell
+            }),
+            ..SystemPlaceCommands::new(PathBuf::new())
+        };
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        let (argv, proof) = verified_argv(&["true".into()], &identity);
+        let error = commands
+            .observe(
+                &ssh_place(),
+                &argv,
+                Duration::from_secs(5),
+                Check::Inspect,
+                Some(&proof),
+            )
+            .await
+            .err()
+            .unwrap();
+        let command = error.downcast_ref::<CommandFailure>().unwrap();
+        let expected = format!("<redacted><redacted>{:090}<redacted>", 0);
+        for text in [command.inline().unwrap(), command.detail()] {
+            assert!(
+                text.contains(&expected) && text.contains("[truncated]"),
+                "{text}"
+            );
+            for secret in [&argv[4][..16], &argv[5], &proof[..16]] {
+                assert!(!text.contains(secret), "{text}");
+            }
+        }
+    }
+
+    /// SSH's own connection failure or a refused channel on the shared
+    /// master wins. Hosts and Copy still need the unexpected stdout,
+    /// with the proof scrubbed, except on a private environment read.
+    #[farhelm_testtrace::test]
+    async fn ssh_failures_take_precedence_over_an_unmatched_greeting() {
+        let commands = SystemPlaceCommands {
+            login: Some(|_, argv, proof| {
+                // The last argument selects the SSH error even under
+                // the guard. Echo its proof on the wrong side of the
+                // missing marker, where it can't authenticate a reply.
+                let mut shell = tokio::process::Command::new("sh");
+                shell.args([
+                    "-c",
+                    "printf 'private-greeting%s\\007%0130d' \"$2\" 0; echo \"$1\" >&2; exit 255",
+                    "fixture",
+                    if reads_manager_environment(argv) {
+                        "private-stderr"
+                    } else {
+                        argv.last().unwrap()
+                    },
+                    proof.unwrap_or_default().trim(),
+                ]);
+                shell
+            }),
+            ..SystemPlaceCommands::new(PathBuf::new())
+        };
+        let route = ssh_place();
+        let timeout = Duration::from_secs(5);
+        let output = commands
+            .run_bounded(&route, &["unreachable".into()], timeout, None)
+            .await
+            .unwrap();
+        assert_eq!(output.code, Some(255));
+        assert_eq!(output.stderr.trim(), "unreachable");
+        assert!(output.stdout.is_empty());
+        let error = commands
+            .run_bounded(
+                &route,
+                &["Session open refused by peer".into()],
+                timeout,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is::<crate::transport::SessionLimitRefusal>());
+
+        let places = PodmanPlaces::with_commands(Arc::new(commands));
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        for (stderr, diagnosis) in [
+            ("unreachable", "unreachable"),
+            ("Session open refused by peer", "SSH session limit"),
+        ] {
+            let error = places
+                .observe(
+                    &route,
+                    &[stderr.into()],
+                    Some(&identity),
+                    timeout,
+                    Check::Exists,
+                )
+                .await
+                .err()
+                .unwrap();
+            let public = format!("{error:#}");
+            assert!(public.contains(diagnosis), "{public}");
+            assert!(!public.contains("private-greeting"));
+            assert!(!public.contains("shell startup"));
+            let command = error.downcast_ref::<CommandFailure>().unwrap();
+            assert!(command.inline().is_none());
+            let detail = command.detail();
+            assert!(detail.contains("private-greeting<redacted>"), "{detail}");
+            assert!(!detail.contains('\x07'));
+            assert!(detail.contains("stdout [truncated]"), "{detail}");
+        }
+
+        let error = read_proxy(places.commands.as_ref(), &route, None)
+            .await
+            .unwrap_err();
+        let command = error.downcast_ref::<CommandFailure>().unwrap();
+        assert!(!command.detail().contains("private-greeting"));
+        assert!(!command.detail().contains("private-stderr"));
+    }
+
+    /// A late writer can still pollute uname after the marker. Its text
+    /// belongs only in the desktop diagnosis. An empty reply and a
+    /// genuine non-Linux kernel have different remedies. Keep a
+    /// kernel's actual name in Hosts alone (R-H3RQE).
+    #[farhelm_testtrace::test]
+    async fn a_noisy_or_missing_os_reply_is_not_a_non_linux_host() {
+        let cases: [(TestLogin, String, Option<&str>); 4] = [
+            (
+                |process, _, _| reply(process, "late-greeting\nLinux\n"),
+                StartupBannerError::Unexpected.to_string(),
+                None,
+            ),
+            (
+                |process, _, _| reply(process, ""),
+                "the host did not report its operating system".into(),
+                None,
+            ),
+            (
+                |process, _, _| reply(process, "Darwin"),
+                "containers require a Linux host".into(),
+                Some("Darwin"),
+            ),
+            (
+                |process, _, _| reply(process, "FreeBSD"),
+                "containers require a Linux host".into(),
+                Some("FreeBSD"),
+            ),
+        ];
+        for (login, expected, unsupported) in cases {
+            let commands = SystemPlaceCommands {
+                login: Some(login),
+                ..SystemPlaceCommands::new(PathBuf::new())
+            };
+            let error = probe_inner(&commands, &ssh_place()).await.err().unwrap();
+            assert_eq!(format!("{error:#}"), expected);
+            let command = error.downcast_ref::<CommandFailure>().unwrap();
+            assert!(!command.detail().contains("hello"));
+            if let Some(name) = unsupported {
+                assert!(command.detail().contains(name), "{}", command.detail());
+                assert!(command.inline().is_none());
+            }
+            if expected == StartupBannerError::Unexpected.to_string() {
+                assert_eq!(
+                    command.inline().unwrap(),
+                    format!("{expected} Host output: \"late-greeting\\nLinux\\n\"")
+                );
+                assert!(command.detail().contains("late-greeting"));
+                assert!(command.detail().contains("Exit status: 0"));
+            }
+        }
+
+        // A local check has no SSH startup file to fix.
+        let local = FakeCommands {
+            replies: Mutex::new(VecDeque::from([(
+                "uname".into(),
+                Ok("late-greeting\nLinux\n".into()),
+            )])),
+            seen: Mutex::default(),
+        };
+        let error = probe_inner(&local, &BaseRoute::Local).await.err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "the container host returned unexpected text instead of its operating system"
+        );
+    }
+
+    /// A leading NUL hides the entire reply. The compact message
+    /// must stand on its own while Hosts marks the omitted output.
+    #[farhelm_testtrace::test]
+    async fn a_leading_nul_marks_only_the_command_detail_as_truncated() {
+        let commands = SystemPlaceCommands {
+            login: Some(|process, _, _| {
+                let prefix = process.marker.as_ref().unwrap().command_prefix();
+                let mut shell = tokio::process::Command::new("sh");
+                shell.args(["-c", &format!("{prefix}printf '\\000hidden'")]);
+                shell
+            }),
+            ..SystemPlaceCommands::new(PathBuf::new())
+        };
+        let error = probe_inner(&commands, &ssh_place()).await.err().unwrap();
+        let command = error.downcast_ref::<CommandFailure>().unwrap();
+        assert_eq!(
+            command.inline().unwrap(),
+            StartupBannerError::Unexpected.to_string()
+        );
+        assert!(command.detail().contains("stdout [truncated]"));
+        assert!(command.detail().contains("Exit status: 0"));
+        assert!(!command.detail().contains("hidden"));
+    }
+
+    /// A clean OS reply says nothing about the next login. A second
+    /// greeting belongs only in Hosts' command detail and must not
+    /// make a supported CPU look unsupported. A genuine unknown CPU
+    /// keeps its own error. Silence gets no startup advice.
+    #[farhelm_testtrace::test]
+    async fn a_noisy_architecture_reply_is_not_an_unsupported_cpu() {
+        // Only the second login carries the simulated fault.
+        fn architecture(
+            process: &crate::access::ProcessCommand,
+            argv: &[String],
+            text: &str,
+        ) -> tokio::process::Command {
+            reply(process, if argv[1] == "-s" { "Linux" } else { text })
+        }
+        let cases: [(TestLogin, String); 5] = [
+            (
+                |process, argv, _| architecture(process, argv, "late-greeting\nx86_64\n"),
+                StartupBannerError::Unexpected.to_string(),
+            ),
+            (
+                |process, argv, _| {
+                    if argv[1] == "-s" {
+                        return reply(process, "Linux");
+                    }
+                    // Emit a Latin-1 greeting after the real marker.
+                    // Decoding the whole reply as UTF-8 would lose the advice.
+                    let prefix = process.marker.as_ref().unwrap().command_prefix();
+                    let mut shell = tokio::process::Command::new("sh");
+                    shell.args([
+                        "-c",
+                        &format!("{prefix}printf 'late-greeting caf\\351\\nx86_64\\n'"),
+                    ]);
+                    shell
+                },
+                StartupBannerError::Unexpected.to_string(),
+            ),
+            (
+                |process, argv, _| architecture(process, argv, "late-greetingaarch64\n"),
+                StartupBannerError::Unexpected.to_string(),
+            ),
+            (
+                |process, argv, _| architecture(process, argv, ""),
+                "the container host did not report its architecture".into(),
+            ),
+            (
+                |process, argv, _| architecture(process, argv, "ppc64le\n"),
+                "the container host's architecture is unsupported".into(),
+            ),
+        ];
+        for (login, expected) in cases {
+            let commands = SystemPlaceCommands {
+                login: Some(login),
+                ..SystemPlaceCommands::new(PathBuf::new())
+            };
+            let error = probe_inner(&commands, &ssh_place()).await.err().unwrap();
+            assert_eq!(format!("{error:#}"), expected);
+            let command = error.downcast_ref::<CommandFailure>().unwrap();
+            assert_eq!(
+                command.detail().contains("late-greeting"),
+                expected == StartupBannerError::Unexpected.to_string()
+            );
+            assert!(command.inline().is_none());
+        }
+    }
+
+    /// Launch admission consumes the same cached check as the launcher.
+    /// The check's reason and remedy must survive even when its excerpt
+    /// cannot go to the agent that asked for the launch.
+    #[farhelm_testtrace::test]
+    async fn a_refused_launch_keeps_the_remedy_and_only_the_desktop_gets_the_greeting() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        let host = store
+            .add_ssh_host("place.example", None, None)
+            .await
+            .unwrap();
+        let places = PodmanPlaces::with_commands(Arc::new(interrupted_login()));
+        let refusal = places.fresh(&store, host).await.err().unwrap();
+        let public = format!(
+            "could not identify the container host's operating system. {}",
+            StartupBannerError::Ended
+        );
+        assert_eq!(format!("{refusal:#}"), public);
+        let row = current_row(&store, host).await.unwrap();
+        assert_eq!(
+            places
+                .view_for(&row, ProbeAudience::Admission)
+                .unwrap()
+                .reason
+                .unwrap(),
+            public
+        );
+        let inline = places.view(&row).unwrap().reason.unwrap();
+        assert!(
+            inline.contains("refused. Host output: \"private-greeting\\n\""),
+            "{inline}"
+        );
+    }
+
+    /// The fallback manager read may carry credentials on either pipe,
+    /// even when creation wraps the command in a place verification.
+    #[farhelm_testtrace::test]
+    async fn even_a_noisy_manager_read_keeps_both_streams_private() {
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        for expected in [None, Some(&identity)] {
+            let error = read_proxy(&interrupted_login(), &ssh_place(), expected)
+                .await
+                .unwrap_err();
+            let message = StartupBannerError::Ended.to_string();
+            assert_eq!(format!("{error:#}"), message);
+            if expected.is_none() {
+                let command = error.downcast_ref::<CommandFailure>().unwrap();
+                assert_eq!(command.inline(), Some(message.as_str()));
+                assert!(!command.detail().contains("private-greeting"));
+                assert!(!command.detail().contains("refused"));
+            }
+        }
+    }
 
     /// The command that failed can be unrelated to Podman. Preserve its
     /// transport error and the more specific hint for SSH session limits.
@@ -2677,9 +3520,7 @@ mod tests {
     /// Only the inline version folds lines. Both must reveal controls.
     #[farhelm_testtrace::test]
     async fn failed_probe_and_place_command_quote_only_status_and_stderr() {
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         let argv = [
             "sh".to_owned(),
             "-c".into(),
@@ -2711,9 +3552,7 @@ mod tests {
             access,
             name: crate::access::PlaceName::new("containers.example"),
         };
-        let commands = |control_dir: String| SystemPlaceCommands {
-            control_dir: control_dir.into(),
-        };
+        let commands = |control_dir: String| SystemPlaceCommands::new(control_dir.into());
         let long = commands(format!("/{}", "d".repeat(120)));
         let reason = long
             .setup_sign_in_unavailable(&ssh(crate::ssh::SshAccessKind::UserConfig))
@@ -2735,9 +3574,7 @@ mod tests {
     /// status without copying the private invocation into the build error.
     #[farhelm_testtrace::test]
     async fn failed_lookup_spawn_keeps_the_local_cause_without_argv() {
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         // A NUL in argv reliably prevents spawn without changing PATH
         // or process limits. Use the local runtime's own error wording.
         let argv = ["private-argument\0".to_owned()];
@@ -2779,9 +3616,7 @@ mod tests {
     /// contain a machine ID and must never become diagnostic text.
     #[farhelm_testtrace::test]
     async fn failed_capture_only_reports_the_stderr_prefix() {
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         for fd in [1, 2] {
             // Start the second marker at byte 129 of one overflowing
             // line. Split both in argv so only a stream excerpt can
@@ -2820,8 +3655,9 @@ mod tests {
     /// treating the plain command as a guarded one made a loud login panic the
     /// request instead of giving an answer.
     ///
-    /// Specified: with no identity, output over the capture limit comes back as
-    /// a host that gave no answer, and the reason names the limit.
+    /// With no identity, stderr over the capture limit comes back as a
+    /// host that gave no answer, and the reason names the limit. Only
+    /// stdout goes through the startup marker scan.
     #[farhelm_testtrace::test]
     async fn a_loud_login_without_a_recorded_machine_is_no_answer() {
         /// The production runner, around a command as loud as such a login.
@@ -2848,9 +3684,8 @@ mod tests {
                 self.0.run_bounded(route, &loud, timeout, proof).await
             }
         }
-        let places = PodmanPlaces::with_commands(Arc::new(Loud(SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        })));
+        let places =
+            PodmanPlaces::with_commands(Arc::new(Loud(SystemPlaceCommands::new(PathBuf::new()))));
         let answer = places
             .identify(
                 &BaseRoute::Local,
@@ -3053,9 +3888,7 @@ mod tests {
     /// and exit code if omitting the configuration also lost the diagnosis.
     #[farhelm_testtrace::test]
     async fn probe_detail_explains_a_successful_but_unusable_info_reply() {
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         let argv = ["podman".into(), "info".into(), "--format=json".into()];
         let process = commands
             .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
@@ -3086,9 +3919,7 @@ mod tests {
     /// absent from argv so showing the command alone cannot pass the test.
     #[farhelm_testtrace::test]
     async fn successful_probe_with_unexpected_text_keeps_the_error_private() {
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         let result = run(
             &commands,
             &BaseRoute::Local,
@@ -3134,9 +3965,7 @@ mod tests {
     async fn inspection_and_manager_data_stay_out_of_command_details() {
         let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
         let (argv, proof) = verified_argv(&["podman".into(), "inspect".into()], &identity);
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         let process = commands
             .process(&BaseRoute::Local, SharedConnection::Supervisor, &argv)
             .await
@@ -3778,9 +4607,7 @@ mod tests {
             assert!(futures_util::poll!(attempt.as_mut()).is_pending());
         }
         assert_eq!(slot.as_ref(), Some(&child));
-        let commands = SystemPlaceCommands {
-            control_dir: PathBuf::new(),
-        };
+        let commands = SystemPlaceCommands::new(PathBuf::new());
         let completed = tokio::sync::Notify::new();
         // A real captured child must clear the slot even if the provider
         // then stalls before returning its answer.
@@ -4103,9 +4930,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let mut commands = ShellFixture {
-            system: SystemPlaceCommands {
-                control_dir: directory.path().into(),
-            },
+            system: SystemPlaceCommands::new(directory.path().into()),
             before_guard: "cat() { echo FE001122AABBCCDDEEFF001122AABBCC; }; id() { echo 1000; }",
         };
         let command = [

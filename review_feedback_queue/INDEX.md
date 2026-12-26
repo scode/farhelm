@@ -1813,10 +1813,6 @@ consequences.
   container host cannot be reached, a launch or Rebuild fails with 'could not identify the container host's operating
   system' and leaves out the connection error that explains it.
 
-- [`shell-greeting-reported-as-not-linux.md`](shell-greeting-reported-as-not-linux.md) — If a machine's shell startup
-  file prints text, the container check says 'containers require a Linux host', though it is a Linux host and Farhelm
-  may already be connected to it.
-
 - [`uninstalled-podman-blocks-recipe-delete.md`](uninstalled-podman-blocks-recipe-delete.md) — If the user has
   uninstalled Podman on a machine, deleting a recipe fails with 'could not find Podman on this host', removing the host
   is refused too, and nothing says to reinstall it.

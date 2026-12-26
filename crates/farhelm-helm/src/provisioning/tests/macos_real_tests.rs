@@ -963,9 +963,8 @@ async fn mac_reboot_shell(
         budget,
         "the reboot observation",
         markers.stdout.as_ref(),
-    )
-    .await;
-    result.ok().filter(|_| startup.matched())
+    );
+    result.await.ok().filter(|_| startup.matched())
 }
 
 /// Read process names and argv, never runner files, and wait while a native or

@@ -320,17 +320,18 @@ pub(crate) fn classify_uname_os(bytes: &[u8]) -> UnameOs {
         b"Darwin" | b"Darwin\n" => UnameOs::Darwin,
         b"" => UnameOs::Empty,
         _ => match std::str::from_utf8(bytes.strip_suffix(b"\n").unwrap_or(bytes)) {
-            Ok(token)
-                if !token.is_empty()
-                    && !token.contains("Linux")
-                    && !token.contains("Darwin")
-                    && !token.chars().any(|c| c.is_control() || c.is_whitespace()) =>
-            {
-                UnameOs::Other
-            }
+            Ok(token) if other_uname_token(token, ["Linux", "Darwin"]) => UnameOs::Other,
             _ => UnameOs::Unexpected,
         },
     }
+}
+
+/// An unknown OS or architecture must be one unambiguous name. Even a
+/// single token can be a greeting joined to the expected answer.
+pub(crate) fn other_uname_token(token: &str, supported: [&str; 2]) -> bool {
+    !token.is_empty()
+        && !supported.iter().any(|name| token.contains(*name))
+        && !token.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 #[cfg(test)]

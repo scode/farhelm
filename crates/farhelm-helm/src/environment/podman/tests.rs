@@ -135,6 +135,22 @@ impl PlaceCommands for Commands {
         })
         .await
     }
+
+    /// Only the proxy-directory test sends a private script. Fail the
+    /// login before the script runs, after a successful host check.
+    async fn run_with_input(
+        &self,
+        route: &BaseRoute,
+        argv: &[String],
+        input: &[u8],
+        timeout: Duration,
+        mask_error: &(dyn for<'a> Fn(&'a str) -> String + Sync),
+    ) -> anyhow::Result<CommandResult> {
+        assert!(input.ends_with(b"systemctl --user show-environment"));
+        crate::environment::podman_probe::interrupted_login()
+            .run_with_input(route, argv, input, timeout, mask_error)
+            .await
+    }
 }
 
 impl Commands {
@@ -372,6 +388,29 @@ async fn fixture_on(store: HelmStore, place: HostId) -> (Podman, Arc<Commands>) 
         Arc::new(NoInstaller),
     );
     (provider, commands)
+}
+
+/// A late startup failure can prevent the script that reads the
+/// manager environment inside a container. Keep the advice through
+/// script error handling, but discard both streams (R-Q0BDK).
+#[farhelm_testtrace::test]
+async fn a_noisy_proxy_directory_read_keeps_only_the_startup_advice() {
+    let (_directory, provider, _, host) = fixture().await;
+    let user = ContainerUser {
+        name: "ubuntu".into(),
+        uid: 1000,
+        home: "/home/ubuntu".into(),
+    };
+    let error = provider
+        .proxy_directory(PlaceTarget::claimed(host, &original_endpoint()), ID, &user)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        crate::ssh::startup_banner::StartupBannerError::Ended.to_string()
+    );
+    assert!(!format!("{error:#?}").contains("private-greeting"));
+    assert!(!format!("{error:#?}").contains("refused"));
 }
 
 /// The reconnect log and an agent's launch refusal share the same

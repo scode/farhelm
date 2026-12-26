@@ -8,6 +8,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `host-setup-update-and-uninstall-follow-ups` plan. A fresh check alone could claim a replacement machine and turn
   lingering on there when the address behind an unused entry changed.
 
+- 2026-12-26 (R-Q0BDK): the maintainer approved showing a short excerpt of shell startup output when it prevents a
+  container host check, so the user can identify what printed it. Only the app gets that excerpt. Both streams from
+  user-manager environment reads stay private. Source: plan `ignore-remote-shell-startup-banners`.
 - 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
   until the container host's own Farhelm was connected, although the start never went through it. No reason for that
   wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome
