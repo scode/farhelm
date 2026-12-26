@@ -444,6 +444,9 @@ test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so
 Plain Stop requires a current host entry. A pending or failed lookup, a missing host or a session-owned host with no
 environment metadata cannot establish that plain Stop is safe. Disable the single-session control and explain why.
 Recheck before sending, including after a question, without converting a plain Stop click into consent to suspend.
+Check the host captured with the question, so a confirmed Stop is still sent when a filter has hidden the session's row
+meanwhile. If that check refuses the Stop, a question asked from the session's row and centered in the window stays up
+with the reason. Any other question closes and leaves the reason on the session.
 
 Bulk Stop excludes these rows (R-RY01J). Recheck each queued target by its captured host id at dispatch, even if a
 filter has hidden the session since acceptance (R-7VQSH).
@@ -451,6 +454,8 @@ filter has hidden the session since acceptance (R-7VQSH).
 enforced_by: test:environment_tests.rs::plain_stop_waits_for_the_host_registry,
 test:environment_tests.rs::a_failed_host_lookup_blocks_stop_but_recovery_still_checks_activity,
 test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation,
+test:environment_tests.rs::a_centered_stop_is_sent_after_a_filter_hid_its_row,
+test:environment_tests.rs::a_centered_stop_that_cannot_be_sent_stays_up_and_says_why,
 test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 
 ### R-VFSWX: A failed Suspend can itself be a timeout

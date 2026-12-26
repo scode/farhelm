@@ -138,14 +138,18 @@ fn restart_with_hover_explains_its_sources_other_operation(cx: &mut TestAppConte
     let (mut helm, cx) = ready_to_restart(cx);
     cx.update(|_, cx| {
         crate::session_list::stop::send(
-            "a",
-            farhelm_proto::SessionStopRequest {
-                refuse_if_tabs_open: false,
-                refuse_if_agent_running: false,
-                failed_run: None,
+            &crate::session_list::stop::Frozen {
+                key: "a".to_owned(),
+                host: 9,
+                guard: farhelm_proto::SessionStopRequest {
+                    refuse_if_tabs_open: false,
+                    refuse_if_agent_running: false,
+                    failed_run: None,
+                },
             },
             cx,
-        );
+        )
+        .expect("the Stop was sent");
     });
     settle(cx);
     hover_while_held(

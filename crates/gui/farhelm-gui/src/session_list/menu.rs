@@ -663,6 +663,38 @@ impl SessionList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let centered = on_confirm.clone();
+        self.ask_about_row_or(
+            key,
+            question,
+            mark,
+            on_confirm,
+            |question, subject, window, cx| {
+                prompt::ask(question, subject, mark, centered, window, cx)
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Ask as [`Self::ask_about_row`] does, except that `centered` asks the centered question. The two places differ in
+    /// how long the question can live: beside the row it closes with the row, while the centered one stays when a
+    /// filter hides the row. So its asker may need it to stay up and show a refusal ([`prompt::ask_fallible`], which
+    /// has no anchored form).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ask_about_row's, and how the centered question is asked"
+    )]
+    pub(super) fn ask_about_row_or<T: Clone + 'static>(
+        &mut self,
+        key: &str,
+        question: impl Fn() -> Question<T>,
+        mark: &Mark,
+        on_confirm: impl FnOnce(T, &mut Window, &mut App) + 'static,
+        centered: impl FnOnce(Question<T>, Option<Subject>, &mut Window, &mut App) -> Option<LayerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let anchor = if self.row_in_view(key) {
             self.current.current(cx).rows.borrow().anchor(key)
         } else {
@@ -674,21 +706,12 @@ impl SessionList {
                 anchor,
                 Subject::session(key, cx),
                 mark,
-                on_confirm.clone(),
-                window,
-                cx,
-            )
-        });
-        let asked = asked.or_else(|| {
-            prompt::ask(
-                question(),
-                Subject::session(key, cx),
-                mark,
                 on_confirm,
                 window,
                 cx,
             )
         });
+        let asked = asked.or_else(|| centered(question(), Subject::session(key, cx), window, cx));
         let Some(layer) = asked else {
             return false;
         };
