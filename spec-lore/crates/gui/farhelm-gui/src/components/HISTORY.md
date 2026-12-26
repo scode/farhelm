@@ -102,3 +102,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   The role never did that. Each failure line now has a live setting of its own, and the strip keeps the role because it
   holds a status. Source: the triage outcome `danger-banner-and-alerts-not-announced.md` and the
   `screen-readers-hear-changes` plan.
+- 2026-12-26 (R-3K9DF): the `template-validation-and-stacking` plan made saving a template trim the model ID even when
+  nobody edited it. That narrows the byte-for-byte guarantee for an untouched field. The editor still trims the raw ID
+  after reading back any escaped characters.

@@ -600,12 +600,12 @@ reason = "34 rule summaries come to 5.6 KB, over the 5.0 KB summary cap for a pr
 [[allowance]]
 file = "CONTRACT/templates.md"
 kind = "size"
-reason = "44 rules, one per reviewable promise; 26.2 KB, over the 25.0 KB budget once R-FFS9P named every editor text field and the custom model and effort save refusals (2026-12-13); not folded to fit"
+reason = "46 rules, one per reviewable promise. At 38.9 KB the part exceeds the 25.0 KB budget it crossed when R-FFS9P named every editor text field and the custom model and effort save refusals (2026-12-13). The promises stay separate for review."
 
 [[allowance]]
 file = "CONTRACT/templates.md"
 kind = "summary"
-reason = "44 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "46 rule summaries come to 7.6 KB, over the 5.0 KB summary cap for a product part. Left for summary maintenance."
 
 [[allowance]]
 file = "CONTRACT/terminal-links.md"

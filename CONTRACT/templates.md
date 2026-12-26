@@ -73,11 +73,11 @@ template commands are in the agent CLI parts.
   duplicate retain the kind.
 - R-867CZ: The editor's "switches launcher to" is agent, command or don't switch; don't switch offers only host,
   destination and session name.
-- R-2AMC4: In the editor, choices follow the agent type when set; other fields need no agent type; the model takes free
-  text.
+- R-2AMC4: In the editor, choices follow the agent type when set. Other fields need no agent type. The model takes any
+  ID without whitespace, except a current catalog model only other agents offer (custom agents follow R-HBESS).
 - R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset; invisible formatting in
   editor text fields renders escaped, read-only in a value the user has not edited and editable in one they have, while
-  keeping its raw value across saves (R-MHSFN, repository and custom-agent exceptions in detail).
+  keeping its raw value across saves unless a save check trims or refuses it (exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
@@ -91,12 +91,16 @@ template commands are in the agent CLI parts.
   `\` replaced by `-`.
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
   if the name was taken; closing ends the undo.
-- R-NNAQK: A stored template that fails the shared save check, so that Undo could not restore it, shows "Delete
+- R-NNAQK: A stored template that fails the store's shape check, so that Undo could not restore it, shows "Delete
   permanently" with no undo; the label the user saw decides whether undo is offered. Delete removes the named template
   at whatever revision is currently stored.
 
 **What a template save accepts**
 
+- R-V8RAK: Saving a template in the app trims its model ID and refuses settings its agent type does not offer, a current
+  catalog model only other agents offer (cases in detail), a blank model ID or one with whitespace, and any folder other
+  than an absolute path, `~` or a path under `~/`. Templates already stored with such values stay usable for export,
+  import, repair and Delete with Undo.
 - R-MHSFN: Template session names, launch commands and resume commands cannot contain control or invisible formatting
   characters (variation selectors are allowed; detail); saving one is refused from GUI, CLI or agent.
 - R-GAE06: A template saved before the character rule still launches, but saving any change to it is refused until those
@@ -384,10 +388,12 @@ test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::the_switch_and_agent_
 
 ### R-2AMC4: Editor choices and the agent type
 
-Choices are model, effort, permissions and similar.
+Choices are model, effort, permissions and similar. IDs the catalog does not know, and older ones it no longer lists as
+current (R-XB084), are allowed.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_unknown_model_ids_fit,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::model_ownership_needs_a_catalog_and_an_agent,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::the_switch_and_agent_decide_what_is_offered
 
 ### R-FFS9P: The editor's initial prompt and escaped text fields
@@ -399,20 +405,23 @@ every template editor text field (template name, session name, command, resume c
 repository, custom permission flags, and initial prompt), invisible formatting in a value the user has not edited there
 is shown escaped and read-only, retaining its raw value through unrelated saves (subject to R-MHSFN's save refusals for
 session names and commands, to the repository grammar of R-V4HG8, which has no such characters, so saving refuses them
-in a repository, and to a custom agent's model grammar below); removing and adding a field—or choosing Replace name for
-the template name—replaces it with a fresh value. A field the user has typed or pasted into stays editable: invisible
-formatting is spelled out as soon as it arrives, an edit reads spellings back as R-YQCPT says, and a save stores the raw
-text, subject to the same refusals. That lasts until something other than typing, such as a picked model suggestion,
-replaces the value; in a template opened again or duplicated, every value counts as one the user has not edited. The
-characters R-07RYQ spells out beyond control and format characters, such as variation selectors, are shown the same way,
-but R-MHSFN doesn't refuse them. Custom permission flags belong to the Approvals field, so removing and adding Approvals
-replaces them. A custom agent's model and effort are each one word of lowercase letters, digits, hyphens and
-underscores, so saving refuses such characters there: the model box still shows them escaped, while the effort box does
-not escape them.
+in a repository, to the model check, which trims outer whitespace and refuses it inside, to the folder check, which
+refuses a path that starts with a hidden character, and to a custom agent's model grammar below). Removing and adding a
+field—or choosing Replace name for the template name—replaces it with a fresh value. A field the user has typed or
+pasted into stays editable: invisible formatting is spelled out as soon as it arrives, an edit reads spellings back as
+R-YQCPT says, and a save stores the raw text, subject to the same checks. That lasts until something other than typing,
+such as a picked model suggestion, replaces the value; in a template opened again or duplicated, every value counts as
+one the user has not edited. The characters R-07RYQ spells out beyond control and format characters, such as variation
+selectors, are shown the same way, but R-MHSFN doesn't refuse them. Custom permission flags belong to the Approvals
+field, so removing and adding Approvals replaces them. A custom agent's model and effort are each one word of lowercase
+letters, digits, hyphens and underscores, so saving refuses such characters there: the model box still shows them
+escaped, while the effort box does not escape them.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_escaped_field_keeps_its_raw_value_until_replaced,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_repository_shows_its_hidden_characters,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::model_and_folder_refusals_keep_hidden_text_out_of_the_message,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::saving_trims_the_model_in_the_write_and_the_editor,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::escaped_custom_words_keep_their_raw_value_until_replaced,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::custom_words_with_hidden_characters_make_approvals_read_only,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::single_line_fields_share_the_read_only_boundary,
@@ -428,7 +437,8 @@ review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_field_that_no_longer_fits_stays_and_refuses_saving,
-test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_unknown_model_ids_fit,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::model_ownership_needs_a_catalog_and_an_agent,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_new_environment_needs_a_recipe_and_its_own_home
 
 ### R-1RSBF: Explicit saving
@@ -453,10 +463,13 @@ to a control outside the editor; a press that focused no control, as a macOS cli
 press began).
 
 Exceptions: an inferred launch-kind switch or a removed legacy workspace-trust field enables Save but never makes
-leaving ask.
+leaving ask. Outer spaces in a stored model ID, which Save trims, also enable Save, but leaving asks about them only
+once the user has changed the model.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::untouched_legacy_template_closes_without_asking,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::outer_model_spaces_only_ask_about_real_edits,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_kindless_template_ignores_a_space_typed_after_the_model,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::an_edit_back_to_the_stored_template_leaves_without_asking,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::keep_editing_returns_focus_inside_the_editor_where_it_was
 
@@ -482,15 +495,44 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_refuses_a_taken_n
 
 ### R-NNAQK: Delete permanently
 
-For a stored template that fails the shared save check (R-95N90; the editor's own further refusals do not count), the
+For a stored template that fails the store's shape check (R-95N90, the editor's further checks do not count), the
 control says "Delete permanently" before deletion and no undo is offered. A click on "Delete permanently" never offers
 undo, and a click on plain "Delete" always does, even if the stored copy changed in between: a press never carries out a
 kind whose label the user did not see. Delete removes the named template at whatever revision is currently stored.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_only_the_editor_refuses_is_deleted_with_undo,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_with_bad_save_values_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo
+
+### R-V8RAK: Agent settings and folders on save
+
+The settings are model, effort, permissions and initial prompt, explicit resets included. A template with no agent type
+may hold any of them, since another template can supply the agent, but its model text is still checked. An agent type
+whose only approval mode is YOLO (R-4BWJH, R-Y8VWY) offers no permissions choice, so any value is refused.
+
+For a built-in agent type with a model choice, the catalog check follows R-0WA5C and R-XB084. Borrowed catalogs count as
+the agent's own, and unknown or older IDs are allowed. While the app has no model list (not read yet, or its read
+failed), it saves models and efforts whose compatibility it cannot check without the list. Applying the template once
+the list is read still refuses incompatible choices (R-94924).
+
+`~user` is refused (R-A9P49). A template that names a retired agent type is refused for that first (R-WQSFF, R-SN1KA).
+The checks stay out of the store's shape check (R-NNAQK) and the configuration import check (R-GTD84), so an older
+template is never lost to them.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_save_checks_agent_choices,
+test:crates/farhelm-proto/src/launcher.rs::template_save_checks_model_ownership,
+test:crates/farhelm-proto/src/launcher.rs::template_save_checks_text_without_tightening_storage,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::model_ownership_needs_a_catalog_and_an_agent,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::saving_trims_the_model_in_the_write_and_the_editor,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::model_and_folder_refusals_keep_hidden_text_out_of_the_message,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_as_template_checks_the_selected_model_and_folder,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_as_template_uses_a_catalog_received_while_open,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_retired_agent_precedes_mode_and_wrapper_refusals,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_custom_model_with_spaces_gets_the_field_remedy_on_save,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_with_bad_save_values_is_deleted_with_undo,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_grandfathered_template_shape_survives_a_move
 
 ### R-MHSFN: No control or invisible formatting characters
 

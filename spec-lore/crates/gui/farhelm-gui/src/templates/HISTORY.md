@@ -91,6 +91,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   also after the form's notice was dismissed. It follows from the maintainer's decision of the same date that whatever
   was dropped or refused is reported where the user acted (R-G2CDR); source: triage outcome
   `dismissed-launch-notice-blocks-quick-launch.md`, worked out by plan `launch-answers-tell-the-truth`.
+- 2026-12-26 (R-72V1B, R-6BFEX): the `template-validation-and-stacking` plan kept the free-text model box for custom
+  IDs. The editor and Save as template now check that text and the folder with the shared value check. The app still
+  checks a GitHub destination separately, using the same parser as when it applies the template.
 
 ## Retired old-app rules
 

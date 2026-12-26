@@ -109,7 +109,7 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
 - `templates::fields_tests::removing_a_retired_container_field_makes_the_draft_saveable` (the same case)
 - `templates::fields_tests::opening_infers_the_switch_and_drops_trust_in_the_draft` ("old template trust ${trust} is
   ignored on launch and dropped on ${write}")
-- `templates::fields_tests::incompatible_fields_refuse_saving_but_any_model_text_fits` ("initial prompt template field
+- `templates::fields_tests::incompatible_fields_refuse_saving_but_unknown_model_ids_fit` ("initial prompt template field
   preserves multiline text and agent compatibility")
 - `templates::fields_tests::explicit_permissions_stay_saveable_and_partial_templates_offer_all` ("an approvals-only
   template saves every offered approval choice" and "templates save explicit guarded and default-YOLO permissions")

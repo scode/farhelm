@@ -788,7 +788,7 @@ fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
     assert_eq!(body, json!({"kind": "command", "command": "make review"}));
 }
 
-/// R-NNAQK: a stored template "that fails the shared save check" shows "Delete permanently" and gets no undo, since
+/// R-NNAQK: a stored template "that fails the store's shape check" shows "Delete permanently" and gets no undo, since
 /// Undo saves through the ordinary path the helm would refuse. Specified: a template whose command holds a zero-width
 /// space shows "Delete permanently"; deleting it shows no notice, and ends an earlier deletion's notice.
 #[gpui::test]
@@ -806,8 +806,8 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
-/// The editor refuses to save a new environment without a recipe, but the shared save check takes it, so Undo can put
-/// such a template back (R-NNAQK: "the editor's own further refusals do not count"). Why: calling its deletion
+/// The editor refuses to save a new environment without a recipe, but the store's shape check takes it, so Undo can put
+/// such a template back (R-NNAQK). Why: calling its deletion
 /// permanent would warn of a loss that does not happen. Specified: its Delete is the plain one, and Undo
 /// saves it back with its empty recipe.
 #[gpui::test]
@@ -843,6 +843,20 @@ fn a_stored_template_with_a_bad_repository_is_deleted_with_undo(cx: &mut TestApp
         body,
         json!({"kind": "agent", "destination": {"github": "project"}})
     );
+}
+
+/// Undo restores the original bytes, including fields that now block an ordinary save. Including outer
+/// model spaces catches accidentally routing the restore through the editor's normalization as well.
+#[gpui::test]
+fn a_stored_template_with_bad_save_values_is_deleted_with_undo(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        model: Some(Some(" old model ".into())),
+        destination: Some(TemplateDestination::Folder("relative".into())),
+        ..TemplateFields::default()
+    };
+    let body = delete_and_undo_a_stuck_template(cx, fields.clone());
+    assert_eq!(body, json!(fields));
 }
 
 /// Open a stored template with `fields`, which the editor's own save check must refuse, delete it by the plain Delete

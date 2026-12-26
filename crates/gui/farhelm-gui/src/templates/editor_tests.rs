@@ -281,6 +281,167 @@ fn a_kindless_template_opens_with_its_inferred_switch_unsaved(cx: &mut TestAppCo
 
 // ---- Saving ----------------------------------------------------------------------------------------------------------
 
+/// The model stays as typed until the write succeeds. Then the box, draft and baselines must all agree
+/// with the stored ID so another Save is inert and closing doesn't ask about an edit already saved.
+#[gpui::test]
+fn saving_trims_the_model_in_the_write_and_the_editor(cx: &mut TestAppContext) {
+    let model = super::editor::Text::Field(super::fields::Field::Model);
+    let mut stored = templates();
+    let (mut helm, cx) = open_header(cx, &stored, None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    focus_input(cx, "templates-model", model);
+    retype(cx, " gpt-6-luna ");
+    assert_eq!(input_text(cx, model), " gpt-6-luna ");
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    assert_eq!(body["model"], "gpt-6-luna");
+    assert_eq!(input_text(cx, model), " gpt-6-luna ");
+    stored[0].fields = serde_json::from_value(body).unwrap();
+    push(&mut helm, &stored, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert_eq!(input_text(cx, model), "gpt-6-luna");
+    assert_eq!(draft(cx).fields, stored[0].fields);
+    assert!(!painted(cx).contains("Unsaved changes"));
+    click(cx, "templates-save");
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
+}
+
+/// Typing a trailing space on a clean model changes nothing. A stored space, though, is repairable on
+/// opening and only removing it by hand counts as an edit on departure. A kindless template still lets
+/// the user undo its inferred switch without a question even when the stored model needs trimming.
+#[gpui::test]
+fn outer_model_spaces_only_ask_about_real_edits(cx: &mut TestAppContext) {
+    let model = super::editor::Text::Field(super::fields::Field::Model);
+    let mut stored = templates();
+    stored[1].fields.model = Some(Some("model ".into()));
+    stored.push(template(
+        "spaced",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            model: Some(Some("model ".into())),
+            ..TemplateFields::default()
+        },
+    ));
+    let (mut helm, cx) = open_header(cx, &stored, None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    focus_input(cx, "templates-model", model);
+    retype(cx, "gpt-6.1-sol ");
+    assert_eq!(input_text(cx, model), "gpt-6.1-sol ");
+    assert!(!painted(cx).contains("Unsaved changes"));
+    click(cx, "templates-save");
+    assert!(helm.commands().is_empty());
+    click(cx, "template-open-kindless");
+    assert_eq!(draft(cx).name, "kindless");
+    assert_eq!(draft(cx).fields.kind, Some(LauncherKind::Agent));
+    click(cx, "templates-switch-Don't switch");
+    assert_eq!(draft(cx).fields.kind, None);
+    click(cx, "template-open-spaced");
+    assert_eq!(draft(cx).name, "spaced");
+    assert_eq!(input_text(cx, model), "model ");
+    assert!(painted(cx).contains("Unsaved changes"));
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx));
+    open_editor(&mut helm, "template-open-spaced", cx);
+    focus_input(cx, "templates-model", model);
+    retype(cx, "model");
+    assert_eq!(input_text(cx, model), "model");
+    keys(cx, "escape");
+    settle(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    click(cx, "prompt-confirm");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/spaced");
+    assert_eq!(body["model"], "model");
+}
+
+/// An inferred switch enables Save even without typing. A space that Save would trim must not turn
+/// that automatic change into a reason to interrupt the user on departure.
+#[gpui::test]
+fn a_kindless_template_ignores_a_space_typed_after_the_model(cx: &mut TestAppContext) {
+    let mut stored = templates();
+    stored[1].fields.model = Some(Some("model".into()));
+    let (mut helm, cx) = open_header(cx, &stored, None);
+    open_editor(&mut helm, "template-open-kindless", cx);
+    let model = super::editor::Text::Field(super::fields::Field::Model);
+    focus_input(cx, "templates-model", model);
+    retype(cx, "model ");
+    assert_eq!(input_text(cx, model), "model ");
+    assert!(painted(cx).contains("Unsaved changes"));
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
+}
+
+/// A custom model also fails the store's grammar check. Save should name the field and explain
+/// the whitespace problem even when that more general check would reject it too.
+#[gpui::test]
+fn a_custom_model_with_spaces_gets_the_field_remedy_on_save(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        agent: Some(LaunchHarness::Custom),
+        custom_agent: Some(Some("acme".into())),
+        model: Some(Some("bad model".into())),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("custom", fields)], None);
+    open_editor(&mut helm, "template-open-custom", cx);
+    assert!(drawn(cx, "templates-model-refusal"));
+    retype(cx, "renamed");
+    click(cx, "templates-save");
+    assert!(
+        painted(cx).contains("Model: enter a model ID without spaces"),
+        "{}",
+        painted(cx)
+    );
+    assert!(saves(&mut helm).is_empty());
+}
+
+/// Field messages use plain text. A stored line separator in a model or a hidden folder prefix must never
+/// reach that text. Both rows explain the repair and removing the invalid fields makes Save work again.
+#[gpui::test]
+fn model_and_folder_refusals_keep_hidden_text_out_of_the_message(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        model: Some(Some("private\u{2028}model".into())),
+        destination: Some(TemplateDestination::Folder("\u{202e}/private".into())),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("hidden", fields)], None);
+    open_editor(&mut helm, "template-open-hidden", cx);
+    assert!(drawn(cx, "templates-model-refusal"));
+    assert!(drawn(cx, "templates-destination-refusal"));
+    click(cx, "templates-add");
+    click(cx, "templates-add-effort");
+    for (field, fix) in [
+        (
+            "templates-remove-model",
+            "Model: enter a model ID without spaces",
+        ),
+        (
+            "templates-remove-destination",
+            "Destination: start the folder path with / or ~/",
+        ),
+    ] {
+        let reason = draft(cx).refusal(None).unwrap();
+        assert!(
+            reason.starts_with(fix) && !reason.contains("private"),
+            "{reason}"
+        );
+        click(cx, "templates-save");
+        assert!(painted(cx).contains(fix), "{}", painted(cx));
+        assert!(helm.commands().is_empty());
+        click(cx, field);
+    }
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/hidden");
+    assert_eq!(body, json!({"kind":"agent", "effort":null}));
+}
+
 /// The core of R-1RSBF: "Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus
 /// after saving", and R-MFVYP: editor "writes are serialized". Specified: a clean Save sends nothing; after an edit (a
 /// model suggestion) Save writes the whole template once; while it is in flight a second press sends nothing and focus
@@ -534,9 +695,49 @@ fn a_field_that_no_longer_fits_stays_and_refuses_saving(cx: &mut TestAppContext)
     assert!(saves(&mut helm).is_empty());
 }
 
+/// An unread catalog can't rule out a model. The same template that saves after a failed read must
+/// show its actual owner and refuse Save once a new dialog reads the catalog successfully.
+#[gpui::test]
+fn a_missing_catalog_defers_the_model_ownership_check(cx: &mut TestAppContext) {
+    let mut stored = [template(
+        "foreign",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Claude),
+            model: Some(Some("gpt-6-luna".into())),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &stored, None);
+    click(cx, "templates-button");
+    click(cx, "template-open-foreign");
+    let (read, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(read, 500, Some(json!("catalog unavailable")));
+    settle(cx);
+    assert!(!drawn(cx, "templates-model-refusal"));
+    click(cx, "templates-add");
+    click(cx, "templates-add-effort");
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/foreign");
+    assert_eq!(body["model"], "gpt-6-luna");
+    stored[0].fields = serde_json::from_value(body).unwrap();
+    push(&mut helm, &stored, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx));
+    open_editor(&mut helm, "template-open-foreign", cx);
+    assert!(drawn(cx, "templates-model-refusal"));
+    click(cx, "templates-remove-effort");
+    click(cx, "templates-save");
+    assert!(painted(cx).contains("Model: this agent doesn't offer this model. Switch to Codex"));
+    assert!(helm.commands().is_empty());
+}
+
 /// Why: a template that sets a model for Grok Build, which offers no model choice, used to save and was then refused at
-/// every launch. Specified: such a stored template says under its model why it does not fit, without the hint that any
-/// model may be entered (R-72V1B), and Save is refused with the same reason; with the agent type removed, which leaves
+/// every launch. Specified: such a stored template says under its model why it does not fit, without the model entry
+/// hint (R-72V1B), and Save is refused with the same reason; with the agent type removed, which leaves
 /// the model for another template's agent (R-5EZHH), the hint is back and the reason gone.
 #[gpui::test]
 fn a_model_for_an_agent_without_a_model_choice_refuses_saving(cx: &mut TestAppContext) {

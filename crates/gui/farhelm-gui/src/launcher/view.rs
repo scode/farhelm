@@ -532,7 +532,8 @@ fn prepared(
 
 /// Read the release's model catalog for `launcher`. Explicit model IDs still work after a failed read. An exact
 /// family word needs the catalog to pick a concrete ID. The failure gives its reason and a Retry so the user
-/// can load the catalog again without losing the draft.
+/// can load the catalog again without losing the draft. Save as template can open during the read, so a
+/// successful reply also updates the open panel's validation without replacing its captured fields.
 ///
 /// Once it answers, either way, model text left waiting for it in the launcher's `window` is tried again, then the
 /// template batches that waited are applied in the order they arrived, and then the launcher's
@@ -546,7 +547,12 @@ fn read_catalog(launcher: WeakEntity<Launcher>, window: AnyWindowHandle, cx: &mu
         let waited = launcher
             .update(cx, |launcher, cx| {
                 match answer {
-                    Ok(catalog) => launcher.catalog = Some(catalog),
+                    Ok(catalog) => {
+                        if let Some(panel) = &launcher.save_panel {
+                            panel.update(cx, |panel, _| panel.set_catalog(&catalog));
+                        }
+                        launcher.catalog = Some(catalog);
+                    }
                     Err(error) => launcher.catalog_error = Some(error),
                 }
                 // The new model rows affect preselection. An explicit keyboard target in the model list follows its

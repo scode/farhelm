@@ -11,10 +11,10 @@
 //! Here's the TLDR of the rules:
 //!
 //! - **What it holds.** The stored template's name it opened (`previous`, none for a new template), the draft as it
-//!   was opened or last saved (`baseline`), and the draft being edited. "Unsaved changes" is the two differing. A
-//!   stored template opens as [`Draft::from_template`] against its raw stored fields, so a kindless template's inferred
-//!   switch and a dropped workspace-trust field show as unsaved. The leave question asks only about edits the user made
-//!   since opening or saving that Save would store, so those automatic changes alone never interrupt a departure.
+//!   was stored (`baseline`), and the draft being edited. Save compares what it would write against the raw stored
+//!   fields. An inferred switch, dropped workspace trust or outer whitespace in a stored model ID thus shows as
+//!   unsaved. The leave question asks only about edits the user made since opening or saving that Save would
+//!   store, so those automatic changes alone never interrupt a departure.
 //! - **The draft is the template as loaded.** It does not follow a change pushed while it is open: the save writes the
 //!   whole template, last write wins (R-TSDZ2), and the editor never takes a pushed value into a field. The text fields
 //!   are plain inputs over the draft, as the launcher's are; the drafts foundation's bound field
@@ -24,8 +24,8 @@
 //!   removing a field and adding it again starts from its starting value (R-FFS9P: removing and adding a field
 //!   "replaces it with a fresh value"). A field whose loaded text holds characters that change how text reads
 //!   ([`Field::read_only`]) is shown escaped and read-only, and a save that is not refused for it (R-FFS9P) writes the
-//!   raw value untouched; the escaped form never reaches the draft. The Custom approvals' words box is the Approvals
-//!   field's text: it is escaped by that field's rule and replaced by removing and adding Approvals, and the parsed
+//!   raw value, trimming outer whitespace in a model ID. The escaped form never reaches the draft. The Custom
+//!   approvals' words box is escaped by the field's rule and replaced by removing and adding Approvals. The parsed
 //!   words drawn under it come from the stored words, never from the escapes it shows.
 //! - **Text the user has edited** stays editable (R-FFS9P). Such an input shows each hidden character as a code as soon
 //!   as it arrives, and the draft gets the characters that the codes stand for (R-YQCPT; `components::spelling`). An
@@ -57,7 +57,7 @@
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
 //! - **Delete** (stored templates only) sends `DELETE` to the same path at once, unsaved edits or not (R-F116A:
 //!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
-//!   fails the shared save check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
+//!   fails the store's shape check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
 //!   which the helm would refuse. The enabled button must have appeared for this editor, stored name and
 //!   [`DeleteKind`] together (R-95N90). On success the dialog drops the editor and offers Undo for ordinary deletions
 //!   ([`Ended::Deleted`]). A refusal goes in the status line.
@@ -67,7 +67,8 @@ use std::collections::HashMap;
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LaunchTemplate, TemplateDestination, TemplateFields,
-    check_new_template_name, check_template_shape, quick_launch_eligible,
+    check_new_template_name, check_template_save_values, check_template_shape,
+    quick_launch_eligible,
 };
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchPermission, LaunchTarget};
@@ -207,7 +208,7 @@ pub(super) enum Ended {
 }
 
 /// Which Delete the footer offers for the stored template, decided when it is drawn: an ordinary one, which offers
-/// Undo, or "Delete permanently" for a stored template that fails the shared save check, whose Undo the helm would
+/// Undo, or "Delete permanently" for a stored template that fails the store's shape check, whose Undo the helm would
 /// refuse. The editor's own further refusals do not count. The label the user saw decides (R-NNAQK). A later edit of
 /// the same stored name can change the next label, but must never change the Undo promise of a press on this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +262,7 @@ pub(super) struct Editor {
     /// save has moved the editor to another name, after which it is another template's name like any other. A save
     /// under the old name keeps it, since the copy is still there.
     stored_as: Option<String>,
-    /// The raw stored template, or an empty template before the first save. Differences enable Save.
+    /// The raw stored template, or an empty template before the first save. Differences after trimming enable Save.
     baseline: Draft,
     /// What the editor showed on opening or just after Save. Leaving asks only when the draft differs from this and
     /// from storage after ignoring retired workspace trust ([`Editor::needs_leave_confirmation`]).
@@ -410,7 +411,11 @@ impl Editor {
         cx: &mut Context<TemplatesDialog>,
     ) -> Option<Editor> {
         self.previous.as_ref()?;
-        let mut copy = Draft::from_template(&self.baseline.template());
+        // Duplicate opens the original spelling for inspection, even when Save would trim it.
+        let mut copy = Draft::from_template(&LaunchTemplate {
+            name: self.baseline.name.clone(),
+            fields: self.baseline.fields.clone(),
+        });
         copy.name = duplicate_name(&copy.name, names);
         Some(Editor::with(None, Draft::default(), copy, window, cx))
     }
@@ -490,14 +495,31 @@ impl Editor {
         self.edit(window, cx, |editor| editor.draft.name = name.to_owned());
     }
 
-    /// Whether Save would change the stored template, including automatic upgrades to legacy fields.
+    /// Compare what Save would write with the raw baseline. Only the draft gets trimmed, so a stored model
+    /// with trailing spaces can be repaired immediately, and typing a trailing space on a clean one does nothing.
     pub(super) fn dirty(&self) -> bool {
-        self.draft != self.baseline
+        self.would_change(&self.baseline)
+    }
+
+    /// An incomplete wrapper edit counts even though the wire fields can't represent it. Compare whole
+    /// drafts and avoid copying the prompt on every draw when the model is already trimmed.
+    fn would_change(&self, baseline: &Draft) -> bool {
+        if let Some(Some(id)) = &self.draft.fields.model
+            && id.trim() != id
+        {
+            let mut draft = self.draft.clone();
+            draft.fields.trim_model();
+            draft != *baseline
+        } else {
+            self.draft != *baseline
+        }
     }
 
     /// Leaving asks only about edits that differ from both the opening draft and storage. In particular, removing the
     /// inferred switch from a kindless template restores the stored choices even when Save would drop legacy trust.
-    /// For a new or duplicated draft both baselines are the empty template.
+    /// Compare the draft as typed first so an untouched stored space doesn't count as an edit but removing it
+    /// does. A space added to a clean model can trim back to the opening draft even when an inferred
+    /// switch still distinguishes that draft from storage.
     pub(super) fn needs_leave_confirmation(&self) -> bool {
         if self.draft == self.leave_baseline {
             return false;
@@ -505,6 +527,8 @@ impl Editor {
         let mut stored = self.baseline.clone();
         stored.fields.workspace_trust = None;
         self.draft != stored
+            && self.would_change(&stored)
+            && self.would_change(&self.leave_baseline)
     }
 
     /// Which Delete the footer offers ([`DeleteKind`]), judged on the stored template, not the draft: Delete removes
@@ -855,19 +879,20 @@ impl Editor {
 
     // ---- Saving -----------------------------------------------------------------------------------------------------
 
-    /// Why the draft cannot be saved now, in the old editor's order, or `None`. `catalog` is the dialog's model catalog,
-    /// which judges the effort; `None` (unread, or a failed read) refuses no effort.
+    /// Save checks the model and effort against the dialog's catalog when available. An unread or failed
+    /// catalog leaves those checks to application, while the agent's own capabilities still apply.
     fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>, cx: &App) -> Option<HostSentence> {
         let name = &self.draft.name;
         let renamed = self.previous.as_deref() != Some(name.as_str());
         if renamed && let Err(reason) = check_new_template_name(name) {
             return Some(said(capitalize_validation(reason)));
         }
-        if let Err(reason) = check_template_shape(&self.draft.template()) {
-            return Some(said(capitalize_validation(reason)));
-        }
+        // Give the field's remedy before the more general custom-agent grammar error.
         if let Some(reason) = self.draft.refusal(catalog) {
             return Some(helm_said(&HostText::from_host(reason)));
+        }
+        if let Err(reason) = check_template_shape(&self.draft.template()) {
+            return Some(said(capitalize_validation(reason)));
         }
         let names = available_names(cx);
         let names: Option<Vec<&str>> = names.as_ref().map(|names| {
@@ -1011,7 +1036,12 @@ impl Editor {
     /// for correction. A rename goes on to its next step, or stops with its step's words, the old template kept. Once
     /// nothing is in flight the inputs take edits again, and focus stays on Save unless the user moved it. A
     /// deletion that succeeded is handed to the dialog, which drops this editor.
-    pub(super) fn settled(&mut self, outcome: Outcome, cx: &mut Context<TemplatesDialog>) -> Ended {
+    pub(super) fn settled(
+        &mut self,
+        outcome: Outcome,
+        window: &mut Window,
+        cx: &mut Context<TemplatesDialog>,
+    ) -> Ended {
         let Some(writing) = self.writing.take() else {
             return Ended::Stopped;
         };
@@ -1056,9 +1086,8 @@ impl Editor {
             }
         };
         if self.writing.is_none() {
-            for (which, input) in &self.inputs {
-                input.state.set_read_only(self.read_only(*which), cx);
-            }
+            // A successful save can change what the Model box should show as well as unlocking the inputs.
+            self.sync_inputs(window, cx);
         }
         ended
     }
@@ -1066,6 +1095,7 @@ impl Editor {
     /// A save, or the last step of a rename, succeeded: the draft as sent is the baseline, and `name` the stored
     /// template the editor holds.
     fn finish_save(&mut self, name: String) {
+        self.draft.fields.trim_model();
         self.baseline = self.draft.clone();
         self.leave_baseline = self.draft.clone();
         // A save under the name it already had finishes no rename, so the copy an unfinished one stored stays its own.
@@ -1203,6 +1233,7 @@ impl Editor {
             },
             flags: &flags,
             catalog,
+            issues: check_template_save_values(&self.draft.fields, catalog),
         };
         let fields = &self.draft.fields;
 
@@ -1593,7 +1624,7 @@ fn apply_text(draft: &mut Draft, which: Text, text: String) {
 
 /// What sets one text input apart: its element id (which tests and the test bridge find it by), its label (its
 /// accessible name, and the words above it), its hover help, its placeholder and whether it shows shell text or a path
-/// in the monospace face, as the old `.templates-code` inputs did. All of them the old editor's.
+/// in the monospace face, as the old `.templates-code` inputs did.
 pub(super) struct TextSpec {
     pub(super) id: &'static str,
     pub(super) label: &'static str,
@@ -1630,8 +1661,8 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
         Text::Field(Field::Model) => (
             "templates-model",
             "Model",
-            "Type any model ID, or pick from the suggestions below.",
-            Some("Default, or type any model"),
+            "Type a model ID without spaces, or pick from the suggestions below.",
+            Some("Default, or type a model ID"),
             false,
         ),
         Text::Field(Field::Effort) => (
@@ -1684,7 +1715,7 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
         Text::Field(Field::Destination) => (
             "templates-destination",
             "Folder path",
-            "Folder path: the working folder on the selected host",
+            "Working folder on the selected host. Use an absolute path, ~, or a path starting with ~/.",
             Some("/path/to/project"),
             true,
         ),

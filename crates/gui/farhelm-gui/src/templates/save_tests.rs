@@ -132,11 +132,36 @@ pub(super) fn launcher_on<'a>(
     draft: LaunchDraft,
     templates: &[LaunchTemplate],
 ) -> (FakeHelm, &'a mut VisualTestContext) {
-    launcher_with_hosts(cx, draft, templates, &[0])
+    launcher_with_hosts(cx, draft, templates, &[0], json!([]))
 }
 
-/// [`launcher_on`] with the host fixture's hosts at `hosts` registered (host11, the eleventh, is an environment's).
+/// [`launcher_on`] with the host fixture's hosts at `hosts` registered (host11, the eleventh, is an environment's)
+/// and the release catalog that Save as template will see.
 fn launcher_with_hosts<'a>(
+    cx: &'a mut TestAppContext,
+    draft: LaunchDraft,
+    templates: &[LaunchTemplate],
+    hosts: &[usize],
+    catalog: serde_json::Value,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let (mut helm, window) = launcher_before_replies(cx, draft, templates, hosts);
+    // The fake answers in order, so the main view's own start-up commands are answered too, plainly; the launcher's
+    // catalog read gets the fixture catalog, and a managed checkout's preview is refused with [`PREVIEW_REFUSAL`].
+    for sent in helm.commands() {
+        if sent.path == "/api/github-checkout-preview" {
+            helm.reply(sent.id, 400, Some(json!(PREVIEW_REFUSAL)));
+            continue;
+        }
+        let body = (sent.path == "/api/launch-catalog").then(|| catalog.clone());
+        helm.reply(sent.id, 200, body);
+    }
+    settle(window);
+    (helm, window)
+}
+
+/// Open the launcher with its startup reads still outstanding so a test can open Save as template before
+/// the catalog arrives. The caller owns all replies, including the main view's, in order.
+fn launcher_before_replies<'a>(
     cx: &'a mut TestAppContext,
     draft: LaunchDraft,
     templates: &[LaunchTemplate],
@@ -157,17 +182,6 @@ fn launcher_with_hosts<'a>(
         let mark = Mark::take(cx);
         assert!(crate::launcher::view::open(draft, &mark, window, cx).is_some());
     });
-    settle(window);
-    // The fake answers in order, so the main view's own start-up commands are answered too, plainly; the launcher's
-    // catalog read gets an empty catalog, and a managed checkout's preview is refused with [`PREVIEW_REFUSAL`].
-    for sent in helm.commands() {
-        if sent.path == "/api/github-checkout-preview" {
-            helm.reply(sent.id, 400, Some(json!(PREVIEW_REFUSAL)));
-            continue;
-        }
-        let body = (sent.path == "/api/launch-catalog").then(|| json!([]));
-        helm.reply(sent.id, 200, body);
-    }
     settle(window);
     (helm, window)
 }
@@ -840,6 +854,100 @@ fn enter_saves_the_checked_fields_and_opens_the_new_template(cx: &mut TestAppCon
     assert_eq!(editor_name.as_deref(), Some("my-codex"));
 }
 
+/// The catalog available at Save decides model ownership (R-V8RAK). A late reply must catch the incompatible
+/// model without losing the name or rechecking a folder the user left out while the read was pending.
+#[gpui::test]
+fn save_as_template_uses_a_catalog_received_while_open(cx: &mut TestAppContext) {
+    let mut draft = codex_draft();
+    draft.choose_custom_model("claude-only", None);
+    draft.edit_folder("/project".into());
+    let (mut helm, cx) = launcher_before_replies(cx, draft, &[], &[0]);
+    let pending = helm.commands();
+    assert!(
+        pending
+            .iter()
+            .any(|sent| sent.path == "/api/launch-catalog")
+    );
+    click(cx, "launcher-save-template");
+    assert!(panel_name_focused(cx));
+    cx.simulate_input("partial");
+    click(cx, "save-template-field-destination");
+
+    for sent in pending {
+        let body = (sent.path == "/api/launch-catalog")
+            .then(|| json!([{"id":"claude-only", "harness":"claude", "efforts":[]}]));
+        helm.reply(sent.id, 200, body);
+    }
+    settle(cx);
+    click(cx, "save-template-save");
+    assert!(painted(cx).contains("Switch to Claude"), "{}", painted(cx));
+    assert!(helm.commands().is_empty());
+    click(cx, "save-template-field-agent");
+    click(cx, "save-template-save");
+    let (_, method, path, body) = one(&mut helm);
+    assert_eq!(method, Method::Put);
+    assert_eq!(path, "/api/templates/partial");
+    assert_eq!(body, json!({"kind":"agent", "model":"claude-only"}));
+}
+
+/// Save as template must check the selected fields, since users can drop the agent or destination without
+/// changing the launch. A current Claude model fails for Codex, then the relative folder fails. Leaving both
+/// agent and folder out saves a partial template with just the trimmed ID and its launch kind.
+#[gpui::test]
+fn save_as_template_checks_the_selected_model_and_folder(cx: &mut TestAppContext) {
+    let mut draft = codex_draft();
+    draft.choose_custom_model(" claude-only ", None);
+    draft.edit_folder("relative".into());
+    let catalog = json!([{"id":"claude-only", "harness":"claude", "efforts":[]}]);
+    let (mut helm, cx) = launcher_with_hosts(cx, draft, &[], &[0], catalog);
+    click(cx, "launcher-save-template");
+    assert!(panel_name_focused(cx));
+    cx.simulate_input("partial");
+    keys(cx, "enter");
+    assert!(painted(cx).contains("Switch to Claude"), "{}", painted(cx));
+    assert!(helm.commands().is_empty());
+    click(cx, "save-template-field-agent");
+    click(cx, "save-template-save");
+    assert!(
+        painted(cx).contains("start the folder path with / or ~/"),
+        "{}",
+        painted(cx)
+    );
+    assert!(helm.commands().is_empty());
+    click(cx, "save-template-field-destination");
+    click(cx, "save-template-save");
+    let (_, method, path, body) = one(&mut helm);
+    assert_eq!(method, Method::Put);
+    assert_eq!(path, "/api/templates/partial");
+    assert_eq!(body, json!({"kind":"agent", "model":"claude-only"}));
+}
+
+/// Unchecking the agent can't make a model with inner spaces valid. The user must still be able to
+/// leave the broken field out and save the rest of a launcher draft.
+#[gpui::test]
+fn save_as_template_refuses_model_whitespace_even_without_an_agent(cx: &mut TestAppContext) {
+    let mut draft = codex_draft();
+    draft.choose_custom_model("bad model", None);
+    let (mut helm, cx) = launcher_on(cx, draft, &[]);
+    click(cx, "launcher-save-template");
+    assert!(panel_name_focused(cx));
+    cx.simulate_input("partial");
+    click(cx, "save-template-field-agent");
+    click(cx, "save-template-save");
+    assert!(
+        painted(cx).contains("enter a model ID without spaces"),
+        "{}",
+        painted(cx)
+    );
+    assert!(helm.commands().is_empty());
+    click(cx, "save-template-field-model");
+    click(cx, "save-template-save");
+    let (_, method, path, body) = one(&mut helm);
+    assert_eq!(method, Method::Put);
+    assert_eq!(path, "/api/templates/partial");
+    assert_eq!(body, json!({"kind":"agent"}));
+}
+
 /// R-THAAP: "Save as template refuses a taken name without overwriting", and it always applies the new-name
 /// rule (R-Y9CTY). Specified: a name with whitespace, one with a slash, and then a taken name are each refused in the
 /// panel with nothing sent.
@@ -1323,7 +1431,7 @@ fn replace_with_offers_no_save_as_template(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_environments_host_offers_no_save_as_template(cx: &mut TestAppContext) {
     let draft = LaunchDraft::new(Some(11), "~".into(), None);
-    let (_helm, window) = launcher_with_hosts(cx, draft, &[], &[0, 10]);
+    let (_helm, window) = launcher_with_hosts(cx, draft, &[], &[0, 10], json!([]));
     assert!(
         drawn(window, "launcher"),
         "the premise: the launcher is open"
@@ -1397,7 +1505,7 @@ fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
     // The host fixture's fifth host, host5, reported another identity than the one recorded for it.
     let mut draft = codex_draft();
     draft.choose_host(5, "~".into());
-    let (mut helm, cx) = launcher_with_hosts(cx, draft, &[], &[0, 4]);
+    let (mut helm, cx) = launcher_with_hosts(cx, draft, &[], &[0, 4], json!([]));
     assert_eq!(
         crate::launcher::view_tests::shown_draft(cx).host,
         Some(5),

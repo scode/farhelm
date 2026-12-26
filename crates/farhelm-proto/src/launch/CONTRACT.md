@@ -148,7 +148,11 @@ rule here names the shared type or function every side uses, so no side keeps it
   ID or a switch to a built-in agent on that tab clears it.
 - R-JGKYE: Saving a template that chooses the custom agent type or names a custom registration checks its literal model
   against custom syntax.
-- R-5EZHH: A model-only template's compatibility is decided when it is applied, not on save.
+- R-5EZHH: Which agent a model-only template fits is decided when it is applied. Its model text is still checked when
+  the app saves it.
+- R-A2R2Q: The app checks template saves with `check_template_save_values`, which returns an issue for every failing
+  field. It infers a missing launch kind, leaves retired agents to their own refusals and shares the model ownership
+  check with `apply_template`. The store shape check (R-MDN9D) and stored-template check (R-XQSR9) leave it out.
 - R-0MJYJ: Catalog family names are the shorthand words; the latest marker picks each harness's current model, and the
   catalog sends family and marker with each row.
 - R-HX6HR: Before the catalog arrives the launcher waits on an exact family word in `CATALOG_FAMILIES` rather than
@@ -474,9 +478,23 @@ enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_custom_agent_template_
 
 ### R-5EZHH: Model-only templates are judged when applied
 
-Beyond R-HBESS: a model-only template sets a model without choosing an agent type.
+Beyond R-HBESS, a model-only template sets a model without choosing an agent type. No agent accepts a blank model ID or
+one with whitespace, so the app refuses those without knowing the agent.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_save_checks_text_without_tightening_storage,
+test:crates/farhelm-proto/src/launcher.rs::template_save_checks_model_ownership, review
+
+### R-A2R2Q: One value check for template saves
+
+Adding the value check (R-V8RAK) to the store's shape check or the stored-template check would break Delete with Undo or
+configuration import for templates stored before it. The check returns every issue, so each caller can word its own
+remedies. It judges a template stored without a launch kind by the kind its fields imply (R-43G42), and leaves a retired
+agent type to the refusals that name it. It shares its test for another agent's model with `apply_template`.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_save_checks_agent_choices,
+test:crates/farhelm-proto/src/launcher.rs::template_save_checks_model_ownership,
+test:crates/farhelm-proto/src/launcher.rs::template_save_checks_text_without_tightening_storage,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_grandfathered_template_shape_survives_a_move, review
 
 ### R-0MJYJ: Catalog families
 

@@ -2637,6 +2637,16 @@ retired: R-M5WZD
 - 2026-12-24 (R-NRR41, R-RJXBB): a template name completed with Tab matches only exactly at Enter and is refused when it
   is gone. Until then it was matched again like a typed word, on purpose, so it could start a longer-named template;
   source: triage outcome `completed-name-launches-longer-named-template.md`.
+- 2026-12-26 (R-V8RAK, R-2AMC4, R-FFS9P): the editor and Save as template could save a model only another agent offered,
+  a model with whitespace in it or a relative folder. Every use could then fail. The app now checks those values on
+  save, trimming the model first. A template can still leave the agent type open, and the catalog still leaves room for
+  custom model IDs. The maintainer approved these checks in the `template-validation-and-stacking` plan.
+- 2026-12-26 (R-W310D): outer spaces on a stored model ID enable Save on opening so the user can repair it. Leaving an
+  untouched template asks nothing. Typing outer spaces on a clean ID asks nothing either, since Save would trim them
+  away. Source is the `template-validation-and-stacking` plan.
+- 2026-12-26 (R-NNAQK): the `template-validation-and-stacking` plan calls the shared save check the store's shape check
+  to distinguish it from the new shared value check. The guarantee the maintainer approved on 2026-12-24 stands. Only
+  the check that Undo itself must pass decides between Delete and Delete permanently.
 
 ## Settings and shared preferences
 

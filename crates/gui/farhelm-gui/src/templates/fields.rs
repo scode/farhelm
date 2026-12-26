@@ -20,18 +20,16 @@
 //!   parse (kept so a half-typed quote is never lost). [`Draft::refusal`] is the one reason saving is refused, in the
 //!   old order.
 //!
-//! What this does not decide: whether a template applies to a given launcher (that is
-//! `farhelm_proto::launcher::apply_template`, at application), and the helm's own shape check, which every save runs
-//! too (`check_template_shape`). It does refuse templates application could only ever refuse, whatever launcher they
-//! meet: a new environment with no recipe chosen, one with a folder other than its home, a GitHub destination that is
-//! not `owner/repo` (R-6BFEX), and a model for an agent type that offers no model choice (R-72V1B; a model set to
-//! Default is refused there too, as an effort is, although application takes it). These are the editor's own refusals
-//! and not the shape check's (R-MDN9D), so a stored template that has them can still move with the configuration
-//! (R-GTD84), and its Delete still offers Undo (R-NNAQK).
+//! [`check_template_save_values`] judges agent choices, model IDs and folder paths. The editor also checks its
+//! switch, the recipe and home folder for a new environment, and the spelling of a GitHub destination (R-6BFEX).
+//! Both sets of checks stay outside the store's shape check (R-MDN9D) so a template saved before them can still
+//! move with the configuration (R-GTD84) and Delete still offers Undo (R-NNAQK). Whether a partial template fits
+//! a particular launcher is left to `farhelm_proto::launcher::apply_template`.
 
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LaunchTemplate, LauncherKind, TEMPLATE_NAME_CAP, TemplateDestination,
-    TemplateFields, command_agent_refusal, compatible_efforts,
+    TemplateFields, TemplateSaveIssue, check_template_save_values, command_agent_refusal,
+    compatible_efforts,
 };
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 
@@ -41,7 +39,7 @@ use super::summary::permission_label;
 use crate::components::{capitalize_validation, needs_escaping};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
-use crate::launcher::draft::ENVIRONMENT_HOME;
+use crate::launcher::draft::{ENVIRONMENT_HOME, harness_label};
 use crate::permission::words::effort_label;
 
 /// A field the editor can show. The order is the old editor's, which is the order the "Sets" list and the add menu
@@ -202,50 +200,59 @@ impl Field {
         }
     }
 
+    /// The editor has an explicit "Don't switch" choice. Unlike a missing kind in storage, it never infers
+    /// a launch mode from the fields the previous switch left behind.
+    fn fits_switch(self, kind: Option<LauncherKind>) -> bool {
+        match self {
+            Field::Host | Field::Destination | Field::Name => true,
+            Field::Agent => kind.is_some(),
+            Field::Command | Field::Yolo | Field::Resume => kind == Some(LauncherKind::Command),
+            Field::Prompt | Field::Model | Field::Effort | Field::Permissions | Field::Wrapper => {
+                kind == Some(LauncherKind::Agent)
+            }
+            Field::Container => false,
+        }
+    }
+
     /// Whether the template's switch and agent type offer the field, for the add menu. "Don't switch" (no kind) offers
     /// only host, destination and session name (R-867CZ); the agent's own capabilities narrow the rest, and with no
     /// agent type every agent-launch choice is offered, since another template may supply the agent. A retired
     /// container field is never offered.
     pub fn offered(self, fields: &TemplateFields) -> bool {
-        let agent_kind = fields.kind == Some(LauncherKind::Agent)
-            && !fields.agent.is_some_and(LaunchHarness::is_retired);
+        if !self.fits_switch(fields.kind) {
+            return false;
+        }
+        let active = !fields.agent.is_some_and(LaunchHarness::is_retired);
         match self {
-            Field::Host | Field::Destination | Field::Name => true,
-            Field::Agent => fields.kind.is_some(),
-            Field::Command | Field::Yolo | Field::Resume => {
-                fields.kind == Some(LauncherKind::Command)
-            }
+            Field::Host
+            | Field::Destination
+            | Field::Name
+            | Field::Agent
+            | Field::Command
+            | Field::Yolo
+            | Field::Resume => true,
             Field::Prompt => {
-                agent_kind
+                active
                     && fields
                         .agent
                         .is_none_or(|agent| agent.supports_initial_prompt(false))
             }
-            Field::Model => agent_kind && fields.agent.is_none_or(LaunchHarness::offers_model),
-            Field::Effort => agent_kind && fields.agent.is_none_or(LaunchHarness::offers_effort),
+            Field::Model => active && fields.agent.is_none_or(LaunchHarness::offers_model),
+            Field::Effort => active && fields.agent.is_none_or(LaunchHarness::offers_effort),
             Field::Permissions => {
-                agent_kind
+                active
                     && fields
                         .agent
                         .is_none_or(|agent| !agent.is_shell() && !agent.offers_only_yolo())
             }
-            Field::Wrapper => agent_kind,
+            Field::Wrapper => active,
             Field::Container => false,
         }
     }
 
-    /// Why a set field does not fit, or `None` when it does. A field that no longer fits the switch or the agent type
-    /// stays visible and refuses saving until it is corrected or removed (R-BKGDB). A model fits an Agent template
-    /// unless the chosen agent type offers no model choice; one set to Default is refused there too, as an effort is
-    /// (R-72V1B). Its text is not judged against the catalog: the editor never refuses a model the catalog does not
-    /// list; application and the helm judge it later. A folder fits a new environment only when it is the
-    /// environment's home, where every one starts: application refuses any other (R-43XN2), and no other template can
-    /// repair the pair, since this one sets both.
-    pub fn refusal(
-        self,
-        fields: &TemplateFields,
-        catalog: Option<&[LaunchCatalogModel]>,
-    ) -> Option<String> {
+    /// Why a set field blocks Save, using the value issues for this draft. The field stays visible for repair
+    /// (R-BKGDB). An environment's own folder rule takes precedence because even an absolute path won't fix it.
+    pub fn refusal(self, fields: &TemplateFields, issues: &[TemplateSaveIssue]) -> Option<String> {
         if self == Field::Container {
             return Some(farhelm_proto::RETIRED_CONTAINER_REASON.to_owned());
         }
@@ -278,38 +285,9 @@ impl Field {
                 "Plain \"Custom\" is only for Command templates. Choose a built-in or registered custom agent.".into(),
             );
         }
-        // A template can supply only the effort. Apply the custom grammar until a built-in agent is set.
-        if custom || (self == Field::Effort && fields.agent.is_none()) {
-            let custom_value = match self {
-                Field::Model => fields.model.as_ref().and_then(Option::as_deref),
-                Field::Effort => fields
-                    .effort
-                    .as_ref()
-                    .and_then(Option::as_ref)
-                    .map(|value| value.as_cli_arg()),
-                _ => None,
-            };
-            if let Some(value) = custom_value
-                && let Err(reason) = farhelm_proto::custom_agents::validate_model_or_effort(value)
-            {
-                return Some(reason.to_owned());
-            }
-        }
-        // A field hidden from the add menu for a retired agent may still fit its replacement.
-        // Let the agent row explain the repair, then check the saved fields against the new choice.
-        if fields.kind == Some(LauncherKind::Agent)
-            && fields.agent.is_some_and(LaunchHarness::is_retired)
-            && matches!(
-                self,
-                Field::Prompt | Field::Model | Field::Effort | Field::Permissions | Field::Wrapper
-            )
-        {
-            return None;
-        }
-        if !self.offered(fields) {
-            return Some(
-                "doesn't apply to this launch mode or agent. Remove it to save.".to_owned(),
-            );
+        const UNAVAILABLE: &str = "doesn't apply to this launch mode or agent. Remove it to save.";
+        if !self.fits_switch(fields.kind) {
+            return Some(UNAVAILABLE.into());
         }
         // Read through `launch_target`, so an older template that stores only a recipe name meets it too.
         if self == Field::Destination
@@ -324,39 +302,62 @@ impl Field {
                  checkout."
             ));
         }
-        if self == Field::Permissions
-            && let Some(Some(chosen)) = fields.permissions
-            && !permission_options(fields.agent)
-                .iter()
-                .any(|(value, _)| *value == Some(chosen))
-        {
-            return Some(
-                "this agent doesn't support this approval mode. Change or remove it.".to_owned(),
-            );
-        }
-        if self == Field::Effort
-            && fields.agent.is_some()
-            && !custom
-            && let Some(Some(chosen)) = &fields.effort
-            && !chosen.known().is_some_and(|chosen| {
-                effort_options(fields, catalog)
-                    .iter()
-                    .any(|(value, _)| *value == Some(chosen))
-            })
-        {
-            return Some(
-                "this agent or model doesn't support this effort level. Change or remove it."
-                    .to_owned(),
-            );
-        }
-        None
+        // Rows and Save as template show plain text. Never echo a model ID or folder here (R-07RYQ).
+        issues.iter().find_map(|issue| {
+            use TemplateSaveIssue::*;
+            let (field, reason) = match *issue {
+                ModelNotOffered => (Field::Model, UNAVAILABLE),
+                EffortNotOffered => (Field::Effort, UNAVAILABLE),
+                PermissionsNotOffered => (Field::Permissions, UNAVAILABLE),
+                PromptNotOffered => (Field::Prompt, UNAVAILABLE),
+                BlankModel => (
+                    Field::Model,
+                    "enter a model ID, or leave it blank to use the default.",
+                ),
+                ModelWhitespace => (
+                    Field::Model,
+                    "enter a model ID without spaces or other whitespace.",
+                ),
+                OtherAgentsModel(Some(owner)) => return (self == Field::Model).then(|| {
+                    format!(
+                        "this agent doesn't offer this model. Switch to {} or change the model.",
+                        harness_label(owner)
+                    )
+                }),
+                OtherAgentsModel(None) => (
+                    Field::Model,
+                    "this agent doesn't offer this model. Change the model or agent type.",
+                ),
+                InvalidCustomModel(reason) => (Field::Model, reason),
+                InvalidCustomEffort(reason) => (Field::Effort, reason),
+                UnsupportedPermissions => (
+                    Field::Permissions,
+                    "this agent doesn't support this approval mode. Change or remove it.",
+                ),
+                UnsupportedEffort => (
+                    Field::Effort,
+                    "this agent or model doesn't support this effort level. Change or remove it.",
+                ),
+                NamedHome => (
+                    Field::Destination,
+                    "~user isn't supported. Use ~, or start the folder path with / or ~/.",
+                ),
+                RelativeFolder => (
+                    Field::Destination,
+                    "start the folder path with / or ~/, or use ~ for home.",
+                ),
+                // A newly added destination starts empty. Only Save asks the user to fill it in.
+                EmptyFolder => return None,
+            };
+            (self == field).then(|| reason.to_owned())
+        })
     }
 
     /// Whether the field's value holds characters that change how text reads, so that the editor shows it escaped and
     /// read-only while the user has not edited it there (R-FFS9P). Whether they have is the editor's to know
     /// ([`super::editor::Editor`]); this judges a loaded value. Its raw value is kept through unrelated saves, except
-    /// where Save refuses it (R-FFS9P has the exceptions, a repository among them). An initial prompt keeps newline and
-    /// tab editable; anything else that is shown escaped makes it read-only too.
+    /// where Save trims or refuses it (R-FFS9P). An initial prompt keeps newline and tab editable.
+    /// Anything else that is shown escaped makes it read-only too.
     ///
     /// The answer comes from what the field shows ([`farhelm_proto::text::shown_chars`]), so a selector outside an
     /// emoji makes a field read-only and an ordinary "❤️" does not. A save refuses fewer characters (R-MHSFN): a field
@@ -369,7 +370,7 @@ impl Field {
     ///
     /// A custom agent's effort is never read-only here: its box refuses such characters at save ([`Field::refusal`]),
     /// since a custom effort is one word of lowercase letters, digits, hyphens and underscores (R-MNKMN). A custom
-    /// agent's model follows the same grammar, so a model holding them is both read-only here and refused at save.
+    /// agent's model follows the same grammar after trimming outer whitespace.
     pub fn read_only(self, fields: &TemplateFields) -> bool {
         match self {
             Field::Name => fields
@@ -446,10 +447,14 @@ pub fn effort_options(
     fields: &TemplateFields,
     catalog: Option<&[LaunchCatalogModel]>,
 ) -> Vec<(Option<LaunchEffort>, String)> {
-    let efforts = match (fields.agent, catalog) {
+    let efforts = match (fields.agent, catalog.filter(|rows| !rows.is_empty())) {
         (Some(agent), Some(catalog)) => compatible_efforts(
             agent,
-            fields.model.as_ref().and_then(|model| model.as_deref()),
+            fields
+                .model
+                .as_ref()
+                .and_then(|model| model.as_deref())
+                .map(str::trim),
             catalog,
         ),
         _ => farhelm_proto::launcher::EFFORT_ORDER.to_vec(),
@@ -505,16 +510,19 @@ impl Draft {
         }
     }
 
-    /// The draft as the template a save writes.
+    /// Trim the model only in the copy Save checks and writes. A failed save keeps the text as typed.
     pub fn template(&self) -> LaunchTemplate {
+        let mut fields = self.fields.clone();
+        fields.trim_model();
         LaunchTemplate {
             name: self.name.clone(),
-            fields: self.fields.clone(),
+            fields,
         }
     }
 
-    /// Why this draft cannot be saved, or `None`. The first reason in the old editor's order, with the recipe added: a
-    /// wrapper prefix that does not parse, custom words that do not fit their choice, a field that does not fit, a new
+    /// A retired agent takes precedence even over fields that don't fit the current switch (R-V8RAK).
+    /// Otherwise give the first reason in the old editor's order, with the recipe added. Check for a wrapper
+    /// prefix that does not parse, custom words that do not fit their choice, a field that does not fit, a new
     /// environment with no recipe, a present text left empty, then a GitHub destination that is not `owner/repo`, in
     /// application's words (R-6BFEX). The repository is judged only here and not on its row, because half-typed text
     /// never parses and the row would show an error during every normal entry. Fields need not form a complete launch,
@@ -522,6 +530,11 @@ impl Draft {
     /// chosen recipe is ready is not checked (R-JWW47). The helm's shape check and the name rules come after this, at
     /// the save.
     pub fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
+        if let Some(agent) = self.fields.agent
+            && let Err(reason) = agent.require_offered()
+        {
+            return Some(format!("{}: {reason}", Field::Agent.label()));
+        }
         if let Some(text) = &self.wrapper_input {
             return Some(match farhelm_proto::split_wrapper_prefix(text) {
                 Err(reason) => capitalize_validation(reason),
@@ -536,11 +549,12 @@ impl Draft {
         ) {
             return Some(capitalize_validation(reason));
         }
+        let issues = check_template_save_values(&self.fields, catalog);
         for field in Field::ALL
             .into_iter()
             .filter(|field| field.is_set(&self.fields))
         {
-            if let Some(reason) = field.refusal(&self.fields, catalog) {
+            if let Some(reason) = field.refusal(&self.fields, &issues) {
                 return Some(format!("{}: {reason}", field.label()));
             }
         }
@@ -560,10 +574,6 @@ impl Draft {
             });
         for (label, value) in [
             ("command", fields.command.as_deref()),
-            (
-                "model",
-                fields.model.as_ref().and_then(|model| model.as_deref()),
-            ),
             (
                 "resume command",
                 fields

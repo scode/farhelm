@@ -71,8 +71,7 @@ impl Candidate {
     /// choice and not only what Clone or New filled in ([`LaunchDraft::environment_chosen`]), the folder only after
     /// typing or picking it, and the session name only after typing it or applying a template that sets it; until then
     /// they are offered unchecked. A permission or prompt the chosen agent type cannot take is not offered at all, even
-    /// when a Clone's or a recent setup's choice marks it explicit, so the default checklist always saves a template
-    /// that fits.
+    /// when a Clone's or a recent setup's choice marks it explicit. Save still checks the selected values.
     pub fn from_draft(draft: &LaunchDraft, hosts: &[HostView]) -> Candidate {
         let state = super::apply::snapshot(draft, hosts);
         // A base name comes through the snapshot as its original text, without the number a taken folder moved it to,
