@@ -461,6 +461,8 @@ fn done(turn: u64, at: u64) -> Event {
 
 fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) -> Event {
     Event::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         id: id.into(),
         kind,
         title: title.into(),
@@ -473,6 +475,8 @@ fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) ->
 /// Keep the original body unless the command reported its output on completion.
 fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Event {
     Event::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         id: id.into(),
         outcome,
         finished_at_ms: Some(at),
@@ -1004,6 +1008,7 @@ fn quota(frame: Frame, now: u64) -> Event {
             "src/quota.ts",
             at(54),
             vec![ToolBody::Diff {
+                truncated: false,
                 path: "src/quota.ts".into(),
                 old_text: Some("  return !quota || quota > 0".into()),
                 new_text: "  return quota === undefined || quota > 0".into(),

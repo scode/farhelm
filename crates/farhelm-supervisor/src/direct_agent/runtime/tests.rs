@@ -3271,6 +3271,8 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
     use farhelm_proto::direct_agent::{ToolBody, ToolKind, ToolLocation};
     let carried = vec![
         DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             id: "t1".to_string(),
             started_at_ms: None,
             kind: ToolKind::Edit,
@@ -3280,6 +3282,7 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
                 line: None,
             }],
             body: vec![ToolBody::Diff {
+                truncated: false,
                 path: "/work/a.rs".to_string(),
                 old_text: Some("old\n".to_string()),
                 new_text: "earlier run\n".to_string(),

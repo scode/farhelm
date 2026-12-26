@@ -272,19 +272,26 @@ fn every_event() -> Vec<DirectAgentOutput> {
                 path: "/src/lib.rs".into(),
                 old_text: Some("a".into()),
                 new_text: "b".into(),
+                truncated: false,
             }],
+            diff_totals: None,
+            omitted_parts: 0,
         },
         DirectAgentOutput::ToolCallUpdated {
             id: "tool-1".into(),
             title: None,
             locations: None,
             body: Some(vec![ToolBody::Text { text: "ok".into() }]),
+            diff_totals: None,
+            omitted_parts: 0,
         },
         DirectAgentOutput::ToolCallFinished {
             finished_at_ms: Some(1_300),
             id: "tool-1".into(),
             outcome: ToolOutcome::Completed,
             body: None,
+            diff_totals: None,
+            omitted_parts: 0,
         },
         DirectAgentOutput::PlanUpdated {
             entries: vec![PlanEntry {
@@ -763,11 +770,107 @@ fn json_shape_is_pinned() {
         path: "/a".into(),
         old_text: None,
         new_text: "x".into(),
+        truncated: false,
     };
     assert_eq!(
         serde_json::to_string(&body).unwrap(),
         r#"{"t":"diff","path":"/a","new_text":"x"}"#
     );
+}
+
+/// Every event that supplies a body can replace the previous edit. Losing even one field on any of the
+/// three paths could make a viewer present a shortened edit as complete or give the wrong counts.
+#[test]
+fn shortened_edits_round_trip() {
+    for mut wire in [
+        serde_json::json!({"t":"tool_call_started","id":"a","kind":"edit","title":"edit"}),
+        serde_json::json!({"t":"tool_call_updated","id":"a"}),
+        serde_json::json!({"t":"tool_call_finished","id":"a","outcome":"completed"}),
+    ] {
+        wire["body"] =
+            serde_json::json!([{"t":"diff","path":"/a","new_text":"x","truncated":true}]);
+        wire["diff_totals"] = serde_json::json!({"added":u64::MAX,"removed":2});
+        wire["omitted_parts"] = serde_json::json!(u32::MAX);
+        let event = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&event.encode().unwrap()).unwrap(),
+            wire
+        );
+    }
+}
+
+/// Whole edits keep their old checkpoint representation. Even zero counts would take room from the transcript.
+#[test]
+fn whole_edits_omit_default_fields() {
+    let wire = serde_json::to_value(snapshot()).unwrap();
+    let events = wire["transcript"].as_array().unwrap();
+    for tag in [
+        "tool_call_started",
+        "tool_call_updated",
+        "tool_call_finished",
+    ] {
+        let event = events.iter().find(|event| event["t"] == tag).unwrap();
+        assert!(event.get("diff_totals").is_none());
+        assert!(event.get("omitted_parts").is_none());
+        if tag == "tool_call_started" {
+            assert_eq!(event["body"][0]["t"], "diff");
+            assert!(event["body"][0].get("truncated").is_none());
+        }
+    }
+}
+
+/// An update or finish without a body must leave the previous counts alone. A supplied empty body
+/// can carry counts because all the parts could have been left out.
+#[test]
+fn bodyless_events_reject_diff_totals_and_omitted_parts() {
+    for event in [
+        serde_json::json!({"t":"tool_call_updated","id":"a"}),
+        serde_json::json!({"t":"tool_call_finished","id":"a","outcome":"completed"}),
+    ] {
+        for (key, value) in [
+            ("diff_totals", serde_json::json!({"added":1,"removed":0})),
+            ("omitted_parts", serde_json::json!(1)),
+        ] {
+            let mut wire = event.clone();
+            wire[key] = value;
+            assert!(matches!(
+                DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()),
+                Err(DirectAgentError::Bound(_))
+            ));
+            wire["body"] = serde_json::json!([]);
+            DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        }
+    }
+}
+
+/// Both live and pending requests must show every change before the user can approve. The transcript
+/// separately keeps a record without the action, which must still decode beside the pending request.
+#[test]
+fn permission_requests_reject_shortened_diffs() {
+    let mut live = serde_json::to_value(DirectAgentOutput::PermissionRequested(request())).unwrap();
+    let mut replay = serde_json::to_value(snapshot()).unwrap();
+    let record = replay["transcript"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|event| event["t"] == "permission_requested")
+        .unwrap();
+    record.as_object_mut().unwrap().remove("body");
+    record.as_object_mut().unwrap().remove("locations");
+    for truncated in [false, true] {
+        let diff =
+            serde_json::json!([{"t":"diff","path":"/a","new_text":"x","truncated":truncated}]);
+        live["body"] = diff.clone();
+        replay["pending_permissions"][0]["body"] = diff;
+        for wire in [&live, &replay] {
+            let result = DirectAgentOutput::decode(&serde_json::to_vec(wire).unwrap());
+            if truncated {
+                assert!(matches!(result, Err(DirectAgentError::Bound(_))));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
 }
 
 /// A replay can lack any observation. Each timestamp travels as a number when known and disappears entirely
@@ -1357,6 +1460,8 @@ fn identifiers_are_bounded() {
             outcome: ToolOutcome::Failed,
             finished_at_ms: None,
             body: None,
+            diff_totals: None,
+            omitted_parts: 0,
         };
         assert_eq!(output.validate().is_ok(), ok, "{id:?}");
     }
@@ -1756,6 +1861,7 @@ fn a_permission_requests_action_is_pinned_and_bounded() {
             path: "/a".into(),
             old_text: Some("x".into()),
             new_text: "y".into(),
+            truncated: false,
         }],
         ..bare.clone()
     };
@@ -1784,6 +1890,7 @@ fn a_permission_requests_action_is_pinned_and_bounded() {
         path: "/a\0b".into(),
         old_text: None,
         new_text: String::new(),
+        truncated: false,
     }];
     assert!(refused(bad_diff));
     let mut many_locations = full.clone();
@@ -1974,6 +2081,34 @@ fn a_carriage_return_that_ends_the_text_stays() {
         diff_as_drawn(Some("KEY=val"), "KEY=val\r"),
         (Some("KEY=val".to_owned()), "KEY=val\r".to_owned())
     );
+}
+
+/// A supervisor counting whole files and a viewer counting reduced changes must agree. Empty text
+/// contributes no lines, and even a change to the final line break counts as a replacement.
+#[test]
+fn diff_line_counts_match_the_reduction() {
+    for (old, new, added, removed) in [
+        (None, "", 0, 0),
+        (None, "a\nb", 2, 0),
+        (Some(""), "\n", 1, 0),
+        (Some("a\n"), "", 0, 1),
+        (Some("a\nb\n"), "a\nb\n", 0, 0),
+        (Some("a\nb\nc\n"), "a\nx\nb\nc\n", 1, 0),
+        (Some("a\nb\nc\n"), "a\nc\n", 0, 1),
+        (Some("a\nb\nc\n"), "a\nx\ny\nc\n", 2, 1),
+        (Some("a\nb"), "a\nb\n", 1, 1),
+        (Some("a\r\nb"), "a\nb", 1, 1),
+        (Some("\t"), "        ", 1, 1),
+    ] {
+        let expected = ToolDiffTotals { added, removed };
+        assert_eq!(diff_line_counts(old, new), expected, "{old:?} -> {new:?}");
+        let (before, after) = diff_as_drawn(old, new);
+        assert_eq!(
+            diff_line_counts(before.as_deref(), &after),
+            expected,
+            "{old:?} -> {new:?}"
+        );
+    }
 }
 
 /// The removed and added lines a viewer that compares lines as laid out draws for a diff: its changed region

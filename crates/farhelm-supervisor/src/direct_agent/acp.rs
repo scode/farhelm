@@ -1717,6 +1717,8 @@ impl AcpDriver {
             };
             action.measure();
             DirectAgentOutput::ToolCallUpdated {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: call.id.clone(),
                 title: None,
                 locations: Some(action.details.locations()),
@@ -5087,6 +5089,8 @@ impl AcpDriver {
         let known = base.unwrap_or_default();
         let id = self.state.calls[index].id.clone();
         out.event(DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             started_at_ms: out.event_time.filter(|_| !repeated && outcome.is_none()),
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
@@ -5108,6 +5112,8 @@ impl AcpDriver {
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id,
                 finished_at_ms: out.event_time.filter(|_| repeated),
                 outcome,
@@ -5152,6 +5158,8 @@ impl AcpDriver {
                 // A late report can still carry content for the drawer,
                 // but cannot date the call's end a second time.
                 out.event(DirectAgentOutput::ToolCallFinished {
+                    diff_totals: None,
+                    omitted_parts: 0,
                     id,
                     outcome,
                     body,
@@ -5257,6 +5265,8 @@ impl AcpDriver {
             call.action = None;
             call.unshowable = false;
             out.event(DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 id: call.id.clone(),
                 finished_at_ms: None,
                 outcome: ToolOutcome::Cancelled,
@@ -5346,6 +5356,8 @@ impl AcpDriver {
             .into_iter()
             .filter(|call| call.running)
             .map(|call| DirectAgentOutput::ToolCallFinished {
+                diff_totals: None,
+                omitted_parts: 0,
                 finished_at_ms: None,
                 id: call.id,
                 outcome: ToolOutcome::Cancelled,
@@ -6903,6 +6915,7 @@ fn tool_body(content: &[Value]) -> Vec<ToolBody> {
 fn body_part(part: &Value) -> Option<ToolBody> {
     match part.get("type").and_then(Value::as_str) {
         Some("diff") => Some(ToolBody::Diff {
+            truncated: false,
             path: part.get("path")?.as_str()?.to_string(),
             old_text: match part.get("oldText") {
                 None | Some(Value::Null) => None,
@@ -6979,6 +6992,7 @@ impl Supplied {
                             path,
                             old_text,
                             new_text,
+                            ..
                         } => {
                             // Agents commonly send a whole file on both
                             // sides. The viewer draws only the changed lines,
@@ -7079,6 +7093,7 @@ impl Details {
                     old_text,
                     new_text,
                 } => ToolBody::Diff {
+                    truncated: false,
                     path: path.clone(),
                     old_text: old_text.clone(),
                     new_text: new_text.clone(),
@@ -7128,6 +7143,8 @@ fn drawer_update(
         .map(|content| tool_body(content));
     (title.is_some() || locations.is_some() || body.is_some()).then_some(
         DirectAgentOutput::ToolCallUpdated {
+            diff_totals: None,
+            omitted_parts: 0,
             id,
             title,
             locations,

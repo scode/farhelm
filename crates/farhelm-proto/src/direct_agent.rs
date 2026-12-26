@@ -164,6 +164,11 @@ pub fn queued_prompt_bytes(
 /// run's while it starts.
 pub const RESTART_SEPARATOR: &str = "Restarted: the conversation continues below";
 
+/// The last text part of a tool call whose diff lost changed lines (R-BGGMT).
+/// Checkpoints hold this sentence verbatim, so its spelling must stay fixed.
+pub const CUT_DIFF_TEXT: &str =
+    "This edit is too long to show in full. Any +/− counts above only include the lines shown.";
+
 /// Why a direct-agent message was refused. Callers never branch on the text.
 #[derive(Debug, thiserror::Error)]
 pub enum DirectAgentError {
@@ -357,8 +362,15 @@ pub enum DirectAgentOutput {
         locations: Vec<ToolLocation>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         body: Vec<ToolBody>,
+        /// Counts for the whole edit, including diffs left out of the body.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_totals: Option<ToolDiffTotals>,
+        /// Body parts left out entirely. Several can concern the same file.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted_parts: u32,
     },
-    /// The agent changed a running tool call. An absent field is unchanged; a present list replaces the old one.
+    /// The agent changed a running tool call. A supplied body replaces the previous body and both counts
+    /// together, even when the counts default. An absent title, location list or body leaves that part alone.
     ToolCallUpdated {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,8 +379,12 @@ pub enum DirectAgentOutput {
         locations: Option<Vec<ToolLocation>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<Vec<ToolBody>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_totals: Option<ToolDiffTotals>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted_parts: u32,
     },
-    /// A tool call ended. A present body replaces the old one.
+    /// A tool call ended. A supplied body replaces the previous body and both counts as on an update.
     ToolCallFinished {
         id: String,
         /// Only the first completion counts. A call first seen complete has neither endpoint.
@@ -377,6 +393,10 @@ pub enum DirectAgentOutput {
         outcome: ToolOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<Vec<ToolBody>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_totals: Option<ToolDiffTotals>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted_parts: u32,
     },
     /// The agent's plan, whole: each update replaces the previous plan.
     PlanUpdated { entries: Vec<PlanEntry> },
@@ -527,9 +547,9 @@ pub struct Undelivered {
     pub after: After,
 }
 
-/// Charging the list for a zero count would evict prompts the host still has.
-fn is_zero(count: &u8) -> bool {
-    *count == 0
+/// Keep zero counts out of the byte budgets for undelivered prompts and tool calls.
+fn is_zero<T: Default + PartialEq>(count: &T) -> bool {
+    *count == T::default()
 }
 
 /// Where the prompt belongs in recall order. Replayed history and old transcripts can lack prompt IDs.
@@ -857,6 +877,14 @@ pub struct ToolLocation {
     pub line: Option<u32>,
 }
 
+/// Line counts as drawn by the desktop. When present on a tool event, these cover all its diffs
+/// before any cut, even when the body no longer contains a diff (R-BGGMT).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolDiffTotals {
+    pub added: u64,
+    pub removed: u64,
+}
+
 /// One part of what a tool call shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -868,6 +896,10 @@ pub enum ToolBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old_text: Option<String>,
         new_text: String,
+        /// Changed text is missing, even if only part of a line. Dropping identical context leaves this
+        /// false. Permission requests must always have every changed line (R-77XBE).
+        #[serde(default, skip_serializing_if = "is_false")]
+        truncated: bool,
     },
     /// Text output, such as a command's.
     Text { text: String },
@@ -1238,6 +1270,8 @@ impl DirectAgentOutput {
                 title,
                 locations,
                 body,
+                diff_totals,
+                omitted_parts,
             } => {
                 check_id("tool call id", id)?;
                 if let Some(title) = title {
@@ -1246,15 +1280,17 @@ impl DirectAgentOutput {
                 if let Some(locations) = locations {
                     validate_locations(locations)?;
                 }
-                if let Some(body) = body {
-                    validate_body(body)?;
-                }
+                validate_replacement(body.as_deref(), *diff_totals, *omitted_parts)?;
             }
-            DirectAgentOutput::ToolCallFinished { id, body, .. } => {
+            DirectAgentOutput::ToolCallFinished {
+                id,
+                body,
+                diff_totals,
+                omitted_parts,
+                ..
+            } => {
                 check_id("tool call id", id)?;
-                if let Some(body) = body {
-                    validate_body(body)?;
-                }
+                validate_replacement(body.as_deref(), *diff_totals, *omitted_parts)?;
             }
             DirectAgentOutput::PlanUpdated { entries } => validate_plan(entries)?,
             DirectAgentOutput::PermissionRequested(request) => request.validate()?,
@@ -1367,6 +1403,17 @@ impl PermissionRequest {
         }
         validate_locations(&self.locations)?;
         validate_body(&self.body)?;
+        if self.body.iter().any(|part| {
+            matches!(
+                part,
+                ToolBody::Diff {
+                    truncated: true,
+                    ..
+                }
+            )
+        }) {
+            return Err(bound!("a permission request contains a shortened diff"));
+        }
         if self.options.is_empty() {
             return Err(bound!("a permission request offers no option"));
         }
@@ -1436,6 +1483,22 @@ fn validate_locations(locations: &[ToolLocation]) -> Result<(), DirectAgentError
         check_path("tool location", &location.path)?;
     }
     Ok(())
+}
+
+/// An update or finish without a body leaves the old body and its counts intact. An empty replacement
+/// can have counts of its own, for example when every part was left out (R-77XBE).
+fn validate_replacement(
+    body: Option<&[ToolBody]>,
+    diff_totals: Option<ToolDiffTotals>,
+    omitted_parts: u32,
+) -> Result<(), DirectAgentError> {
+    match body {
+        Some(parts) => validate_body(parts),
+        None if diff_totals.is_some() || omitted_parts != 0 => {
+            Err(bound!("tool call counts without a body"))
+        }
+        None => Ok(()),
+    }
 }
 
 /// Check a tool call's body parts; their text is bounded only by the message.
@@ -1832,6 +1895,19 @@ pub fn diff_common_lines<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
         .take_while(|(a, b)| a == b)
         .count();
     (prefix, suffix)
+}
+
+/// Count the changed lines the desktop draws (R-BGGMT), including changes to line endings.
+/// An empty file has no lines here, even though [`layout_lines`] gives it one blank row.
+/// The counts survive [`diff_as_drawn`], which drops only identical lines outside the change.
+pub fn diff_line_counts(old: Option<&str>, new: &str) -> ToolDiffTotals {
+    let old: Vec<_> = old.unwrap_or_default().split_inclusive('\n').collect();
+    let new: Vec<_> = new.split_inclusive('\n').collect();
+    let (prefix, suffix) = diff_common_lines(&old, &new);
+    ToolDiffTotals {
+        added: (new.len() - prefix - suffix) as u64,
+        removed: (old.len() - prefix - suffix) as u64,
+    }
 }
 
 /// A diff without the lines around its change that are identical to the byte (R-BGGMT): the old and new text cut down

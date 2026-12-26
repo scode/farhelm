@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_120` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_121` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 120;
+pub const PROTOCOL_VERSION: u32 = 121;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -7480,6 +7480,9 @@ mod tests {
     /// decide what to do with drafts across a reconnect.
     /// Version 120 adds `clear` to template edits. An older relay or helm
     /// would silently drop the removals and keep the settings.
+    /// Version 121 marks shortened edits in the direct-agent stream.
+    /// An older viewer would ignore the mark and count only the lines
+    /// left in the transcript as though it had the whole edit.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7490,8 +7493,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_120() {
-        assert_eq!(PROTOCOL_VERSION, 120);
+    fn protocol_version_is_pinned_at_121() {
+        assert_eq!(PROTOCOL_VERSION, 121);
     }
 
     /// An edit omits empty clears and carries only the requested removals.

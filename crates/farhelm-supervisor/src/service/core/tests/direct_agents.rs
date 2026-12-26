@@ -2296,6 +2296,8 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
     use farhelm_proto::direct_agent::{SessionMeta, ToolKind, ToolOutcome};
 
     let started = |id: &str| DirectAgentOutput::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms: Some(10),
         id: id.to_string(),
         kind: ToolKind::Execute,
@@ -2305,6 +2307,8 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
     };
     let finished =
         |id: &str, outcome: ToolOutcome, finished_at_ms| DirectAgentOutput::ToolCallFinished {
+            diff_totals: None,
+            omitted_parts: 0,
             finished_at_ms,
             id: id.to_string(),
             outcome,

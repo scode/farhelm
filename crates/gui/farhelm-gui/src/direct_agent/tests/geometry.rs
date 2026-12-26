@@ -300,6 +300,8 @@ fn nothing_is_left_of_rows_that_were_replaced() {
         }
         // Three of these are more than the view keeps ([`super::super::transcript::MAX_ITEM_BYTES`]).
         let big = |id: &str| DirectAgentOutput::ToolCallStarted {
+            diff_totals: None,
+            omitted_parts: 0,
             id: id.into(),
             started_at_ms: None,
             kind: ToolKind::Read,
