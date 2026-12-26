@@ -5172,6 +5172,27 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "launcher-resume"), "and goes with None");
 }
 
+/// A wrapper needn't name the agent or its flags. Show Claude's tracking caveat alongside the placeholder help
+/// based on the declared agent alone, and drop just the caveat when the same command declares Codex instead.
+#[gpui::test]
+fn the_settings_hint_follows_the_declared_agent(cx: &mut TestAppContext) {
+    let mut launch = super::launch_tests::command_draft();
+    launch.edit_command("run {farhelm_args}".into());
+    launch.choose_command_agent(Some(LaunchHarness::Claude));
+    let (_helm, cx) = launcher_on(cx, launch);
+    assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Claude));
+    let hint = crate::harness::command_hint(LaunchHarness::Claude).unwrap();
+    assert_eq!(test_support::label(cx, hint).as_deref(), Some(hint));
+    assert!(painted(cx, "Put {farhelm_args}"));
+    assert!(painted(cx, "--settings"));
+
+    test_support::click(cx, "launcher-command-agent");
+    test_support::click(cx, "launcher-command-agent-option-Codex");
+    assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Codex));
+    assert!(painted(cx, "Put {farhelm_args}"));
+    assert!(!painted(cx, "--settings"));
+}
+
 /// The Command tab's agent type lists exactly the built-in types a command may declare: every other agent, and
 /// neither the shells nor a directly integrated agent such as Antigravity (Farhelm) (R-NTGC2). Why this matters:
 /// create refuses an undeclarable type, so offering one in the list would only lead to a refusal after Launch.

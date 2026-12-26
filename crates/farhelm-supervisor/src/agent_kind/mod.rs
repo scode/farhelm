@@ -126,7 +126,9 @@
 //!   mark's bundled picture and identity color (the agent's product name now comes from
 //!   `LaunchHarness::display_name` in `farhelm-proto`), and
 //!   the status-line words for a mode without checks. The launcher reads the
-//!   same mark and identity ink for its harness chips. The row's
+//!   same mark and identity ink for its harness chips. The Command tab
+//!   and template editor share `command_hint` in that file so both
+//!   explain the same agent-specific constraints. The row's
 //!   permission shield describes an agent launch with the launcher's
 //!   permission help. The copy instruction the terminal's "this drag did not
 //!   copy" notice offers is `copy_hint` in

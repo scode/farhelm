@@ -1,6 +1,6 @@
 //! The GUI's per-harness vocabulary: which mark an agent type (or a legacy session's stored kind) draws, the mark's
-//! bundled picture and identity color, the agent's product name, and the words its status line uses for a mode without
-//! checks.
+//! bundled picture and identity color, the agent's product name, command hints and the words its status line uses for
+//! a mode without checks.
 //!
 //! Everything the GUI does differently per agent harness is answered per harness in a few named places (the map in
 //! `crates/farhelm-supervisor/src/agent_kind/mod.rs`, "How the GUI shows it"), never by comparing harnesses where
@@ -18,6 +18,32 @@ use farhelm_proto::{AgentKind, LaunchHarness, SessionLaunch};
 use crate::assets::Icon;
 use crate::marks::HarnessGlyph;
 use crate::theme::{Palette, Token};
+
+/// Both command editors show this advice as soon as the user declares the agent. Only the supervisor checks
+/// for a clash at launch (R-ESR6G), so the hint applies even while the command is still blank.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) const fn command_hint(harness: LaunchHarness) -> Option<&'static str> {
+    match harness {
+        LaunchHarness::Claude => Some(
+            "Farhelm uses --settings to track conversations for Restart. Use Claude’s settings files instead. \
+             Passing --settings yourself can disable Restart, and hiding it in a wrapper can override your settings.",
+        ),
+        LaunchHarness::Codex
+        | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => None,
+    }
+}
 
 /// A session keeps the registration's ID when its entry is edited or deleted.
 pub(crate) fn custom_name(
