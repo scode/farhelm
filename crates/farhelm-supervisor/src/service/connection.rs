@@ -468,9 +468,10 @@ where
                             && may_submit
                             && handoff_seen_before_input(&sup.state_dir, entry).await;
                         // Save the reading before delivering input: an Enter
-                        // can dismiss a dialog before the send returns. The
-                        // activity leaf lock is released before any await or
-                        // attachment lock, so input never waits on a capture.
+                        // can dismiss a dialog before the send returns.
+                        // Release this guard before taking the attachments
+                        // lock. We take it again under that lock only for
+                        // the nonblocking handoff and activity update.
                         let before_input = entry
                             .run
                             .activity
@@ -512,26 +513,27 @@ where
                                 input: AttachInput::Grid(grid),
                                 ..
                             }) if *channel == frame.channel && notify.same_channel(&tx) => {
-                                Some(grid.send_input(input))
+                                Some(grid.send_input_with(input, |grid, bytes| {
+                                    // A tab's input says nothing about the
+                                    // agent, even when they share a lease.
+                                    if route.key.terminal == TerminalId::Agent {
+                                        super::ticker::ActivitySample::queue_user_input(
+                                            &entry.run.activity,
+                                            entry.terminal.as_ref().expect("attached agent terminal"),
+                                            || grid.queue_for_pump(bytes),
+                                        )
+                                    } else {
+                                        grid.queue_for_pump(bytes)
+                                    }
+                                }))
                             }
                             _ => None,
                         };
-                        // Only a submitted line delivered to the agent can
-                        // start its hook warning timer, at once or with the
-                        // work that follows: input containing a carriage
-                        // return. A tab's keystrokes say nothing about whether
-                        // the agent had a prompt it could report, and neither
-                        // do the terminal's automatic replies to the agent
-                        // TUI's own queries, which never carry one (see
-                        // `capture::note_first_input`). The whole frame must
-                        // have been confirmed: the any-bytes latch is already
-                        // true once those replies land, so it cannot say
-                        // whether THIS frame's Enter arrived. Which bytes
-                        // the frame delivered is the input side's to say: a
-                        // grid attachment's frame is a message, not bytes
-                        // (`grid_stream::HostAttach::send_input`).
+                        // Only a submitted line can start the hook
+                        // warning timer (R-JWRWJ).
                         if route.key.terminal == TerminalId::Agent
-                            && matches!(send_result, Some(Ok(true)))
+                            && let Some(Ok(effect)) = &send_result
+                            && effect.submits_line
                         {
                             note_first_input(entry, before_input, handed_off);
                         }

@@ -1395,8 +1395,8 @@ async fn pump_finished(input: &HostAttach, within: Duration) -> bool {
     .is_ok()
 }
 
-/// Keys and text are encoded and written to the program, and a submitted
-/// line is reported as one.
+/// Keys and text reach the program and end resize suppression. Only
+/// Enter also counts toward the hook warning.
 ///
 /// Why: a viewer's keystrokes are the program's input; the hook warning's
 /// first-input mark needs to know which input submitted a line. Spec: the
@@ -1406,24 +1406,66 @@ async fn pump_finished(input: &HostAttach, within: Duration) -> bool {
 async fn keys_and_text_reach_the_program() {
     let (host, test_host) = host_with(1000).await;
     let (mut input, _failure) = HostAttach::new(host.clone());
-    assert!(
-        !input
+    let typing = InputEffect {
+        submits_line: false,
+        user_input: true,
+    };
+    assert_eq!(
+        input
             .send_input(GridInput::decode(KEY_A))
-            .expect("a key is taken")
+            .expect("a key is taken"),
+        typing
     );
     let text = br#"{"t":"text","data":"hi"}"#;
-    assert!(
-        !input
+    assert_eq!(
+        input
             .send_input(GridInput::decode(text))
-            .expect("text is taken")
+            .expect("text is taken"),
+        typing
     );
     let enter = br#"{"t":"key","key":"Enter","code":"Enter","kc":13,"mods":0}"#;
-    assert!(
+    assert_eq!(
         input
             .send_input(GridInput::decode(enter))
-            .expect("Enter is taken")
+            .expect("Enter is taken"),
+        InputEffect {
+            submits_line: true,
+            user_input: true
+        }
     );
     received(&test_host, b"ahi\r").await;
+}
+
+/// Opening a terminal can send mouse and focus reports without the user
+/// typing anything. Even when the program receives bytes for both, they
+/// must leave the resize window alone. So must a key that encodes to
+/// nothing, empty text and a paste with only its markers.
+#[farhelm_testtrace::test]
+async fn reports_and_empty_input_leave_the_resize_window_alone() {
+    let (host, test_host) = host_with(1000).await;
+    let modes = b"\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
+    test_host.output(modes);
+    processed(&host, modes.len() as u64).await;
+    let (mut input, _failure) = HostAttach::new(host.clone());
+    let frames: &[&[u8]] = &[
+        br#"{"t":"mouse","kind":"down","button":0,"x":0,"y":0,"mods":0}"#,
+        br#"{"t":"focus","in":true}"#,
+        br#"{"t":"key","key":"Shift","code":"ShiftLeft","kc":16,"mods":0}"#,
+        br#"{"t":"text","data":""}"#,
+        &paste("", true),
+        &paste("", false),
+        &paste("", true),
+    ];
+    for frame in frames {
+        assert_eq!(
+            input
+                .send_input(GridInput::decode(frame))
+                .expect("valid input"),
+            InputEffect::default(),
+            "frame {frame:?}"
+        );
+    }
+    received(&test_host, b"\x1b[<0;1;1M\x1b[I\x1b[200~\x1b[201~").await;
 }
 
 /// A paste to a program with bracketed paste on is wrapped in the markers
@@ -1433,20 +1475,25 @@ async fn keys_and_text_reach_the_program() {
 /// pasted rather than typed, and a paste split across messages must look
 /// to the program like one paste. Spec: with mode 2004 set, the parts
 /// `one\n` and `two` write `ESC [200~ one CR two ESC [201~`, and neither
-/// part counts as submitting a line.
+/// part counts as submitting a line. Only the last ends resize suppression.
 #[farhelm_testtrace::test]
 async fn a_bracketed_paste_is_wrapped_once() {
     let (host, test_host) = bracketed_host().await;
     let (mut input, _failure) = HostAttach::new(host.clone());
-    assert!(
-        !input
+    assert_eq!(
+        input
             .send_input(GridInput::decode(&paste("one\n", false)))
-            .expect("a part")
+            .expect("a part"),
+        InputEffect::default()
     );
-    assert!(
-        !input
+    assert_eq!(
+        input
             .send_input(GridInput::decode(&paste("two", true)))
-            .expect("the last part")
+            .expect("the last part"),
+        InputEffect {
+            submits_line: false,
+            user_input: true
+        }
     );
     received(&test_host, b"\x1b[200~one\rtwo\x1b[201~").await;
 }
@@ -1486,7 +1533,8 @@ async fn a_paste_whose_last_part_never_arrives_writes_nothing() {
 /// refuses empty input. Spec: with mode 2004 off, the parts `` and ``
 /// (last) write nothing, so `after` from another caller is the first thing
 /// the program reads; with mode 2004 then on, the parts ``, `abc`, `` and
-/// `` (last) write `ESC [200~ abc ESC [201~` after it.
+/// `` (last) write `ESC [200~ abc ESC [201~` after it. Only completion
+/// counts as user input, even though that last part is empty.
 #[farhelm_testtrace::test]
 async fn empty_paste_parts_add_nothing() {
     let (host, test_host) = host_with(1000).await;
@@ -1504,9 +1552,13 @@ async fn empty_paste_parts_add_nothing() {
     test_host.output(mode);
     processed(&host, mode.len() as u64).await;
     for (data, last) in [("", false), ("abc", false), ("", false), ("", true)] {
-        input
+        let effect = input
             .send_input(GridInput::decode(&paste(data, last)))
             .expect("a part");
+        assert_eq!(
+            effect.user_input, last,
+            "the whole paste has text even though its last part is empty"
+        );
     }
     received(&test_host, b"after\x1b[200~abc\x1b[201~").await;
 }

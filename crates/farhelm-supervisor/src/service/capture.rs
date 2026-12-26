@@ -218,7 +218,7 @@ pub(super) async fn handoff_seen_before_input(state_dir: &Path, entry: &SessionE
 /// from the client's focus messages, `CSI I` and `CSI O`, carry no carriage
 /// return. That firing is a user-facing notification, so it must be true
 /// (R-C7QWK). The whole frame must have been accepted for the
-/// terminal (`grid_stream::HostAttach::send_input`).
+/// terminal (`grid_stream::HostAttach::queue_for_pump`).
 /// `before_input` must be the latest reading taken before delivery:
 /// answering a dialog can dismiss it before the send completes, but that Enter
 /// gave the agent no prompt to report. An outdated waiting reading can defer

@@ -124,7 +124,7 @@
 //! # Input
 //!
 //! The connection's data-frame arm hands each viewer input frame to
-//! [`HostAttach::send_input`], under the supervisor-wide attachments lock,
+//! [`HostAttach::send_input_with`], under the supervisor-wide attachments lock,
 //! which must never wait on the program or on the emulator. So the frame is
 //! decoded and encoded there, at once, with the program's modes and the
 //! terminal's size as the runtime last published them in its status (as
@@ -186,7 +186,7 @@ use super::connection::{
 };
 use super::core::Supervisor;
 use super::terminals::AttachmentKey;
-use crate::grid_input::{InputEncoder, input_frames};
+use crate::grid_input::{InputEncoder, PASTE_END, PASTE_START, input_frames};
 use crate::grid_output::{
     self, HistoryBatch, HistoryCursor, Layout, SentScreen, batch_messages, clipboard_messages,
     clipboard_target,
@@ -1062,12 +1062,23 @@ struct CollectedPaste {
 }
 
 /// Encoded input waiting for the pump.
-enum QueuedInput {
+pub(super) enum QueuedInput {
     /// A key, text, a mouse or focus report: one-off input.
     OneOff(Vec<u8>),
     /// A whole paste, written through `InputSequence::send_paste`. Its
     /// bytes stay counted in the backlog until its fate is known.
     Paste { bytes: Vec<u8>, bracketed: bool },
+}
+
+/// Effects of the bytes queued by one viewer frame. A non-empty bracketed paste
+/// ends a resize's redraw window (R-R1Z4Y) but never starts the silent
+/// hook clock (R-SQ4MM). A partial paste does neither.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct InputEffect {
+    pub(super) submits_line: bool,
+    /// A key, text or completed paste with a payload. Mouse and focus
+    /// reports can also write bytes when the program requests them.
+    pub(super) user_input: bool,
 }
 
 impl HostAttach {
@@ -1105,22 +1116,38 @@ impl HostAttach {
         )
     }
 
-    /// Take the decode result of one data frame, encode its input from the
-    /// program's modes as last published, and queue the bytes for the pump,
-    /// or, for a paste part, add them to the paste, which is queued whole
-    /// with its last part. Returns whether the bytes submit a line, for the
-    /// hook warning's first-input mark (`super::capture::submits_a_line`):
-    /// input queued here is as good as delivered as far as that mark goes,
-    /// and a bracketed paste never submits one.
+    /// Accept one viewer frame under the attachments lock. Only keys,
+    /// text and completed pastes with a payload go to `queue_user_input`,
+    /// which must call [`Self::queue_for_pump`] once and propagate any
+    /// error. This keeps encoding and paste collection outside the
+    /// sampler's lock. Report effects only after the pump accepts the bytes.
     ///
     /// Never waits, on the program or on the emulator. An `Err` means the
     /// attachment's input is broken (module docs, "Input"), and the caller
     /// tears the attachment down; a paste being collected is then never
     /// written.
-    pub(crate) fn send_input(
+    pub(super) fn send_input_with(
         &mut self,
         input: Result<GridInput, GridError>,
-    ) -> anyhow::Result<bool> {
+        queue_user_input: impl FnOnce(&Self, QueuedInput) -> anyhow::Result<()>,
+    ) -> anyhow::Result<InputEffect> {
+        let Some((bytes, effect)) = self.prepare_input(input)? else {
+            return Ok(InputEffect::default());
+        };
+        if effect.user_input {
+            queue_user_input(self, bytes)?;
+        } else {
+            self.queue_for_pump(bytes)?;
+        }
+        Ok(effect)
+    }
+
+    /// Encode from the program's last published modes and reserve the
+    /// bytes for the pump. A paste is ready only with its last part.
+    fn prepare_input(
+        &mut self,
+        input: Result<GridInput, GridError>,
+    ) -> anyhow::Result<Option<(QueuedInput, InputEffect)>> {
         if let Some(reason) = self.failure.borrow().clone() {
             anyhow::bail!(reason);
         }
@@ -1134,24 +1161,28 @@ impl HostAttach {
             lines: size.rows,
         };
         let bytes = self.encoder.encode(&input, &modes, size)?;
-        match input {
-            GridInput::Paste { last, .. } => self.collect_paste(bytes, last, modes.bracketed_paste),
-            GridInput::Key { .. }
-            | GridInput::Text { .. }
-            | GridInput::Mouse { .. }
-            | GridInput::Focus { .. } => {
-                if bytes.is_empty() {
-                    return Ok(false);
-                }
-                let submits = submits_a_line(&bytes);
-                self.reserve(bytes.len())?;
-                self.queue_for_pump(QueuedInput::OneOff(bytes))?;
-                Ok(submits)
+        let user_input = match input {
+            GridInput::Paste { last, .. } => {
+                return self.collect_paste(bytes, last, modes.bracketed_paste);
             }
+            GridInput::Key { .. } | GridInput::Text { .. } => true,
+            GridInput::Mouse { .. } | GridInput::Focus { .. } => false,
+        };
+        if bytes.is_empty() {
+            return Ok(None);
         }
+        let submits_line = submits_a_line(&bytes);
+        self.reserve(bytes.len())?;
+        Ok(Some((
+            QueuedInput::OneOff(bytes),
+            InputEffect {
+                submits_line,
+                user_input,
+            },
+        )))
     }
 
-    /// Add one encoded paste part to the paste, and queue the paste once its
+    /// Add one encoded paste part to the paste, and return the paste once its
     /// last part is in. `bracketed` is the program's mode now, which decides
     /// a paste's markers when its first part arrives (as the encoder
     /// decided).
@@ -1160,11 +1191,11 @@ impl HostAttach {
         bytes: Vec<u8>,
         last: bool,
         bracketed: bool,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<(QueuedInput, InputEffect)>> {
         if self.paste.is_none() && last && bytes.is_empty() {
             // An empty paste of one part, which the encoder drops whole, as
             // today's paste path does.
-            return Ok(false);
+            return Ok(None);
         }
         if let Err(refused) = self.reserve(bytes.len()) {
             // Nothing of the paste was handed on, and nothing will be.
@@ -1177,16 +1208,23 @@ impl HostAttach {
         });
         paste.bytes.extend_from_slice(&bytes);
         if !last {
-            return Ok(false);
+            return Ok(None);
         }
         let CollectedPaste { bytes, bracketed } = self.paste.take().expect("collected above");
         if bytes.is_empty() {
             // Unbracketed parts that were all empty: nothing to write.
-            return Ok(false);
+            return Ok(None);
         }
-        let submits = !bracketed && submits_a_line(&bytes);
-        self.queue_for_pump(QueuedInput::Paste { bytes, bracketed })?;
-        Ok(submits)
+        // A split paste can have both markers but no text between them.
+        let user_input = !bracketed || bytes.len() > PASTE_START.len() + PASTE_END.len();
+        let submits_line = !bracketed && submits_a_line(&bytes);
+        Ok(Some((
+            QueuedInput::Paste { bytes, bracketed },
+            InputEffect {
+                submits_line,
+                user_input,
+            },
+        )))
     }
 
     /// Count `len` more bytes against [`INPUT_BACKLOG`], or refuse them,
@@ -1212,10 +1250,16 @@ impl HostAttach {
     }
 
     /// Hand `input`, already counted in the backlog, to the pump.
-    fn queue_for_pump(&self, input: QueuedInput) -> anyhow::Result<()> {
+    pub(super) fn queue_for_pump(&self, input: QueuedInput) -> anyhow::Result<()> {
         self.queue
             .send(input)
             .map_err(|_| anyhow::anyhow!("the terminal's input has ended"))
+    }
+
+    /// Exercise the same handoff as a tab, without a session or sampler.
+    #[cfg(test)]
+    fn send_input(&mut self, input: Result<GridInput, GridError>) -> anyhow::Result<InputEffect> {
+        self.send_input_with(input, Self::queue_for_pump)
     }
 
     /// Whether the pump has stopped. For tests.

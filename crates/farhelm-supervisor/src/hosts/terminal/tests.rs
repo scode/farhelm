@@ -458,6 +458,36 @@ async fn a_replay_ending_inside_an_unseen_update_answers_it_once() {
     );
 }
 
+/// Re-adoption needs the width the host already reached, even if the
+/// emulator is still at its initial width. A later resize must not
+/// change the answer about what was in force at adoption.
+#[farhelm_testtrace::test]
+async fn the_adopted_size_is_independent_of_replay_and_later_resizes() {
+    let stand_in = StandIn::new();
+    let journaled = Info {
+        size: Size { cols: 40, rows: 24 },
+        resizes: 1,
+        ..info(0)
+    };
+    let (terminal, mut server, _) =
+        adopt(&stand_in, Adoption::Recovered, &journaled, options()).await;
+    assert!(!terminal.status().caught_up);
+    assert_eq!(terminal.size(), journaled.initial_size);
+    assert_ne!(journaled.initial_size, journaled.size);
+    assert_eq!(terminal.adopted_size(), Some(journaled.size));
+    for (index, size) in [(0, journaled.size), (1, journaled.initial_size)] {
+        server
+            .send(&HostMessage::Resized {
+                offset: 0,
+                index,
+                size,
+            })
+            .await;
+        wait_until(&terminal, "resize record", |t| t.size() == size).await;
+        assert_eq!(terminal.adopted_size(), Some(journaled.size));
+    }
+}
+
 /// A resize at `delivered_end` that draws an update an earlier supervisor
 /// was sent answers nothing from it.
 ///
@@ -2785,6 +2815,110 @@ async fn a_dropped_connection_resumes_where_processing_stopped() {
     );
 }
 
+/// The same width can occur twice during a drag. Only the second
+/// occurrence completes the return request, even when the two records
+/// have the same output offset. A gap can deliver both at once, and
+/// the two redraw nudges it triggers count toward the next position.
+#[farhelm_testtrace::test]
+async fn a_return_resize_completes_at_its_own_journal_position() {
+    let stand_in = StandIn::new();
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    let wide = Size { cols: 80, rows: 24 };
+    let narrow = Size { cols: 40, rows: 24 };
+    assert_eq!(terminal.sampled_size(), (wide, 0, 0));
+    terminal.resize(narrow).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(narrow));
+    let back = terminal.resize(wide).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(wide));
+    assert_eq!(terminal.sampled_size(), (wide, 0, 0));
+    server
+        .send(&HostMessage::Resized {
+            offset: 0,
+            index: 0,
+            size: narrow,
+        })
+        .await;
+    wait_until(&terminal, "intermediate width", |t| t.size() == narrow).await;
+    assert_eq!(terminal.sampled_size(), (narrow, 0, 1));
+    server
+        .send(&HostMessage::Resized {
+            offset: 0,
+            index: 1,
+            size: wide,
+        })
+        .await;
+    wait_until(&terminal, "return to original width", |t| t.size() == wide).await;
+    assert_eq!(terminal.sampled_size(), (wide, back, 2));
+
+    terminal.resize(narrow).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(narrow));
+    let across_gap = terminal.resize(wide).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(wide));
+    server
+        .send(&HostMessage::Gap {
+            from: 0,
+            to: 0,
+            resizes: 4,
+            size: wide,
+        })
+        .await;
+    let nudge = Size { rows: 23, ..wide };
+    assert_eq!(server.next().await, ClientMessage::Resize(nudge));
+    assert_eq!(server.next().await, ClientMessage::Resize(wide));
+    // The gap crossed both records without reflowing the emulator.
+    assert_eq!(terminal.sampled_size(), (wide, across_gap, 2));
+    let after_gap = terminal.resize(narrow).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(narrow));
+    for (index, size) in [(4, nudge), (5, wide), (6, narrow)] {
+        server
+            .send(&HostMessage::Resized {
+                offset: 0,
+                index,
+                size,
+            })
+            .await;
+        wait_until(&terminal, "resize after gap", |t| t.size() == size).await;
+        assert_eq!(
+            terminal.sampled_size().1,
+            if index == 6 { after_gap } else { across_gap }
+        );
+    }
+}
+
+/// A watch can coalesce both requests into a no-op. Hold the runtime
+/// in the reconnect handshake so neither can reach the host first.
+/// Without completion here, a later independent resize can inherit
+/// the clearance from typing after this drag.
+#[farhelm_testtrace::test]
+async fn a_coalesced_resize_completes_without_a_record() {
+    let stand_in = StandIn::new();
+    let (terminal, server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    drop(server);
+    let mut server = stand_in.accept_hello().await;
+    assert_eq!(server.next().await, ClientMessage::Info);
+    let wide = Size { cols: 80, rows: 24 };
+    assert_eq!(terminal.sampled_size(), (wide, 0, 0));
+    terminal.resize(Size { cols: 40, rows: 24 }).unwrap();
+    let back = terminal.resize(wide).unwrap();
+    loop {
+        server.send(&HostMessage::InfoReply(info(0))).await;
+        match server.next().await {
+            ClientMessage::Info => {}
+            ClientMessage::Read(_) => break,
+            other => panic!("expected Info or Read, got {other:?}"),
+        }
+    }
+    // A no-op changes no screen, so there is no status wake to wait for.
+    within("coalesced resize completion", async {
+        while terminal.sampled_size() != (wide, back, 0) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let _fence = send(&terminal, b"fence").await;
+    assert_eq!(server.next().await, ClientMessage::Input(b"fence".to_vec()));
+}
+
 /// A resize written to a connection that ended before the host acted on it
 /// is sent again on the next one.
 ///
@@ -2793,18 +2927,28 @@ async fn a_dropped_connection_resumes_where_processing_stopped() {
 /// send the program and the screen stay at the old size until the viewer
 /// happens to resize again. Spec: a resize to 90x20 is received, the
 /// connection is dropped without a resize record, and the new connection,
-/// whose `Info` still says 80x24, receives the resize again.
+/// whose `Info` still says 80x24, receives the resize again. Its first
+/// resize record completes the request, since the lost send didn't count.
 #[farhelm_testtrace::test]
 async fn a_resize_lost_with_a_connection_is_sent_again() {
     let stand_in = StandIn::new();
     let info = info(0);
     let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info, options()).await;
     let size = Size { cols: 90, rows: 20 };
-    terminal.resize(size).unwrap();
+    let request = terminal.resize(size).unwrap();
     assert_eq!(server.next().await, ClientMessage::Resize(size));
     drop(server);
     let (mut server, _) = stand_in.accept(&info).await;
     assert_eq!(server.next().await, ClientMessage::Resize(size));
+    server
+        .send(&HostMessage::Resized {
+            offset: 0,
+            index: 0,
+            size,
+        })
+        .await;
+    wait_until(&terminal, "resumed resize", |t| t.size() == size).await;
+    assert_eq!(terminal.sampled_size(), (size, request, 1));
 }
 
 /// A resize the host already applied is not sent again on the next

@@ -59,6 +59,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   the 2026-12-24 decision on `Turn complete` that left the stream unchanged. The row still goes whenever a prompt comes
   right after the turn, which also keeps conversations saved before this change from showing it falsely.
 
+- 2026-12-26 (R-H041Z, R-T1YQK) The maintainer approved ending the redraw window on keyboard or paste input. A command
+  typed just after opening an idle shell could otherwise finish before Farhelm counted screen changes again. This is the
+  post-resize activity TODO (pf-107) in the `session-activity-and-status-follow-ups` plan, following
+  `viewer-resize-counts-as-agent-activity.md`.
+
 - 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
   the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm

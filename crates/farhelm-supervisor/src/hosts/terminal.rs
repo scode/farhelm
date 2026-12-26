@@ -176,6 +176,9 @@
 //!   from the host's resize record, at its offset in the output; one that
 //!   changes the size is counted ([`EmulatorRef::resizes`]), since it
 //!   reflows the history a viewer was sent without being a rebuild.
+//!   Separately, the runtime matches the latest local resize request
+//!   to its journal position. A reader can tell when a drag away and
+//!   back has taken effect even though the final size is the original.
 //! - **Liveness** ([`Liveness`]) follows the host's records, and only moves
 //!   forward: running, then exited, then gone or unavailable. A terminal is
 //!   exited only once the stream's exit record has been processed, which the
@@ -1295,7 +1298,7 @@ struct Inner {
     checkpoints: CheckpointPolicy,
     input: mpsc::Sender<InputRequest>,
     control: mpsc::Sender<Control>,
-    size: watch::Sender<Option<Size>>,
+    size: watch::Sender<Option<ResizeRequest>>,
     /// The input epoch, shared with the runtime: how many connections ended
     /// with caller input lost. A request carries the epoch it was asked for
     /// in (at the call, or the sequence's), stamped before it waited for room
@@ -1322,6 +1325,9 @@ struct Inner {
     /// The host process this runtime adopted, from the adoption's
     /// connection: see [`HostTerminal::adopted_process`].
     adopted: Option<HostProcess>,
+    /// The size the host reported on adoption, before this runtime
+    /// could send any resize. A placeholder has no such report.
+    adopted_size: Option<Size>,
     /// No runtime drives this handle: it was made by
     /// [`HostTerminal::unavailable`], [`HostTerminal::unavailable_again`] or
     /// [`HostTerminal::gone`]. That says nothing about the past. A handle a
@@ -1389,6 +1395,10 @@ struct Held {
     /// its history and moves lines between it and the screen without being
     /// a rebuild. Counted by `Runtime::resize_emulator`, under this lock.
     resizes: u64,
+    /// Latest local request whose journal position we have reached.
+    /// Sample this with the size, including between applying a resize
+    /// and publishing status, when its reflow is already visible.
+    completed_resize: u64,
     /// Whether a gap left the history short, a mark the emulator does not
     /// carry: kept for as long as this runtime runs (a snapshot cannot
     /// carry it either, so a later runtime that restores one taken after
@@ -1402,6 +1412,7 @@ impl Held {
             slot: Slot::Live(Box::new(emulator)),
             rebuilds: 0,
             resizes: 0,
+            completed_resize: 0,
             history_gap: false,
         }
     }
@@ -1957,6 +1968,8 @@ impl HostTerminal {
             epoch: epoch.clone(),
             reconnected: reconnected.clone(),
             host_size: info.size,
+            host_resizes: info.resizes,
+            resize_goal: None,
             open_pastes: 0,
             checkpoints,
             redraw_wanted: false,
@@ -1998,6 +2011,7 @@ impl HostTerminal {
                 encodes,
                 task,
                 adopted: peer,
+                adopted_size: Some(info.size),
                 placeholder: false,
                 tag: HostTag::decode(&info.tag).ok(),
             }),
@@ -2159,6 +2173,7 @@ impl HostTerminal {
                 encodes: Encodes::new(),
                 task: tokio::spawn(async {}).abort_handle(),
                 adopted,
+                adopted_size: None,
                 placeholder: true,
                 tag: None,
             }),
@@ -2366,16 +2381,26 @@ impl HostTerminal {
     /// resize record processed, which a resize just asked for may not have
     /// reached yet.
     pub fn size(&self) -> Size {
-        self.view(
-            |view| view.size,
-            |emulator| {
-                let size = emulator.size();
-                Size {
-                    cols: size.columns,
-                    rows: size.lines,
-                }
-            },
-        )
+        self.sampled_size().0
+    }
+
+    /// The size already in force when this runtime adopted the host.
+    /// Unlike the emulator's size this is available before replay has
+    /// caught up, and later resizes cannot change it (R-ZF624).
+    pub(crate) fn adopted_size(&self) -> Option<Size> {
+        self.inner.adopted_size
+    }
+
+    /// Read the size, the latest completed request and the count of
+    /// actual size changes together (R-ZF624). Returning to the original
+    /// width can complete a request with two reflows or none.
+    pub(crate) fn sampled_size(&self) -> (Size, u64, u64) {
+        let held = self
+            .inner
+            .emulator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (held.modes_and_size().1, held.completed_resize, held.resizes)
     }
 
     /// Read the emulator's state with `live`, or, while the emulator is
@@ -2450,7 +2475,9 @@ impl HostTerminal {
     /// Ask for the terminal to be `size`. Returns at once; the emulator takes
     /// the size when the host's resize record arrives ([`Self::size`]).
     /// Asking again before it has been sent replaces the earlier size.
-    pub fn resize(&self, size: Size) -> Result<(), ResizeRefused> {
+    /// The returned number orders requests on this handle, including
+    /// those coalesced away. It never goes to the host.
+    pub fn resize(&self, size: Size) -> Result<u64, ResizeRefused> {
         if !size.is_valid() {
             return Err(ResizeRefused::Invalid);
         }
@@ -2458,8 +2485,12 @@ impl HostTerminal {
         if self.inner.size.is_closed() {
             return Err(ResizeRefused::Ended);
         }
-        self.inner.size.send_replace(Some(size));
-        Ok(())
+        let mut id = 0;
+        self.inner.size.send_modify(|latest| {
+            id = latest.map_or(1, |request| request.id + 1);
+            *latest = Some(ResizeRequest { size, id });
+        });
+        Ok(id)
     }
 
     /// End the host through its protocol (`Shutdown`, which closes the pty,
@@ -3069,14 +3100,14 @@ struct Runtime {
     status: watch::Sender<HostStatus>,
     input_rx: mpsc::Receiver<InputRequest>,
     control_rx: mpsc::Receiver<Control>,
-    size_rx: watch::Receiver<Option<Size>>,
+    size_rx: watch::Receiver<Option<ResizeRequest>>,
     /// Whether the size channel still has a sender.
     size_open: bool,
     /// A size asked for and not yet sent on the current connection.
-    size_wanted: Option<Size>,
+    size_wanted: Option<ResizeRequest>,
     /// The latest size asked for, sent or not: what a new connection
     /// checks the host's size against.
-    size_requested: Option<Size>,
+    size_requested: Option<ResizeRequest>,
     /// The host's process, from the latest connection.
     peer: Option<HostProcess>,
     /// The position processed (also in the status, for readers).
@@ -3125,6 +3156,13 @@ struct Runtime {
     /// sent. A size asked for that equals it is not sent. Only this
     /// runtime resizes its host (it holds the only connection).
     host_size: Size,
+    /// Journal resize count corresponding to `host_size`, including both
+    /// redraw nudges.
+    host_resizes: u64,
+    /// The latest request sent (or already in force) and the journal
+    /// count that proves the emulator caught up to it. A reconnect
+    /// replaces this prediction with one based on the host's Info.
+    resize_goal: Option<(u64, u64)>,
     /// How many bracketed pastes, owed closing markers included, are begun
     /// on this connection and not closed: an opening piece sent, its
     /// closing piece not yet acknowledged. A count, not a flag, since the
@@ -3133,6 +3171,14 @@ struct Runtime {
     /// unacknowledged owes `PASTE_END` (module docs, "A paste goes in
     /// whole").
     open_pastes: usize,
+}
+
+/// Coalescing keeps the ID of the surviving request. Only the runtime
+/// knows how many resize records those requests will actually produce.
+#[derive(Clone, Copy, Debug)]
+struct ResizeRequest {
+    size: Size,
+    id: u64,
 }
 
 /// A snapshot encode on the blocking pool, of the emulator at `position`.
@@ -3248,21 +3294,23 @@ impl Runtime {
         if self.redraw_wanted && self.replay.finished {
             self.ask_for_redraw(conn).await?;
         }
-        if let Some(size) = self.size_wanted {
+        if let Some(ResizeRequest { size, id }) = self.size_wanted {
             if size == self.host_size {
                 self.size_wanted = None;
             } else {
-                match conn.resize(size).await {
-                    Ok(()) => {
-                        self.size_wanted = None;
-                        self.host_size = size;
-                    }
+                match self.send_resize(conn, size).await {
                     // Sizes are checked by the handle; one the client
                     // refuses anyway is dropped rather than retried forever.
-                    Err(ClientError::InvalidRequest(_)) => self.size_wanted = None,
+                    Ok(()) | Err(ClientError::InvalidRequest(_)) => self.size_wanted = None,
                     // Kept, to be sent on the next connection.
                     Err(error) => return Err(error),
                 }
+            }
+            if self.host_size == size {
+                self.resize_goal = Some((id, self.host_resizes));
+                // A coalesced drag back to the host's current size can
+                // complete without any new journal record.
+                self.complete_resize(&mut self.lock().0, self.position.resizes);
             }
         }
         let deadline = self.lock().sync_deadline();
@@ -3302,8 +3350,8 @@ impl Runtime {
             Wake::Input(None) | Wake::Control(None) => Turn::Stop,
             Wake::Size(open) => {
                 if open {
-                    self.size_wanted = *self.size_rx.borrow_and_update();
-                    self.size_requested = self.size_wanted.or(self.size_requested);
+                    self.size_requested = *self.size_rx.borrow_and_update();
+                    self.size_wanted = self.size_requested;
                 } else {
                     self.size_open = false;
                 }
@@ -3580,7 +3628,7 @@ impl Runtime {
                 "restored a terminal snapshot that needs a redraw"
             );
         }
-        self.rebuild(restored.emulator);
+        self.rebuild(restored.emulator, position.resizes);
         self.position = position;
         self.after_record();
         Ok(())
@@ -3589,10 +3637,11 @@ impl Runtime {
     /// Replace the emulator with another (a restored snapshot's): the one
     /// place the runtime does, so that `Held::rebuilds` counts every
     /// replacement for the readers that start over on one.
-    fn rebuild(&mut self, emulator: Emulator) {
+    fn rebuild(&mut self, emulator: Emulator, resizes: u64) {
         let mut held = self.emulator.lock().unwrap_or_else(PoisonError::into_inner);
         held.slot = Slot::Live(Box::new(emulator));
         held.rebuilds += 1;
+        self.complete_resize(&mut held, resizes);
     }
 
     /// Feed output, skipping what was already processed, with the part
@@ -4017,18 +4066,38 @@ impl Runtime {
         }
     }
 
+    /// Every Resize frame on this connection must go through here.
+    /// Count each send against the journal position (R-66XZH,
+    /// `crates/terminal-host/SPEC.md`, "Resizes").
+    /// Missing either redraw nudge would make the next viewer
+    /// request appear complete too early. On reconnect, Info tells us
+    /// how many of these frames the host actually processed.
+    async fn send_resize(
+        &mut self,
+        conn: &mut HostConnection,
+        size: Size,
+    ) -> Result<(), ClientError> {
+        conn.resize(size).await?;
+        self.host_resizes += 1;
+        self.host_size = size;
+        Ok(())
+    }
+
     /// Ask the program to redraw (module docs, "Gaps"): resize the terminal
     /// one row smaller (larger, at one row) and back to the size it should
     /// have, the size last asked for or else the emulator's. Both resizes
     /// reach the emulator as resize records, like any other.
     async fn ask_for_redraw(&mut self, conn: &mut HostConnection) -> Result<(), ClientError> {
-        let size = self.size_requested.unwrap_or_else(|| {
-            let size = self.lock().size();
-            Size {
-                cols: size.columns,
-                rows: size.lines,
-            }
-        });
+        let size = self
+            .size_requested
+            .map(|request| request.size)
+            .unwrap_or_else(|| {
+                let size = self.lock().size();
+                Size {
+                    cols: size.columns,
+                    rows: size.lines,
+                }
+            });
         let nudge = Size {
             rows: if size.rows > 1 {
                 size.rows - 1
@@ -4037,9 +4106,8 @@ impl Runtime {
             },
             ..size
         };
-        conn.resize(nudge).await?;
-        conn.resize(size).await?;
-        self.host_size = size;
+        self.send_resize(conn, nudge).await?;
+        self.send_resize(conn, size).await?;
         self.redraw_wanted = false;
         Ok(())
     }
@@ -4051,7 +4119,7 @@ impl Runtime {
         }
         let mode = self.replay.flush_mode(self.position.offset);
         let mut answers = FedEffects::default();
-        self.resize_emulator(size, mode, &mut answers);
+        self.resize_emulator(size, index + 1, mode, &mut answers);
         self.position = Position {
             offset: offset.max(self.position.offset),
             resizes: index + 1,
@@ -4099,7 +4167,10 @@ impl Runtime {
         }
         // Only a gap that changed the size resizes the emulator.
         if self.lock().size() != emulator_size(size) {
-            self.resize_emulator(size, mode, &mut answers);
+            self.resize_emulator(size, resizes, mode, &mut answers);
+        } else {
+            // A gap can swallow a drag away and back with no net change.
+            self.complete_resize(&mut self.lock().0, resizes);
         }
         self.position = Position {
             offset: to.max(self.position.offset),
@@ -4243,12 +4314,23 @@ impl Runtime {
     /// history a viewer was sent. A resize to the size in force still
     /// flushes an open synchronized update (`Emulator::resize`) but changes
     /// no line, so it counts nothing. Every resize goes through here.
-    fn resize_emulator(&self, size: Size, mode: FeedMode, answers: &mut FedEffects) {
+    fn resize_emulator(&self, size: Size, resizes: u64, mode: FeedMode, answers: &mut FedEffects) {
         let mut held = self.lock();
         let changes = held.size() != emulator_size(size);
         held.resize(emulator_size(size), mode, answers);
         if changes {
             held.0.resizes += 1;
+        }
+        self.complete_resize(&mut held.0, resizes);
+    }
+
+    /// Make completion visible in the same lock hold as the new size.
+    /// A gap or a snapshot can pass the requested position in one step.
+    fn complete_resize(&self, held: &mut Held, resizes: u64) {
+        if let Some((id, goal)) = self.resize_goal
+            && resizes >= goal
+        {
+            held.completed_resize = id;
         }
     }
 
@@ -4362,11 +4444,11 @@ impl Runtime {
             Child::Running(_) | Child::Unpinned => {}
         }
         self.host_size = info.size;
-        if let Some(size) = self.size_requested
-            && size != info.size
-        {
-            self.size_wanted = Some(size);
-        }
+        self.host_resizes = info.resizes;
+        self.resize_goal = None;
+        // Reconcile even a matching size. A disconnected send might
+        // have been lost, so its predicted journal index no longer holds.
+        self.size_wanted = self.size_requested;
         conn.start_read(self.position).await
     }
 

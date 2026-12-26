@@ -526,6 +526,13 @@ fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
             annotation: None,
         },
     );
+    add_test_tab(&entry, host);
+    entry
+}
+
+/// Give a session a live tab named `t1` without running the tab launcher.
+/// The caller keeps the stand-in host alive for the duration of the test.
+fn add_test_tab(entry: &SessionEntry, host: HostTerminal) {
     entry
         .session
         .host_tabs
@@ -541,7 +548,6 @@ fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
             failed_ends: 0,
             retry_at: None,
         });
-    entry
 }
 
 /// A job starting in an extra shell leaves the listed tab and session status
@@ -5043,6 +5049,136 @@ async fn a_grid_client_attaches_a_host_agent_and_types_into_it() {
     assert!(test_host.received_becomes(b"typed\r\r", WAIT).await);
     let _attachments = sup.attachments.lock().await;
     assert!(entry.run.first_input.lock().unwrap().is_some());
+}
+
+/// Only the main terminal's attach and resize start a redraw window,
+/// and only typing into that terminal clears it. A shell tab shares the
+/// session entry and lease, so misrouting either event would change what
+/// the next sample of the agent counts as work.
+///
+/// The connection runs without a ticker. Supply the sampled text and
+/// size here to exercise input arriving before a size change is sampled.
+/// The wide samples report the first request (the attach) as complete,
+/// independently of how fast the emulator resizes.
+#[farhelm_testtrace::test]
+async fn only_the_agent_attachment_changes_the_resize_window() {
+    use terminal_host::protocol::Size;
+
+    let (_state, sup, _host, agent) = grid_fixture(SupervisorTimeouts::default()).await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    let (tab, shell) = adopt_test_host(None).await;
+    add_test_tab(&entry, tab);
+    let mut peer = GridPeer::connect(&sup).await;
+    let narrow = Size { cols: 40, rows: 24 };
+    let wide = Size { cols: 80, rows: 24 };
+    let observe = |size, text: &str| {
+        let mut sample = entry.run.activity.lock().unwrap();
+        let applied = u64::from(size == wide);
+        sample.note_size(size, applied, applied);
+        sample.observe(text.to_owned())
+    };
+    assert!(!observe(narrow, "baseline"));
+    assert!(matches!(
+        peer.attach(1, 1, "viewer").await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("agent replay", |peer| peer.replayed.contains(&1))
+        .await;
+    assert!(!observe(narrow, "redraw"), "attach armed the window");
+    peer.type_text(1, "typed").await;
+    peer.round_trip(2).await;
+    assert!(agent.received_becomes(b"typed", WAIT).await);
+    assert!(observe(wide, "output"), "typing cleared the attach resize");
+
+    peer.send(&ControlMsg::Attach {
+        req_id: 3,
+        session_id: "s1".into(),
+        channel: 2,
+        cols: narrow.cols,
+        rows: narrow.rows,
+        terminal: TerminalSelector::Tab { id: "t1".into() },
+        lease: "viewer".into(),
+        if_unowned: false,
+        stream: farhelm_proto::StreamKind::Grid,
+    })
+    .await;
+    assert!(matches!(
+        peer.attach_reply(3, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("tab replay", |peer| peer.replayed.contains(&2))
+        .await;
+    assert!(observe(wide, "more output"), "a tab attach must not arm it");
+
+    peer.send(&ControlMsg::Resize {
+        session_id: "s1".into(),
+        channel: 1,
+        cols: narrow.cols,
+        rows: narrow.rows,
+    })
+    .await;
+    peer.type_text(2, "tab").await;
+    peer.round_trip(4).await;
+    assert!(shell.received_becomes(b"tab", WAIT).await);
+    assert!(
+        !observe(wide, "another redraw"),
+        "the agent resize armed the window and tab input left it alone"
+    );
+}
+
+/// A re-adopted terminal can restore the same prompt from a checkpoint
+/// without replaying a single resize. Keep the run's comparison so a
+/// command typed before the next sample counts, even though the new
+/// emulator reports fewer reflows than its predecessor.
+#[farhelm_testtrace::test]
+async fn reattaching_after_readoption_counts_the_first_commands_output() {
+    use crate::agent_kind::screen_reader::{QUIET_SAMPLES_BEFORE_IDLE, ScreenState};
+    use crate::hosts::terminal::test_host::TEST_HOST_SIZE;
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let (host, name) = discoverable_host(&state, "s1", TestHostSpec::default());
+    let old = placeholder_session(&sup, &host, &name).await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    {
+        // Supply the sample retained from before the runtime failed.
+        let mut sample = entry.run.activity.lock().unwrap();
+        sample.note_size(TEST_HOST_SIZE, 1, 1);
+        for _ in 0..=QUIET_SAMPLES_BEFORE_IDLE {
+            assert!(!sample.observe("$ ".to_owned()));
+        }
+        assert_eq!(sample.reading.state, ScreenState::Idle);
+    }
+    {
+        let _claim = sup.lifecycle_locks.claim("s1").await;
+        let outcome = sup.probe_placeholder("s1", 0, &old).await;
+        assert!(sup.install_readopted("s1", 0, &old, outcome).await);
+    }
+    let new = s1_terminal(&sup).await.unwrap();
+    wait_for(&new, "replay", |host| host.status().caught_up).await;
+    assert_eq!(new.sampled_size(), (TEST_HOST_SIZE, 0, 0));
+    let mut peer = GridPeer::connect(&sup).await;
+    assert!(matches!(
+        peer.attach(1, 1, "viewer").await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("agent replay", |peer| peer.replayed.contains(&1))
+        .await;
+    peer.type_text(1, "typed").await;
+    peer.round_trip(2).await;
+    assert!(host.received_becomes(b"typed", WAIT).await);
+    let (size, completed, resizes) = new.sampled_size();
+    assert_eq!((size, resizes), (TEST_HOST_SIZE, 0));
+    {
+        let current = sup.sessions.lock().await["s1"].clone();
+        let mut sample = current.run.activity.lock().unwrap();
+        assert_eq!(sample.reading.state, ScreenState::Idle);
+        sample.note_size(size, completed, resizes);
+        assert!(sample.observe("$ typed".to_owned()));
+    }
+    end_discoverable(host);
 }
 
 /// An attach to a startup placeholder is refused as unavailable before

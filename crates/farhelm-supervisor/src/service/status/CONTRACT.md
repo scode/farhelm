@@ -83,9 +83,9 @@ maps them onto replies.
 - R-8XQ6X: The ticker dates the work it sees (or a directly integrated agent's runtime reports) into a persisted
   `last_activity_at` (session row and wire), which drives the displayed age and the helm's seen/unseen comparison.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
-- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change that is not a
-  resize's redraw) or when waiting begins; a question that stays on screen and an idle reading never do; a directly
-  integrated agent's protocol lines follow the same idea (detail).
+- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change, ignoring a
+  resize's redraw until keyboard or paste input arrives) or when waiting begins. A question that stays on screen and an
+  idle reading never do. A directly integrated agent's protocol lines follow the same idea (detail).
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
 - R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
 - R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
@@ -379,10 +379,13 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_session_dates_its_activity
 Beyond R-4WQD3 (last active is the last time the agent was seen working or the moment it started waiting): a working
 reading from recognized content dates activity on every such sample; a working reading from change counting dates it
 only when the screen actually changed, since change counting's working also covers the quiet samples before it decays.
-The first two samples after the terminal's size changed are a new starting point for change counting: what differs in
-them is taken for the redraw, so it neither dates activity nor starts a working reading, and work that starts within
-them is noticed about two samples later, or not at all when its output also ends within them. The sample where waiting
-begins dates it. A question that stays on screen does not refresh it, and idle never does.
+The first two samples after the terminal's size changed (recorded on attach and resize, and noticed when sampling sees
+another size) are a new starting point for change counting. What differs in them is taken for the redraw, so it neither
+dates activity nor starts a working reading, and work that starts within them without user input is noticed about two
+samples later, or not at all when its output also ends within them. Real keyboard input or a completed non-empty paste
+sent to the agent terminal ends that window at once, even before a sample has seen the new size. Mouse and focus events
+do not. The sample where waiting begins dates activity. A question that stays on screen does not refresh it, and idle
+never does.
 
 A line from a directly integrated agent dates its activity while the agent starts or has a turn open and is not waiting
 for the user, when it ends the turn, and when it asks something. A line while a question stays unanswered, or while the
@@ -402,6 +405,23 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
 test:crates/farhelm-supervisor/src/service/ticker.rs::codex_idle_redraws_neither_date_nor_start_work_but_a_running_title_does,
 test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_not_date_a_real_terminal_but_output_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_ends_the_resize_window_even_before_the_size_changes,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_before_the_first_sample_clears_the_attach_resize,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_clears_only_the_pending_resize,
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_attach_resize_before_the_first_sample_protects_the_second,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_clears_a_resize_back_to_the_last_sampled_size,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_drag_back_between_samples_protects_only_actual_redraws,
+test:crates/farhelm-supervisor/src/service/ticker.rs::readoption_leaves_old_resize_requests_and_input_behind,
+test:crates/farhelm-supervisor/src/service/ticker.rs::readoption_counts_output_at_the_confirmed_resize_target,
+test:crates/farhelm-supervisor/src/service/ticker.rs::reattaching_during_replay_keeps_only_the_remaining_redraw_sample,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::reattaching_after_readoption_counts_the_first_commands_output,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_return_resize_completes_at_its_own_journal_position,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_coalesced_resize_completes_without_a_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::only_the_agent_attachment_changes_the_resize_window,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::reports_and_empty_input_leave_the_resize_window_alone,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::keys_and_text_reach_the_program,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_bracketed_paste_is_wrapped_once,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::empty_paste_parts_add_nothing,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_recognized_working_screen_counts_during_a_resize,
 test:crates/farhelm-supervisor/src/service/ticker.rs::an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle,

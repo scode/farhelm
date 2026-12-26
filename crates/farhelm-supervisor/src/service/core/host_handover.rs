@@ -2102,7 +2102,17 @@ impl Supervisor {
             });
             current.map(|current| {
                 let terminal = match &outcome {
-                    RowHost::Adopted(host) => Some(host.clone()),
+                    RowHost::Adopted(host) => {
+                        // Reset runtime-local resize evidence before the
+                        // first attachment can reach the new handle.
+                        current
+                            .run
+                            .activity
+                            .lock()
+                            .expect("activity mutex poisoned")
+                            .readopted(host.adopted_size());
+                        Some(host.clone())
+                    }
                     RowHost::Unavailable(host) => {
                         // A failed reconnect disproves neither pinned process.
                         let host = match host.liveness() {
