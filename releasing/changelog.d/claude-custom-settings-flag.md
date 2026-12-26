@@ -2,6 +2,8 @@
 kind: changed
 ---
 
-Starting a Claude session with `--settings` in Custom permission flags is now refused, with an explanation. Farhelm passes Claude its own `--settings`, so yours could be ignored without a word. The same settings still work from Claude's own settings files.
+Farhelm now refuses `--settings` in Claude's Custom permission flags. When Farhelm sees `--settings` in a custom Claude command or an older session, it keeps your settings and skips conversation tracking, so Restart may be unavailable.
 
-Context, not a separate entry: existing sessions that already have the flag still restart, Replace without changes still works, and `farhelm agent clone` and `farhelm spawn --inherit-agent` still copy it. Clone, Replace with…, Restart with…, saved templates and recent setups are refused with the same message until the flag is removed. Which of the two settings Claude honors when it gets both was not checked. Commands and wrappers you write yourself are not affected.
+Claude Code 2.1.358 silently used only the last `--settings`, which could drop your deny rules. Farhelm can see the flag only when it appears directly in the command before `--`. A wrapper script or variable can still hide it. Claude's own settings files work with conversation tracking.
+
+Existing sessions keep the flag on plain Restart, plain Replace, `farhelm agent clone` and `farhelm spawn --inherit-agent`. Clone, Replace with…, Restart with…, saved templates and recent setups require removing it from Custom permission flags.

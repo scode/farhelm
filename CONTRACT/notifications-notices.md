@@ -41,9 +41,10 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
   points at a log.
 - R-TPNTJ: The silent-hook warning names the agent and its normal report timing and says Restart cannot resume until the
-  report arrives (more in detail). It calls a report due with the first prompt overdue only when Farhelm saw the agent
-  work. For Grok Build 2.x, the warning and Restart's explanation both distinguish the conversation ID from the saved
-  records, and only a missing ID report triggers the warning.
+  report arrives. For custom commands see the advice on `{farhelm_args}` and Claude's `--settings` in detail. It calls a
+  report due with the first prompt overdue only when Farhelm saw the agent work. For Grok Build 2.x, the warning and
+  Restart's explanation both distinguish the conversation ID from the saved records, and only a missing ID report
+  triggers the warning.
 - R-7WX44: There is at most one notification of each such problem per launch of the session's agent.
 - R-W6C2T: The never-reported and Restart-stopped-offering warnings resolve when Restart can resume that launch again;
   other kinds and older launches' notices stay.
@@ -279,8 +280,9 @@ explanation, and says Restart cannot resume until that report arrives. Where the
 prompt and the clock started at the Enter alone (R-C7QWK), the user may have sent only a command, so the warning does
 not say that the report should have arrived. For Grok Build 2.x both explanations distinguish the ID from the saved
 records (R-S249S). Only a missing ID report triggers this warning. For agents whose hooks are passed as launch
-arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. Grok and Antigravity's warning
-invites feedback from the help (?) menu, as it does for ordinary launches of the other agents.
+arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. For Claude it also asks them to
+check that the command does not pass its own `--settings` (R-ESR6G). Grok and Antigravity's warning invites feedback
+from the help (?) menu, as it does for ordinary launches of the other agents.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/notifications.rs::silent_hook_advice_follows_each_eligible_agents_restart_timing

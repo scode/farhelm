@@ -165,8 +165,10 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   its helm and a local supervisor it starts run by name. Session shells keep the inherited starting PATH. If the lookup
   cannot run, returns no usable PATH or times out after 30 seconds, the app refuses to start, explains which happened
   and what to do, and gives the limit on timeout.
-- R-ESR6G: The user owns the flags in a custom command, including Muse hook settings that can clash with Farhelm's hooks
-  (accepted).
+- R-ESR6G: Users own custom command flags, including clashes with Muse hooks (accepted). When expanding `{farhelm_args}`
+  in declared Claude commands and older stored Claude agent launches, a literal `--settings` or `--settings=…` before
+  the first `--` suppresses Farhelm's hook at spawn and triggers a session notification unless hooks are off or a
+  capture exists. Only agent launches exclude the wrapper prefix from this check. Indirect clashes remain accepted.
 - R-9MA1H: The user manages unusually large agent settings files; the one-time Claude and Codex settings cleanups read
   files of at most 1 MiB.
 
@@ -681,9 +683,24 @@ test:crates/farhelm-desktop/src/lib.rs::login_path_is_for_tools_only, review
 
 ### R-ESR6G: Custom command flags are the user's
 
-Farhelm does not guard against such clashes. Accepted: Farhelm trusts the user's own local configuration.
+Claude Code silently honors only the last `--settings`. Adding Farhelm's hooks that way can discard the user's deny
+rules. When expanding `{farhelm_args}` on start or resume, Farhelm checks commands declared as Claude and stored Claude
+agent launches (including those saved before R-QTED7 reserved the flag). If a literal word before the first bare `--` is
+`--settings` or starts with `--settings=`, Farhelm leaves the user's settings in place and omits its own `--settings`.
+For an agent launch the check starts after the wrapper prefix (R-85Y2P).
 
-enforced_by: review
+The session notification explains why Farhelm skipped conversation tracking and what that means for Restart (R-MN1BR,
+R-S25PS). It is suppressed if the user disabled Claude hooks or the launch already has a captured conversation.
+
+Farhelm trusts the user's local configuration. Other clashes are accepted, including Muse hook settings and Claude
+options hidden in variables, supplied by a wrapper script or passed after a bare `--`. Farhelm does not check those. In
+a custom command even a wrapper's `--` ends the check. For example, with hooks enabled,
+`env -- claude --settings strict.json {farhelm_args}` puts Farhelm's settings last, so Claude silently drops the user's
+settings, including any deny rules.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::claude_settings_win_on_command_start_and_resume,
+test:crates/farhelm-supervisor/src/service/core.rs::stored_claude_settings_are_checked_only_after_the_wrapper,
+test:crates/farhelm-supervisor/src/service/core.rs::only_literal_claude_settings_options_suppress_hooks, review
 
 ### R-9MA1H: Large agent settings files
 

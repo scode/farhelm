@@ -14,6 +14,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Vendor observations
 
+- 2026-12-26 (R-KRQ5X, R-ESR6G) The live check for `claude-settings-flag-clash` ran Claude Code 2.1.358 with two
+  `--settings` options in both orders. Only the last took effect. With Farhelm's settings last, `SessionStart` and
+  `Stop` both fired and Claude read `secret.txt` despite the user's `permissions.deny` rule. With the user's settings
+  last, Claude denied that read, read `public.txt` and ran neither hook. Both runs exited 0 without a duplicate flag
+  warning or error.
 - 2026-12-19 (R-H5FRR, R-JBW6Q, R-PQ813): in a fresh directory, `muse --model muse-ember-1.1` on Muse Code 1.5.1 showed
   the same trust choices and `Use Up/Down or 1/2, then Enter. Esc quits.` footer as 1.4.14. With
   `--trust-workspace --approval-mode untrusted --approval-judge off --disable-sandbox` added, Muse kept the composer

@@ -1,7 +1,7 @@
 +++
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
-implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
+implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-claude","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
 implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF"]
 
 [[owns]]
@@ -610,14 +610,15 @@ test:crates/farhelm-supervisor/src/store.rs::report_pin_correction_notification_
 
 The store checks the launch's row for a captured conversation in the statement that inserts or reopens the warning. A
 launch carrying an earlier capture gets no silent-hook warning (R-X8YP0). The same check suppresses a hook-not-added
-warning for a missing reporter extension or a legacy command that prevented injection.
+warning for a missing reporter extension or a command or stored launch that prevented injection, including Claude's
+`--settings` (R-ESR6G).
 
 A persistent hook setup failure uses the hook-not-added kind too, but it reports a configuration problem (R-3S0KP). An
 earlier capture or a report from another hook cannot fix that problem.
 
 Checking in the same statement closes the race with a report that commits after the capture pass checks its mirror.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/notifications.rs::hook_flag_conflict_requires_no_identity,
 test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch
 

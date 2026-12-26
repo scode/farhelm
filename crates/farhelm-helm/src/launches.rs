@@ -854,10 +854,9 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
             }
         }
         LaunchHarness::Claude => {
-            // The supervisor passes its conversation hooks to Claude with
-            // `--settings`, so a user's own would make two, and either the
-            // user's rules or Farhelm's hooks could be lost without a word.
-            // This refuses the flag whichever of the two Claude would honor.
+            // Claude silently honors only the last `--settings`. Reserve it
+            // for conversation hooks even when they're off today, since
+            // the supervisor decides whether to add them at each spawn.
             if has_option(words, &["--settings"]) {
                 return Err(
                     "Remove the --settings option from Custom permission flags. \
@@ -4807,10 +4806,9 @@ mod tests {
         }
     }
 
-    /// Why: Farhelm passes Claude its conversation hooks with `--settings`. A
-    /// user's own `--settings` in Custom flags, with deny rules or guard
-    /// hooks in it, used to start beside it, and one of the two could be
-    /// lost with nothing said.
+    /// Claude silently honors only the last `--settings`. Accepting the
+    /// user's flag in a new launch would force the supervisor to skip
+    /// conversation tracking to preserve the user's deny rules.
     ///
     /// Spec (R-QTED7, R-DHX8N): Claude Custom flags holding `--settings`,
     /// with its value separate or joined, before a bare `--` are refused with

@@ -180,7 +180,8 @@
 //!   kind (OpenCode's `--standalone`), the exhaustive
 //!   per-kind functions below (workspace trust, ownership, locators, resume verification,
 //!   report vocabularies, stored-conversation acceptance, the Restart start-or-resume check,
-//!   executable names), and one file per kind
+//!   executable names, [`settings_flag_conflict`] before slot expansion and
+//!   [`custom_command_hook_advice`] after a missing report), and one file per kind
 //!   (`antigravity.rs`, `claude.rs`, `codex.rs`, `goose.rs`, `grok.rs`, `muse.rs`, `omp.rs`, `pi.rs`) for
 //!   that kind's own helpers: argv grammar, record and locator parsing, and
 //!   the vendor-file verification some locators need. The
@@ -654,8 +655,8 @@ pub trait AgentIntegration: Send + Sync {
     fn record_header_has_prelude(&self, first_line: &str) -> bool;
 
     /// Command-line elements that make THIS launch report its conversation
-    /// identity through `farhelm internal hook`, appended verbatim after the
-    /// user's argv by the caller (`Supervisor::with_hook_argv`). Empty
+    /// identity through `farhelm internal hook`, supplied in `{farhelm_args}`
+    /// or appended by `legacy_hook_injection` for older sessions. Empty
     /// means "this kind does not use this hook form". Some such kinds use a
     /// different exact reporter; only integrations with a record root may
     /// fall back to scanning.
@@ -720,9 +721,9 @@ pub trait AgentIntegration: Send + Sync {
     /// reporting.
     ///
     /// The launch says where the arguments go, by where it put the
-    /// placeholder, and `phase` says which of its commands is starting;
-    /// nothing here reads the command (R-Z3TQ4 forbids Farhelm parsing a
-    /// command line). Environment variables never turn integration on
+    /// placeholder, and `phase` says which of its commands is starting.
+    /// The caller checks [`settings_flag_conflict`] separately (R-ESR6G).
+    /// Environment variables never turn integration on
     /// (R-SRHNS: every process the agent starts inherits them, nested
     /// agents included); the one exception is Goose, whose reporter
     /// extension is persisted in its own session and can only be switched
@@ -768,7 +769,7 @@ pub struct FarhelmArgs {
 /// launch composition supplies the other half, the program itself (with the
 /// launch's raw wrapper prefix, when it has one), because only it knows the
 /// composed command (`service::core`'s `home_probe_argv`). Only a structured
-/// launch uses the recipe: a command launch's text is never read (R-V7NRR),
+/// launch uses the recipe. A command launch declares no executable (R-V7NRR),
 /// so it has no known program to probe and gets none (R-3E2NR).
 ///
 /// Plain data so shared code never asks which harness it is probing
@@ -850,11 +851,53 @@ impl FarhelmArgs {
     }
 }
 
+/// Whether adding the hook would compete with the user's `--settings`
+/// (R-ESR6G). A refusal selects the notice about Claude keeping only the
+/// last such flag. The caller supplies literal words after any structured
+/// wrapper prefix. Legacy launches have separate refusal rules (R-KRQ5X).
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option<&'static str> {
+    match kind {
+        AgentKind::Claude => claude::hook_refusal(argv),
+        AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
+        | AgentKind::Codex
+        | AgentKind::Custom
+        | AgentKind::Generic
+        | AgentKind::Goose
+        | AgentKind::Grok
+        | AgentKind::Muse
+        | AgentKind::Omp
+        | AgentKind::Pi => None,
+    }
+}
+
+/// What to check when a launch-argument hook stayed silent. A wrapper
+/// can add a flag that was invisible at spawn (R-TPNTJ).
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn custom_command_hook_advice(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Claude => {
+            "check that it passes on {farhelm_args} and doesn’t include its own --settings"
+        }
+        AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
+        | AgentKind::Codex
+        | AgentKind::Custom
+        | AgentKind::Generic
+        | AgentKind::Goose
+        | AgentKind::Grok
+        | AgentKind::Muse
+        | AgentKind::Omp
+        | AgentKind::Pi => "check that it passes on `{farhelm_args}`",
+    }
+}
+
 /// The hook portion of `{farhelm_args}` for kinds with a tail from
 /// [`AgentIntegration::hook_argv`] (Claude, Muse, Grok; Codex carries its hooks in a profile instead): the
-/// opt-out, then the executable path, then the tail. Unlike
-/// [`inject_hook_argv_tail`] nothing here looks at the user's command; a
-/// command launch puts `{farhelm_args}` where its command can take them.
+/// opt-out, then the executable path, then the tail. The caller checks
+/// [`settings_flag_conflict`] before requesting the expansion. Only
+/// `legacy_hook_injection` needs to find a safe place to append it (R-KRQ5X).
 fn hook_tail_args(
     integration: &dyn AgentIntegration,
     kind: AgentKind,
@@ -1807,13 +1850,11 @@ impl AgentIntegration for ClaudeIntegration {
     /// own settings files already declare — both fire — so this never
     /// displaces a hook the user configured for themselves, and nothing
     /// under `~/.claude` is ever written: the JSON lives only in this
-    /// process's argv and is gone the moment the launch ends (plan §1,
-    /// verified against Claude Code 2.1.241). `with_hook_argv` is what
-    /// refuses to inject when the user's OWN argv already contains a
-    /// `--settings` element — Claude keeps only the LAST such flag, so
-    /// appending a second one would silently discard theirs (plan D3);
-    /// that skip decision does not belong here, which is why this method
-    /// never inspects its caller's argv.
+    /// process's argv and is gone the moment the launch ends (verified
+    /// against Claude Code 2.1.241, R-YD5T9). Of two `--settings` flags
+    /// on the command line, only the last survives. Both
+    /// [`settings_flag_conflict`] and `legacy_hook_injection` therefore defer
+    /// to the user's flag (R-ESR6G, R-KRQ5X) before using this tail.
     ///
     /// SessionStart follows the launch's instructions policy. Stop reports
     /// the current conversation at end of turn so an ancestor can correct a

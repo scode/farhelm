@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-ESR6G, R-Q6EV7, R-3XDE5, R-75ND8) On the planning page for `claude-settings-flag-clash`, the maintainer
+  chose to preserve the user's visible `--settings` in commands declared as Claude and older stored Claude launches.
+  Farhelm skips its hooks and warns under the usual notification rules. The maintainer approved R-ESR6G, R-Q6EV7 and
+  R-3XDE5 with the resulting tracking gap, including hooks overridden by an indirect `--settings`. R-75ND8 names the
+  same gap to keep the Restart guarantee consistent (R-4DGJ9).
 - 2026-12-26 (R-N40W8): the maintainer chose to hide the form's key hint whenever its actions are dimmed, keeping its
   room. A waiting approval dialog gets that space, hover help and spoken names only while the form is live and isn't
   sending. Answering the approval can't help with a lost connection or an answer already sent. Source: planning
