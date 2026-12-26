@@ -112,3 +112,102 @@ local wording correction on the sixth. All five whole-stack spec reviewers passe
 review found three wording issues. I applied all three in their owning PRs and verified them locally through 536e5032.
 No new rules applied. The last changes clarify reboot advice, the Update timeout and a warning that changed or cleared
 before dismissal.
+
+### Landing
+
+#### What else landed
+
+Three plans landed together in this round, this one first. The others are `credential-delivery-follow-ups` (#6775,
+#6781, #6786 and #6787) and `tailscale-short-name-scoping` (#6782).
+
+Since this plan was started, main had gained `keep-typed-messages` (#6763, #6766, #6769, #6770, #6771 and #6773), the
+move of many review findings into the user experience effort (#6796) and a note about an unreliable test (#6799),
+besides the bookkeeping of the plans. `keep-typed-messages` concerns chats with agents and shares no code with this
+plan.
+
+`credential-delivery-follow-ups` works in the same code that connects to a host. The two fit together:
+
+- Adopt clears both this plan's saved warning and Farhelm's memory of which credentials the old machine had.
+- If a take-over you confirmed stopped because Farhelm couldn't save its note about the cleanup, the refresh this plan
+  adds after a refused setup or Update that you started can carry it out without asking again. You had already agreed to
+  it, and the message about the stopped attempt says that the next connection continues it.
+
+#### The landing's review
+
+Five reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read the three plans against each other and against what main gained. They found no bug, nothing that
+breaks a rule and nothing that needs a decision from you.
+
+The landing changed three small things:
+
+- One of the review findings this plan fixes, about a failed uninstall that only Hosts reported, had moved into the user
+  experience effort (#6796). #6791 now removes it there.
+- Two rules now also name tests that already existed, which check them (#6792).
+- In TODO.md and the review queue, the entries that this plan finishes are gone and everything main had added is kept.
+
+I made the second change after the review and checked it myself. Nobody else has reviewed it.
+
+#### What changed in the report
+
+- The commits and test results in the report are from before the landing's rebase. The results below are from after it.
+- The PRs are no longer drafts.
+- The rest still holds.
+
+#### Leftovers
+
+From the report, left by the executor for the reasons it gives there:
+
+- Rerunning setup can miss a newer Farhelm that only a fresh search of the host's `PATH` would find. Nothing tracks it.
+- Some refusals on a Mac give advice about the Terminal link that may not fit if you replaced the link with a wrapper of
+  your own. Nothing tracks it.
+- The website needs a refresh for this plan's changes. Notes for the docs writer cover the Mac restart and the refused
+  downgrade, the latter only for Update, and the pause after a failed uninstall. An older note mentions the logout
+  warning for container hosts and its button. Nothing yet reminds them of Adopt and Take over, of the new check that the
+  button acts on the same machine and account, or of how long the warnings last, apart from the draft release notes.
+
+From the landing's review, left by me:
+
+- If a setup or Update fails, or is still running, with the same advice that an earlier run saved, the open row shows
+  that advice twice: once as the saved warning and once in the steps of the run. The plan leaves the display of such
+  runs as it was, so I didn't change it. Nothing tracks it.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 877ea011. Merging gives
+the commits new ids. The large runs are from d89b33ed, which has the same code. After those the landing changed only
+three texts of rules, so I repeated only the checks of the texts.
+
+On the test worker (Linux on arm64), on d89b33ed:
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6410 passed, 19 are ignored by
+  design (run b8a8fc1c-079d-4c39-ab82-e501d80dda79).
+- `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings` passed.
+- The two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 tests in the
+  first, 48 passed, and the one that pastes is always skipped on Linux (run 65473d45-447b-4e28-ab2d-6fcf240f76d3). Every
+  step of the second passed (run 1c813d2a-cbdc-4efb-a1a7-b8888358d1ff).
+
+On two rented cloud machines (Linux on x86_64), both on d89b33ed:
+
+- All tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7812 passed, 180 are
+  ignored by design (run da9ceaf5-977c-47cf-ac3c-6d626ed34856). The tests of both new database steps are among them, and
+  so is the test that builds a real container image. One of those that passed checked nothing, because it needs zsh and
+  the machine had none.
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  ef2435d8-5bfe-41c0-88fc-ad3a0cbabb5c).
+
+On the development machine:
+
+- On d89b33ed: `python3 -B scripts/test-gui-agent.py`, the tests of the tool with which agents drive the app; 98 of 98
+  passed (run 0f7c6f14-8ec1-46c4-b809-1fddf60c1a92). `python3 -B scripts/check-gui-lints.py` and
+  `python3 scripts/check-crate-layering.py` passed. `python3 -B scripts/spec-for check` had no errors at any of the
+  round's 11 commits.
+- On 877ea011, these passed: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all --check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `dprint check` (Markdown formatting) on the changed files, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+
+Skipped:
+
+- A Mac, a real tailnet, real cloud sandboxes and a real host with an older Farhelm. The tests use stand-ins for all of
+  them, so the texts for the Mac and the new checks of a host were not tried by hand.
+- The project's own on-demand CI. Landing does not require it.
