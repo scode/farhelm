@@ -23,6 +23,42 @@ use super::tests::{
 };
 use crate::test_support::{any_open, click, focused_id, keys, settle};
 
+/// The saved key belongs to both pages. Neither changing page nor trying to import a
+/// configuration may release the other form or dismiss an unanswered removal question.
+#[gpui::test]
+fn clear_holds_the_other_form_and_import_until_cancelled(cx: &mut TestAppContext) {
+    let (mut transfers, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    super::tensorlake_tests::show_a_saved_key(&mut helm, cx);
+    press(cx, "tensorlake-key-clear");
+    click_section(cx, Section::Credentials);
+    answer_credentials(&mut helm, cx);
+    assert!(busy(cx, "tensorlake-key-clear"));
+    assert!(
+        label_of(cx, "tensorlake-key-working")
+            .unwrap()
+            .contains("Settings → Tensorlake")
+    );
+    click_section(cx, Section::Transfer);
+    click(cx, super::transfer::IMPORT_ID);
+    settle(cx);
+    assert!(!cx.did_prompt_for_paths());
+    assert!(
+        label_of(cx, super::transfer::IMPORT_OUTCOME_ID)
+            .unwrap()
+            .starts_with("Not imported: confirm or cancel the Tensorlake API key prompt")
+    );
+    assert!(transfers.take().is_empty());
+    click_section(cx, Section::Tensorlake);
+    press(cx, "prompt-cancel");
+    click_section(cx, Section::Credentials);
+    // Each visit refreshes the catalog. This must be the only request after Cancel.
+    answer_credentials(&mut helm, cx);
+    assert_eq!(pressable(cx, "tensorlake-key-clear"), Some(true));
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// What the question says for [`ask`]'s two entries.
 const QUESTION: &str = "Farhelm couldn't confirm that this key can see: sandbox farhelm-host-k7q2, snapshot snap-1 for \
                         recipe rust-dev. If you save this key, Farhelm keeps them on record, but may not be able to \
@@ -328,7 +364,7 @@ fn an_import_waits_for_the_key_question(cx: &mut TestAppContext) {
             let line =
                 label_of(cx, super::transfer::IMPORT_OUTCOME_ID).expect("the refusal's line");
             assert!(
-                line.starts_with("Not imported: a new Tensorlake key is waiting for your answer."),
+                line.starts_with("Not imported: confirm or cancel the Tensorlake API key prompt"),
                 "{line}"
             );
             click_section(cx, Section::Tensorlake);

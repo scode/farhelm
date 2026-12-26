@@ -366,6 +366,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   word. The helm therefore uses a key the user is still saving for that check. The maintainer approved the wording of
   these rules (R-SMCM7). Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all,
   and remember which key each sandbox belongs to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-26 (R-QAZZH): the maintainer chose to ask before permanently removing the saved Tensorlake API key and to
+  start on Cancel. Someone who has just pasted a replacement might expect Clear to empty only the field. Source
+  `clear-deletes-tensorlake-key-unasked.md` in the triage archive.
 - 2026-12-24 (R-MBG7X, R-818J3): follows from the decision that saving a Tensorlake key may have to ask first. A close
   that saves stops at that question, and a configuration import is refused while it is unanswered, because the import
   drops the page and would dismiss it. Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan

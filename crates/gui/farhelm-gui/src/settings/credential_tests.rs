@@ -1695,6 +1695,8 @@ fn the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata(cx: &mut T
     );
     reach(cx, "tensorlake-key-clear");
     keys(cx, "space");
+    assert_eq!(sent(&mut helm), [], "Clear waits for confirmation");
+    super::tensorlake_tests::confirm_clear(cx);
     let (id, _, _, body) = one_command(&mut helm);
     assert_eq!(body, json!({ "clear_api_key": true }));
     helm.reply(id, 200, Some(account(false)));

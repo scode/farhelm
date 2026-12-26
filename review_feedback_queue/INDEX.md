@@ -105,10 +105,6 @@ consequences.
   Tensorlake project used from two computers, Settings lists the other computer's working sandboxes among leftovers, and
   the Delete question does not say that another Farhelm may be using them (`settings/tensorlake_sandboxes.rs:324`).
 
-- [`clear-deletes-tensorlake-key-unasked.md`](clear-deletes-tensorlake-key-unasked.md) — 'Clear' under the Tensorlake
-  API key field deletes the saved key at once, with no question; it reads like emptying the field, and Farhelm can then
-  no longer suspend or delete the user's sandboxes (`settings/tensorlake_key.rs:501`).
-
 - [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
   Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
   them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.

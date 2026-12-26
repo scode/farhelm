@@ -84127,3 +84127,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   deletion reversible.
 - Execution: change `qqtmrqvnrwlruuuzvlwwyrouxmqwpuss`, bookmark `plan/confirm-old-template/01-outcome`,
   https://github.com/scode/farhelm/pull/6898/changes
+
+## clear-deletes-tensorlake-key-unasked.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. Clear beside Test removes the saved key immediately. Losing the only copy
+  can interrupt sandbox management. Additional charges are possible, not certain. No live reproduction.
+- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
+  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
+  ordinary Undo visible and explain when it ends early. Medium change.” Ask before removing the saved Tensorlake API
+  key. Update R-QAZZH.
+- Completion criteria: Identify the saved Tensorlake key without exposing it. Make clear that confirming removes the
+  saved credential, even if the user just pasted new text. Default to Cancel.
+- Execution: change `xyrvwllosqkykusnpkmsupzlnsmpkywr`, bookmark `plan/confirm-tensorlake-key/01-outcome`,
+  [#6899](https://github.com/scode/farhelm/pull/6899/changes).
