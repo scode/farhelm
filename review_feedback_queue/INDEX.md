@@ -62,10 +62,6 @@ consequences.
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.
 
-- [`waiting-delete-runs-after-takeover.md`](waiting-delete-runs-after-takeover.md) — A Delete waiting on a session's
-  request fence (`service/handlers.rs:1371`) never checks the owner again, so it runs after another Farhelm takes the
-  host over, and the take-over itself can release the fence.
-
 - [`slash-menu-silent-to-screen-readers.md`](slash-menu-silent-to-screen-readers.md) — A screen reader user who types /
   in an agent's prompt is not told that a menu opened or which command is highlighted, though Enter runs that command,
   by default /clear.

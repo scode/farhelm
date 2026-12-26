@@ -243,6 +243,10 @@ Limits: the rule does not ask for work to outlive the process doing it; survivin
 operation's own recovery rules' concern. Nor does it forbid deliberate cancellation: an explicit cancel, such as a
 Delete interrupting an upload, is part of the action's own logic, not a side effect of a connection closing.
 
+If another Farhelm takes over the host while an accepted Delete waits its turn on the supervisor, the Delete still runs
+under the new owner, subject to its original guards. The new owner gets no warning that a Delete is pending. This is
+accepted because the user authorized that exact Delete.
+
 Why: Dropping an async task stops it at whatever step it had reached while blocking work handed to other threads still
 finishes, so a multi-step handler would be left half done by a disconnect, in a state nothing later repairs (R-CWTPV).
 
