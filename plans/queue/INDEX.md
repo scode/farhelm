@@ -15,7 +15,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `approval-card-focus-and-shortcut.md` — Approval-card focus continuity, safe return to dialogs, global focus shortcut, and heading/refusal cleanups.
 - [complete] `sidebar-width-drag-and-read-state.md` — Narrow-window sidebar clamping, steady Shift-drag header, optimistic open-session read, and narrow click guards.
 - [in-flight 7a629e] `menu-escape-focus-and-waiting-forms.md` — Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
-- [in-flight 1fb26d] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
+- [complete] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
 - [in-flight fc3f9a] `chat-restart-and-helper-cleanup.md` — Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps. (after `keep-typed-messages.md`)
 - [in-flight a3073a] `chat-malformed-requests-and-transcript.md` — Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
