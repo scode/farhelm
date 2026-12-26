@@ -1385,7 +1385,8 @@ systemd or SSH substrate ran.
   launch or resume members. `scripts/product-council.ts check` validates the records in `product-council/decisions/`;
   run it when one is added or changed.
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache
-  reads, incomplete evidence and overlapping reviewers, with no live agents). Run when the script changes.
+  reads, context resets, repeated tool output, incomplete evidence and overlapping reviewers, with no live agents). Run
+  when the script changes.
 - `deno test -A scripts/trailing-review.ts` — the trailing review's script: its scope rules, that a grouping covers
   every in-scope change exactly once, and its edits to the queue index, the checkpoint and the history. Run it, with
   `deno check` on the same file, when the script changes; seconds, no reviewers. It does not run `start`, `turn` or
