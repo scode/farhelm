@@ -58,6 +58,7 @@ fn session_list_body() -> SessionListBody {
     let info = SessionInfo {
         persistent_hook_setup: Default::default(),
         terminal_missing: false,
+        unsaved_conversation: None,
         screen_yolo: false,
         claude_trust_prompt: false,
         unknown_authoritative: false,

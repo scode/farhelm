@@ -3205,6 +3205,7 @@ mod tests {
         SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,

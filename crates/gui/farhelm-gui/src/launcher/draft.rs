@@ -99,8 +99,8 @@ pub struct Restart {
     pub source: String,
     pub baseline: RestartBaseline,
     /// An agent launch whose session's offer is not `resume`, so this restart must name a conversation (R-0B625: "its
-    /// conversation field is then required and explains why"). The offer is the only thing the app knows about the
-    /// capture: for a stored resume command it means nothing is captured, and for a directly integrated agent it can
+    /// conversation field is then required and explains why"). Only the offer determines this requirement for an agent
+    /// launch (R-AVXBQ). With a stored resume command it means nothing resumable was captured. For a direct agent it can
     /// also mean the session keeps a capture its current run cannot continue (the supervisor's `direct_agent`
     /// R-A6JEC). Either way, naming the conversation is how the user restarts on it.
     pub conversation_required: bool,
