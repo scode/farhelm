@@ -677,8 +677,8 @@ fn an_unreadable_plan_and_a_refused_confirmation_warn(cx: &mut TestAppContext) {
     assert!(is_warned(2, cx), "the refused confirmation");
 }
 
-/// Why this matters: R-4NQ49 and R-Q69SB: Always update "requests the same displayed hosts as Update all, then turns on
-/// that preference ... A failed save leaves the requested updates running and, while the preference still reads off,
+/// Why this matters: R-4NQ49 and R-Q69SB: Always update "requests the same displayed hosts as Update all, then saves
+/// that preference once ... A failed save leaves the requested updates running and, while the preference still reads off,
 /// shows an error ... with Try again saving only the preference. The error survives opening and closing Hosts".
 /// Specified: Always update for hosts 2 and 3 sends each host's Update plan request, host 2 reading as updating with no
 /// badge meanwhile; once both plans are answered, both Updates go on to their confirming requests and the preference

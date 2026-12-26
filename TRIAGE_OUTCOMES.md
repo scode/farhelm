@@ -1053,25 +1053,6 @@
   "Pick" to "Choose" in the rule's quotation. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-too-new-host-hover-drops-protocol-version.md
-
-- Outcome: `fix spec`
-- Assessment: When a machine runs a newer Farhelm than yours, the hint names both builds but not the protocol versions
-  the spec promises. A reader of the spec would expect a detail the app no longer shows; the user still learns which
-  side is newer. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/hosts/identity/phase.rs around :233-244 names builds only, while the version-skew case
-  still names both protocols. R-15A3P says the hover "names the host's version, the helm's, and their protocol
-  versions". 6add9ae0f (#5669), the in-app copy rewrite, removed "both speak protocol". The test in phase/tests.rs
-  around :166-200 lost the assertion, but its doc comment still claims it. Not verified: Not run. Bucket: `other`.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-15A3P.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Change the
-  rule to name protocol versions only when they differ, and correct the test's comment. Alternative: put the protocol
-  versions back in the hint. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
 
 - Outcome: `fix spec`
@@ -1723,59 +1704,6 @@
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## always-update-rule-describes-missing-save.md
-
-- Outcome: `fix spec`
-- Assessment: The product description says that turning on automatic host updates shows the change at once and undoes it
-  if saving fails. The app instead waits for the save to succeed and reports a failure. Someone relying on the
-  description would build or test the wrong thing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. R-4NQ49 (CONTRACT/hosts-ui.md about :785) says the choice "turns that preference on using Settings'
-  optimistic save, newest-choice rollback and corrective read". hosts/status.rs `save_auto_update` (about :549-580)
-  sends one save and records a failure, and `auto_updates_on` reads only the stored value. R-898GY allows optimistic
-  values only for the sidebar width and terminal text size, so the two rules conflict and the code follows R-898GY.
-  Bucket: `other`. `other` is right: no user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-4NQ49.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
-  R-4NQ49 to say that the preference is saved once and shown when stored, with a failure reported. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## step-explanation-rules-contradict.md
-
-- Outcome: `fix spec`
-- Assessment: One rule says every setup step's explanation appears on the progress card; two others say only the
-  snapshot step's does. A reader could "fix" the working app to match the wrong rule and remove helpful explanations.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-CM77P requires every step "with its
-  status and explanation" on the card; R-EZSBF and R-38S1R say only the snapshot step's explanation enters live
-  progress. The code follows R-CM77P: crates/farhelm-helm/src/provisioning/http.rs around :159-175 sends every
-  explanation, and crates/gui/farhelm-gui/src/hosts/progress.rs around :640-690 shows all on the card and filters them
-  in the Hosts row. Tests pin both (progress/card/tests.rs around :193, hosts/tests.rs around :982). Bucket: `other`.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-EZSBF, R-38S1R.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
-  R-EZSBF and R-38S1R so that they limit only the Hosts row's list. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## progress-rule-cites-removed-check.md
-
-- Outcome: `fix spec`
-- Assessment: A rule about setup progress ends with a clause about a layout check that was removed. A reader would look
-  for something that is not there. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/hosts/INTERNALS.md:15-17 (R-EZSBF's summary) ends "its displayed geometry counts in
-  movement equality". Apart from queue files, the phrase occurs only in the frozen old spec. The comment in
-  hosts/menu/tests.rs around :666-680 says the old behavior of closing on movement was reversed. Bucket: `other`.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-EZSBF.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Delete the
-  clause, together with step-explanation-rules-contradict.md, which edits the same rule. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## app-switch-wipes-typed-model.md
 
 - Outcome: `fix code`
@@ -2069,25 +1997,6 @@
   counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
   to the maintainer.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
-
-## attention-rule-lists-unrecognized-omits-ownership.md
-
-- Outcome: `fix spec`
-- Assessment: The sidebar warns you when a host is managed by another Farhelm. The rule listing which problems appear
-  there leaves that one out and names one the app cannot show, so a reader could drop the real warning as a mistake.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-JPHQX (CONTRACT/hosts-ui.md:673-676)
-  lists Unrecognized and omits ownership. hosts/identity/phase.rs:6 notes that the Unrecognized phase was not carried
-  over. session_list/attention.rs treats OwnedElsewhere as a problem (phase_problem, :327), with the identity cue. A
-  search of attention/tests.rs found no OwnedElsewhere case. R-XJVWX already mentions an "identity or ownership
-  problem". Paths under crates/gui/farhelm-gui/src/ unless named otherwise. Bucket: `other`. `other` is right: the app
-  already behaves sensibly.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-JPHQX.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
-  list in the rule, and add one test case for a host owned elsewhere. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## cut-session-list-wording-differs-from-spec.md
 

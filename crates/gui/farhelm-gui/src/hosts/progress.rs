@@ -688,8 +688,9 @@ impl Surface {
     }
 }
 
-/// Only this step explains a recurring wait. Ordinary step explanations
-/// belong in the confirmation and would clutter every SSH setup.
+/// Only this step explains a recurring wait. The Hosts row leaves the other
+/// steps' explanations out, since they would clutter every SSH setup there;
+/// the progress hover card shows them all (R-38S1R).
 const PREPARATION_STEP: &str = "prepare-snapshot";
 
 /// Collapse hides the list but must leave the reason for the current wait

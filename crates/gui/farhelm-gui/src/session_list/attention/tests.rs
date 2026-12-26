@@ -485,6 +485,19 @@ fn each_problem_has_its_words_and_healthy_hosts_have_none() {
             "Identity mismatch",
         ),
         (
+            HostStateView::OwnedElsewhere {
+                host_identity: "a".into(),
+                owner: farhelm_proto::HelmOwnerRefusal {
+                    tag: "cd34".into(),
+                    owner_revision: "owner-2".into(),
+                    connected: true,
+                    last_connected_at: 42,
+                },
+                suspending_observed_at: None,
+            },
+            "Managed by another Farhelm",
+        ),
+        (
             HostStateView::IdentityUnverified {
                 recorded: "a".into(),
             },
@@ -1251,8 +1264,8 @@ fn update_and_update_all_send_exactly_the_displayed_hosts(cx: &mut TestAppContex
 }
 
 /// Why this matters: Always update both updates the hosts shown and turns the preference on (R-4NQ49: "It requests the
-/// same displayed hosts as Update all, then turns on that preference"), and is offered only while the preference is off
-/// and a row offers Update; the old cases "Always update requests exactly N displayed hosts" and "is absent when
+/// same displayed hosts as Update all, then saves that preference once"), and is offered only while the preference is
+/// off and a row offers Update; the old cases "Always update requests exactly N displayed hosts" and "is absent when
 /// automatic updates are already enabled". Specified: with the preference off, one update row and a problem row, Always
 /// update shows beside no Update all, and its press sends host 3's plan request, nothing for the problem host, and the
 /// preference write once that plan is answered. With a new update row, it shows again until the stored opt-out is

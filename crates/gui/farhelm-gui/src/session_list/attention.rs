@@ -284,15 +284,16 @@ pub(super) fn classify<'a>(
 /// required update rows.
 const SETUP_WARNING: &str = "Setup or update needs attention";
 
-/// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (R-JPHQX:
-/// "Unreachable (worded **Unreachable, retrying**), Identity mismatch, Identity unverified, Duplicate, Retired"), a
-/// protocol skew where the host is the newer side ("Too new; update the helm") or has no Update on offer to fix it,
-/// an environment's trouble ("Stopped", "Delete failed", "Resume failed"), then "Credentials not delivered" for any
-/// host whose Farhelm-managed credentials were not delivered (an ordinary SSH host's own or an environment's) and
-/// "Tunnels failed" for a connected host whose forwards failed, and last "Setup or update needs attention" for an
-/// unacknowledged warning, every part that applies joined by "; ". Connecting, a connected host (also one on a newer
-/// build, which is usable), a skew whose required Update is on offer (an update row says it), and an environment
-/// suspended, changing or being deleted without a failure are not problems in themselves.
+/// What is wrong with `host`, or `None` when nothing is (R-JPHQX): its phase's words for a phase that waits for someone
+/// ("Unreachable, retrying", "Identity mismatch", "Managed by another Farhelm", "Identity unverified", "Duplicate",
+/// "Disconnected" for a retired one, and a needed sign-in's), a protocol skew where the host is the newer side ("Host
+/// is on a newer version — update Farhelm") or has no Update on offer to fix it, an environment's trouble ("Stopped",
+/// "Delete failed", "Resume failed"), then "Credentials not delivered" for any host whose Farhelm-managed credentials
+/// were not delivered (an ordinary SSH host's own or an environment's) and "Tunnels failed" for a connected host whose
+/// forwards failed, and last "Setup or update needs attention" for an unacknowledged warning, every part that applies
+/// joined by "; ". Connecting, a connected host (also one on a newer build, which is usable), a skew whose required
+/// Update is on offer (an update row says it), and an environment suspended, changing or being deleted without a
+/// failure are not problems in themselves.
 fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueReason>)> {
     let (phase, reason) = phase_problem(host, status);
     // Delivery and forwarding fail independently of the phase, so they are added to its words rather than replacing

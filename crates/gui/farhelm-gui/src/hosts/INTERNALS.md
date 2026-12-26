@@ -14,9 +14,8 @@ these rules add to.
 - R-7G71N: Remove, and the **Forget this host** that can follow its refusal (R-S6JK2), can send on a host's operation
   key over a pending sign-in hold, which the store keeps through that request's reply; a replayed Setup request names
   the original host ID and destination.
-- R-EZSBF: Only the Prepare snapshot step's waiting explanation is copied from `PlanStep` into live progress (R-38S1R);
-  it also shows in the plain confirmation, both expanded and folded views draw it as peer text, and its displayed
-  geometry counts in movement equality.
+- R-EZSBF: The Hosts row's step list, expanded or folded, shows only the Prepare snapshot step's explanation, as peer
+  text. The progress hover card shows every step's (R-CM77P), and so does the plain confirmation.
 
 **Tensorlake Add host**
 
@@ -96,9 +95,11 @@ test:setup/tests.rs::forget_starts_during_host_setup_sign_in_and_defers_ready_re
 
 ### R-EZSBF: The plan step's explanation in progress
 
-Beyond R-B2292 (the Prepare snapshot explanation stays visible while waiting, including in folded progress), the
-explanation is part of `PlanStep`, copied into the plain confirmation and the live progress. Only this step's
-explanation enters live progress; ordinary setup, Update and Uninstall explanations stay confirmation detail (R-38S1R).
+Beyond R-B2292 (the Prepare snapshot explanation stays visible while waiting, including in folded progress), every
+step's explanation is part of `PlanStep`, and the helm sends it with the plan and with the live progress (R-38S1R). Only
+the Hosts row's list leaves the others out.
+
+Why: the other explanations describe no wait, and would clutter every SSH setup there.
 
 enforced_by: test:tests.rs::the_step_list_explains_snapshot_preparation_and_no_other_step, review
 

@@ -1076,15 +1076,15 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
 /// Preparing a snapshot can take long enough to wonder whether every new host will take this long.
 /// Keep the helm's explanation of when preparation recurs above the running step's message and
 /// visible even when the user folds the row (R-B2292).
-/// Other steps' explanations belong only in the setup confirmation.
+/// The Hosts row leaves the other steps' explanations out; the progress hover card shows them (R-38S1R).
 #[gpui::test]
 fn the_step_list_explains_snapshot_preparation_and_no_other_step(cx: &mut TestAppContext) {
     const PREPARATION: &str = "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the prepared snapshot is more than 24 hours old.";
-    const CONFIRMATION_ONLY: &str = "Creates ~/.local/share/farhelm and keeps what is there.";
+    const LEFT_OUT: &str = "Creates ~/.local/share/farhelm and keeps what is there.";
     let step = crate::hosts::progress::tests::step;
     let mut running = run(3, ProvisioningOperation::Add, RunStatus::Running);
     let mut done = step("Create directories", StepStatus::Completed);
-    done.explanation = Some(CONFIRMATION_ONLY.into());
+    done.explanation = Some(LEFT_OUT.into());
     let mut preparing = step("Prepare snapshot", StepStatus::Running);
     assert_eq!(
         preparing.step, "prepare-snapshot",
@@ -1109,8 +1109,8 @@ fn the_step_list_explains_snapshot_preparation_and_no_other_step(cx: &mut TestAp
     );
     assert!(node(&nodes, "host-step-3-0-explanation").is_none());
     assert!(
-        !painted(&nodes).contains(CONFIRMATION_ONLY),
-        "the confirmation's words stay out"
+        !painted(&nodes).contains(LEFT_OUT),
+        "the other step's explanation stays out of the row"
     );
     test_support::click(cx, "host-run-fold-3");
     let folded = frame(cx);
@@ -1122,7 +1122,7 @@ fn the_step_list_explains_snapshot_preparation_and_no_other_step(cx: &mut TestAp
         label(&folded, "host-3-folded-prepare-explanation"),
         PREPARATION
     );
-    assert!(!painted(&folded).contains(CONFIRMATION_ONLY));
+    assert!(!painted(&folded).contains(LEFT_OUT));
 }
 
 /// Why this matters: the helm registers a host when it accepts its setup, before the setup runs, so the new host's row
