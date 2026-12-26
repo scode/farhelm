@@ -459,10 +459,11 @@ fn lock_and_recheck(
         }
         ownership::OwnershipPlan::Flat(_) => None,
     };
-    // Only the helm locks for now: an open desktop app holds its helm's, so
-    // uninstall refuses here, before it has stopped anything. The supervisor
-    // locks follow once the re-check below has passed and the app's own
-    // supervisor is stopped.
+    // Only the helm locks for now: a desktop app open on one of these data
+    // folders holds its helm's, so uninstall refuses here, before it has
+    // stopped anything. An app open on another folder is not seen here
+    // (R-VXAVN). The supervisor locks follow once the re-check below has
+    // passed and the app's own supervisor is stopped.
     let mut running_records = Vec::new();
     let mut runtime = if macos {
         let state_dirs = runtime_state_dirs(state, home);
@@ -1509,12 +1510,12 @@ mod tests {
     //
     // A supervisor the desktop app started can outlive the app and hold
     // `supervisor.lock` with the app closed. Uninstall stops it itself, but
-    // only the one the app recorded, only once an open app has been ruled
-    // out, and only the orderly way. The stand-ins below are copies of
-    // `sleep` put in place of the fixture app's version programs, so each
-    // really runs the program its record names; each holds a state
-    // directory's supervisor lock as its inherited stdin, so the lock goes
-    // when the process does.
+    // only the one the app recorded, only once an app open on one of the
+    // locked data folders has been ruled out (R-VXAVN), and only the orderly
+    // way. The stand-ins below are copies of `sleep` put in place of the
+    // fixture app's version programs, so each really runs the program its
+    // record names; each holds a state directory's supervisor lock as its
+    // inherited stdin, so the lock goes when the process does.
 
     use farhelm_supervisor::managed_supervisor::{ManagedSupervisor, Observation, ProgramFile};
 
@@ -1757,11 +1758,12 @@ mod tests {
     /// An open app refuses the uninstall before its supervisor is stopped.
     ///
     /// Why: the app's helm holds `helm-token.lock` while it is open, and
-    /// stopping its supervisor under it would end the user's sessions only
-    /// for the uninstall to refuse anyway. Spec: with the helm lock held and
-    /// the app's recorded supervisor alive, uninstall refuses telling the
-    /// user to quit Farhelm Desktop, the supervisor keeps running with its
-    /// record in place, and nothing is removed.
+    /// stopping its supervisor under it would leave the user's sessions
+    /// without one (R-CR8RW) only for the uninstall to refuse anyway. Spec:
+    /// with the helm lock held and the app's recorded supervisor alive,
+    /// uninstall refuses telling the user to quit Farhelm Desktop, the
+    /// supervisor keeps running with its record in place, and nothing is
+    /// removed.
     #[test]
     fn an_open_app_refuses_before_its_supervisor_is_stopped() {
         let fixture = AppFixture::new();
@@ -1795,10 +1797,10 @@ mod tests {
     ///
     /// Why: R-VXAVN orders the stop after the installation-ownership checks;
     /// stopping the user's supervisor for an uninstall that then refuses
-    /// over a changed plan would end their sessions for nothing. Spec: when
-    /// the app changes as the user confirms, uninstall refuses saying the
-    /// installation changed, and the supervisor keeps running with its
-    /// record in place.
+    /// over a changed plan would leave their sessions without one (R-CR8RW)
+    /// for nothing. Spec: when the app changes as the user confirms,
+    /// uninstall refuses saying the installation changed, and the supervisor
+    /// keeps running with its record in place.
     #[test]
     fn a_plan_that_changed_after_confirmation_stops_nothing() {
         let fixture = AppFixture::new();

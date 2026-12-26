@@ -133,8 +133,9 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   removed; any other supervisor is never stopped and refuses with a message to stop it.
 - R-NNPAG: The supervisor stop is its orderly one, never a kill; a supervisor that does not exit within a bounded wait
   makes uninstall refuse with nothing removed.
-- R-VXAVN: The supervisor stop happens only after confirmation and after an open app is ruled out; `--dry-run` lists it
-  without doing it.
+- R-VXAVN: The supervisor stop happens only after confirmation, and after ruling out an open app that uses one of the
+  two data folders uninstall knows (another app is noticed after the stop at the earliest, in detail); `--dry-run` lists
+  it without doing it.
 - R-KRH2Q: On macOS uninstall also reads locks: the supervisor's and helm's state-directory locks, and per-version locks
   inside the app.
 - R-697Z8: A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command (only the
@@ -609,11 +610,20 @@ enforced_by: test:crates/farhelm/src/uninstall.rs::a_supervisor_that_does_not_st
 
 ### R-VXAVN: When the stop happens
 
-An uninstall that refuses because the app is open stops nothing.
+The two folders are the default one and the one the shell selects. An uninstall that finds an app open on either stops
+nothing.
+
+Accepted gap: an app opened with another data folder, or one that is only just starting, is not noticed before the
+supervisor stop. If it holds the version of Farhelm it runs (R-NZQBG says when it does), uninstall notices it then,
+refuses and removes nothing. If it had stopped a supervisor, it says so and says that opening Farhelm starts it again
+(R-TN1R7). This does not cover an app that holds no such lock.
+
+Why that is accepted: the message says what happened, no session ends, and opening Farhelm recovers.
 
 enforced_by: test:crates/farhelm/src/uninstall.rs::an_open_app_refuses_before_its_supervisor_is_stopped,
 test:crates/farhelm/src/uninstall.rs::a_plan_that_changed_after_confirmation_stops_nothing,
-test:crates/farhelm/src/uninstall.rs::a_dry_run_names_the_stop_and_stops_nothing
+test:crates/farhelm/src/uninstall.rs::a_dry_run_names_the_stop_and_stops_nothing,
+test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says_the_supervisor_was_stopped
 
 ### R-KRH2Q: The locks uninstall reads
 
