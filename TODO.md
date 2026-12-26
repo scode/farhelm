@@ -35,22 +35,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
-- **Revisit the size of two screen reader fixes.** One makes warnings, refused starts, slow starts and failed
-  attachments spoken when they appear. The other lets a screen reader find all of a question before you answer it. On
-  2026-12-25 the landing monitor accepted them on your behalf at 153 and 145 added lines, about half of them tests,
-  instead of the about 100 set in triage. The alternatives were to cut parts out, which would then stay silent or
-  unreadable, or to put the review findings back in the queue. From plan `screen-readers-hear-changes`.
-- **Revisit the size of the microphone name fix.** A microphone's name comes from outside Farhelm, so it could contain
-  characters that reorder the text around it. Farhelm now draws such names so that they can't. On 2026-12-25 the landing
-  monitor accepted this fix on your behalf at about 175 changed lines, 38 of them its test, instead of the about 100 set
-  in triage. The alternative was to leave the fix out and put the review finding back in the queue. You probably see no
-  difference with today's microphones. From plan `voice-stops-and-sends`.
-- **Revisit the size limit for the "Start guarded session instead" fix.** When you launch in yolo mode into a new
-  checkout and answer Farhelm's question with "Start guarded session instead", the session can start in another checkout
-  folder than the one the question named, if another session took that folder meanwhile. On 2026-12-25 the landing
-  monitor allowed about 150 lines for the fix (about 180 if only tests push it over), instead of the about 100 set in
-  triage. The alternatives were to keep 100 lines and drop the tests about suspended and connected hosts, or to leave
-  the problem as it is. From plan `launch-answers-tell-the-truth`.
 - **Revisit giving every Mac session US English when no language is set.** A check on two hosted Macs on 2026-12-25
   found that the one with macOS 26 already sets `LANG=C.UTF-8` in the system's zsh startup file when `LANG` is empty.
   The landing monitor kept the approved `LANG=en_US.UTF-8` for every Mac. So zsh sessions there change from `C.UTF-8` to
@@ -102,14 +86,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   ordinary line breaks in suggested default answers for multi-line plain-text fields (`format: None`), while keeping
   tabs, standalone carriage returns, and other invisible characters rejected everywhere and line breaks rejected on
   single-line formatted fields (dates, emails, URIs). Cover incoming forms, restored checkpoints, tests, and the
-  supervisor contract. From plan `direct-agent-antigravity-questions`.
+  supervisor contract. From plan `direct-agent-antigravity-questions`. Plan: `plans/queue/form-multiline-defaults.md`.
 
 - **Make the three host install, update, and uninstall tests fail loudly instead of silently skipping when `farhelm` is
   not built.** Commit `d827e57d0` (`#6196`) already fixed `debug_farhelm()` in `crates/farhelm-helm/src/provisioning.rs`
   to walk up five ancestors for Rust 1.100+'s test binary layout, but its callers still print `SKIPPED` and return green
   whenever the workspace debug `farhelm` binary has not been built yet. Locate or build the binary automatically (or
   fail loudly when it is missing) so ordinary runs cannot silently pass without exercising host install, update, and
-  uninstall. From plan `direct-agent-antigravity-questions`.
+  uninstall. From plan `direct-agent-antigravity-questions`. Plan: `plans/queue/provisioning-tests-need-binary.md`.
 
 - **Dim blocked Antigravity question-form action buttons and explain open approval dialogs.** Open question forms
   (`crates/gui/farhelm-gui/src/direct_agent/view/question_dock.rs`) should dim `Submit`, `Decline`, and
@@ -118,7 +102,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   "Answer the approval above first" in the footer, hover help, and spoken names while an approval dialog holds them back
   (without displacing validation errors or shifting layout), while keeping option picking, step navigation, typing, and
   Minimize responsive. Share the 0.4-second timing and redraw guard with permission requests so the two copies stop
-  drifting apart. From plan `permission-request-blocked-reason`.
+  drifting apart. From plan `permission-request-blocked-reason`. Plan: `plans/queue/dim-blocked-question-actions.md`.
 
 - **Give file-path click refusals accurate hover-again advice and keep repeat clicks from clearing the explanation
   silently.** Cover download, open, and copy in terminals and conversations: when no preview was open (`Hidden::Absent`
@@ -126,25 +110,26 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   (keeping enlarge-window advice only when the preview truly does not fit, and keeping early clicks before a preview
   first appears silent), and preserve refusal explanations on repeat clicks
   (`review_feedback_queue/closed-file-preview-says-enlarge-window.md`,
-  `review_feedback_queue/terminal-second-click-refused-file-silent.md`). From plan `link-preview-refusal-advice`.
+  `review_feedback_queue/terminal-second-click-refused-file-silent.md`). From plan `link-preview-refusal-advice`. Plan:
+  `plans/queue/file-link-refusal-advice.md`.
 
 - **Give the returned-prompt missing-file reminder its own row above the editor.** Whenever returned Antigravity prompts
   lost attachments, show the missing-file re-attach reminder on its own dedicated unclamped row above the editor
   (removing the file hint from the two-line main note) so it is never cut off on narrow panes, keeping the editor and
   permission controls reachable in short windows and accessible to screen readers. From plan
-  `returned-prompt-count-first`.
+  `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
 
 - **Fix two returned-prompt note-lifetime quirks in the Antigravity prompt view.** Hide the "Up recalls …" hint while an
   open question form replaces the editor (restoring it when the editor returns), and phrase the failed/lost-session
   lost-prompt note in the past tense (such as "The agent couldn't take prompts…") while keeping it visible until the
   next send so it does not contradict a ready editor after Restart. Leave the rare multi-viewer retraction quirk alone.
-  From plan `returned-prompt-count-first`.
+  From plan `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
 
 - **Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace prompts.** Update the failed
   Antigravity (Farhelm) confirmation wording in `session_list/delete.rs` and `session_list/replace.rs` (for example,
   "The agent failed; deleting discards the session:" and "The agent failed, but replacing still discards any
   conversation the session could resume") so kept sessions with unconfirmed cleanup do not contradict the adjacent error
-  message. From plan `failed-create-keeps-session`.
+  message. From plan `failed-create-keeps-session`. Plan: `plans/queue/failed-agent-delete-replace-words.md`.
 
 - **Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom
   agent ID into Add custom agent for Restart with…** Keep both pieces in one plan:
@@ -159,6 +144,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Agent-tab sessions require it (unlike Command-tab sessions).
   - Note: the sandbox/container changed-host-identity wording requested alongside these already landed in `#6416`
     (`88e5b7bc7`). From plan `settings-links-at-control`.
+
+  Plan: `plans/queue/launcher-focus-and-custom-id.md`.
 
 ## Plan follow-ups
 
