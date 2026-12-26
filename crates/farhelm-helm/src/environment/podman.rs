@@ -1692,6 +1692,11 @@ impl EnvironmentProvider for Podman {
             Some(reason) => {
                 tracing::warn!(host = binding.host, %reason, "the container started although its run failed");
             }
+            // A successful run can exit before inspection. Launch cleanup
+            // removes this new container, so only an earlier one can be resumed.
+            None if created && info.status != "running" => {
+                anyhow::bail!("The container is {}, not running.", info.status)
+            }
             None => anyhow::ensure!(
                 info.status == "running",
                 "the container is {}; use Resume if it was stopped or paused",

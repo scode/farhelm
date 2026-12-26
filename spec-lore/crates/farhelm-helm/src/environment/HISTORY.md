@@ -16,6 +16,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   has lost its claim to another host has nothing to compare on its next check. The maintainer accepted that gap in plan
   `container-host-and-lifecycle-follow-ups`.
 
+- 2026-12-26 (R-JXX48, R-865W8) The maintainer approved refusing lifecycle changes for a known seal in
+  `container-host-and-lifecycle-follow-ups` (#6774). This includes an automatic start already scheduled when the seal
+  arrives. The 2026-12-24 decision to refuse Resume on a suspending sandbox at once still stands.
 - 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
   until the container host's own Farhelm was connected, although the start never went through it. No reason for that
   wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome

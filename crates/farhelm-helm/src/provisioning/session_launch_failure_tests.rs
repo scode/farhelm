@@ -849,6 +849,37 @@ async fn normal_launch_removes_a_definitely_refused_absent_container_without_wai
     f.commands.assert_ownership_accounted().await;
 }
 
+/// A successful run can leave an exited container by the first inspection.
+/// The launch removes it, so its error must describe the observation without
+/// suggesting Resume, even when Podman gave no reason.
+#[farhelm_testtrace::test]
+async fn an_early_container_exit_reports_state_without_resume() {
+    let f = Fixture::new().await;
+    f.commands.exit_on_launch();
+    let (accepted, result) = f.start().await;
+    let shown = f
+        .finish(accepted.host_id, result)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(shown.starts_with("Not launched."), "{shown}");
+    assert!(
+        shown.contains("The container is exited, not running."),
+        "{shown}"
+    );
+    assert!(!shown.contains("Resume"), "{shown}");
+    assert!(f.commands.failed().is_none());
+    assert!(f.commands.session_ids().is_empty());
+    assert!(
+        !f.store
+            .list_hosts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.id == accepted.host_id)
+    );
+}
+
 /// Failures from provider preparation through session creation are owned by
 /// the same launch task. A half-created helper/session must be removed by its
 /// actual provider cleanup, then the fresh row may disappear. A clone whose

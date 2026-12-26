@@ -1182,6 +1182,11 @@ retired: R-CVE73
   recipe's base or packages changed since that host's image was built. Stating in the spec that containers give no such
   warning was the alternative not taken. The maintainer approved the wording the same day; source: triage outcome
   `container-recipe-ready-after-edit.md`, "Fix them all".
+- 2026-12-26 (R-3B3G0, R-GF2WF) In `container-host-and-lifecycle-follow-ups` (#6774), the maintainer approved one
+  exception to the automatic start. Once the helm knows of a seal, a stopped container stays stopped and both containers
+  and sandboxes refuse Suspend and Resume, even after a failed deletion or a helm restart. The maintainer accepted that
+  starting may be how the helm learns of a seal, and that a failed whole-environment Delete without a known seal leaves
+  the ordinary lifecycle available.
 - 2026-12-24 (R-3B3G0): the maintainer decided that a stopped container starts by itself, and offers Resume, whenever
   its container host's Podman answers, also while Farhelm is not connected on that host. Until then both waited for that
   connection, and no reason for the wait was on record. Keeping the wait and recording a reason was the alternative not

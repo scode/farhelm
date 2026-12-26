@@ -3390,12 +3390,10 @@ impl ConnectionManager {
     /// finished acting on: its environment is to be destroyed.
     ///
     /// Host removal uses this to preserve the latest deletion outcome.
-    /// Setting a Tensorlake sandbox up again is refused. Suspend and Resume
-    /// are refused as busy while destruction holds the provisioning lock.
-    /// After a failed destruction, an API client can still send either. The
-    /// page offers neither for a host being deleted, and the seal record
-    /// keeps the host shown as being deleted and destroyable by Retry
-    /// whatever its machine's state.
+    /// Setting a Tensorlake sandbox up again is refused.
+    /// A seal outlives the provisioning lock, including after a failed
+    /// deletion. It rules out Suspend and Resume (R-GF2WF) and automatic
+    /// starts (R-3B3G0), including one scheduled before the seal (R-JXX48).
     pub(crate) fn is_sealed(&self, host: HostId) -> bool {
         self.sealed
             .lock()
@@ -4365,6 +4363,61 @@ struct StoppedEpisode {
     /// Repeated Stopped observations report the same owned start until
     /// this episode ends. Its command text is private to the GUI.
     diagnostic: Option<ConnectionFailure>,
+}
+
+impl StoppedEpisode {
+    /// The actor must be free to park when the start takes its connection
+    /// hold. The task rechecks the seal under the provisioning lock since
+    /// deletion can be reported between spawning and running it.
+    fn schedule(&mut self, manager: Arc<ConnectionManager>, host: HostId) {
+        if self.attempted || manager.is_sealed(host) {
+            return;
+        }
+        self.attempted = true;
+        self.start = Some(tokio::spawn(async move {
+            crate::environment::lifecycle::change_with_manager(
+                &manager,
+                host,
+                crate::environment::lifecycle::LifecycleOp::Resume,
+            )
+            .await
+        }));
+    }
+
+    /// Check the seal at completion since it can arrive while the task
+    /// runs. Even a busy refusal must then leave the attempt spent. Only
+    /// deletion's own failure and Retry apply from then on.
+    /// Return whether the actor has a new start result to publish.
+    fn finish(
+        &mut self,
+        manager: &ConnectionManager,
+        host: HostId,
+        result: Result<anyhow::Result<()>, tokio::task::JoinError>,
+    ) -> bool {
+        self.start = None;
+        if manager.is_sealed(host) {
+            return false;
+        }
+        if let Ok(Err(error)) = &result
+            && error.is::<crate::environment::lifecycle::HostBusy>()
+        {
+            self.attempted = false;
+            return false;
+        }
+        self.diagnostic = match &result {
+            Ok(Err(error)) => error
+                .downcast_ref::<CommandFailure>()
+                .cloned()
+                .map(CommandFailure::into_view),
+            _ => None,
+        };
+        self.failed = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(diagnostic_excerpt(&error.to_string(), 2000)),
+            Err(_) => Some("the attempt did not finish".into()),
+        };
+        true
+    }
 }
 
 /// What [`HostActor::reload_row`] found, distinguishing "removed" from
@@ -5608,20 +5661,8 @@ impl HostActor {
                         incarnation,
                         stopped.diagnostic.clone(),
                     );
-                    if !stopped.attempted
-                        && auto_start
-                        && let Some(manager) = self.manager.upgrade()
-                    {
-                        stopped.attempted = true;
-                        let host = row.id;
-                        stopped.start = Some(tokio::spawn(async move {
-                            crate::environment::lifecycle::change_with_manager(
-                                &manager,
-                                host,
-                                crate::environment::lifecycle::LifecycleOp::Resume,
-                            )
-                            .await
-                        }));
+                    if auto_start && let Some(manager) = self.manager.upgrade() {
+                        stopped.schedule(manager, row.id);
                     }
                     loop {
                         tokio::select! {
@@ -5633,30 +5674,13 @@ impl HostActor {
                                     None => std::future::pending().await,
                                 }
                             } => {
-                                stopped.start = None;
-                                // Another operation holds the host, usually one
-                                // that ends soon, and nothing was started. No
-                                // failure is shown, and the state published
-                                // above still holds.
-                                if let Ok(Err(error)) = &result
-                                    && error.is::<crate::environment::lifecycle::HostBusy>()
-                                {
-                                    stopped.attempted = false;
-                                    continue;
+                                let Some(manager) = self.manager.upgrade() else { return };
+                                if stopped.finish(&manager, row.id, result) {
+                                    self.set_state(
+                                        HostState::Stopped { start_failed: stopped.failed.clone() },
+                                        incarnation, stopped.diagnostic.clone(),
+                                    );
                                 }
-                                stopped.diagnostic = match &result {
-                                    Ok(Err(error)) => error.downcast_ref::<CommandFailure>().cloned().map(CommandFailure::into_view),
-                                    _ => None,
-                                };
-                                stopped.failed = match result {
-                                    Ok(Ok(())) => None,
-                                    Ok(Err(error)) => Some(diagnostic_excerpt(&error.to_string(), 2000)),
-                                    Err(_) => Some("the attempt did not finish".into()),
-                                };
-                                self.set_state(
-                                    HostState::Stopped { start_failed: stopped.failed.clone() },
-                                    incarnation, stopped.diagnostic.clone(),
-                                );
                             }
                         }
                     }
@@ -19473,6 +19497,102 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    /// A reported seal blocks even the first start after a restart. The
+    /// public Deleting state masks the actor, so check its own publication
+    /// and count the provider's status reads and starts independently.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn sealed_containers_keep_checking_status_without_starting() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Suspended {
+            resume_failed: None,
+        }));
+        let (fixture, _, host) = stopped_container_fixture(source.clone(), true).await;
+        let manager = &fixture.manager;
+        manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        manager.note_sealed(host);
+        source.answer(Ok(EnvironmentStatus::Stopped));
+        manager.retry_now(host).await.unwrap();
+        let check = async |manager: &Arc<ConnectionManager>| {
+            let n = source.checks().len();
+            tokio::time::timeout(4 * REPROBE_INTERVAL, source.wait_for_checks(n + 2))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "status checks stalled: {:?}, {:?}",
+                        source.checks(),
+                        manager.state(host)
+                    )
+                });
+            assert_eq!(
+                status_receiver(manager, host).borrow().state,
+                HostState::Stopped { start_failed: None }
+            );
+            assert_eq!(*source.starts.borrow(), 0);
+            let mut episode = StoppedEpisode::default();
+            // Even a task refused by the locked recheck would be redundant.
+            episode.schedule(manager.clone(), host);
+            assert!(episode.start.is_none());
+        };
+        assert!(manager.seal_is_pending(host));
+        check(manager).await;
+        fixture
+            .store
+            .remember_environment_seal(host, 123)
+            .await
+            .unwrap();
+        manager.sealed_outcome(host, Some("could not remove".into()));
+        assert!(manager.sealed_failed(host));
+        check(manager).await;
+
+        manager.shutdown_and_wait().await;
+        let restarted = ConnectionManager::start_with_providers(
+            fixture.store.clone(),
+            fixture.transport.clone(),
+            Cadence::default(),
+            Providers::new(source.clone(), source.clone()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(restarted.seal_is_pending(host));
+        check(&restarted).await;
+    }
+
+    /// On this single-threaded runtime a spawned task cannot run until we
+    /// yield. Put the seal exactly between the actor's scheduling check and
+    /// the task's locked check. The refusal must neither offer Resume nor
+    /// re-arm the attempt as a busy refusal would.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_scheduled_start_observes_a_later_seal() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Suspended {
+            resume_failed: None,
+        }));
+        let (fixture, _, host) = stopped_container_fixture(source.clone(), true).await;
+        let manager = &fixture.manager;
+        manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        let mut episode = StoppedEpisode::default();
+        episode.schedule(manager.clone(), host);
+        let task = episode
+            .start
+            .as_mut()
+            .expect("start scheduled before deletion");
+        manager.note_sealed(host);
+        let result = task.await;
+        assert!(
+            matches!(&result, Ok(Err(error)) if error.to_string().contains("being deleted")),
+            "{result:?}"
+        );
+        assert!(!episode.finish(manager, host, result));
+        assert!(episode.attempted && episode.start.is_none());
+        assert!(episode.failed.is_none() && episode.diagnostic.is_none());
+        assert_eq!(*source.starts.borrow(), 0);
     }
 
     /// A container can stop while something else is at work on its host, an

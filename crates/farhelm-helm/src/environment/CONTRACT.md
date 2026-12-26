@@ -169,8 +169,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   suspension observation instead (detail).
 - R-BN33Z: Suspend, Resume and both Stop and suspend routes answer within 20 seconds of handler start. Suspend and
   Resume reply 504 at that bound and carry on.
-- R-865W8: Tensorlake refusals before anything changes are local and immediate, except Resume on a suspending sandbox,
-  which needs one status read (R-WM8R9); a container host first checks its container over SSH, inside the bound.
+- R-865W8: Suspend and Resume refuse a non-environment or a known seal locally before reporting a busy host. Check the
+  seal again under the provisioning lock. Busy hosts and Tensorlake hosts without an account key also refuse locally at
+  once. Resume on a suspending sandbox needs one status read (R-WM8R9). Podman checks the container locally or over SSH
+  within the reply bound.
 - R-A4G88: Only the refusal because another operation holds the host's provisioning lock carries the
   `x-farhelm-host-busy` header, the same for every provider; Resume on a suspending sandbox does not, although waiting
   clears it.
@@ -200,9 +202,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   lock and local checks on both sides of that read. Recheck before withdrawing the connection. Failures back off and
   never trigger Resume. See detail for timeout changes, resets and shutdown.
 - R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman, whose Stopped answer shows
-  that the container host can be used, and requires manual Resume for Tensorlake. A start refused because another
-  operation holds the host is not the attempt; the next status check tries again. A failed start shows its reason and
-  offers Resume, with no timed retry. Suspended environments never auto-resume.
+  that the container host can be used, and requires manual Resume for Tensorlake. An environment the helm knows is
+  sealed (marked for deletion) never starts automatically, rechecked under the host's provisioning lock. A start refused
+  because another operation holds the host is not the attempt; the next status check tries again. A failed start shows
+  its reason and offers Resume, with no timed retry. Suspended environments never auto-resume.
 
 **Environment Delete and the seal**
 
@@ -532,6 +535,7 @@ test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_e
 ### R-0NTQR: A failed run's message
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_early_container_exit_reports_state_without_resume,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched,
@@ -678,10 +682,14 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers
 
 ### R-865W8: Refusals before a lifecycle change
 
-Tensorlake's local refusals are a busy host, a host that is not an environment, and no account key. Resume on a
-suspending sandbox is refused after one status read, which can meet the reply bound if Tensorlake is slow.
+Not being an environment and being known to be sealed are checked before the busy refusal, so neither carries the busy
+header and a waking launch does not retry on them (R-A4G88). The seal is also checked under the provisioning lock.
+Resume on a suspending sandbox is refused after one status read, which can meet the reply bound if Tensorlake is slow.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::sealed_sandbox_refuses_lifecycle_before_lookup,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::sealed_container_refuses_lifecycle_before_inspection,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_unsealed_deletion_still_allows_resume_and_suspend,
+test:crates/farhelm-helm/src/manager.rs::a_scheduled_start_observes_a_later_seal,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::resume_is_refused_at_once_while_the_sandbox_is_suspending,
 review
@@ -692,7 +700,8 @@ The header is `HOST_BUSY_HEADER` in `crates/farhelm-proto/src/http.rs`, helm-onl
 
 Why: a launch waking its host can retry on that refusal and on nothing else.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::sealed_sandbox_refuses_lifecycle_before_lookup,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::sealed_container_refuses_lifecycle_before_inspection,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_reserved_name_without_sandbox_ownership,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::resume_is_refused_at_once_while_the_sandbox_is_suspending
@@ -792,6 +801,7 @@ lost when the helm has already answered at the bound (R-7K26T, R-SQRNA).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_distinguishes_a_late_seal_from_a_sealed_host,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_continues_after_failure_and_reports_each_result,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_suspends_once_only_after_all_stops_are_clean,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working, review
@@ -845,14 +855,17 @@ test:crates/farhelm-helm/src/environment/auto_suspend.rs::a_provider_refusal_rea
 
 ### R-JXX48: One automatic start
 
-The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt (R-3B3G0). A failure
-shows the reason and offers Resume (R-27AG8). Repeated observations do not retry a start that failed. A busy refusal
-(R-A4G88) started nothing, so it records no failure and the next status check tries again. Tensorlake's `ManualResume`
-never starts a stopped machine automatically.
+The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt (R-3B3G0). An
+environment the helm knows is sealed gets none, whether its deletion is pending or failed, and also after a helm restart
+once the seal is saved (R-TDR5H). The lifecycle path checks the seal again under the provisioning lock, and a scheduled
+start refused for it records no failure and is not retried. A failure shows the reason and offers Resume (R-27AG8).
+Repeated observations do not retry a start that failed. A busy refusal (R-A4G88) started nothing, so it records no
+failure and the next status check tries again. Tensorlake's `ManualResume` never starts a stopped machine automatically.
 
 A Suspended environment never resumes automatically, whatever its provider.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/manager.rs::sealed_containers_keep_checking_status_without_starting,
+test:crates/farhelm-helm/src/manager.rs::a_scheduled_start_observes_a_later_seal,
 test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected,
 test:crates/farhelm-helm/src/manager.rs::a_busy_host_does_not_use_up_the_automatic_start,
 test:crates/farhelm-helm/src/manager.rs::stopped_sandbox_needs_manual_resume

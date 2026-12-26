@@ -740,6 +740,40 @@ async fn connected_container() -> (crate::rest_harness::Harness, Podman, Arc<Com
     (harness, provider, commands, host)
 }
 
+/// A stopped container found on a later create stays registered. Resume
+/// is still actionable there, so recovery should keep suggesting it.
+#[farhelm_testtrace::test]
+async fn an_existing_exited_container_still_offers_resume() {
+    let (harness, provider, commands, host) = connected_container().await;
+    let row = commands.session_row(host).await;
+    assert_eq!(
+        row.podman.as_ref().unwrap().container_id.as_deref(),
+        Some(ID)
+    );
+    commands.model.lock().unwrap().status = "exited".into();
+    let refusal = provider
+        .create(&row.environment_binding().unwrap(), None, &Progress)
+        .await
+        .err()
+        .expect("the existing container is stopped");
+    assert!(
+        refusal.to_string().contains("exited; use Resume"),
+        "{refusal:#}"
+    );
+    assert!(commands.model.lock().unwrap().exists);
+    assert!(harness.manager.state(host).is_some());
+}
+
+/// A connected actor makes no background Podman checks. Even inspection
+/// here would mean a lifecycle request got past the container's seal.
+#[farhelm_testtrace::test]
+async fn sealed_container_refuses_lifecycle_before_inspection() {
+    let (harness, _, commands, host) = connected_container().await;
+    let calls = commands.model.lock().unwrap().commands.len();
+    crate::environment::lifecycle::assert_sealed_refusals(&harness, host).await;
+    assert_eq!(commands.model.lock().unwrap().commands.len(), calls);
+}
+
 /// A Podman pause must publish the same attribution the helm would recover
 /// after restart. Repeating Suspend keeps that pair without another pause.
 /// Only Resume unpauses the container and retires the pair.
