@@ -354,30 +354,6 @@
   report that it fell outside the approved scope.
 - Execution: planned in `plans/queue/sandbox-reconnect.md`
 
-## trashed-checkout-breaks-its-git-worktrees.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed by code inspection. The move checks folder containment. External Git worktrees can break and
-  later trash cleanup can lose shared commits. Repair may be possible before cleanup. No live reproduction during
-  triage.
-- Decision: On 2026-12-26, for “Should deleting one session protect other folders that depend on its Git repository?”
-  the maintainer chose “Drop these reports — Remove this report later without changing Farhelm.” The accompanying
-  instruction makes this a spec-only decision. Farhelm provides a managed resource for its defined lifetime.
-  Dependencies a user or agent creates elsewhere do not extend that lifetime. In the maintainer’s words, “This is a
-  non-issue, and we need to update the spec to say so. Otherwise, we could have a nearly infinite number of random
-  things that agents can concoct as problems to fix. Git worktrees is just one example. You could have some tree of
-  files somewhere that puts a symlink into the tree, right? You can invent a bunch of things, or you can start some
-  process and demonize it, and that process is assuming some file, blah blah blah. This is not our responsibility. It is
-  our responsibility to serve up the working copy for the duration of the session, and if it's a managed checkout, it
-  gets deleted at the end. That is simply the behavior, and the user needs to use it appropriately. This applies to any
-  other resources like this.”
-- Completion criteria: Clarify the managed-resource principle in the product contract and R-05NVN, R-A06K5, R-GQKEJ and
-  R-CAKMB. A managed checkout serves the sessions that use it under Farhelm’s existing rules. Keep the current move to
-  Trash and permanent deletion lifecycle. Explain why unrelated worktrees, symlinks and detached processes that depend
-  on the checkout are the user’s responsibility. Apply the same principle to comparable session resources without
-  changing their specified lifetimes. No detection, new warnings, blocking or code changes.
-- Execution: planned in `plans/queue/checkout-lifetime.md`
-
 ## restart-drops-last-printed-screen.md
 
 - Outcome: `discard`

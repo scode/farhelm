@@ -85,10 +85,6 @@ consequences.
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.
 
-- [`trashed-checkout-breaks-its-git-worktrees.md`](trashed-checkout-breaks-its-git-worktrees.md) — Deleting a checkout's
-  last session moves its repository to the trash. A git worktree made from it elsewhere stops working, even under
-  another session, and emptying the trash destroys commits that exist only there. Nothing warns.
-
 - [`delete-question-omits-attached-files.md`](delete-question-omits-attached-files.md) — Delete and Replace permanently
   remove the files that the user attached to the session. Neither question says so, and for a managed checkout the
   Delete question adds "no files are deleted".
