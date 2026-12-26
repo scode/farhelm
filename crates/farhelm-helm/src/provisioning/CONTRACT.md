@@ -424,7 +424,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   canonical-path and shared-directory permission rules apply on both platforms.
 - R-KKKEH: Mac uninstall refuses a failed mount listing at planning, confirmation and final removal, even if the command
   produced output. On success it refuses mounts unambiguously on or inside the lib directory. Ambiguous, malformed and
-  non-absolute lines stay ignored, so a nested mount can go undetected.
+  non-absolute lines stay ignored, so uninstall can miss a nested mount and delete its files (accepted for ambiguous
+  names).
 - R-XFTKT: The helm keeps no result for a deleted host; the confirming client builds the success notice from the plan it
   holds.
 - R-JB59X: Uninstall's host actions exist only over SSH: the local row is refused at planning, and the direct-local
@@ -1172,6 +1173,10 @@ If the native `mount` command fails during planning, the recheck at confirmation
 stops. Partial output could omit a volume whose files uninstall would delete. A successful empty listing reports no
 mounts. Uninstall refuses a mount unambiguously on or inside the lib directory and silently skips ambiguous, malformed
 or non-absolute lines. A nested mount with an ambiguous name can therefore go undetected.
+
+Removing the folder can then delete files on the mounted volume. The maintainer accepted this risk because a volume
+mounted inside Farhelm's own folder with a second `" on "` or `" ("` in its mount line is extremely unlikely. Refusing
+every ambiguous line had let unrelated volumes block uninstall.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning/macos.rs::mount_guard_preserves_spaces_and_skips_ambiguous_lines,
 test:crates/farhelm-helm/src/provisioning/macos.rs::mount_guard_refuses_a_failed_read_before_parsing_partial_output,

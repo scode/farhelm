@@ -112,6 +112,10 @@ retired: R-3MZ0B
 
 ## Uninstall of a remote host
 
+- 2026-12-24 (R-KKKEH): the maintainer accepted the risk of deleting files on a volume mounted inside Farhelm's lib
+  directory when its name makes the mount listing ambiguous. See triage outcome
+  `mac-uninstall-deletes-oddly-named-mount.md`.
+
 - 2026-12-24 (R-Y1A56): uninstall used to require only that the service was active and loaded from the planned file, so
   on an account with a second, hand-started supervisor it could check one supervisor's sessions and stop the other. The
   maintainer chose to have it compare the state directory of the service's process with the connected supervisor's and
