@@ -3537,30 +3537,6 @@
   2 and 3 to the plan and finding that fix those defects. About 12 lines, tests included.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## permission-after-turn-hides-reported-action.md
-
-- Outcome: `fix spec+code`
-- Assessment: The agent describes a command while answering, finishes its answer, and only then asks permission to run
-  it. Farhelm may show just the wording of the question and not the command it was told about, so you could allow
-  something you were not shown. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. When an
-  answer ends, end_turn calls cancel_running_calls (direct_agent/acp.rs:4831), which drops what is kept about each
-  running call, and the answer clears the lost-details guard (acp.rs:3715). A later request naming that call finds no
-  running call, starts from an empty action and shows only what the request itself gives (acp.rs:4087-4103), with Allow.
-  A turn replaced by the next message keeps its calls, so only a finished answer is affected. The test
-  a_request_after_its_call_ended_names_a_call_of_its_own (acp/tests.rs) covers calls the agent itself ended, not calls
-  Farhelm ended. Not verified: Whether the agent does this. Its release notes (1.5.10) describe permission requests
-  after a turn; no recorded session shows one naming an earlier call without repeating the command. Bucket: `other`.
-  Looks like `highest` if the agent is shown to ask this way: an approval would hide its command. `other` fits what is
-  established.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix spec+code`. Rules to change: R-2G0T3.
-- Completion criteria: Remember which calls Farhelm itself ended with a turn, and cancel a later request about one of
-  them with a warning, or show the kept command in it. Surviving a Farhelm update needs a new saved-state format;
-  keeping it in memory only is the smaller shape. About 120 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/tests-direct-agent.md`
-
 ## missing-socket-rules-contradict.md
 
 - Outcome: `fix spec`

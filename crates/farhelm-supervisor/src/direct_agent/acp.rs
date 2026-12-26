@@ -114,7 +114,8 @@
 //! calls do: a call may have changed, ended or started in the lost part.
 //! [`AcpState::tool_state_lost`] records that, and until the agent answers a
 //! turn or `/clear` opens a fresh conversation, only a call the agent
-//! starts after the loss can be asked about. A message Farhelm has to
+//! starts after the loss can be asked about. The calls that the loss ended
+//! stay refused after that answer (below). A message Farhelm has to
 //! ignore in a live conversation ([`AcpDriver::conversation_live`]) is such
 //! a loss too when it may have been a tool call message: a notification
 //! dropped for its length or damaged, another broken JSON object, a tool call
@@ -126,6 +127,12 @@
 //! loss. Forgetting a running call there to make room for another
 //! ([`AcpDriver::remember_call`]) is the mildest: what is known of the calls
 //! still remembered holds, so they can be asked about as before.
+//!
+//! A call can also end here while the agent still works on it: its turn is
+//! over, or output was lost. What it does is forgotten then, so a request
+//! about it could show only its own wording. While the call is remembered,
+//! such a request is refused until the agent ends the call itself or starts
+//! it again ([`CallRef::ended_by_agent`], R-2G0T3).
 //!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests and forms
@@ -527,9 +534,9 @@ pub(crate) struct AcpState {
     /// instance's key and the stream ID minted for it (R-5B6V2). Holds the
     /// running ones, for routing updates and for `end_turn` and
     /// `lose_tool_state` to report cancelled, and the most recently ended
-    /// ones, so a late update to a call reported done still reaches it.
-    /// Bounded by [`MAX_OPEN_TOOLS`]
-    /// ([`AcpDriver::remember_call`]). A `session/load` that finishes
+    /// ones, so a late update to a call reported done still reaches it, and a
+    /// request about one that Farhelm ended is refused (R-2G0T3). Bounded by
+    /// [`MAX_OPEN_TOOLS`] ([`AcpDriver::remember_call`]). A `session/load` that finishes
     /// forgets the earlier run's calls its replay showed
     /// ([`AcpDriver::forget_replayed_calls`]), so only this run's own calls
     /// are remembered after that. A state saved during the replay holds
@@ -638,17 +645,31 @@ struct CallRef {
     /// started; a call adopted from format 1 or 2 keeps the ID it was
     /// already shown under, its key.
     id: String,
-    /// The call has not ended: the agent has reported no final status, its
-    /// turn has not ended with it, and no output was lost since it started
-    /// (`lose_tool_state`, after which the call may still run unseen).
+    /// The call has not ended here: the agent has reported no final status,
+    /// its turn has not ended with it, and no output was lost since it
+    /// started (`lose_tool_state`). After either of the last two the agent
+    /// may still be working on it unseen ([`Self::ended_by_agent`]).
     running: bool,
+    /// The agent itself reported this call's end, so a request under its
+    /// agent ID is about a new call and hides nothing. An ended call
+    /// without this was ended by Farhelm ([`AcpDriver::cancel_running_calls`]),
+    /// which dropped its action, and a request about it is refused
+    /// ([`AcpDriver::on_request`], R-2G0T3).
+    ///
+    /// Never saved, so the state's format is unchanged and every ended call
+    /// of a restored driver counts as ended by Farhelm. False is the safe
+    /// reading: a place that forgets to set this refuses a request, where a
+    /// wrong `true` would show one without its command.
+    #[serde(skip)]
+    ended_by_agent: bool,
     /// What the call does, as the agent last reported it, whole: what a
     /// permission request about it that leaves a field out takes that field
     /// from. Its title is the call's own, as the agent's `tool_call` and
     /// `tool_call_update` messages last gave it; a request's title never
     /// replaces it ([`CallAction::title`]). `None` when the driver does not
-    /// know it whole: the call ended (a request then names a new call), the
-    /// agent reported something of it the stream cannot carry
+    /// know it whole: the call ended (a request then names a new call or is
+    /// refused, [`Self::ended_by_agent`]), the agent reported something of it
+    /// the stream cannot carry
     /// ([`CallRef::unshowable`]), it was adopted from a format before 9,
     /// which kept no actions or ones this build does not trust
     /// ([`DirectAgentDriver::on_restored`]), keeping it would pass
@@ -1676,6 +1697,7 @@ impl AcpDriver {
             key: id.clone(),
             id,
             running: true,
+            ended_by_agent: false,
             action: None,
             unshowable: false,
         }));
@@ -3770,9 +3792,14 @@ impl AcpDriver {
                 if self.state.turn.as_ref().map(|t| t.turn) != Some(turn) {
                     return;
                 }
-                // The agent is done with everything it asked about in this
-                // turn, an error included, so a later request is about a
-                // call this driver sees start or that the request brings.
+                // The agent has answered for this turn, an error included,
+                // so a call this driver doesn't remember is taken as a new
+                // one again (R-2G0T3, which accepts that it can be one
+                // Farhelm ended and has since forgotten). The calls that the
+                // loss ended, and those the turn's end ends below, are
+                // remembered as ended here: the agent may still be working
+                // on one, and a request about it stays refused
+                // ([`CallRef::ended_by_agent`]).
                 self.state.tool_state_lost = None;
                 let reason = match result {
                     Ok(result) => stop_reason(parse::<PromptResult>(result).stop_reason.as_deref()),
@@ -4109,15 +4136,17 @@ impl AcpDriver {
         // call's ("Tool calls" below): the one running under the agent's ID,
         // or else a new call, whose start (from the request's content or
         // paths, or the agent's own `tool_call` after it) takes the ID named
-        // here. A call under that ID that ended, or one from an earlier run,
-        // is never named, so its command cannot stand in for this one: a
-        // Restart's driver starts remembering no calls, and the calls a
-        // `session/load` replays are forgotten once it finishes
-        // ([`AcpDriver::forget_replayed_calls`]).
+        // here. A call under that ID that the agent ended, or one from an
+        // earlier run, is never named, so its command cannot stand in for
+        // this one: a Restart's driver starts remembering no calls, and the
+        // calls a `session/load` replays are forgotten once it finishes
+        // ([`AcpDriver::forget_replayed_calls`]). A request about a call
+        // that Farhelm ended is refused below.
         let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
         let running = key.as_deref().and_then(|key| self.running_call(key));
-        // Without a loss, a call not running here is new, and the request
-        // says all there is to say about it. After one, the call's start or
+        // Without a loss, a call not remembered here is taken as a new one,
+        // and the request as all there is to say about it (R-2G0T3 accepts
+        // that it can be one Farhelm ended and has since forgotten). After one, the call's start or
         // an update to it may be in the lost part, or the call may be one
         // this driver forgot while it ran, with a command this request
         // leaves out or replaces by a summary, so nobody could be shown
@@ -4130,6 +4159,14 @@ impl AcpDriver {
             cancel_permission(id, loss.refusal(), out);
             return;
         }
+        // A call that ended here without the agent saying so may still be at
+        // work: its turn's end or lost output ended it, or it was restored
+        // as ended, which doesn't say who ended it. What it does is gone, so
+        // a request that leaves the command out, or gives a summary of it,
+        // would be shown with no more than that ([`CallRef::ended_by_agent`],
+        // R-2G0T3). Only the agent's own word settles it: the call's end, or
+        // a new start under the ID.
+        //
         // A call a format 1 or 2 checkpoint left running is keyed by the ID
         // it was saved under, and an agent ID shaped like a digest
         // replacement now maps to a fresh digest, so a request naming such a
@@ -4138,24 +4175,28 @@ impl AcpDriver {
         // as the whole action, while the agent may have titled the call
         // with the very command this request approves. The driver keeps
         // nothing of an adopted call, so the request is cancelled as one
-        // about any call whose action was not kept is (below). A minted ID
-        // never has the `id-` shape, so only an adopted call can match a
-        // digest-shaped ID here, and only while it runs: once its turn ends,
-        // the agent may use the ID for a new call.
+        // about any call whose action was not kept is (below), while the
+        // call runs and after its end here. The end the agent reports misses
+        // the call too, so only a call it starts under the ID, which the
+        // fresh digest does find, lifts that. A minted ID never has the
+        // `id-` shape, so only an adopted call can match a digest-shaped ID
+        // here.
         if running.is_none()
-            && let Some(raw) = params.tool_call.tool_call_id.as_deref()
-            && self
-                .state
-                .calls
-                .iter()
-                .any(|call| call.running && call.key == raw && call.id == raw)
+            && let (Some(raw), Some(key)) = (&params.tool_call.tool_call_id, &key)
         {
-            cancel_permission(
-                id,
-                "about a tool call whose earlier details Farhelm did not keep",
-                out,
-            );
-            return;
+            let newest = self.newest_call(key);
+            let ended_here = newest.is_some_and(|index| !self.state.calls[index].ended_by_agent);
+            let adopted = self.state.calls.iter().any(|call| {
+                call.key == *raw && call.id == *raw && (call.running || newest.is_none())
+            });
+            if ended_here || adopted {
+                cancel_permission(
+                    id,
+                    "about a tool call whose earlier details Farhelm did not keep",
+                    out,
+                );
+                return;
+            }
         }
         let tool_call = match (running, &key) {
             (Some(index), _) => Some(self.state.calls[index].id.clone()),
@@ -4743,6 +4784,11 @@ impl AcpDriver {
     /// A request about it would otherwise pass for one about a new call, and
     /// show only what the request itself says. The calls still remembered
     /// keep their actions, since nothing about them was lost.
+    ///
+    /// Forgetting an ended call records nothing, also when Farhelm ended it
+    /// ([`CallRef::ended_by_agent`]): a request about that one then passes for
+    /// one about a new call (R-2G0T3's accepted gap). Guarding against it
+    /// would refuse requests all through a long conversation.
     fn remember_call(&mut self, key: String, running: bool) -> usize {
         let id = mint_call_id(self.state.run_tag, self.state.next_call);
         // Never wraps, which would mint an ID viewers saw: restore bounds
@@ -4764,6 +4810,7 @@ impl AcpDriver {
             key,
             id,
             running,
+            ended_by_agent: false,
             action: None,
             unshowable: false,
         });
@@ -4812,7 +4859,9 @@ impl AcpDriver {
             None => Some(CallAction::default()),
         };
         let index = running.unwrap_or_else(|| self.remember_call(key, outcome.is_none()));
-        self.state.calls[index].running = outcome.is_none();
+        let call = &mut self.state.calls[index];
+        call.running = outcome.is_none();
+        call.ended_by_agent = outcome.is_some();
         self.note_report(index, base.as_ref(), fields);
         // Not read back from the call: a repeat that also ends it has just
         // cleared the action there, and this event still needs it.
@@ -4873,6 +4922,8 @@ impl AcpDriver {
         let was_running = call.running;
         if outcome.is_some() {
             call.running = false;
+            // Also for a call that had ended here: the agent is done with it.
+            call.ended_by_agent = true;
         }
         let id = call.id.clone();
         match outcome {
@@ -4925,10 +4976,11 @@ impl AcpDriver {
 
     /// Have the call at `index` keep `action` as what it
     /// does, or keep nothing. Only a running call keeps one (a request
-    /// about an ended call's agent ID names a new call), and only within
-    /// one request's worth and, with every other call's,
-    /// [`MAX_RETAINED_ACTION_BYTES`]; past either it keeps nothing, so a
-    /// later request about it is answered cancelled. `unshowable` is
+    /// about an ended call's agent ID names a new call or is refused,
+    /// [`CallRef::ended_by_agent`]), and only within one request's worth and,
+    /// with every other call's, [`MAX_RETAINED_ACTION_BYTES`]; past either
+    /// it keeps nothing, so a later request about it is answered
+    /// cancelled. `unshowable` is
     /// why it keeps nothing ([`CallRef::unshowable`]); a call that keeps an
     /// action, or no longer runs, is never marked.
     fn keep_action(&mut self, index: usize, action: Option<CallAction>, unshowable: bool) {
@@ -4977,7 +5029,9 @@ impl AcpDriver {
     /// The finish carries no time, since nobody observed one (R-MG4R6). The
     /// call stays remembered as ended, so an ending the agent reports later
     /// still reaches its drawer, and a start under its agent ID is a new
-    /// call (R-5B6V2).
+    /// call (R-5B6V2). What it does is dropped, so it counts as ended by
+    /// Farhelm until then, and a request about it is refused
+    /// ([`CallRef::ended_by_agent`], R-2G0T3).
     fn cancel_running_calls(&mut self, out: &mut Effects) {
         for call in self.state.calls.iter_mut().filter(|call| call.running) {
             call.running = false;

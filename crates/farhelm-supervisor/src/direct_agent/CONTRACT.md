@@ -642,17 +642,17 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   retractions (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
-  requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
-  until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB,
-  or a damaged protocol message other than stdout's unfinished last line, counts as a gap unless it starts as a
-  notification, and in a live conversation (one being opened, resumed or set up, a ready session, or a running
-  conversation clear, but not a `session/load` replay), a notification dropped past 4 MiB or damaged, another broken
-  JSON line or a tool message without a readable call ID clears kept actions and engages the lost-tool-state guard
-  alongside its warning; evicting a running call past 256 there also engages it, keeping the remaining tracked calls'
-  actions intact); a gap steps the count request IDs come from; a gap in a ready session retires unanswered mode and
-  setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title
-  mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an
-  otherwise admissible request for size.
+  requests, and requests about a call that counts as ended by Farhelm, with a notice (an output gap retires pre-gap
+  running calls and engages the persisted lost-tool-state guard until the agent answers the then-open turn or `/clear`
+  opens a fresh conversation; a stdout line dropped past 4 MiB, or a damaged protocol message other than stdout's
+  unfinished last line, counts as a gap unless it starts as a notification, and in a live conversation (one being
+  opened, resumed or set up, a ready session, or a running conversation clear, but not a `session/load` replay), a
+  notification dropped past 4 MiB or damaged, another broken JSON line or a tool message without a readable call ID
+  clears kept actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256
+  there also engages it, keeping the remaining tracked calls' actions intact); a gap steps the count request IDs come
+  from; a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that
+  does not ask counting as made (older checkpoints, title mismatch, post-gap read, and ignored `rawInput` and `_meta` in
+  detail). Omit optional times before refusing an otherwise admissible request for size.
 
 **The protocol**
 
@@ -910,10 +910,11 @@ Accepted gaps: a tool call left running in a checkpoint an earlier supervisor wr
 the shape of a replaced identifier (`id-` and 24 lowercase hex digits), loses the link to the agent's later messages
 about it once a supervisor that keeps passed-through and replaced tool call IDs apart adopts the host. The driver does
 not match those messages to the call, so no viewer shows its later updates, a permission request about it is cancelled,
-as one about any call whose action was not kept is (R-2G0T3), and the call is reported cancelled when its turn ends.
-Every other call an older checkpoint left running keeps its ID and the agent's later messages about it. And a call that
-had already ended when a format 1 or 2 checkpoint was written is not remembered once it is adopted, so the agent's later
-messages about it, which before reached its drawer, show nowhere.
+as one about any call whose action was not kept is (R-2G0T3), also after its turn ended, as R-2G0T3 says of a call that
+Farhelm ended (an end the agent reports does not reach it, so only a new start lifts that), and the call is reported
+cancelled when its turn ends. Every other call an older checkpoint left running keeps its ID and the agent's later
+messages about it. And a call that had already ended when a format 1 or 2 checkpoint was written is not remembered once
+it is adopted, so the agent's later messages about it, which before reached its drawer, show nowhere.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_blobs_match_the_golden_fixtures,
@@ -1163,7 +1164,8 @@ The driver tracks at most 256 tool calls, and when another needs a place it evic
 running one when all of them run. In a live conversation, evicting a running call engages the lost-tool-state guard too,
 silently: a request about that call would otherwise look like one about a new call and be shown without what the call
 was reported to do. The remaining 255 tracked calls keep their kept actions, so requests about them proceed normally.
-Evicting an ended call does not engage the guard, since a request under its agent ID is about a new call.
+Evicting an ended call does not engage the guard: a request under its agent ID is then taken as one about a new call.
+Accepted gap: if Farhelm had ended that call, such a request shows only what the request gives.
 
 Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
 checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
@@ -1202,6 +1204,15 @@ it cannot tell whether the request's title hides it. A `tool_call` for a call st
 it leaves out stays as last reported, and when the action was not kept, only one giving the title, paths and body makes
 it known again. Only a new call's start takes a field it leaves out as empty.
 
+When a turn ends other than by a prompt sent during it (R-S4ME6), or output is lost, Farhelm ends the calls still
+running and drops what it kept of them, but the agent may still be working on one. While such a call is remembered, a
+request about it is answered cancelled with a warning, with or without a turn open, whatever fields it gives. That lasts
+until the agent itself ends the call or starts it again; any other update changes nothing. Who ended a call is not
+saved, so once the driver is rebuilt from a checkpoint (after a supervisor restart, a lost connection to the agent host,
+or a Restart or Delete that failed and left the agent running), every ended call it remembers counts as ended by
+Farhelm. Accepted cost: a request under the ID of a call the agent had ended is then cancelled in the same way, also one
+that was already waiting if the checkpoint does not hold it yet.
+
 A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
 full leaves that call's action not kept.
 
@@ -1230,16 +1241,16 @@ or its ID, title, paths or content, given in a form Farhelm cannot read, a path 
 cannot show (a terminal, an image, a diff whose new text is missing or not text, or whose old text is neither text nor
 null), more than 512 paths or parts, more than 64 options, an option whose wording is over 1 KiB, more than the bounds
 above, a running call whose action was not kept (told apart from one with an earlier report Farhelm could not read or
-show), or an unestablished call while the lost-tool-state guard is active (naming whether an output gap, a message that
-Farhelm had to ignore, or an evicted running call caused the loss). A title, paths or content given in a form Farhelm
-cannot read never counts as left out, though a null does: in a request it cancels the request, and in a `tool_call` or
-`tool_call_update` it leaves the call with no kept action. A request restored without its action (one adopted from a
-format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 8 one, whose details are dropped because an
-older build may have misread, shortened or lost them, R-AE47K) is listed with that title and its refusing options alone,
-and an answer that approves is refused; with no refusing option, all are listed and choosing any of them answers the
-request cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The adoption that
-restores such a request from the older checkpoint adds a warning saying why it can only be refused, or why any answer
-cancels it, once: a later adoption of the state it leaves says nothing again.
+show), a call that counts as ended by Farhelm, or an unestablished call while the lost-tool-state guard is active
+(naming whether an output gap, a message that Farhelm had to ignore, or an evicted running call caused the loss). A
+title, paths or content given in a form Farhelm cannot read never counts as left out, though a null does: in a request
+it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request
+restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from a format 3
+to 8 one, whose details are dropped because an older build may have misread, shortened or lost them, R-AE47K) is listed
+with that title and its refusing options alone, and an answer that approves is refused; with no refusing option, all are
+listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer
+that can only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can
+only be refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
@@ -1287,6 +1298,9 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_a
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_whose_action_was_not_kept_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_adopted_call_never_borrows_the_action_of_a_call_sharing_its_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_farhelm_ended_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_that_lost_output_ended_stays_refused_after_the_guard,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_restore_every_ended_call_is_refused_until_it_starts_again,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::restored_calls_sharing_an_id_keep_separate_actions_within_the_budget,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agents_answer_to_the_turn_ends_the_lost_output_guard,

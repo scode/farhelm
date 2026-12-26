@@ -295,6 +295,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   was needed. A bad helm or owner value is ignored in that case, because refusing the hello over it would lose the
   version refusal, which is what offers the update. Source: the triage outcome of
   `older-protocol-host-hides-other-owner.md`, plan `hosts-reconnect-with-reasons`.
+- 2026-12-25 (R-5B6V2): a permission request about an ended call no longer always names a call of its own. One about a
+  call that Farhelm ended rather than the agent is cancelled, following the maintainer's answers of 2026-12-24 recorded
+  with R-2G0T3 in the direct agent's history. Source: triage outcome `permission-after-turn-hides-reported-action.md`,
+  plan `tests-direct-agent`.
 
 retired: R-8R7K7
 

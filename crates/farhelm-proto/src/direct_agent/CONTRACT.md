@@ -175,7 +175,8 @@ A start under the agent ID of a call still running is that call reported again a
 agent ID of a call that ended—including a pre-gap running call retired by an output gap (R-2G0T3)—is a new call with a
 new `id`. A call's start, updates and finish, and a permission request about it, all carry the same `id`: a request that
 comes before its call's start names the `id` that start then joins, and one about a call that already ended names a call
-of its own. Checkpoints keep the minted IDs, their agent IDs and the run's count (R-AE47K).
+of its own, except that one about a call Farhelm still remembers and counts as ended by itself rather than by the agent
+is cancelled (R-2G0T3). Checkpoints keep the minted IDs, their agent IDs and the run's count (R-AE47K).
 
 A question can name the call it belongs to. It then carries the `id` minted for the one call still running in the
 current run that the agent's own tool call ID matches without ambiguity, and names no call otherwise. The agent's ID
@@ -193,6 +194,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_started_aga
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_start_is_the_running_call_again_or_a_new_call_once_it_ended,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_farhelm_ended_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::runs_with_their_own_tags_never_share_a_stream_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_never_gives_an_earlier_id_to_a_new_call,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
