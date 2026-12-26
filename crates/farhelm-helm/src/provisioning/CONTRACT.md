@@ -342,6 +342,13 @@ rule here that starts "Beyond R-..." adds to that product rule.
 
 **Installing on a host**
 
+- R-7WGKD: Remote SSH provisioning probes, commands and uploads skip up to 64 KiB of shell startup output. Setup
+  timeouts keep their existing diagnosis. After the session-limit and SSH exit 255 diagnoses, explain remaining startup
+  noise and advise silencing it. Never quote Farhelm's marker or status lines as host output or report a noisy
+  `uname -s` as an unsupported operating system. For overflow, early EOF, transport evidence and unexpected text after
+  the marker, follow the cases in the detail. Only the app may quote startup stdout for ordinary SSH hosts. Stop at the
+  first NUL or 128 raw bytes, escape controls and mark a cut. Logs and environments' setup never have it. Secret-bearing
+  uploads keep their fixed failure text.
 - R-4V8Y6: Provisioning is discovery-first: it probes for a running supervisor with `farhelm internal stdio` before
   proposing setup, and, when setup asks for confirmation (R-YPTV5), shows the full action list before touching the host.
 - R-0WK6P: On Linux, setup writes user-level systemd units, runs `systemctl --user enable --now`, and runs
@@ -857,6 +864,35 @@ Beyond R-E14TW (with a locally staged host build directory, automatic updates sk
 listener logs the skip once at startup, scans return before probing for updates, and automatic admission also declines.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates, review
+
+### R-7WGKD: Output from the login shell
+
+Overflow ends the command at once. If stdout ends early, wait within the usual bounds for the exit and stderr. An SSH
+session limit (R-3WMEJ) or other SSH exit 255 wins. Otherwise unexpected output before the marker explains the failure
+before a missing command status record does. Both keep the transport status and host stderr (R-2TYD7), except on
+secret-bearing uploads. Only bytes after the marker count towards upload progress (R-6TQR6), settings file contents
+(R-JS8RW) or a probe reply (R-XWR3K).
+
+An excerpt stops at the first NUL or 128 raw bytes. Escape controls and mark a cut. Agents can start environment setup,
+so those failures never include the excerpt, even in the app. Text after the marker where a hello or OS name should be
+can come from a job a startup file left running. Explain that possibility. An empty `uname -s` reply gives no evidence
+of startup noise.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::setup_ignores_a_banner_before_hello_absence_and_command_output,
+test:/crates/farhelm-helm/src/provisioning.rs::a_startup_exit_is_neither_absence_nor_an_unreadable_version,
+test:/crates/farhelm-helm/src/provisioning.rs::a_noisy_hello_omits_the_banner_and_probe_records,
+test:/crates/farhelm-helm/src/provisioning.rs::setup_and_uninstall_refuse_noisy_or_empty_os_replies,
+test:/crates/farhelm-helm/src/provisioning.rs::offline_uninstall_keeps_startup_failures_at_probe_and_inspection,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_uninstall_keeps_the_startup_excerpt_during_revalidation,
+test:/crates/farhelm-helm/src/provisioning.rs::startup_output_reaches_manual_update_but_not_automatic_update_logs,
+test:/crates/farhelm-helm/src/provisioning.rs::transfer_capture_uses_remote_bytes_after_slow_setup,
+test:backend.rs::an_oversized_banner_fails_shell_upload_and_probe,
+test:backend.rs::a_probe_transport_failure_after_login_keeps_the_exit_and_diagnostic,
+test:backend.rs::sandbox_readiness_retries_a_connection_lost_during_shell_startup,
+test:backend.rs::a_probe_record_starts_on_its_own_stderr_line,
+test:backend.rs::startup_output_is_private_on_upload_and_environment_failures,
+test:backend.rs::nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure
 
 ### R-4V8Y6: Discovery first
 

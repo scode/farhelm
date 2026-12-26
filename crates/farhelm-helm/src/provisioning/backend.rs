@@ -5,6 +5,10 @@ use super::command_status::Tag;
 use super::plan::{DirectorySpec, PayloadTarget, ProvisioningTarget};
 use crate::access::RemoteRoute;
 use crate::manager::peer_text;
+use crate::ssh::startup_banner::{
+    EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, StartupStdoutReader,
+    StdoutStartMarker, UnameOs, classify_uname_os,
+};
 use async_trait::async_trait;
 use farhelm_proto::io::{
     ClosedBeforeHello, FrameReader, FrameWriter, VersionSkew, handshake, handshake_as_helm,
@@ -320,8 +324,8 @@ pub enum ActionOutcome {
     Degraded(String),
 }
 
-/// A backend failure preserves the host's stderr separately so the REST
-/// progress record can escape it before retention.
+/// Keep host output separate from the explanation. REST progress needs to
+/// escape stderr, and only the app can quote startup text from stdout.
 #[derive(Debug)]
 pub struct BackendFailure {
     pub(crate) context: String,
@@ -335,6 +339,15 @@ pub struct BackendFailure {
     /// from every other failure, and the wording of `context` is free to change.
     timed_out: bool,
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
+    /// A disconnected uninstall retry needs to distinguish a broken login
+    /// shell from an unreachable host even when there's no printable excerpt.
+    startup_reason: Option<StartupBannerError>,
+    /// Only for the app. Neither the public reason nor any error formatter
+    /// can contain this because automatic Update logs planning refusals.
+    startup_excerpt: Option<Box<PreNulExcerpt>>,
+    /// A malformed frame length can end a read before EOF, independently
+    /// of how much room remains in the excerpt.
+    incomplete_stdout: bool,
 }
 
 /// Internal refusal identity, assigned from the final guard rather than peer text.
@@ -399,6 +412,9 @@ impl BackendFailure {
             incomplete_stderr: false,
             timed_out: false,
             safe_refusal: None,
+            startup_excerpt: None,
+            startup_reason: None,
+            incomplete_stdout: false,
         }
     }
 
@@ -475,6 +491,9 @@ impl BackendFailure {
             incomplete_stderr: false,
             timed_out: false,
             safe_refusal: Some(reason),
+            startup_excerpt: None,
+            startup_reason: None,
+            incomplete_stdout: false,
         }
     }
 
@@ -488,22 +507,70 @@ impl BackendFailure {
         }
     }
 
-    /// Bound and escape host stderr for progress and delivery warnings, and
+    /// Keep the diagnosis usable in logs, with any permitted host output
+    /// separate until we know we're building an app response.
+    fn startup(
+        route: &RemoteRoute,
+        reason: StartupBannerError,
+        excerpt: PreNulExcerpt,
+        status: &str,
+        stderr: String,
+    ) -> Self {
+        let mut failure = Self::new(format!("{reason} ({status})"), stderr);
+        failure.startup_reason = Some(reason);
+        if route.may_show_setup_stdout() && !excerpt.bytes().is_empty() {
+            failure.startup_excerpt = Some(Box::new(excerpt));
+        }
+        failure
+    }
+
+    /// The startup diagnosis survives wrapping and withholding the excerpt.
+    pub(super) fn is_startup_failure(&self) -> bool {
+        self.startup_reason.is_some()
+    }
+
+    /// The setup dialog and progress in Hosts can show what the shell printed.
+    /// Quote it once here, before any longer stderr that might crowd it out.
+    pub(super) fn rendered_for_app(&self) -> String {
+        let Some(excerpt) = &self.startup_excerpt else {
+            return self.rendered();
+        };
+        let bytes = excerpt.bytes();
+        let quote = peer_text(&String::from_utf8_lossy(
+            &bytes[..bytes.len().min(EXCERPT_LIMIT)],
+        ));
+        let cut = if self.incomplete_stdout || excerpt.truncated() || bytes.len() > EXCERPT_LIMIT {
+            " (truncated)"
+        } else {
+            ""
+        };
+        self.render_with(&format!("; host stdout: {quote}{cut}"))
+    }
+
+    /// Bound and escape host stderr for logs and delivery warnings, and
     /// say that it is the host's, unless it isn't ([`Self::own`]).
+    /// This is also Display, so it must never include the stdout excerpt.
     /// Stderr must already be safe to show. Podman masks proxy secrets
     /// first with `map_stderr`. Credential uploads use `redacted_reason`.
     pub(crate) fn rendered(&self) -> String {
+        self.render_with("")
+    }
+
+    /// Both surfaces quote stderr identically. Only the app renderer
+    /// supplies an already escaped excerpt here.
+    fn render_with(&self, excerpt: &str) -> String {
         let status = if self.safe_refusal.is_some() {
             " (SSH exit status 255)"
         } else {
             ""
         };
         if self.stderr.is_empty() {
-            format!("{}{status}", self.context)
+            format!("{}{status}{excerpt}", self.context)
         } else {
             let source = if self.own_detail { "" } else { "host stderr " };
+            let separator = if excerpt.is_empty() { ":" } else { ";" };
             format!(
-                "{}{status}: {source}{}",
+                "{}{status}{excerpt}{separator} {source}{}",
                 self.context,
                 peer_text(&self.stderr)
             )
@@ -1188,13 +1255,14 @@ impl SystemBackend {
     /// Nested container commands borrow the place's supervisor master, as
     /// defined by the route. They never open a provisioning master there.
     /// The wrapper's tag lets the caller recover the real script status even
-    /// when the transport reports a different one.
+    /// when the transport reports a different one. Keep the marker the route
+    /// actually used, since a local Podman exec has no login shell.
     pub(super) async fn remote_command(
         &self,
         route: &crate::access::RemoteRoute,
         remote_command: String,
         prepared: Option<&crate::ssh::SshAccess>,
-    ) -> anyhow::Result<(tokio::process::Command, Tag)> {
+    ) -> anyhow::Result<(tokio::process::Command, CommandMarkers)> {
         let policy = if self.one_shot {
             crate::access::ConnectionPolicy::OneShot
         } else {
@@ -1208,11 +1276,16 @@ impl SystemBackend {
                 policy,
                 crate::access::RemoteCommand::Script(&script),
                 prepared,
-                None,
+                Some(&StdoutStartMarker::new()),
             )
-            .await?
-            .command();
-        Ok((command, tag))
+            .await?;
+        Ok((
+            command.command(),
+            CommandMarkers {
+                tag,
+                stdout: command.marker,
+            },
+        ))
     }
 
     /// Existing SSH-focused fixtures exercise the same route lowering while
@@ -1323,15 +1396,19 @@ impl SystemBackend {
             .launcher
             .spawn(&mut command)
             .map_err(|error| BackendFailure::own("spawning the host command", error.to_string()))?;
-        let output = capture_child_with_status(
+        let (output, startup) = capture_child_with_status(
             child,
             timeout,
             "the host command",
-            status_tag.as_ref().map(|(_, tag)| tag),
+            status_tag.as_ref().map(|(_, markers)| &markers.tag),
+            status_tag
+                .as_ref()
+                .and_then(|(_, markers)| markers.stdout.as_ref()),
         )
-        .await?;
+        .await;
+        let output = output?;
         match status_tag {
-            Some((route, tag)) => output.resolve_remote_status(route, &tag),
+            Some((route, markers)) => output.resolve_remote_status(route, &markers.tag, &startup),
             None => Ok(output),
         }
     }
@@ -1938,7 +2015,9 @@ impl SystemBackend {
             Some(&status_tag),
         )
         .await
-        .and_then(|output| output.resolve_remote_status(route, &status_tag));
+        .and_then(|(output, startup)| {
+            output.resolve_remote_status(route, &status_tag.tag, &startup)
+        });
         // Unless the copy succeeded, nothing will read the rest of the input,
         // and the feeder's write fails only once every holder of the pipe's
         // read end is gone. With OpenSSH that happens as soon as the ssh
@@ -1953,10 +2032,9 @@ impl SystemBackend {
         let fed = feeder.await;
         let output = output?;
         if output.code != Some(0) {
-            return Err(BackendFailure::new(
-                format!("transferring {} to the host", source.display()),
-                output.stderr,
-            ));
+            return Err(
+                output.into_failure(&format!("transferring {} to the host", source.display()))
+            );
         }
         match fed {
             Ok(Ok(_)) => Ok(()),
@@ -2009,8 +2087,10 @@ impl SystemBackend {
             .stdin_idle_limit_secs()
             .map(|seconds| format!(" --stdin-idle-limit-secs {seconds}"))
             .unwrap_or_default();
+        // The login shell may have left stderr mid-line. Give the record
+        // its own line, as the status wrapper does at the other end.
         format!(
-            "printf '%s\\n' {marker} >&2; {resolve}\
+            "printf '\\n%s\\n' {marker} >&2; {resolve}\
              if [ -n \"$resolved\" ]; then printf '%s%s\\n' {resolved_prefix} \"$resolved\" >&2; \
              exec \"$resolved\" internal stdio{state_arg}{idle_arg}; fi; exit {POSITIVE_ABSENCE_EXIT}",
             marker = crate::ssh::shell_quote(REMOTE_PROBE_MARKER),
@@ -2024,7 +2104,7 @@ impl SystemBackend {
     async fn spawn_probe(
         &self,
         target: &ProbeTarget,
-    ) -> Result<(tokio::process::Child, Option<Tag>), BackendFailure> {
+    ) -> Result<(tokio::process::Child, Option<CommandMarkers>), BackendFailure> {
         let (mut command, status_tag) = match &target.transport {
             ProvisioningTarget::Local => {
                 let mut command = tokio::process::Command::new(&target.probe_farhelm);
@@ -2060,6 +2140,61 @@ impl SystemBackend {
             BackendFailure::own("spawning the supervisor probe", error.to_string())
         })?;
         Ok((child, status_tag))
+    }
+
+    /// Both a short read and a bad frame length can mean the host printed
+    /// text. Check SSH's own failures first (R-3WMEJ), then startup output,
+    /// before trusting a command status or reporting a missing one.
+    fn probe_ssh_failure(
+        &self,
+        target: &ProvisioningTarget,
+        status: Option<std::process::ExitStatus>,
+        stderr: &ProbeStderr,
+        startup: &StartupState,
+        excerpt: PreNulExcerpt,
+        eof: bool,
+    ) -> Option<BackendFailure> {
+        let route = target.route().filter(|r| route_uses_ssh(r))?;
+        if status.is_some_and(|s| s.code() == Some(255)) {
+            if let Some(reason) =
+                crate::transport::nested_session_failure(route, Some(255), &stderr.prefix)
+            {
+                return Some(BackendFailure::session_limit(reason, stderr.diagnostic()));
+            }
+            if stderr.command_started || startup.matched() {
+                return Some(BackendFailure::new(
+                    "the supervisor probe closed before hello completion with exit status 255",
+                    stderr.diagnostic(),
+                ));
+            }
+            let mut detail =
+                "SSH could not connect or log in to the host (exit status 255)".to_owned();
+            // Setup's socket can exceed the limit by one byte while the sessions socket still fits.
+            if let Some(reason) = self.probe_sign_in_unavailable(target) {
+                detail.push_str(". ");
+                detail.push_str(reason.trim_end_matches('.'));
+            }
+            return Some(BackendFailure::new(detail, stderr.diagnostic()));
+        }
+        let (reason, text) = if let Some(reason) = startup.failure(false) {
+            (reason, startup.excerpt())
+        } else if excerpt.readable() {
+            (StartupBannerError::Unexpected, excerpt)
+        } else {
+            return None;
+        };
+        let status = match status {
+            Some(status) => status
+                .code()
+                .map_or_else(|| status.to_string(), |code| format!("exit status {code}")),
+            None => "Farhelm stopped the command".to_owned(),
+        };
+        let mut failure =
+            BackendFailure::startup(route, reason, text, &status, stderr.diagnostic());
+        // A bad length needs only four bytes. Don't wait for the rest of
+        // a possibly endless stream to find out how long the message was.
+        failure.incomplete_stdout = reason == StartupBannerError::Unexpected && !eof;
+        Some(failure)
     }
 
     /// Only ordinary SSH puts the provisioning socket in the helm's state directory.
@@ -2102,6 +2237,13 @@ pub(super) fn orphan_cleanup_script(parent: &Path, prefix: &str) -> anyhow::Resu
     ))
 }
 
+/// A status record on stderr is required even on a local container route.
+/// Only SSH has a shell startup prefix on stdout.
+pub(super) struct CommandMarkers {
+    pub(super) tag: Tag,
+    pub(super) stdout: Option<StdoutStartMarker>,
+}
+
 /// Bounded captured result of one local or remote host shell.
 #[derive(Debug)]
 pub(crate) struct CommandResult {
@@ -2112,6 +2254,26 @@ pub(crate) struct CommandResult {
 }
 
 impl CommandResult {
+    /// An empty response gives no evidence of startup noise. With extra
+    /// text we can't tell which OS answered, even if a line says Linux.
+    fn unreadable_uname(self, target: &ProvisioningTarget) -> BackendFailure {
+        if self.stdout.is_empty() {
+            return self.into_failure("the host did not report its operating system");
+        }
+        if let Some(route) = target.route().filter(|r| route_uses_ssh(r)) {
+            let mut excerpt = PreNulExcerpt::default();
+            excerpt.append(&self.stdout);
+            return BackendFailure::startup(
+                route,
+                StartupBannerError::Unexpected,
+                excerpt,
+                &self.failure_status(),
+                self.stderr,
+            );
+        }
+        self.into_failure("the host printed unexpected text instead of its operating system")
+    }
+
     /// This unsuccessful result as the failure of `context`, quoting what the
     /// host printed when it printed anything. How the command ended is this
     /// helm's own finding, so it goes beside the context, outside the quote.
@@ -2122,13 +2284,14 @@ impl CommandResult {
         )
     }
 
-    /// Describe every unsuccessful termination without relying on the host
-    /// command to have written a diagnostic of its own.
+    /// Describe unsuccessful termination without relying on host stderr.
+    /// A capture stopped on overflow has no natural status. In particular
+    /// the signal we sent to the client isn't evidence about the host.
     pub(crate) fn failure_status(&self) -> String {
         match (self.code, self.signal) {
             (Some(code), _) => format!("exit status {code}"),
             (None, Some(signal)) => format!("terminated by signal {signal}"),
-            (None, None) => "terminated without an exit status or signal".to_string(),
+            (None, None) => "Farhelm stopped the command".to_string(),
         }
     }
 
@@ -2140,13 +2303,11 @@ impl CommandResult {
         mut self,
         route: &RemoteRoute,
         tag: &Tag,
+        startup: &StartupState,
     ) -> Result<Self, BackendFailure> {
         let record = tag.find_record(self.stderr.as_bytes());
         if let Some((_, range)) = &record {
             self.stderr.replace_range(range.clone(), "");
-        }
-        if self.code.is_none() && record.is_some() {
-            return Ok(self);
         }
         if self.code == Some(255) && route_uses_ssh(route) {
             if let Some(reason) =
@@ -2154,6 +2315,22 @@ impl CommandResult {
             {
                 return Err(BackendFailure::session_limit(reason, self.stderr));
             }
+            // Keep a transport failure available to callers that retry it
+            // (R-40V4W), even if the login shell printed something first.
+            return Ok(self);
+        }
+        // A shell that exits during startup never runs the status wrapper.
+        // Explain why before falling back to the missing record (R-2TYD7).
+        if let Some(reason) = startup.failure(false) {
+            return Err(BackendFailure::startup(
+                route,
+                reason,
+                startup.excerpt(),
+                &self.failure_status(),
+                self.stderr,
+            ));
+        }
+        if self.code.is_none() && record.is_some() {
             return Ok(self);
         }
         let Some((code, _)) = record else {
@@ -2312,12 +2489,14 @@ pub(super) struct ProbeStderr {
     command_status: Option<i32>,
 }
 
-/// Count handshake bytes without changing framing. Positive absence emits no
-/// protocol stdout at all; any byte seen before an I/O failure makes the
-/// stream malformed or truncated rather than absent.
+/// Count only bytes after the login shell's marker (R-XWR3K). Even a NUL
+/// rules out absence, though only the text before it can explain a bad hello.
+/// Only EOF proves a short excerpt of a broken reply is complete.
 struct CountingReader<R> {
     inner: R,
-    bytes: Arc<std::sync::atomic::AtomicUsize>,
+    bytes: usize,
+    excerpt: PreNulExcerpt,
+    eof: bool,
 }
 
 impl<R> tokio::io::AsyncRead for CountingReader<R>
@@ -2330,12 +2509,13 @@ where
         buffer: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         let before = buffer.filled().len();
+        let capacity = buffer.remaining();
         let result = std::pin::Pin::new(&mut self.inner).poll_read(context, buffer);
         if matches!(result, std::task::Poll::Ready(Ok(()))) {
-            self.bytes.fetch_add(
-                buffer.filled().len().saturating_sub(before),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            let added = &buffer.filled()[before..];
+            self.eof |= capacity > 0 && added.is_empty();
+            self.bytes += added.len();
+            self.excerpt.append(added);
         }
         result
     }
@@ -2344,15 +2524,19 @@ where
 impl ProbeStderr {
     /// Recognize only complete wrapper records while the byte stream is
     /// drained; diagnostic truncation must not hide a later control record.
-    fn observe_line(&mut self, line: &[u8]) {
+    /// A recognized line is Farhelm's own and must stay out of diagnostics.
+    fn observe_line(&mut self, line: &[u8]) -> bool {
         if line == REMOTE_PROBE_MARKER.as_bytes() {
             self.command_started = true;
+            return true;
         }
         if let Some(path) = line.strip_prefix(REMOTE_RESOLVED_PREFIX.as_bytes())
             && !path.is_empty()
         {
             self.resolved_farhelm = Some(path.to_vec());
+            return true;
         }
+        line == farhelm_proto::io::SUPERVISOR_CONNECTED_MARKER.as_bytes()
     }
 
     /// Retain the diagnostic prefix independently of line recognition. The
@@ -2410,10 +2594,9 @@ where
     loop {
         match stream.read(&mut buffer).await {
             Ok(0) => {
-                if !line_overflow {
-                    result.observe_line(&line);
+                if line_overflow || !result.observe_line(&line) {
+                    result.retain_line(&line, false);
                 }
-                result.retain_line(&line, false);
                 return result;
             }
             Ok(read) => {
@@ -2428,10 +2611,17 @@ where
                                 result.prefix.pop();
                             }
                             retained_break = false;
-                        } else {
-                            if !line_overflow {
-                                result.observe_line(&line);
+                        } else if !line_overflow && result.observe_line(&line) {
+                            // The tagged probe adds its own leading newline.
+                            // Retain any diagnostic that preceded it verbatim.
+                            if retained_break
+                                && tag.is_some()
+                                && line == REMOTE_PROBE_MARKER.as_bytes()
+                            {
+                                result.prefix.pop();
                             }
+                            retained_break = false;
+                        } else {
                             retained_break = result.retain_line(&line, !line_overflow);
                         }
                         line.clear();
@@ -2535,7 +2725,22 @@ pub(crate) async fn capture_child(
     timeout: Duration,
     context: &str,
 ) -> Result<CommandResult, BackendFailure> {
-    capture_child_with_status(child, timeout, context, None).await
+    capture_child_with_marker(child, timeout, context, None)
+        .await
+        .0
+}
+
+/// Like [`capture_child`], with the SSH login shell's output separated
+/// from the command's. The caller must check the startup state even on
+/// success. We return the transport result on overflow too, so callers can
+/// recognize SSH's own exit 255 before diagnosing startup output.
+pub(crate) async fn capture_child_with_marker(
+    child: tokio::process::Child,
+    timeout: Duration,
+    context: &str,
+    marker: Option<&StdoutStartMarker>,
+) -> (Result<CommandResult, BackendFailure>, StartupState) {
+    capture_child_with_status(child, timeout, context, None, marker).await
 }
 
 /// Capture the same bounded diagnostics for provisioning. Its tag allows
@@ -2545,8 +2750,24 @@ async fn capture_child_with_status(
     timeout: Duration,
     context: &str,
     tag: Option<&Tag>,
-) -> Result<CommandResult, BackendFailure> {
+    marker: Option<&StdoutStartMarker>,
+) -> (Result<CommandResult, BackendFailure>, StartupState) {
     let stdout = child.stdout.take().expect("captured child stdout");
+    let (stdout, startup) = StartupStdoutReader::new(stdout, marker);
+    let result = wait_for_capture(child, stdout, timeout, context, tag, &startup).await;
+    (result, startup)
+}
+
+/// A stream failure ends the process group immediately. Only startup
+/// overflow needs the other stream and exit status to settle its cause.
+async fn wait_for_capture(
+    mut child: tokio::process::Child,
+    stdout: StartupStdoutReader<tokio::process::ChildStdout>,
+    timeout: Duration,
+    context: &str,
+    tag: Option<&Tag>,
+    startup: &StartupState,
+) -> Result<CommandResult, BackendFailure> {
     let stderr = child.stderr.take().expect("captured child stderr");
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::unbounded_channel();
     let _signal_guard = signal_tx.clone();
@@ -2570,7 +2791,10 @@ async fn capture_child_with_status(
         },
         failure = signal_rx.recv() => {
             let failure = failure.expect("stream drain signal sender disappeared");
-            terminate_child(&mut child).await;
+            let status = terminate_child(&mut child).await;
+            if matches!(startup.failure(false), Some(StartupBannerError::Overflow)) {
+                return finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context, startup).await;
+            }
             let _ = join_orphaned_readers([stdout_task, stderr_task]).await;
             return Err(BackendFailure::failed_drain(context, failure));
         }
@@ -2580,7 +2804,15 @@ async fn capture_child_with_status(
             return Err(BackendFailure::timed_out(context));
         }
     };
-    finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context).await
+    finish_child_output(
+        Some(status),
+        stdout_task,
+        stderr_task,
+        &mut signal_rx,
+        context,
+        startup,
+    )
+    .await
 }
 
 /// Upload through foreground `cat`, with file-size reports on the same SSH session.
@@ -2661,6 +2893,9 @@ where
 
 /// Supervise remote-file growth without opening another command or blocking exit checks.
 ///
+/// As with ordinary commands, the caller checks startup output before
+/// trusting the command's status. No byte before the marker is progress.
+///
 /// No transfer deadline runs before a complete size report proves the temporary
 /// exists. Thereafter only growth within the expected source size renews it;
 /// malformed output and local feeder activity do not. Closing stdout does not
@@ -2683,10 +2918,14 @@ pub(super) async fn capture_transfer_child(
     source_bytes: u64,
     idle_timeout: Duration,
     input: Option<tokio::task::AbortHandle>,
-    tag: Option<&Tag>,
-) -> Result<CommandResult, BackendFailure> {
+    markers: Option<&CommandMarkers>,
+) -> Result<(CommandResult, StartupState), BackendFailure> {
     let context = "the payload transfer";
     let stdout = child.stdout.take().expect("captured transfer stdout");
+    // A numeric greeting must never start the stall clock (R-6TQR6).
+    let (stdout, startup) =
+        StartupStdoutReader::new(stdout, markers.and_then(|m| m.stdout.as_ref()));
+    let tag = markers.map(|m| &m.tag);
     let stderr = child.stderr.take().expect("captured transfer stderr");
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::unbounded_channel();
     let _signal_guard = signal_tx.clone();
@@ -2700,7 +2939,7 @@ pub(super) async fn capture_transfer_child(
         // Prefer an already completed child to a deadline that expired in the
         // same scheduling turn, as the ordinary command supervisor does.
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {}
             Err(error) => {
                 stop_transfer(&mut child, stdout_task, stderr_task, input.as_ref()).await;
@@ -2716,7 +2955,7 @@ pub(super) async fn capture_transfer_child(
         }
         tokio::select! {
             result = child.wait() => match result {
-                Ok(status) => break status,
+                Ok(status) => break Some(status),
                 Err(error) => {
                     stop_transfer(&mut child, stdout_task, stderr_task, input.as_ref()).await;
                     return Err(BackendFailure::own(format!("waiting for {context}"), error.to_string()));
@@ -2724,6 +2963,12 @@ pub(super) async fn capture_transfer_child(
             },
             failure = signal_rx.recv() => {
                 let failure = failure.expect("stream drain signal sender disappeared");
+                if matches!(startup.failure(false), Some(StartupBannerError::Overflow)) {
+                    if let Some(input) = &input {
+                        input.abort();
+                    }
+                    break terminate_child(&mut child).await;
+                }
                 stop_transfer(&mut child, stdout_task, stderr_task, input.as_ref()).await;
                 return Err(BackendFailure::new(
                     format!("reading {context} {} ({})", failure.stream, failure.detail),
@@ -2756,7 +3001,16 @@ pub(super) async fn capture_transfer_child(
             },
         }
     };
-    finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context).await
+    let result = finish_child_output(
+        status,
+        stdout_task,
+        stderr_task,
+        &mut signal_rx,
+        context,
+        &startup,
+    )
+    .await?;
+    Ok((result, startup))
 }
 
 /// End a failed transfer: cancel the feeder, kill the child's group, and join
@@ -2778,30 +3032,39 @@ async fn stop_transfer(
 /// Interpret the same bounded stream drains for fixed-deadline commands and
 /// progress-supervised transfers, so neither path can hide an overflow.
 async fn finish_child_output(
-    status: std::process::ExitStatus,
+    status: Option<std::process::ExitStatus>,
     stdout_task: tokio::task::JoinHandle<Vec<u8>>,
     stderr_task: tokio::task::JoinHandle<Vec<u8>>,
     signal_rx: &mut tokio::sync::mpsc::UnboundedReceiver<DrainFailure>,
     context: &str,
+    startup: &StartupState,
 ) -> Result<CommandResult, BackendFailure> {
     // After a normal exit only a lingering holder's bytes can be cut off, but a
     // surfaced error beats silently missing stderr (the probe carries on instead).
     let [stdout, stderr] = join_orphaned_readers([stdout_task, stderr_task]).await;
-    let failed = |stream, detail| format!("reading {context} {stream} ({detail}; {status})");
-    let stdout = stdout.map_err(|detail| BackendFailure::new(failed("stdout", detail), ""))?;
-    let stderr = stderr.map_err(|detail| BackendFailure::new(failed("stderr", detail), ""))?;
-    if let Ok(failure) = signal_rx.try_recv() {
-        return Err(BackendFailure::failed_drain(context, failure));
-    }
+    // The exit and the overflow signal can race. Both paths must keep
+    // SSH's stderr and leave the startup diagnosis to the caller.
+    let (stdout, stderr) = if matches!(startup.failure(false), Some(StartupBannerError::Overflow)) {
+        (Vec::new(), stderr.unwrap_or_default())
+    } else {
+        let status = status.expect("only a stopped overflowing child can lack a status");
+        let failed = |stream, detail| format!("reading {context} {stream} ({detail}; {status})");
+        let stdout = stdout.map_err(|detail| BackendFailure::new(failed("stdout", detail), ""))?;
+        let stderr = stderr.map_err(|detail| BackendFailure::new(failed("stderr", detail), ""))?;
+        if let Ok(failure) = signal_rx.try_recv() {
+            return Err(BackendFailure::failed_drain(context, failure));
+        }
+        (stdout, stderr)
+    };
     #[cfg(unix)]
     let signal = {
         use std::os::unix::process::ExitStatusExt;
-        status.signal()
+        status.and_then(|status| status.signal())
     };
     #[cfg(not(unix))]
     let signal = None;
     Ok(CommandResult {
-        code: status.code(),
+        code: status.and_then(|status| status.code()),
         signal,
         stdout,
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
@@ -2827,10 +3090,18 @@ async fn join_orphaned_readers(
 }
 
 /// Kill a child and every helper in its isolated process group, then reap
-/// the direct child before releasing a provisioning lock.
-pub(super) async fn terminate_child(child: &mut tokio::process::Child) {
+/// the direct child before releasing a provisioning lock. Return only an
+/// already observed exit. Our SIGKILL says nothing about the host.
+pub(super) async fn terminate_child(
+    child: &mut tokio::process::Child,
+) -> Option<std::process::ExitStatus> {
+    // try_wait can reap the child. Its helpers still belong to the same
+    // group, but child.id() will no longer give us that group's id.
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
+    let group = child.id();
+    let status = child.try_wait().ok().flatten();
+    #[cfg(unix)]
+    if let Some(pid) = group {
         // SAFETY: every production caller invokes `isolate_process_group`
         // before spawn, so the negative pid names only this child's group.
         unsafe {
@@ -2839,6 +3110,7 @@ pub(super) async fn terminate_child(child: &mut tokio::process::Child) {
     }
     let _ = child.kill().await;
     let _ = child.wait().await;
+    status
 }
 
 /// A probe's stderr reader together with what it has recognized so far.
@@ -2902,8 +3174,17 @@ impl ProbeStderrReader {
 /// remote command, or an escaped helper, from retaining a host planning slot;
 /// see [`ProbeStderrReader`] for why expiry keeps what was read.
 async fn stop_probe(child: &mut tokio::process::Child, stderr: ProbeStderrReader) -> ProbeStderr {
-    terminate_child(child).await;
-    stderr.finish(Duration::from_secs(2)).await
+    stop_probe_with_status(child, stderr).await.1
+}
+
+/// The SSH client may have exited on its own just before a bad read.
+/// Preserve that evidence for the diagnosis, including exit 255.
+async fn stop_probe_with_status(
+    child: &mut tokio::process::Child,
+    stderr: ProbeStderrReader,
+) -> (Option<std::process::ExitStatus>, ProbeStderr) {
+    let status = terminate_child(child).await;
+    (status, stderr.finish(Duration::from_secs(2)).await)
 }
 
 /// Whether the hello failed because the connection ended, as opposed to the
@@ -2911,9 +3192,9 @@ async fn stop_probe(child: &mut tokio::process::Child, stderr: ProbeStderrReader
 ///
 /// Only these failures are eligible for positive-absence exit
 /// classification, and only for them is "closed before hello completion" the
-/// truth. Everything else is the reader's own complaint about what arrived (a
-/// login script's banner, malformed JSON), which stays the reported reason
-/// even if the child happens to exit with the reserved status later. The kinds
+/// truth. Other failures keep the reader's complaint about what arrived
+/// (such as malformed JSON), unless SSH or unexpected text explains it.
+/// They can never become absence through a later exit status. The kinds
 /// are listed rather than excluded because the reader reports bad data as
 /// `ErrorKind::Other`.
 ///
@@ -3025,22 +3306,27 @@ impl ProvisioningBackend for SystemBackend {
             })?),
             None => None,
         };
-        let (mut child, status_tag) = self.spawn_probe(target).await?;
-        let remote = status_tag.is_some();
+        let (mut child, markers) = self.spawn_probe(target).await?;
+        let remote = markers.is_some();
         // The probe's process group, kept for the path below where the child
         // has already been reaped and `child.id()` no longer answers.
         let group = child.id();
         let stdout = child.stdout.take().expect("piped probe stdout");
+        let (stdout, startup) =
+            StartupStdoutReader::new(stdout, markers.as_ref().and_then(|m| m.stdout.as_ref()));
         let stdin = child.stdin.take().expect("piped probe stdin");
         let stderr = child.stderr.take().expect("piped probe stderr");
         let (stderr_signal_tx, mut stderr_signal_rx) = tokio::sync::mpsc::unbounded_channel();
         let _stderr_signal_guard = stderr_signal_tx.clone();
-        let stderr_task = ProbeStderrReader::spawn(stderr, stderr_signal_tx, status_tag);
-        let stdout_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut reader = FrameReader::new(CountingReader {
+        let stderr_task =
+            ProbeStderrReader::spawn(stderr, stderr_signal_tx, markers.map(|m| m.tag));
+        let mut counted = CountingReader {
             inner: stdout,
-            bytes: Arc::clone(&stdout_bytes),
-        });
+            bytes: 0,
+            excerpt: PreNulExcerpt::default(),
+            eof: false,
+        };
+        let mut reader = FrameReader::new(&mut counted);
         let mut writer = FrameWriter::new(stdin);
         // Probing checks ownership even while a host connection is up.
         // It never registers an upward link or changes the stored owner.
@@ -3083,6 +3369,9 @@ impl ProvisioningBackend for SystemBackend {
         // when a shared connection's master releases stderr (see
         // `stop_probe`).
         drop(writer);
+        // The frame reader borrows the counter. A failed write may have
+        // left it untouched, in which case we still need to read stdout.
+        drop(reader);
         match handshake_result {
             Ok(Ok(ControlMsg::Hello {
                 build_version,
@@ -3256,11 +3545,14 @@ impl ProvisioningBackend for SystemBackend {
                 // has been polled. Drain one frame after exit to distinguish
                 // genuinely empty positive absence from buffered malformed
                 // protocol bytes without trusting task scheduling order.
-                let stdout_empty = if stdout_bytes.load(std::sync::atomic::Ordering::Relaxed) == 0 {
-                    tokio::time::timeout(Duration::from_secs(2), reader.read_frame())
-                        .await
-                        .is_ok()
-                        && stdout_bytes.load(std::sync::atomic::Ordering::Relaxed) == 0
+                let stdout_empty = if counted.bytes == 0 {
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        FrameReader::new(&mut counted).read_frame(),
+                    )
+                    .await
+                    .is_ok()
+                        && counted.bytes == 0
                 } else {
                     false
                 };
@@ -3279,19 +3571,19 @@ impl ProvisioningBackend for SystemBackend {
                     ));
                 }
                 let mut code = status.code();
-                if let Some(route) = target.transport.route()
-                    && let Some(reason) = crate::transport::nested_session_failure(
-                        route,
-                        status.code(),
-                        &stderr.prefix,
-                    )
-                {
-                    return Err(BackendFailure::session_limit(reason, stderr.diagnostic()));
+                if let Some(failure) = self.probe_ssh_failure(
+                    &target.transport,
+                    Some(status),
+                    &stderr,
+                    &startup,
+                    counted.excerpt,
+                    counted.eof,
+                ) {
+                    return Err(failure);
                 }
                 // The reported script result cannot replace a local transport signal.
                 if let Some(route) = target.transport.route()
                     && code.is_some()
-                    && !(code == Some(255) && route_uses_ssh(route))
                 {
                     let Some(reported) = stderr.command_status else {
                         return Err(missing_command_status(
@@ -3304,25 +3596,35 @@ impl ProvisioningBackend for SystemBackend {
                     code = Some(reported);
                 }
                 if code == Some(POSITIVE_ABSENCE_EXIT)
+                    && startup.matched()
                     && stdout_empty
                     && (!remote || stderr.command_started)
                 {
                     return Ok(ProbeObservation::Absent);
                 }
-                let detail = if status.code() == Some(255)
-                    && !stderr.command_started
-                    && let Some(reason) = self.probe_sign_in_unavailable(&target.transport)
-                {
-                    // Setup's socket can exceed the limit by one byte while the sessions socket still fits.
-                    format!("SSH could not connect or log in to the host. {reason}")
-                } else {
-                    let status = code
-                        .map_or_else(|| status.to_string(), |code| format!("exit status {code}"));
-                    format!("the supervisor probe closed before hello completion with {status}")
-                };
+                let status =
+                    code.map_or_else(|| status.to_string(), |code| format!("exit status {code}"));
+                let detail =
+                    format!("the supervisor probe closed before hello completion with {status}");
                 Err(BackendFailure::new(detail, stderr.diagnostic()))
             }
             result => {
+                // Scanner overflow is a read error. End the command now,
+                // retaining a natural exit if one already happened.
+                let (status, stderr) = stop_probe_with_status(&mut child, stderr_task).await;
+                if matches!(&result, Ok(Err(_)))
+                    && (startup.failure(false).is_some() || counted.excerpt.readable())
+                    && let Some(failure) = self.probe_ssh_failure(
+                        &target.transport,
+                        status,
+                        &stderr,
+                        &startup,
+                        counted.excerpt,
+                        counted.eof,
+                    )
+                {
+                    return Err(failure);
+                }
                 // Both descriptions can repeat what the host sent, and
                 // `rendered` bounds and escapes only the stderr part.
                 let message = match result {
@@ -3336,7 +3638,6 @@ impl ProvisioningBackend for SystemBackend {
                         peer_text(&error.to_string())
                     ),
                 };
-                let stderr = stop_probe(&mut child, stderr_task).await;
                 Err(BackendFailure::new(message, stderr.diagnostic()))
             }
         }
@@ -3376,13 +3677,14 @@ impl ProvisioningBackend for SystemBackend {
                 "identifying the host operating system",
             )
             .await?;
-        match system.stdout.as_slice() {
-            b"Linux\n" | b"Linux" => {},
-            b"Darwin\n" | b"Darwin" => {
+        match classify_uname_os(&system.stdout) {
+            UnameOs::Linux => {},
+            UnameOs::Darwin => {
                 let output = self.require_shell(&target.transport, MACOS_REACH_SH, "inspecting the Mac host").await?;
                 return parse_macos_reach_output(&output.stdout);
             },
-            _ => return Ok(ReachOutcome::Manual("automatic provisioning does not support this host operating system; run the supervisor manually".into())),
+            UnameOs::Other => return Ok(ReachOutcome::Manual("automatic provisioning does not support this host operating system; run the supervisor manually".into())),
+            UnameOs::Empty | UnameOs::Unexpected => return Err(system.unreadable_uname(&target.transport)),
         }
         // Unit discovery must read the user manager's environment, not only
         // the login shell's. Those environments can disagree about
@@ -4055,10 +4357,11 @@ resolve_if_known() {
         let system = self
             .require_shell(target, "uname -s", "identifying the host filesystem")
             .await?;
-        let mounts = match system.stdout.as_slice() {
-            b"Darwin\n" | b"Darwin" => super::macos::MAC_MOUNT_POINTS_SH,
-            b"Linux\n" | b"Linux" => MOUNT_POINTS_SH,
-            _ => {
+        let mounts = match classify_uname_os(&system.stdout) {
+            UnameOs::Darwin => super::macos::MAC_MOUNT_POINTS_SH,
+            UnameOs::Linux => MOUNT_POINTS_SH,
+            UnameOs::Empty | UnameOs::Unexpected => return Err(system.unreadable_uname(target)),
+            UnameOs::Other => {
                 return Err(BackendFailure::new(
                     "unsupported host filesystem inspection",
                     "",
@@ -5124,7 +5427,9 @@ mod tests {
                 stdout: child.stdout,
                 stderr: String::from_utf8(child.stderr).unwrap(),
             };
-            let result = captured.resolve_remote_status(&route, &tag).unwrap();
+            let result = captured
+                .resolve_remote_status(&route, &tag, &StartupState::default())
+                .unwrap();
             assert_eq!(result.code, resolved_status);
             assert_eq!(result.signal, signal);
             assert!(result.stderr.is_empty());
@@ -5135,7 +5440,7 @@ mod tests {
             stdout: Vec::new(),
             stderr: "connection closed".into(),
         }
-        .resolve_remote_status(&route, &tag)
+        .resolve_remote_status(&route, &tag, &StartupState::default())
         .unwrap_err();
         assert!(missing.context.contains("terminated by signal"));
         assert!(missing.to_string().contains("connection closed"));
@@ -5306,7 +5611,7 @@ mod tests {
                 .context
                 .contains("the host did not report how the command ended")
         );
-        assert!(error.stderr.contains(REMOTE_PROBE_MARKER));
+        assert!(!error.stderr.contains(REMOTE_PROBE_MARKER));
         assert!(!error.stderr.contains("farhelm-command-status-v1"));
     }
 
@@ -5393,6 +5698,265 @@ mod tests {
         );
     }
 
+    /// Run the real script through a login shell whose startup file
+    /// can prevent it from ever reaching the wrapper.
+    struct LoginShell(&'static str);
+
+    impl CommandLauncher for LoginShell {
+        fn spawn(
+            &self,
+            command: &mut tokio::process::Command,
+        ) -> std::io::Result<tokio::process::Child> {
+            assert_eq!(command.as_std().get_program(), "ssh");
+            let script = command
+                .as_std()
+                .get_args()
+                .last()
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert!(script.starts_with("printf ") && script.contains("farhelm-stdout-start-v1"));
+            let mut remote = tokio::process::Command::new("sh");
+            remote.args(["-c", &format!("{}\n{script}", self.0)]);
+            super::super::ssh_stand_in::spawn_remote(command, remote)
+        }
+    }
+
+    /// A new sandbox can drop a connection even after it prints a greeting.
+    /// SSH exit 255 must still reach the readiness retry (R-40V4W).
+    #[farhelm_testtrace::test]
+    async fn sandbox_readiness_retries_a_connection_lost_during_shell_startup() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// Fail outside the wrapper on the first connection. Allow exactly
+        /// one retry to run the real readiness command.
+        struct StartingGateway(AtomicUsize);
+        impl CommandLauncher for StartingGateway {
+            fn spawn(
+                &self,
+                command: &mut tokio::process::Command,
+            ) -> std::io::Result<tokio::process::Child> {
+                match self.0.fetch_add(1, Ordering::Relaxed) {
+                    0 => {
+                        LoginShell("printf welcome; echo disconnected >&2; exit 255").spawn(command)
+                    }
+                    1 => LoginShell("").spawn(command),
+                    _ => panic!("the second connection was ready"),
+                }
+            }
+        }
+        let root = control_root();
+        let mut backend = SystemBackend::new(root.path().to_owned());
+        let gateway = Arc::new(StartingGateway(AtomicUsize::new(0)));
+        backend.launcher = gateway.clone();
+        let target = ProvisioningTarget::remote(crate::tensorlake::ssh::route(
+            "clone@clone.sandbox.tensorlake.ai",
+        ));
+        backend.wait_sandbox_ssh(&target).await.unwrap();
+        assert_eq!(gateway.0.load(Ordering::Relaxed), 2);
+    }
+
+    /// The login shell can run successfully before SSH drops the connection.
+    /// A later exit 255 must still win over the wrapper's success record,
+    /// without blaming login or quoting the probe's own markers.
+    /// Only a failure before login should mention the unavailable prompt.
+    #[farhelm_testtrace::test]
+    async fn a_probe_transport_failure_after_login_keeps_the_exit_and_diagnostic() {
+        /// Report the client's failure independently of the script status.
+        /// Both the login shell and the probe record that they started.
+        struct DropAfterLogin;
+        impl CommandLauncher for DropAfterLogin {
+            fn spawn(
+                &self,
+                command: &mut tokio::process::Command,
+            ) -> std::io::Result<tokio::process::Child> {
+                let script = super::super::ssh_stand_in::replacement_script(
+                    command,
+                    &format!("echo '{REMOTE_PROBE_MARKER}' >&2; echo diagnostic >&2"),
+                );
+                let mut remote = tokio::process::Command::new("sh");
+                remote.args(["-c", "sh -c \"$1\"; exit 255", "dropped-ssh", &script]);
+                super::super::ssh_stand_in::spawn_remote(command, remote)
+            }
+        }
+        let root = control_root();
+        // Both attempts use a socket path too long for interactive sign-in.
+        let mut backend = SystemBackend::new(root.path().join("a".repeat(120)));
+        backend.launcher = Arc::new(DropAfterLogin);
+        let target = ProbeTarget {
+            transport: ProvisioningTarget::ssh("fixture.example"),
+            probe_farhelm: root.path().join("unused"),
+            probe_state_dir: None,
+        };
+        let message = backend.probe(&target).await.unwrap_err().rendered_for_app();
+        assert!(
+            message.contains("closed before hello completion with exit status 255"),
+            "{message}"
+        );
+        assert!(
+            message.contains("diagnostic")
+                && !message.contains("log in")
+                && !message.contains("SSH socket needs"),
+            "{message}"
+        );
+        assert!(
+            !message.contains(".:") && !message.contains(REMOTE_PROBE_MARKER),
+            "{message}"
+        );
+
+        backend.launcher = Arc::new(LoginShell("echo diagnostic >&2; exit 255"));
+        let message = backend.probe(&target).await.unwrap_err().rendered_for_app();
+        assert!(
+            message.contains("SSH socket needs") && message.contains("exit status 255"),
+            "{message}"
+        );
+        assert!(
+            message.contains(": host stderr \"diagnostic") && !message.contains(".: host stderr"),
+            "{message}"
+        );
+    }
+
+    /// Without a separator, an unterminated stderr greeting would swallow
+    /// the probe's first record and rule out a legitimate absence.
+    #[farhelm_testtrace::test]
+    async fn a_probe_record_starts_on_its_own_stderr_line() {
+        let root = control_root();
+        let mut backend = SystemBackend::new(root.path().to_owned());
+        backend.launcher = Arc::new(LoginShell("printf welcome; printf diagnostic >&2"));
+        let target = ProbeTarget {
+            transport: ProvisioningTarget::ssh("fixture.example"),
+            probe_farhelm: root.path().join("missing"),
+            probe_state_dir: None,
+        };
+        assert!(!target.probe_farhelm.exists());
+        assert!(matches!(
+            backend.probe(&target).await.unwrap(),
+            ProbeObservation::Absent
+        ));
+    }
+
+    /// An early exit before the upload wrapper leaves no record. Keep its
+    /// actual status and diagnostic, but neither stream may reach a warning
+    /// about credential delivery, and agents must never receive the excerpt.
+    #[farhelm_testtrace::test]
+    async fn startup_output_is_private_on_upload_and_environment_failures() {
+        let root = control_root();
+        let source = root.path().join("payload");
+        let destination = root.path().join("uploaded");
+        std::fs::write(&source, b"x\0y").unwrap();
+        let mut backend = SystemBackend::new(root.path().to_owned());
+        let target = ProvisioningTarget::ssh("fixture.example");
+        let route = target.route().unwrap();
+        backend.launcher = Arc::new(LoginShell("printf '42\\nhello'"));
+        backend
+            .remote_put(route, None, &source, &destination)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"x\0y");
+
+        backend.launcher = Arc::new(LoginShell(
+            "printf 'private\\033[2J'; echo diagnostic >&2; exit 3",
+        ));
+        let error = backend
+            .remote_put(route, None, &source, &destination)
+            .await
+            .unwrap_err();
+        let app = error.rendered_for_app();
+        assert!(app.contains("(exit status 3); host stdout: "), "{app}");
+        assert!(app.contains("; host stderr \"diagnostic"), "{app}");
+        assert!(
+            app.contains("private\\u{1b}[2J") && !app.contains('\x1b'),
+            "{app}"
+        );
+        assert!(!error.to_string().contains("private"));
+        assert!(
+            error
+                .to_string()
+                .contains("(exit status 3): host stderr \"diagnostic")
+        );
+        assert_eq!(error.redacted_reason("fixed warning"), "fixed warning");
+        for environment in [
+            nested_route(),
+            RemoteRoute::Ssh {
+                destination: "sandbox.example".into(),
+                access: crate::ssh::SshAccessKind::Tensorlake,
+            },
+        ] {
+            let mut excerpt = PreNulExcerpt::default();
+            excerpt.append(b"private");
+            let error = BackendFailure::startup(
+                &environment,
+                StartupBannerError::Ended,
+                excerpt,
+                "exit status 3",
+                "diagnostic".into(),
+            );
+            assert_eq!(error.rendered_for_app(), error.to_string());
+            assert!(!error.rendered_for_app().contains("private"));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&StartupBannerError::Ended.to_string())
+            );
+        }
+    }
+
+    /// A prefix one byte over the budget fails at all three readers. A
+    /// transfer must fail even though the stall clock hasn't started yet.
+    /// The client stays alive until stopped, so its signal is Farhelm's own
+    /// and must never appear as evidence of a crash on the host.
+    #[farhelm_testtrace::test]
+    async fn an_oversized_banner_fails_shell_upload_and_probe() {
+        let root = control_root();
+        let source = root.path().join("payload");
+        std::fs::write(&source, b"payload").unwrap();
+        // Use an unshared client so stopping it also reaps the sleeper.
+        let mut backend = SystemBackend::one_shot(root.path().to_owned());
+        backend.launcher = Arc::new(LoginShell(
+            "echo diagnostic >&2; printf 'welcome%65530s' ''; exec sleep 60",
+        ));
+        let target = ProbeTarget {
+            transport: ProvisioningTarget::ssh("fixture.example"),
+            probe_farhelm: root.path().join("unused"),
+            probe_state_dir: None,
+        };
+        for error in [
+            backend
+                .require_shell(&target.transport, "true", "fixture")
+                .await
+                .unwrap_err(),
+            backend
+                .remote_put(
+                    target.transport.route().unwrap(),
+                    None,
+                    &source,
+                    &root.path().join("upload"),
+                )
+                .await
+                .unwrap_err(),
+            backend.probe(&target).await.unwrap_err(),
+        ] {
+            let message = error.rendered_for_app();
+            assert!(
+                message.contains(&StartupBannerError::Overflow.to_string()),
+                "{message}"
+            );
+            assert!(
+                message.contains("welcome") && message.contains("(truncated)"),
+                "{message}"
+            );
+            assert!(!error.to_string().contains("welcome"));
+            assert!(
+                message.contains("Farhelm stopped the command") && message.contains("diagnostic"),
+                "{message}"
+            );
+            assert!(
+                !message.contains("signal") && !message.contains("SIGKILL"),
+                "{message}"
+            );
+        }
+    }
+
     /// Model a full master followed by either a failed fallback login or a
     /// remote Podman failure. The real backend still owns route lowering,
     /// upload/probe pipes, exit classification and bounded stderr capture.
@@ -5419,7 +5983,8 @@ mod tests {
             );
             let mut remote = tokio::process::Command::new("sh");
             let script = if self.0 == 255 {
-                script
+                // A greeting on the failed login can't supersede the session limit.
+                format!("printf welcome; {script}")
             } else {
                 super::super::ssh_stand_in::replacement_script(command, &script)
             };
@@ -5498,7 +6063,8 @@ mod tests {
     /// its alias alone (R-SD8RV), and its session limit only when the refused
     /// mux channel ends in SSH exit 255, and the diagnosis must preserve that
     /// status on non-secret commands. A successful fallback followed by exit
-    /// 125 retains its actual failure.
+    /// 125 retains its actual failure. A greeting before a refused login
+    /// must not mask the limit either.
     #[farhelm_testtrace::test]
     async fn nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure() {
         let root = tempfile::tempdir().unwrap();
@@ -5694,6 +6260,7 @@ mod tests {
     /// The helper's connection progress cannot authorize provisioning or
     /// supply a resolved executable path. Those facts still come only from
     /// the wrapper's own records, even when both kinds share stderr.
+    /// Neither kind may be quoted as a diagnostic from the host.
     #[farhelm_testtrace::test]
     async fn connected_marker_does_not_replace_probe_wrapper_records() {
         let connected = format!("{}\n", farhelm_proto::io::SUPERVISOR_CONNECTED_MARKER);
@@ -5701,7 +6268,7 @@ mod tests {
         let helper_only = drain_probe_stderr(connected.as_bytes(), signal).await;
         assert!(!helper_only.command_started);
         assert!(helper_only.resolved_farhelm.is_none());
-        assert_eq!(helper_only.prefix, connected.as_bytes());
+        assert!(helper_only.prefix.is_empty());
         assert!(failures.try_recv().is_err());
 
         let wrapped =
@@ -5713,7 +6280,7 @@ mod tests {
             with_wrapper.resolved_farhelm.as_deref(),
             Some(b"/fixture/farhelm".as_slice())
         );
-        assert_eq!(with_wrapper.prefix, wrapped.as_bytes());
+        assert!(with_wrapper.prefix.is_empty());
         assert!(failures.try_recv().is_err());
     }
 
@@ -5789,7 +6356,9 @@ mod tests {
     async fn stop_probe_keeps_records_read_before_its_bound_expires() {
         let mut child = reaped_probe().await;
         let (mut producer, consumer) = tokio::io::duplex(1024);
-        let records = format!("{REMOTE_PROBE_MARKER}\n{REMOTE_RESOLVED_PREFIX}/fixture/farhelm\n");
+        let records = format!(
+            "diagnostic\n{REMOTE_PROBE_MARKER}\n{REMOTE_RESOLVED_PREFIX}/fixture/farhelm\n"
+        );
         producer.write_all(records.as_bytes()).await.unwrap();
         let (signal, _failures) = tokio::sync::mpsc::unbounded_channel();
         let stderr_task = ProbeStderrReader::spawn(consumer, signal, None);
@@ -5816,7 +6385,7 @@ mod tests {
             drained.resolved_farhelm.as_deref(),
             Some(b"/fixture/farhelm".as_slice())
         );
-        assert_eq!(drained.prefix, records.as_bytes());
+        assert_eq!(drained.prefix, b"diagnostic\n");
         drop(producer);
     }
 }

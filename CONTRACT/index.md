@@ -130,6 +130,13 @@ paths = ["crates/farhelm-desktop/src/updater.rs"]
 open = ["crates/gui/farhelm-gui/src/desktop/INTERNALS.md"]
 
 [[trigger]]
+name = "sandbox-ssh-readiness"
+question = "Does the setup command still let a new sandbox wait for SSH before admitting its paths?"
+paths = ["crates/farhelm-helm/src/provisioning/tensorlake_backend.rs"]
+content = ["wait_sandbox_ssh", "R-40V4W"]
+open = ["crates/farhelm-helm/src/tensorlake/INTERNALS.md"]
+
+[[trigger]]
 name = "persisted-state"
 question = "Does this change what survives a restart, or what an older or newer build reads back: a schema, a file format, a state-directory layout, or the meaning of stored data (a changed default counts)?"
 paths = ["crates/farhelm-helm/src/store.rs","crates/farhelm-helm/src/store/**","crates/farhelm-helm/src/preferences.rs","crates/farhelm-helm/src/ensure.rs","crates/farhelm-helm/src/templates.rs","crates/farhelm-helm/src/custom_agents.rs","crates/farhelm-helm/src/ntfy.rs","crates/farhelm-helm/src/environment/recipes.rs","crates/farhelm-helm/tests/fixtures/helm-v26.sql","crates/farhelm/tests/fixtures/helm-v26.db","crates/farhelm-proto/src/session_launch.rs","crates/farhelm-proto/src/ntfy.rs","crates/farhelm-proto/src/recipes.rs","crates/farhelm-proto/src/custom_agents.rs","crates/farhelm-supervisor/src/store.rs","crates/farhelm-common/src/lib.rs","crates/farhelm-common/src/db.rs","crates/farhelm-common/src/files.rs","crates/farhelm-supervisor/src/working_copies.rs","crates/farhelm-supervisor/src/spare_checkouts.rs","crates/farhelm-supervisor/src/checkout_trash.rs","crates/farhelm-supervisor/tests/fixtures/supervisor-v*.sql","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/service/launch_artifacts.rs","crates/farhelm-supervisor/src/managed_supervisor.rs","crates/farhelm-desktop/src/state.rs","crates/farhelm-desktop/src/window_state.rs","crates/gui/farhelm-gui/src/voice/files.rs"]

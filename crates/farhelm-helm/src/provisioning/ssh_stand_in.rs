@@ -117,17 +117,28 @@ pub(super) fn control_root() -> tempfile::TempDir {
         .expect("create a short control directory")
 }
 
+/// Preserve the actual login shell prefix when substituting a remote
+/// command. A local Podman script has no such shell.
+fn split_login(command: &Command) -> (&str, &str) {
+    let script = command
+        .as_std()
+        .get_args()
+        .last()
+        .and_then(|arg| arg.to_str())
+        .unwrap_or_default();
+    if command.as_std().get_program() == "ssh" && script.starts_with("printf ") {
+        let (prefix, payload) = script.split_once(" && exec ").expect("marked ssh command");
+        (prefix, payload)
+    } else {
+        ("", script)
+    }
+}
+
 /// Read the original sh script of a direct SSH provisioning command when a
 /// fixture needs to recognize or edit it. The command crosses both the SSH
 /// login shell's quoting and the status wrapper's quoting.
 pub(super) fn provisioning_script(command: &Command) -> String {
-    let remote = command
-        .as_std()
-        .get_args()
-        .last()
-        .unwrap()
-        .to_str()
-        .unwrap();
+    let (_, remote) = split_login(command);
     let words = shell_words::split(remote).unwrap();
     assert_eq!(words[..2], ["sh", "-c"]);
     let wrapper = shell_words::split(&words[2]).unwrap();
@@ -135,11 +146,23 @@ pub(super) fn provisioning_script(command: &Command) -> String {
     wrapper[2].clone()
 }
 
+/// Run a replacement in the same login shell, including its stdout marker.
+fn with_login(command: &Command, body: String) -> String {
+    let (prefix, _) = split_login(command);
+    if prefix.is_empty() {
+        body
+    } else {
+        format!("{prefix} && exec sh -c {}", crate::ssh::shell_quote(&body))
+    }
+}
+
 /// Substitute a fixture body while preserving the launch's status tag. Local
 /// commands and tests that bypass the provisioning funnel have no wrapper.
 pub(super) fn replacement_script(command: &Command, body: &str) -> String {
-    super::command_status::Tag::in_command(command)
-        .map_or_else(|| body.to_owned(), |tag| tag.wrap(body))
+    super::command_status::Tag::in_command(command).map_or_else(
+        || body.to_owned(),
+        |tag| with_login(command, tag.wrap(body)),
+    )
 }
 
 /// Run the actual provisioning command like sshd and have the client report
@@ -155,7 +178,7 @@ impl super::backend::CommandLauncher for LyingSsh {
     fn spawn(&self, command: &mut Command) -> io::Result<Child> {
         assert_eq!(command.as_std().get_program(), "ssh");
         let script = if self.omit_record {
-            provisioning_script(command)
+            with_login(command, provisioning_script(command))
         } else {
             command
                 .as_std()

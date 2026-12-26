@@ -48,8 +48,7 @@ mod ssh_stand_in;
 mod uninstall_refusal;
 
 pub use backend::{LocalSupervisorDiscovery, discover_local_supervisor};
-// The bounded child capture and spawn seam, shared with the Tensorlake
-// snapshot builder's ssh runner rather than copied there.
+// Place commands and the Tensorlake snapshot builder share these bounds.
 pub(crate) use backend::{
     CommandLauncher, CommandResult, ProvisioningBackend, SystemLauncher, capture_child,
     isolate_process_group,
@@ -216,6 +215,7 @@ mod tests {
     /// `shared` records, per launch, whether the stand-in gave it a shared
     /// connection, so a test that depends on sharing can assert it.
     struct ScriptLauncher {
+        startup: &'static str,
         scripts: Mutex<VecDeque<String>>,
         programs: Mutex<Vec<String>>,
         shared: Mutex<Vec<bool>>,
@@ -223,7 +223,17 @@ mod tests {
 
     impl ScriptLauncher {
         fn new(scripts: impl IntoIterator<Item = String>) -> Arc<Self> {
+            Self::with_startup("", scripts)
+        }
+
+        /// Run the startup file outside both wrappers. In particular, an
+        /// early exit must leave neither a start marker nor a status record.
+        fn with_startup(
+            startup: &'static str,
+            scripts: impl IntoIterator<Item = String>,
+        ) -> Arc<Self> {
             Arc::new(Self {
+                startup,
                 scripts: Mutex::new(scripts.into_iter().collect()),
                 programs: Mutex::new(Vec::new()),
                 shared: Mutex::new(Vec::new()),
@@ -254,9 +264,16 @@ mod tests {
                 .unwrap()
                 .push(super::ssh_stand_in::shares_connection(command));
             let mut scripted = tokio::process::Command::new("sh");
+            let script = super::ssh_stand_in::replacement_script(command, &script);
+            if !self.startup.is_empty() {
+                assert_eq!(command.as_std().get_program(), "ssh");
+                assert!(
+                    script.starts_with("printf ") && script.contains("farhelm-stdout-start-v1")
+                );
+            }
             scripted
                 .arg("-c")
-                .arg(super::ssh_stand_in::replacement_script(command, &script));
+                .arg(format!("{}\n{script}", self.startup));
             super::ssh_stand_in::spawn_remote(command, scripted)
         }
     }
@@ -407,7 +424,9 @@ mod tests {
         /// came before anything dialed the host.
         probes: std::sync::atomic::AtomicUsize,
         reach: Mutex<ReachOutcome>,
-        inspect_failure: Mutex<Option<String>>,
+        /// Keep the original failure so tests can exercise the same
+        /// distinction between a failed login shell and a missing host.
+        inspect_failure: Mutex<Option<BackendFailure>>,
         /// What the installed program answers about its version, `Err` for a
         /// connection that fails while asking.
         installed: Mutex<Result<Option<&'static str>, &'static str>>,
@@ -793,8 +812,8 @@ mod tests {
 
         async fn inspect(&self, target: &ProbeTarget) -> Result<ReachOutcome, BackendFailure> {
             self.record_peer("inspect", &target.transport);
-            if let Some(message) = self.inspect_failure.lock().unwrap().take() {
-                return Err(BackendFailure::new("planted inspection failure", message));
+            if let Some(failure) = self.inspect_failure.lock().unwrap().take() {
+                return Err(failure);
             }
             Ok(self.reach.lock().unwrap().clone())
         }
@@ -1754,6 +1773,74 @@ mod tests {
             finished.message
         );
         assert_eq!(std::fs::read(plan.plan.farhelm_path).unwrap(), bytes);
+    }
+
+    /// Automatic Update logs the same failure that manual Update shows.
+    /// Only the app gets the host's text, even with another error around it.
+    #[farhelm_testtrace::test]
+    async fn startup_output_reaches_manual_update_but_not_automatic_update_logs() {
+        let events = crate::test_capture::current();
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "update.example",
+                HostScript {
+                    build: "1.0.0".into(),
+                    ..Default::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness.state._automatic_updates.stop();
+        harness
+            .await_state(host, |state| matches!(state, HostState::Connected { .. }))
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        let launcher = ScriptLauncher::with_startup(
+            "printf 'private-greeting\\n'; exit 3",
+            ["exit 0".into(), "exit 0".into()],
+        );
+        backend.launcher = launcher.clone();
+        let service = ProvisioningService::injected(
+            harness.store.clone(),
+            Arc::clone(&harness.manager),
+            Arc::new(backend),
+            held_payloads(root.path()),
+            layout(root.path()),
+            PathBuf::from("/test/farhelm"),
+        );
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let mut attempted = HashMap::new();
+        service
+            .scan_automatic_updates(&mut attempted)
+            .await
+            .unwrap();
+        assert!(attempted.contains_key(&host));
+        assert_eq!(*launcher.programs.lock().unwrap(), ["ssh"]);
+        assert!(service.memory.lock().await.runs.is_empty());
+        assert!(events.snapshot().unwrap().events().iter().all(|event| {
+            event
+                .fields
+                .values()
+                .chain(event.span_fields.values())
+                .all(|value| !value.contains("private-greeting"))
+        }));
+
+        let error = service.plan_update_for_ui(host).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&crate::ssh::startup_banner::StartupBannerError::Ended.to_string()),
+            "{error:#}"
+        );
+        assert!(!format!("{error:#}").contains("private-greeting"));
+        let response = provisioning_error(error.context("checking the host"));
+        let message =
+            String::from_utf8(to_bytes(response.into_body(), 8192).await.unwrap().to_vec())
+                .unwrap();
+        assert!(message.starts_with("checking the host: "), "{message}");
+        assert!(message.contains("private-greeting\\n"), "{message}");
     }
 
     /// A refused automatic plan consumes this incarnation's attempt, but an
@@ -5992,7 +6079,10 @@ mod tests {
             distro_id: "ubuntu".to_string(),
             launchd_domain: None,
         });
-        *backend.inspect_failure.lock().unwrap() = Some("inspection broke".to_string());
+        *backend.inspect_failure.lock().unwrap() = Some(BackendFailure::new(
+            "planted inspection failure",
+            "inspection broke",
+        ));
         assert!(service.plan_update(host).await.is_err());
         assert!(service.memory.lock().await.busy.is_empty());
 
@@ -10080,6 +10170,130 @@ master.touch()
         );
     }
 
+    /// Let the real SSH reader classify the failure before handing it to
+    /// the uninstall fixture. The startup file exits before the command,
+    /// so the same failure can interrupt discovery or inspection.
+    async fn uninstall_startup_failure(root: &Path) -> BackendFailure {
+        let mut backend = test_system_backend(root);
+        backend.launcher = ScriptLauncher::with_startup(
+            "printf 'private-greeting\\n%128scut-tail' ''; echo diagnostic >&2; exit 3",
+            ["exit 0".into()],
+        );
+        let failure = backend.probe(&scripted_ssh_target()).await.unwrap_err();
+        assert!(failure.is_startup_failure(), "{failure}");
+        assert!(!failure.to_string().contains("private-greeting"));
+        failure
+    }
+
+    /// Both the planning reply and the run's progress should keep the
+    /// remedy and evidence, escaping and shortening the greeting once.
+    fn assert_uninstall_startup_message(message: &str) {
+        use crate::ssh::startup_banner::StartupBannerError;
+        assert!(
+            message.contains(&StartupBannerError::Ended.to_string()),
+            "{message}"
+        );
+        assert!(
+            message.contains("exit status 3") && message.contains("diagnostic"),
+            "{message}"
+        );
+        assert!(
+            message.contains("private-greeting\\n") && message.contains("(truncated)"),
+            "{message}"
+        );
+        assert!(!message.contains("cut-tail"), "{message}");
+    }
+
+    /// A disconnected retry may already have removed the service. A failed
+    /// probe or inspection must still explain the shell problem, even when
+    /// there is no text to quote. Neither failure can authorize removal.
+    #[farhelm_testtrace::test]
+    async fn offline_uninstall_keeps_startup_failures_at_probe_and_inspection() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "down.example",
+                HostScript {
+                    reachable: false,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness
+            .await_state(host, |state| !state.is_connected())
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        for at_probe in [true, false] {
+            let failure = uninstall_startup_failure(root.path()).await;
+            if at_probe {
+                *backend.probe.lock().unwrap() = Some(Err(failure));
+            } else {
+                *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::Absent));
+                *backend.inspect_failure.lock().unwrap() = Some(failure);
+            }
+            let error = service.plan_uninstall(host).await.unwrap_err();
+            assert!(!format!("{error:#}").contains("private-greeting"));
+            let response = provisioning_error(error);
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            let message = to_bytes(response.into_body(), 8192).await.unwrap();
+            assert_uninstall_startup_message(std::str::from_utf8(&message).unwrap());
+        }
+
+        // Output beginning with a NUL still proves something answered, but
+        // there's no text to quote. Don't use the excerpt as the error type.
+        let mut shell = test_system_backend(root.path());
+        shell.launcher = ScriptLauncher::with_startup("printf '\\000'; exit 75", ["exit 0".into()]);
+        let failure = shell.probe(&scripted_ssh_target()).await.unwrap_err();
+        assert_eq!(failure.rendered_for_app(), failure.to_string());
+        *backend.probe.lock().unwrap() = Some(Err(failure));
+        let error = service.plan_uninstall(host).await.unwrap_err();
+        assert!(
+            error.to_string().contains(
+                &crate::ssh::startup_banner::StartupBannerError::ForcedCommand.to_string()
+            ),
+            "{error}"
+        );
+        assert!(backend.operations.lock().unwrap().is_empty());
+        assert!(service.memory.lock().await.plans.is_empty());
+    }
+
+    /// An ordinary host can start printing a greeting after the plan was
+    /// made. Revalidation must stop before the first removal and keep the
+    /// excerpt in progress, without losing the host entry.
+    #[farhelm_testtrace::test]
+    async fn confirmed_uninstall_keeps_the_startup_excerpt_during_revalidation() {
+        let (harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
+        let preview = service.plan_uninstall(host).await.unwrap();
+        backend.operations.lock().unwrap().clear();
+        let failure = uninstall_startup_failure(root.path()).await;
+        *backend.probe.lock().unwrap() = Some(Err(failure));
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: preview.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        assert_uninstall_startup_message(view.message.as_deref().unwrap());
+        assert!(backend.operations.lock().unwrap().is_empty());
+        assert!(
+            harness
+                .store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host)
+        );
+    }
+
     /// Why this matters: an uninstall that failed near its end is retried on a host where no supervisor answers, and
     /// the agent hooks are asked about in the same inspection as the installation. If their answers were read as the
     /// installation's, the retry would be refused for good.
@@ -13263,19 +13477,206 @@ if gate.exists():
         assert!(failure.context.contains(grace), "{failure}");
     }
 
+    /// Keep the same SSH route through discovery, inspection and setup.
+    /// The stand-in runs the replacement scripts locally.
+    fn scripted_ssh_target() -> ProbeTarget {
+        ProbeTarget {
+            transport: ProvisioningTarget::ssh("scripted.example"),
+            probe_farhelm: "farhelm".into(),
+            probe_state_dir: None,
+        }
+    }
+
+    /// A login greeting without a newline must leave both a framed hello
+    /// and an empty absence reply intact. The same is true of the OS check,
+    /// the Mac inspection record, and arbitrary binary file contents.
+    #[farhelm_testtrace::test]
+    async fn setup_ignores_a_banner_before_hello_absence_and_command_output() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        let target = scripted_ssh_target();
+        let hello = frame_script(farhelm_proto::Frame::control(&ControlMsg::Hello {
+            database_schema: None,
+            protocol_version: farhelm_proto::PROTOCOL_VERSION,
+            build_version: "1.0.0".into(),
+            role: "supervisor".into(),
+            host_identity: Some("fixture".into()),
+            auth: None,
+            helm: None,
+            helm_owner_refusal: None,
+        }));
+        backend.launcher = ScriptLauncher::with_startup(
+            "printf '123\\nWelcome'",
+            [
+                format!(
+                    "echo '{REMOTE_PROBE_MARKER}' >&2; echo '{REMOTE_RESOLVED_PREFIX}/app/farhelm' >&2; {hello}; cat >/dev/null"
+                ),
+                format!("echo '{REMOTE_PROBE_MARKER}' >&2; exit 75"),
+                "echo Darwin".into(),
+                "printf '%s\\000' farhelm-reach-macos-v1 /Users/host arm64 501 '' ''".into(),
+                "printf 'a\\000b'".into(),
+            ],
+        );
+        assert!(
+            matches!(backend.probe(&target).await.unwrap(), ProbeObservation::Supervisor { build_version, .. } if build_version == "1.0.0")
+        );
+        assert!(matches!(
+            backend.probe(&target).await.unwrap(),
+            ProbeObservation::Absent
+        ));
+        let ReachOutcome::Supported(host) = backend.inspect(&target).await.unwrap() else {
+            panic!("the Mac is supported");
+        };
+        assert_eq!(host.arch, PayloadTarget::MacosAarch64);
+        assert_eq!(
+            backend
+                .require_shell(&target.transport, "true", "fixture")
+                .await
+                .unwrap()
+                .stdout,
+            b"a\0b"
+        );
+    }
+
+    /// A startup file can exit with the same status as an absent supervisor.
+    /// Its output explains the missing record. Neither discovery nor the
+    /// installed-version check may then let Update proceed (R-V0PFN).
+    #[farhelm_testtrace::test]
+    async fn a_startup_exit_is_neither_absence_nor_an_unreadable_version() {
+        use crate::ssh::startup_banner::StartupBannerError;
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        let target = scripted_ssh_target();
+        for (startup, code) in [
+            ("printf welcome; echo diagnostic >&2; exit 75", 75),
+            ("printf welcome; echo diagnostic >&2; exit 3", 3),
+            ("printf welcome; echo diagnostic >&2; exit 255", 255),
+        ] {
+            backend.launcher =
+                ScriptLauncher::with_startup(startup, ["exit 0".into(), "exit 0".into()]);
+            for error in [
+                backend.probe(&target).await.unwrap_err(),
+                backend.installed_version(&target).await.unwrap_err(),
+            ] {
+                let public = error.to_string();
+                assert!(public.contains(&format!("exit status {code}")), "{public}");
+                assert!(!public.contains(".: host stderr"), "{public}");
+                assert!(
+                    public.contains("diagnostic") && !public.contains("welcome"),
+                    "{public}"
+                );
+                assert_eq!(
+                    public.contains(&StartupBannerError::Ended.to_string()),
+                    code != 255,
+                    "{public}"
+                );
+                assert_eq!(error.rendered_for_app().contains("welcome"), code != 255);
+            }
+        }
+    }
+
+    /// Only the text corrupting the frame belongs in the app. The greeting
+    /// was skipped, and the probe's own stderr lines aren't host diagnostics.
+    /// Four bytes suffice to reject the frame while stdout is still open,
+    /// so even this short excerpt has to be marked as cut.
+    #[farhelm_testtrace::test]
+    async fn a_noisy_hello_omits_the_banner_and_probe_records() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        // The probe kills the client as soon as the bad frame arrives.
+        // Use direct pipes so the fixture's earlier stderr write is already
+        // in the pipe even if the stderr task hasn't run yet.
+        backend.one_shot = true;
+        backend.launcher = ScriptLauncher::with_startup(
+            "printf skipped",
+            [format!(
+                "printf '%s\\n' '{REMOTE_PROBE_MARKER}' '{REMOTE_RESOLVED_PREFIX}/app/farhelm' '{}' 'diagnostic' >&2; printf oops; cat >/dev/null",
+                farhelm_proto::io::SUPERVISOR_CONNECTED_MARKER
+            )],
+        );
+        let error = backend.probe(&scripted_ssh_target()).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&crate::ssh::startup_banner::StartupBannerError::Unexpected.to_string()),
+            "{error}"
+        );
+        let app = error.rendered_for_app();
+        assert!(app.contains("oops") && app.contains("diagnostic"), "{app}");
+        assert!(app.contains("(truncated)"), "{app}");
+        for omitted in [
+            "skipped",
+            REMOTE_PROBE_MARKER,
+            REMOTE_RESOLVED_PREFIX,
+            farhelm_proto::io::SUPERVISOR_CONNECTED_MARKER,
+            "farhelm-command-status-v1",
+        ] {
+            assert!(!app.contains(omitted), "{app}");
+        }
+    }
+
+    /// Setup and the last uninstall guard need a positive OS identification.
+    /// Extra text can hide a supported OS. Silence gives no basis for advice
+    /// about startup files. Neither result permits a removal.
+    #[farhelm_testtrace::test]
+    async fn setup_and_uninstall_refuse_noisy_or_empty_os_replies() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        let target = scripted_ssh_target();
+        for script in [
+            "printf 'welcome\\nLinux\\n'",
+            "printf 'welcomeDarwin\\n'",
+            "true",
+        ] {
+            backend.launcher = ScriptLauncher::new([script.into(), script.into()]);
+            for error in [
+                backend.inspect(&target).await.unwrap_err(),
+                backend
+                    .remove_directory(&target.transport, &root.path().join("unused"))
+                    .await
+                    .unwrap_err(),
+            ] {
+                let app = error.rendered_for_app();
+                assert!(
+                    !app.contains("unsupported") && !error.to_string().contains("welcome"),
+                    "{app}"
+                );
+                if script == "true" {
+                    assert!(
+                        app.contains("did not report its operating system")
+                            && !app.contains("startup"),
+                        "{app}"
+                    );
+                } else {
+                    assert!(
+                        app.contains("welcome")
+                            && app.contains(
+                                &crate::ssh::startup_banner::StartupBannerError::Unexpected
+                                    .to_string()
+                            ),
+                        "{app}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Remote byte growth keeps a transfer alive beyond one idle interval,
     /// while slow control setup cannot time out before a remote file exists.
+    /// A numeric banner before the marker must not start the stall clock.
     /// The fixture emits its known one-byte write count with shell builtins;
     /// external stat launches would add scheduling noise to these short intervals.
     #[farhelm_testtrace::test]
     async fn transfer_capture_uses_remote_bytes_after_slow_setup() {
         let root = tempfile::tempdir().unwrap();
         let remote = root.path().join("upload");
+        let marker = crate::ssh::startup_banner::StdoutStartMarker::new();
         // Setup and total growth each exceed the idle budget, so premature
         // arming or failure to renew still fails. Individual reports have enough
         // headroom for real shell processes under the four-slot test runner.
         let script = format!(
-            "sleep 2.25; for i in 1 2 3 4 5 6 7 8 9 10; do printf x >> {path} || exit 1; printf '%s\\n' \"$i\"; sleep 0.3; done",
+            "printf '0\\n'; sleep 2.25; printf '%s' '{marker}'; for i in 1 2 3 4 5 6 7 8 9 10; do printf x >> {path} || exit 1; printf '%s\\n' \"$i\"; sleep 0.3; done",
+            marker = std::str::from_utf8(marker.expected()).unwrap(),
             path = shell_words::quote(remote.to_str().unwrap())
         );
         let mut command = tokio::process::Command::new("sh");
@@ -13288,12 +13689,17 @@ if gate.exists():
         isolate_process_group(&mut command);
         let child = command.spawn().unwrap();
 
-        let result = capture_transfer_child(child, 10, Duration::from_secs(2), None, None)
+        let markers = CommandMarkers {
+            tag: super::command_status::Tag::new(),
+            stdout: Some(marker),
+        };
+        let (result, startup) = capture_transfer_child(child, 10, Duration::from_secs(2), None, Some(&markers))
             .await
             .unwrap_or_else(|failure| panic!(
                 "verified remote growth must renew the idle deadline; {failure:?}; remote bytes: {:?}",
                 std::fs::read(&remote),
             ));
+        assert!(startup.matched());
         assert_eq!(result.code, Some(0));
         assert_eq!(tokio::fs::read(&remote).await.unwrap(), b"xxxxxxxxxx");
     }

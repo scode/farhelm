@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (12)
-- [Host setup and connections](#host-setup-and-connections) (55)
+- [Host setup and connections](#host-setup-and-connections) (54)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
 - [Launch templates](#launch-templates) (22)
@@ -722,10 +722,6 @@
   host waits for a sign-in to update, its row in Hosts and the attention list say only 'Waiting for sign-in', which
   reads as a lost connection, and nothing names the update (what is left of a finding fixed on the host rail;
   `R-9ZQ3Y`).
-
-- [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
-  prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
-  can even call the operating system unsupported (`provisioning/backend.rs`).
 
 - [`helm-refusal-names-destination-of-environments.md`](helm-refusal-names-destination-of-environments.md) —
   `refusal_text` (`farhelm-helm/src/sessions.rs:884`) tells every kind of host to fix or change its destination, which

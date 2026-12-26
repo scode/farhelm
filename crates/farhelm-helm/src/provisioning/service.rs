@@ -2648,6 +2648,8 @@ impl ProvisioningService {
     /// no longer runs its unit. A supervisor that exited while its terminal
     /// hosts survived still passes, with their sessions unchecked. The run
     /// ends them, so the plan's confirmation warns about it (R-C8FF5).
+    /// When shell startup output prevents either check, the user needs
+    /// the shell diagnosis even though the same removal guards still apply.
     ///
     /// A host whose supervisor answers but cannot be used (another protocol,
     /// an identity problem) is refused outright, because something is
@@ -2801,6 +2803,10 @@ impl ProvisioningService {
                     Ok(ProbeObservation::OwnedSupervisor { owner, .. }) => {
                         return Err(refused(owner_refusal(&owner)));
                     }
+                    // A partial uninstall can already have stopped the
+                    // supervisor. Reconnecting won't fix a broken startup
+                    // file. Keep that diagnosis at both checks (R-7WGKD).
+                    Err(failure) if failure.is_startup_failure() => return Err(failure.into()),
                     Ok(_) | Err(_) => return Err(not_connected()),
                 }
                 // No running supervisor to ask, so the row's registered
@@ -2819,7 +2825,9 @@ impl ProvisioningService {
         let reach = match self.backend.inspect(&target).await {
             Ok(ReachOutcome::Supported(reach)) => reach,
             Ok(ReachOutcome::Manual(reason)) => return Err(refused(reason)),
-            Err(_) if client.is_none() => return Err(not_connected()),
+            Err(failure) if client.is_none() && !failure.is_startup_failure() => {
+                return Err(not_connected());
+            }
             Err(failure) => return Err(anyhow::Error::new(failure)),
         };
         let paths = self.layout.uninstall_paths(&reach);
@@ -3587,13 +3595,13 @@ impl ProvisioningService {
                 match checked {
                     Ok(()) => self.finish_use_as_is(host, message, host_write).await,
                     Err(error) => {
-                        self.finish_preflight_failure(host, error.rendered(), host_write)
+                        self.finish_preflight_failure(host, error.rendered_for_app(), host_write)
                             .await
                     }
                 }
             }
             Err(error) => {
-                self.finish_preflight_failure(host, error.rendered(), host_write)
+                self.finish_preflight_failure(host, error.rendered_for_app(), host_write)
                     .await
             }
         }
@@ -3962,7 +3970,13 @@ impl ProvisioningService {
                 let replanned = self
                     .uninstall_plan(host, &row, Some(&pending.plan.target))
                     .await
-                    .map_err(|error| BackendFailure::new(format!("{error:#}"), ""))?;
+                    .map_err(|error| {
+                        // Progress is an app surface. Formatting the error
+                        // here would discard its app-only excerpt.
+                        error
+                            .downcast::<BackendFailure>()
+                            .unwrap_or_else(|error| BackendFailure::new(format!("{error:#}"), ""))
+                    })?;
                 if replanned != pending.plan {
                     return Err(BackendFailure::new(
                         "the host changed after the uninstall plan was made; choose uninstall \
@@ -4438,7 +4452,8 @@ impl ProvisioningService {
     }
 
     /// Keep pre-execution refusals as failed progress with the same retry
-    /// boundary as failures in a concrete installation action.
+    /// boundary as failures in a concrete installation action. This message
+    /// can include host stdout for the app and must stay out of the log.
     async fn finish_preflight_failure(
         &self,
         host: HostId,
@@ -4582,7 +4597,8 @@ impl ProvisioningService {
     }
 
     /// Retain one failed action and release the host claim without undoing
-    /// any earlier completed steps.
+    /// any earlier completed steps. Only ordinary host setup can supply
+    /// a stdout excerpt. Agents can see environment failures (R-7WGKD).
     async fn fail_action(
         &self,
         host: HostId,
@@ -4604,7 +4620,7 @@ impl ProvisioningService {
             "step {} ({}) failed: {}; {remedy}",
             index + 1,
             action.label(),
-            error.rendered()
+            error.rendered_for_app()
         );
         self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
             .await;

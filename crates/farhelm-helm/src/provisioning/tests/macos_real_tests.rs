@@ -935,6 +935,7 @@ impl OwnedMac {
 
 /// Use production SSH construction and bounded capture while retaining status
 /// 255 as transport loss. A native command error must never become job absence.
+/// A login that never reached our command can't tell us about the job either.
 async fn mac_reboot_shell(
     fixture: &OwnedMac,
     script: &str,
@@ -943,7 +944,7 @@ async fn mac_reboot_shell(
     let Some(route) = fixture.target.route() else {
         unreachable!()
     };
-    let (mut command, _) = fixture
+    let (mut command, markers) = fixture
         .backend
         .remote_command(route, script.into(), None)
         .await
@@ -957,9 +958,14 @@ async fn mac_reboot_shell(
     let child = command
         .spawn()
         .unwrap_or_else(|_| panic!("could not start the reboot observation"));
-    capture_child(child, budget, "the reboot observation")
-        .await
-        .ok()
+    let (result, startup) = capture_child_with_marker(
+        child,
+        budget,
+        "the reboot observation",
+        markers.stdout.as_ref(),
+    )
+    .await;
+    result.ok().filter(|_| startup.matched())
 }
 
 /// Read process names and argv, never runner files, and wait while a native or
