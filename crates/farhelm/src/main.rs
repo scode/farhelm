@@ -35,7 +35,9 @@
 //! it must work in a session whose relay is broken — see
 //! [`agent_instructions`].
 
-use agent_client::{SessionEnv, SpawnArgs, SpawnLaunch, agent_request, spawn_session};
+use agent_client::{
+    SessionEnv, SpawnArgs, SpawnLaunch, agent_request, print_notice, spawn_session,
+};
 use anyhow::Context as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use farhelm_proto::AgentReply;
@@ -1967,6 +1969,21 @@ fn licenses_text() -> String {
     )
 }
 
+/// Write [`licenses_text`] to `out`, treating a reader that stops early as a normal end.
+///
+/// The text is far larger than a pipe holds, so quitting a pager or piping it into `head` closes the output while there
+/// is still text to write. That reader has what it wanted, so the command succeeds without a word. Every other failure
+/// is returned, a full disk under a redirect for example: the notices did not all arrive, and the caller must learn it.
+fn print_licenses(mut out: impl Write) -> std::io::Result<()> {
+    let written = out
+        .write_all(licenses_text().as_bytes())
+        .and_then(|()| out.flush());
+    match written {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
 /// Whether the words after `farhelm custom-agent report-conversation` are
 /// exactly one `--help` or `-h`, the only malformed invocation of it that
 /// prints anything (see the custom-agent contract's changelog). Any other
@@ -2057,8 +2074,7 @@ fn main() -> anyhow::Result<()> {
         }
         Cmd::Uninstall(options) => uninstall::run(options),
         Cmd::Licenses => {
-            print!("{}", licenses_text());
-            Ok(())
+            print_licenses(std::io::stdout().lock()).context("could not write the license notices")
         }
         Cmd::Spawn {
             cwd,
@@ -2847,9 +2863,9 @@ fn run_agent(command: AgentCmd) -> anyhow::Result<()> {
             };
             println!("deleted {}", safe_cell(&session));
             if let Some(notice) = outcome.notice {
-                eprintln!("{}", safe_cell(&notice));
+                print_notice(safe_cell(&notice));
             } else if outcome.archived {
-                eprintln!("managed checkout archived to the trash");
+                print_notice("managed checkout archived to the trash");
             }
         }
         AgentCmd::Restart { .. } => {
@@ -2888,26 +2904,13 @@ fn run_agent(command: AgentCmd) -> anyhow::Result<()> {
             // `AgentSession::host`). Nothing here is the id printed
             // above: that line is the machine-readable one and is
             // left exactly as the helm sent it.
-            //
-            // Written through `write!` with its result DISCARDED
-            // rather than through `eprintln!`, and that is the
-            // whole point of the awkwardness: the macro panics on
-            // an unwritable stderr, and the session has already
-            // been created at this point with its id already on
-            // stdout. Aborting here would turn a create that
-            // succeeded into a command that failed, and a caller
-            // that had already captured the id would be told to
-            // retry a create it must not repeat. A confirmation
-            // nobody can read is the acceptable loss; the id is
-            // not.
-            let _ = writeln!(
-                std::io::stderr(),
+            print_notice(format_args!(
                 "created {} {} on {} in {}",
                 safe_cell(&session.id),
                 quoted(&session.title),
                 safe_cell(&host_cell(&session)),
                 safe_cell(&session.cwd)
-            );
+            ));
         }
         // `Hosts`/`Sessions` already returned above via
         // `print_agent_listing`, and `verb()` returns `None` for
@@ -3017,7 +3020,7 @@ fn print_agent_listing(verb: farhelm_proto::AgentVerb, json: bool) -> anyhow::Re
     // On stderr, so a script capturing stdout still gets nothing but the
     // table — the notice is about the ANSWER, not part of it.
     if let Some(notice) = truncation_notice(&reply) {
-        eprintln!("{notice}");
+        print_notice(notice);
     }
     Ok(())
 }
@@ -3241,7 +3244,9 @@ async fn stdio_proxy(
     match result {
         Ok(()) => std::process::exit(0),
         Err(e) => {
-            eprintln!("farhelm internal stdio: {e}");
+            // The whole chain, like the failed first connection above: a write error carries the context "copying stdin
+            // to supervisor", and `{e}` alone would leave the operating system's reason out of the helm's log.
+            eprintln!("farhelm internal stdio: {e:#}");
             std::process::exit(1);
         }
     }
@@ -3468,6 +3473,28 @@ mod tests {
             super::build_info_text("1.2.3", true),
             "version=1.2.3\nrelease-build=yes\n"
         );
+    }
+
+    /// Why: a pager that is quit early used to end `farhelm licenses` in a panic. Quieting that must not also quiet a
+    /// write that failed for another reason, which would pass off a cut file as the complete notices.
+    ///
+    /// Spec: a writer that fails with `BrokenPipe` gives success. One that fails with another kind gives that error.
+    #[test]
+    fn licenses_ends_quietly_only_when_its_reader_is_gone() {
+        /// Refuses every write with one error kind.
+        struct Refusing(std::io::ErrorKind);
+        impl std::io::Write for Refusing {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        use std::io::ErrorKind;
+        super::print_licenses(Refusing(ErrorKind::BrokenPipe)).expect("a reader that left");
+        let error = super::print_licenses(Refusing(ErrorKind::StorageFull)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::StorageFull);
     }
 
     /// `farhelm licenses` is the only place the xterm.js port's MIT notice

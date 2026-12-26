@@ -29,6 +29,7 @@ use farhelm_supervisor::launch::{
 };
 use farhelm_supervisor::service::hook_log_path;
 use std::ffi::{OsStr, OsString};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -476,6 +477,18 @@ const APPROVAL_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_sec
 pub(crate) const APPROVAL_NOTICE: &str = "farhelm: waiting for the helm; if Farhelm is asking \
      the user to approve this request, it waits up to 9 minutes for their answer";
 
+/// Print one line on stderr about a request that was sent, and go on whether or not anybody can read it (R-MCNT4).
+///
+/// `eprintln!` is wrong for these lines because it panics on an unwritable stderr. While the CLI waits, the request is
+/// already with the helm and the user may still approve it; once an answer is in, the work is done, and a created
+/// session's id is already on stdout. A panic would report either as a failed command, and a caller told that a create
+/// failed would retry one it must not repeat. A line nobody can read is the acceptable loss.
+///
+/// Not for errors, nor for a warning printed before anything is sent: no finished work is lost there.
+pub(crate) fn print_notice(line: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 /// Ask the helm one question, or tell it to act, from inside a session, and
 /// return the asking session's own id alongside the answer.
 ///
@@ -549,7 +562,7 @@ pub(crate) async fn relay_request(
         tokio::select! {
             reply = &mut exchange => reply,
             () = tokio::time::sleep(APPROVAL_NOTICE_DELAY) => {
-                eprintln!("{APPROVAL_NOTICE}");
+                print_notice(APPROVAL_NOTICE);
                 exchange.await
             }
         }

@@ -1251,14 +1251,6 @@ consequences.
   (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
   can be refused as not UTF-8 and the limit is never named.
 
-- [`stdio-proxy-drops-connection-error-cause.md`](stdio-proxy-drops-connection-error-cause.md) — `stdio_proxy`'s exit
-  path (`farhelm/src/main.rs:3208`) prints its error with `{e}`, so a dropped host connection leaves only "copying stdin
-  to supervisor" and not the cause (reset, broken pipe).
-
-- [`approval-notice-panics-on-closed-stderr.md`](approval-notice-panics-on-closed-stderr.md) — The "waiting for
-  approval" notice uses `eprintln!` (`agent_client.rs:554`), which panics on a closed stderr, so an approved create
-  still happens but the agent gets a failure and no session id, and may create a second.
-
 - [`agent-json-listings-print-raw-hidden-characters.md`](agent-json-listings-print-raw-hidden-characters.md) —
   `print_agent_listing` (`farhelm/src/main.rs:2977`) leaves DEL, C1 controls and bidi or invisible characters from other
   hosts' titles and folders raw in `--json`, though the table form escapes them.
@@ -1266,10 +1258,6 @@ consequences.
 - [`agent-clone-help-says-this-session.md`](agent-clone-help-says-this-session.md) — The clone help
   (`farhelm/src/main.rs:483`, 486) says omitted `--cwd` and `--title` copy "this session's", which elsewhere means the
   caller, while the clone copies the source session's.
-
-- [`licenses-output-panics-on-closed-pipe.md`](licenses-output-panics-on-closed-pipe.md) — `farhelm licenses` prints
-  about 900 KB with `print!` (`farhelm/src/main.rs:2046`), so piping it into `head` or quitting a pager early ends with
-  a Rust panic message and exit 101; long listings do the same.
 
 - [`checkout-config-host-number-not-shown.md`](checkout-config-host-number-not-shown.md) —
   `farhelm helm checkout-config --host` takes an internal number (`farhelm/src/main.rs:1349`) that no listing shows, and

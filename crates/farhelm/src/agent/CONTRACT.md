@@ -137,8 +137,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   same relay and credential (grammar in detail).
 - R-EEEAM: On success, create and clone print only the new session's id on stdout and one escaped
   `created <id> "<title>" on <host> in <cwd>` line on stderr (an unwritable stderr: R-MCNT4).
-- R-MCNT4: The create and clone stderr line is written fallibly and its failure ignored, so an unwritable stderr never
-  fails a create that succeeded.
+- R-MCNT4: The notices printed on stderr around a request that was sent (waiting for the user, created, a Delete notice,
+  a cut listing) are written fallibly and their failure ignored, so an unwritable stderr never turns a request that
+  succeeded into a failed command or loses what it prints on stdout.
 - R-PZPBN: clap requires nothing a template can supply, and the helm refuses what is still missing, naming the flag;
   clone requires `--source-session`, and `--host` for an ordinary source (sandbox and container sources in detail).
 - R-GB5BP: A `--prompt-file` is read after the whole command line parses and before anything is dialed; errors in its
@@ -449,15 +450,16 @@ still a table, while an id with a sentence beside it is not an id.
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::create_sends_every_flag_and_prints_only_the_new_id_on_stdout,
 test:crates/farhelm/tests/agent_cli.rs::a_clone_sends_every_option_and_escapes_control_characters_in_its_confirmation
 
-### R-MCNT4: An unwritable stderr after a create
+### R-MCNT4: An unwritable stderr around a request
 
-The line goes through a fallible write whose result is discarded, not through `eprintln!`, which panics on an unwritable
-stderr when the session already exists.
+Each notice goes through a fallible write whose result is discarded, not through `eprintln!`, which panics on an
+unwritable stderr. `farhelm spawn` is included. The warning before a session restarts itself is not: it comes before the
+request is sent, so no finished work is reported as failed.
 
-Why: turning a create that succeeded into a failed command would tell a caller holding the id to retry a create it must
-not repeat.
+Why: the user may still approve a request whose command crashed while it waited. Turning a create that succeeded into a
+failed command would tell a caller to retry a create it must not repeat.
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_closed_stderr_does_not_lose_a_slow_answer, review
 
 ### R-PZPBN: What create and clone require
 
