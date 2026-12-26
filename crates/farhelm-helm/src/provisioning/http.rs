@@ -188,7 +188,8 @@ impl ProgressViews for ProvisioningView {
 /// holding the planning slots). The probe itself carries on after the timeout
 /// reply, so a supervisor that answers late is still registered and appears in
 /// the pushed hosts list; a plan found late is retained but never shown, and
-/// the user probes again.
+/// the user probes again. A late ownership refusal on a listed host still
+/// asks its connection to check for Take over (R-89MR5).
 pub(crate) async fn probe_host(
     State(state): State<Arc<AppState>>,
     axum::Json(request): axum::Json<ProbeRequest>,
@@ -253,6 +254,8 @@ pub(crate) async fn take_over_discovered_host(
 /// (`crate::sessions::HOST_REPLY_BOUND`): it probes the host the way
 /// [`probe_host`] does and can wait as long. A plan found after the timeout
 /// reply is retained but never confirmed, and the user asks for Update again.
+/// A late refusal can still ask the connection to check for a changed identity
+/// or owner, without changing anything on the host (R-89MR5).
 /// The confirmation consumes the plan, claims the host and starts the run on
 /// its own task. It needs no bound, because it does not wait for the host's
 /// provisioning lock: it refuses at once with a 409 while another operation
@@ -277,8 +280,8 @@ pub(crate) async fn update_host(
                     }
                 },
                 format!(
-                    "the host did not answer within {} seconds while Farhelm prepared the \
-                     update; nothing was changed, so try again",
+                    "The host did not answer within {} seconds while Farhelm prepared the \
+                     update. Nothing was changed on the host, so try again.",
                     crate::sessions::HOST_REPLY_BOUND.as_secs()
                 ),
             )

@@ -399,8 +399,8 @@ pub(crate) struct HostMenu {
     /// the menu is open. Frozen at the opening rather than read while drawing, because a key press (Enter) is
     /// dispatched after a fresh frame (GPUI draws a dirty window before it dispatches a key), so Enter on an item that
     /// read the store while drawing could send an identity no frame the user saw showed. A host that has since moved on
-    /// is refused by the helm, and opening the menu again shows what it reports now. A menu opened before the host
-    /// became mismatched offers no Adopt until it is opened again.
+    /// is refused by the helm. If Adopt first becomes available while the menu is open, the menu closes so reopening
+    /// captures the new identity (R-2805S).
     adopt_identity: Option<String>,
     /// Take over sends the incumbent and installation held at menu open.
     takeover_target: Option<super::remedies::TakeoverTarget>,
@@ -433,21 +433,23 @@ impl HostMenu {
     /// one that took its place (R-2805S). It is the host menu's half of what a session row's menu does
     /// (`session_list::menu`'s `RowMenu::unchanged`).
     ///
-    /// The close waits until the frame is done, since a layer cannot be closed while the window draws. The empty frame
-    /// covers the time until then: it has no commands, so none of their handlers needs a check of its own. The action
-    /// frames are cleared because nothing draws what they hold any more.
+    /// A newly offered Adopt or Take over has no target from the opening and therefore no item in `groups`.
+    /// It counts as a change just the same.
     fn unchanged(
         &mut self,
         groups: &[Vec<MenuItem>; 2],
+        new_remedy: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let faces = groups
             .each_ref()
             .map(|group| group.iter().map(MenuItem::face).collect::<Vec<_>>());
-        if *self.drawn.get_or_insert_with(|| faces.clone()) == faces {
+        if !new_remedy && *self.drawn.get_or_insert_with(|| faces.clone()) == faces {
             return true;
         }
+        // A layer cannot close while the window draws. Until it can, the empty panel has no handlers
+        // and the action frames must forget the commands it no longer shows.
         self.rerun_frame.clear();
         self.remove_frame.clear();
         let menu = cx.weak_entity();
@@ -555,10 +557,13 @@ impl Render for HostMenu {
                     super::remedies::adopt(host, reported.clone(), mark, window, cx);
                 })
             });
+        let can_take_over = super::remedies::TakeoverTarget::of(&view.state).is_some();
+        let new_remedy = (offered.adopt.is_some() && self.adopt_identity.is_none())
+            || (can_take_over && self.takeover_target.is_none());
         let take_over = self
             .takeover_target
             .clone()
-            .filter(|_| super::remedies::TakeoverTarget::of(&view.state).is_some())
+            .filter(|_| can_take_over)
             .map(|target| {
                 let (menu, host) = (cx.weak_entity(), self.host);
                 let shown = HostSentence::new("host-menu-owner")
@@ -810,7 +815,7 @@ impl Render for HostMenu {
             .collect(),
             [uninstall, remove, delete].into_iter().flatten().collect(),
         ];
-        if !self.unchanged(&groups, window, cx) {
+        if !self.unchanged(&groups, new_remedy, window, cx) {
             return panel;
         }
         let [commands, destructive] = groups;

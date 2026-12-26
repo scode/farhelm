@@ -710,6 +710,55 @@ async fn automatic_admission_declines_when_skew_gives_way_to_sign_in_needed() {
     assert!(fixture.backend.operations.lock().unwrap().is_empty());
 }
 
+/// An automatic refusal must not disturb the sessions connection. In particular
+/// the continuation after SSH sign-in plans without another interactive check,
+/// just like a manual caller that has already signed in.
+#[farhelm_testtrace::test]
+async fn automatic_planning_never_refreshes_on_refusal() {
+    let events = crate::test_capture::current();
+    let refused = || {
+        crate::test_capture::matching(&events, "automatic remote-host update refused before start")
+    };
+    for ask in [false, true] {
+        let fixture = Fixture::new(false, false).await;
+        if !ask {
+            std::fs::write(fixture.root.path().join("setup-master"), "").unwrap();
+        }
+        report_supervisor_owner(&fixture.backend, fixture.root.path(), None);
+        let before = fixture.harness.manager.nudge_revision(fixture.host);
+        let previous = refused().len();
+        let mut scans = fixture.harness.state._automatic_updates.completed_scans();
+        fixture.enabled(true).await;
+        if ask {
+            let question = fixture.question().await;
+            fixture
+                .reply(
+                    &question,
+                    serde_json::json!({"action":"send","answer":"fixture-code"}),
+                )
+                .await;
+        }
+        // The continuation can finish between scans. The logged refusal
+        // identifies the scan that saw the result, even if wakes coalesce.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while refused().len() == previous {
+                scans.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "no refusal, ask={ask}, launches={}, probe unused={}",
+                fixture.launches(),
+                probe_unused(&fixture.backend)
+            )
+        });
+        assert!(!probe_unused(&fixture.backend));
+        assert_eq!(fixture.launches(), usize::from(ask));
+        assert_eq!(fixture.harness.manager.nudge_revision(fixture.host), before);
+    }
+}
+
 /// A network refusal before askpass can be diagnosed from the automatic
 /// update log. Hiding later echoes must preserve this safe evidence.
 #[farhelm_testtrace::test]

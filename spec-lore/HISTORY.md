@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
+  `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
+  the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm
+  asks the connection to check too, so Hosts can offer Adopt or Take over without a Retry. It leaves sign-in waits
+  alone.
+
 - 2026-12-26 (R-V0PFN, R-QPEP8, R-HZP4G) The maintainer authorized the spec changes in
   `host-setup-update-and-uninstall-follow-ups`. Add host and rerunning a failed setup now check the installed version
   like Update when no supervisor answers. That check prevents a downgrade. It leaves the upgrade floor and the accepted

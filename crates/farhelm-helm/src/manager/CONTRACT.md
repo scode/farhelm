@@ -280,9 +280,12 @@ test:/crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_tunnels, re
 These routes answer within the same 20-second `HOST_REPLY_BOUND` as session operations (R-JEEEJ), and each says where
 its late outcome shows:
 
-- a host probe: a supervisor that answers late is still registered, so it appears in the pushed hosts list; otherwise
-  the user probes again;
-- an Update's plan: nothing changed, so the user asks again;
+- a host probe: a supervisor that answers late is still registered, so it appears in the pushed hosts list. If a listed
+  host turns out to have another owner, its connection is refreshed and Hosts can show **Take over** (R-QPEP8).
+  Otherwise the user probes again.
+- an Update's plan: nothing changed on the host, so the user asks again. A late refusal for a changed identity or
+  another owner still refreshes the connection (R-89MR5), so Hosts can show **Adopt** or **Take over** (R-NEN0F,
+  R-QPEP8).
 - an uninstall's plan: nothing changed, so the user chooses uninstall again;
 - a destination or alias change: it waits for any setup or update running on that host (the host-operation-waits part)
   and lands when the run ends. Only a new address for a container host that containers or recipe images refer to answers
@@ -297,6 +300,7 @@ is never given for a change that cannot land as things stand.
 
 enforced_by:
 test:crates/farhelm-helm/src/hosts.rs::registry_edits_behind_a_running_setup_answer_within_the_bound_and_land_after,
+test:crates/farhelm-helm/src/provisioning.rs::update_planning_answers_a_stalled_host_within_the_bound,
 test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_host_that_is_busy_refuses_the_change_at_once,
 test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_check_that_stalls_is_refused_within_its_limit,
 test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_confirmed_address_that_saves_slowly_says_where_the_result_shows,

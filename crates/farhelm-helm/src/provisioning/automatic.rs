@@ -9,7 +9,7 @@
 //! (R-R4XDT's exception).
 //!
 //! A host whose latest run is a failed Uninstall is left alone until the user starts something
-//! else there (R-39HEM); that later run's end wakes the scan like any other.
+//! else there or adopts a different installation (R-39HEM). Both wake the scan.
 
 use super::super::setup_sign_in::{AutomaticSignIn, Pending, SetupSettlement, SignInIntent};
 use super::{
@@ -269,7 +269,7 @@ pub(super) async fn scan(
         }
         attempts.insert(host.id, AttemptState::Attempted(host.incarnation));
         let plan = match service
-            .plan_update_guarded(host.id, Some(SignInIntent::AutomaticUpdate))
+            .plan_update_guarded(host.id, Some(SignInIntent::AutomaticUpdate), true)
             .await
         {
             Err(error) if error.is::<Pending>() => {
@@ -361,7 +361,7 @@ async fn begin_sign_in(
             .map(|memory| memory.is_some());
         let disposition = match eligible {
             Ok(true) => {
-                let plan = service.plan_update(host.id).await;
+                let plan = service.plan_update_guarded(host.id, None, true).await;
                 admit(&service, &host, plan, AutomaticAdmission::AnsweredSignIn).await
             }
             Ok(false) => None,

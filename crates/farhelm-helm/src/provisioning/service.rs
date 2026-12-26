@@ -150,13 +150,17 @@ impl ProvisioningMemory {
     /// put back what it had already removed.
     ///
     /// The failed run itself is the memory: any setup, Update or Uninstall the
-    /// user starts there replaces it, and a helm restart forgets it.
+    /// user starts there replaces it. Adopt and a helm restart forget it.
     pub(super) fn yields_to_user(&self, host: HostId) -> bool {
-        self.manual_ssh_handoff_active(host)
-            || self.runs.get(&host).is_some_and(|run| {
-                run.operation == Some(ProvisioningOperation::Uninstall)
-                    && run.status == RunStatus::Failed
-            })
+        self.manual_ssh_handoff_active(host) || self.failed_uninstall(host)
+    }
+
+    /// The same run that keeps automatic updates away is the only one Adopt can discard.
+    fn failed_uninstall(&self, host: HostId) -> bool {
+        self.runs.get(&host).is_some_and(|run| {
+            run.operation == Some(ProvisioningOperation::Uninstall)
+                && run.status == RunStatus::Failed
+        })
     }
 
     /// New approvals of every kind share the existing pending-plan bound.
@@ -1440,6 +1444,9 @@ impl ProvisioningService {
                         ..
                     }
                 ) {
+                    if let Some(row) = &stored {
+                        self.refresh_after_refusal(row.id, false).await;
+                    }
                     return Err(ProvisioningRequestError::Refused(owner_refusal(&owner)).into());
                 }
                 // A new entry has no row offering Take over, and its probe
@@ -2016,8 +2023,26 @@ impl ProvisioningService {
         self.start_run(host, pending, claimed, host_write).await
     }
 
+    /// Exercise the manual Update path without starting an interactive SSH check.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn plan_update(self: &Arc<Self>, host: HostId) -> anyhow::Result<HostPlanResponse> {
+        self.plan_update_guarded(host, None, false).await
+    }
+
+    /// The desktop can receive a pending reply and resume planning after setup authentication.
+    pub(super) async fn plan_update_for_ui(
+        self: &Arc<Self>,
+        host: HostId,
+    ) -> anyhow::Result<HostPlanResponse> {
+        self.plan_update_guarded(host, Some(SignInIntent::ManualHostAction), false)
+            .await
+    }
+
     /// Inspect an existing row and retain one exact UPDATE plan without
-    /// changing either the registry or the host.
+    /// changing anything on the host. A refusal can refresh the connection (R-89MR5).
+    ///
+    /// Whether to ask SSH and whether the user started the Update are independent.
+    /// After sign-in an automatic Update plans again without asking, and stays automatic.
     ///
     /// A LOCAL row never gets that far. UPDATE is the path that writes the
     /// unit file and the binary beside it, and on the helm's own machine
@@ -2033,23 +2058,11 @@ impl ProvisioningService {
     /// With no local plan reachable at all, there is no stale local plan
     /// for a newly written unit to lose a race against — see the note in
     /// [`Self::start_update`].
-    pub async fn plan_update(self: &Arc<Self>, host: HostId) -> anyhow::Result<HostPlanResponse> {
-        self.plan_update_guarded(host, None).await
-    }
-
-    /// The desktop can receive a pending reply and resume planning after setup authentication.
-    pub(super) async fn plan_update_for_ui(
-        self: &Arc<Self>,
-        host: HostId,
-    ) -> anyhow::Result<HostPlanResponse> {
-        self.plan_update_guarded(host, Some(SignInIntent::ManualHostAction))
-            .await
-    }
-
     async fn plan_update_guarded(
         self: &Arc<Self>,
         host: HostId,
         interactive: Option<SignInIntent>,
+        automatic: bool,
     ) -> anyhow::Result<HostPlanResponse> {
         let row = self.host_row(host).await?;
         if !row.kind.panel_updates() {
@@ -2057,7 +2070,8 @@ impl ProvisioningService {
                 LOCAL_REOPEN_HANDOFF.to_string(),
             )));
         }
-        self.plan_update_unguarded(host, interactive).await
+        self.plan_update_unguarded(host, interactive, automatic)
+            .await
     }
 
     /// [`Self::plan_update`] without the local-row refusal, for the tests
@@ -2077,7 +2091,7 @@ impl ProvisioningService {
         self: &Arc<Self>,
         host: HostId,
     ) -> anyhow::Result<HostPlanResponse> {
-        self.plan_update_unguarded(host, None).await
+        self.plan_update_unguarded(host, None, false).await
     }
 
     /// Own UPDATE's bounded probe through its process-group cleanup.
@@ -2087,9 +2101,15 @@ impl ProvisioningService {
         self: &Arc<Self>,
         host: HostId,
         interactive: Option<SignInIntent>,
+        automatic: bool,
     ) -> anyhow::Result<HostPlanResponse> {
         let service = Arc::clone(self);
-        crate::run_owned(async move { service.plan_update_owned(host, interactive).await }).await
+        crate::run_owned(async move {
+            service
+                .plan_update_owned(host, interactive, automatic)
+                .await
+        })
+        .await
     }
 
     /// Finish UPDATE planning even if its requester disappears during the probe.
@@ -2099,6 +2119,7 @@ impl ProvisioningService {
         &self,
         host: HostId,
         interactive: Option<SignInIntent>,
+        automatic: bool,
     ) -> anyhow::Result<HostPlanResponse> {
         let _slot = self
             .plan_slots
@@ -2149,6 +2170,14 @@ impl ProvisioningService {
                 dial_state_dir,
                 database_schema,
             } => {
+                let identity_refusal = self
+                    .update_identity_refusal(
+                        host,
+                        automatic,
+                        row.host_identity.as_deref(),
+                        host_identity.as_deref(),
+                    )
+                    .await;
                 if let Some(refusal) =
                     downgrade_refusal(FoundBuild::Running, &build_version, &self.helm_build())
                         .or_else(|| schema_refusal(database_schema))
@@ -2160,21 +2189,10 @@ impl ProvisioningService {
                                 dial_state_dir.as_deref(),
                             )
                         })
+                        .or(identity_refusal)
                 {
                     return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                         refusal,
-                    )));
-                }
-                if let (Some(recorded), None) = (&row.host_identity, &host_identity) {
-                    return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
-                        update_identity_unverified(recorded),
-                    )));
-                }
-                if let (Some(recorded), Some(reported)) = (&row.host_identity, &host_identity)
-                    && recorded != reported
-                {
-                    return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
-                        changed_identity_refusal(recorded, reported),
                     )));
                 }
                 expected_identity = expected_identity.or(host_identity);
@@ -2233,6 +2251,7 @@ impl ProvisioningService {
                 }
             }
             ProbeObservation::OwnedSupervisor { owner, .. } => {
+                self.refresh_after_refusal(host, automatic).await;
                 return Err(ProvisioningRequestError::Refused(owner_refusal(&owner)).into());
             }
             ProbeObservation::Absent => original_target,
@@ -2295,7 +2314,7 @@ impl ProvisioningService {
     /// the host again when no supervisor answers
     /// ([`Self::require_unchanged_reach`]). It deliberately does NOT
     /// re-read this machine's supervisor unit. It has nothing to re-read: a
-    /// plan can only exist for a row [`Self::plan_update`] accepted, and it
+    /// plan can only exist for a row [`Self::plan_update_guarded`] accepted, and it
     /// accepts no local row at all. A unit appearing between planning and
     /// confirmation therefore cannot be overwritten by a stale local plan,
     /// because no such plan can be minted. If a local plan ever becomes
@@ -3427,6 +3446,17 @@ impl ProvisioningService {
         }
     }
 
+    /// A failed uninstall protects the installation the user tried to remove.
+    /// Only a successful Adopt establishes that the entry now names a different one.
+    /// Recheck under the progress lock in case another run has already taken its place.
+    pub(crate) async fn clear_failed_uninstall_on_adopt(&self, host: HostId) {
+        let mut memory = self.memory.lock().await;
+        if memory.failed_uninstall(host) {
+            memory.runs.remove(&host);
+            self.manager.events().bump();
+        }
+    }
+
     /// Drop process-local progress, pending confirmation ids and the busy
     /// marker for a host whose row is gone, handing back its run task's
     /// handle for the caller to abort or merely detach.
@@ -3702,6 +3732,7 @@ impl ProvisioningService {
                         )))
                     }
                     ProbeObservation::OwnedSupervisor { owner, .. } => {
+                        self.refresh_after_refusal(host, automatic).await;
                         Err(BackendFailure::new(owner_refusal(&owner), ""))
                     }
                     ProbeObservation::Absent => {
@@ -3754,6 +3785,14 @@ impl ProvisioningService {
                         dial_state_dir,
                         database_schema,
                     } => {
+                        let identity_refusal = self
+                            .update_identity_refusal(
+                                host,
+                                automatic,
+                                expected_identity.as_deref(),
+                                host_identity.as_deref(),
+                            )
+                            .await;
                         // Rechecked here: the host may have been updated
                         // by other means between planning and this
                         // confirmation.
@@ -3781,22 +3820,8 @@ impl ProvisioningService {
                                 "",
                             ));
                         }
-                        if let Some(expected) = expected_identity.as_deref() {
-                            match host_identity.as_deref() {
-                                None => {
-                                    return Err(BackendFailure::new(
-                                        update_identity_unverified(expected),
-                                        "",
-                                    ));
-                                }
-                                Some(reported) if reported != expected => {
-                                    return Err(BackendFailure::new(
-                                        changed_identity_refusal(expected, reported),
-                                        "",
-                                    ));
-                                }
-                                Some(_) => {}
-                            }
+                        if let Some(refusal) = identity_refusal {
+                            return Err(BackendFailure::new(refusal, ""));
                         }
                         (
                             None,
@@ -3853,6 +3878,7 @@ impl ProvisioningService {
                         )
                     }
                     ProbeObservation::OwnedSupervisor { owner, .. } => {
+                        self.refresh_after_refusal(host, automatic).await;
                         return Err(BackendFailure::new(owner_refusal(&owner), ""));
                     }
                     ProbeObservation::Absent => {
@@ -4156,6 +4182,50 @@ impl ProvisioningService {
     async fn twin_row(&self, twin: HostId) -> anyhow::Result<Option<HostRow>> {
         let rows = self.store.list_hosts().await?;
         Ok(rows.into_iter().find(|row| row.id == twin))
+    }
+
+    /// Check the identity even when the build or schema will refuse Update.
+    /// That refusal takes precedence in the reply, but a user who discovered
+    /// a replacement should still get an Adopt offer. A missing identity
+    /// alone gives the connection no replacement to check.
+    async fn update_identity_refusal(
+        &self,
+        host: HostId,
+        automatic: bool,
+        expected: Option<&str>,
+        reported: Option<&str>,
+    ) -> Option<String> {
+        let expected = expected?;
+        match reported {
+            None => Some(update_identity_unverified(expected)),
+            Some(reported) if reported != expected => {
+                self.refresh_after_refusal(host, automatic).await;
+                Some(changed_identity_refusal(expected, reported))
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// Only the sessions connection can offer Adopt or Take over. When the user's
+    /// probe learns of a change first, ask the actor to check for itself (R-89MR5).
+    /// An automatic Update must leave a working connection alone.
+    async fn refresh_after_refusal(&self, host: HostId, automatic: bool) {
+        // The actor may have made an offer during the probe. Keep either
+        // offer even if the probe found something else. A retry would
+        // withdraw it and could make an Adopt already on its way fail.
+        if automatic
+            || matches!(
+                self.manager.state(host),
+                Some(HostState::IdentityMismatch { .. } | HostState::OwnedElsewhere { .. })
+            )
+        {
+            return;
+        }
+        // Dispatch only, preserving both kinds of sign-in wait. The refusal
+        // still explains what stopped the run even if the actor can't restart.
+        if let Err(error) = self.manager.retry_for_provisioning(host, false).await {
+            tracing::warn!(host, %error, "could not refresh the host connection after a provisioning refusal");
+        }
     }
 
     /// [`Self::untrusted_update_refusal`] as a run's failure, for the check

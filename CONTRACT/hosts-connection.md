@@ -85,13 +85,15 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   reinstalling makes a new identity without the old sessions.
 - R-NEN0F: If a destination presents a different identity than recorded, the helm says so and asks whether to adopt the
   new host or fix the destination (which only an ordinary SSH host has; other kinds in detail). On another protocol
-  version it asks only once the versions match (see detail). It never silently merges.
+  version it asks only once the versions match (see detail). It never silently merges. When a user-started Update finds
+  a changed identity, Farhelm refreshes the connection so Hosts can offer Adopt without a Retry if the connection
+  confirms the mismatch. It keeps sign-in waits and existing Adopt or Take over offers.
 - R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
   one, where there is a safe way to (detail); Farhelm never connects two entries to one machine or resolves this on its
   own.
 - R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking and, on an ordinary SSH host,
-  its credential choices to None. It also clears that SSH host's credential delivery state and warnings and removes its
-  outbound tunnels.
+  resets its credential choices to None, clears its credential delivery state, delivery warnings and any
+  failed-uninstall automatic-update pause, and removes its outbound tunnels.
 - R-MXNY1: A host entry is one logical host: approvals, settings changes and confirmed operations follow the entry when
   its destination or identity changes, with no installation check (exceptions in detail).
 - R-N4JZD: An agent's host edit or removal is refused if the destination changed while its approval card waited.
@@ -116,7 +118,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-QPEP8: A listed host owned by another helm shows Take over in Hosts and refuses Setup, Update and uninstall until it
   is taken over. Exceptions, in detail: on another protocol version, where taking over is impossible, ownership alone
   doesn't block Setup and Update; and where nothing answers, Setup and Update are refused only while Hosts still shows
-  Take over.
+  Take over. When a user-started Setup or Update finds another owner, Farhelm refreshes the connection so Hosts can
+  offer Take over without a Retry if the connection confirms it. It keeps sign-in waits and existing Adopt or Take over
+  offers.
 - R-D625E: An agent's request to add a host cannot take it over; when the supervisor reports an install identity, the
   refusal directs the user to Add host.
 - R-X43PM: Adding a host owned by another helm whose supervisor reports no install identity is refused, for users and
@@ -468,7 +472,14 @@ On another protocol version, a different reported identity only keeps automatic 
 ask yet, and the user's own Update goes ahead without an identity check (R-DMXPN, R-0AYHN). It asks at the first contact
 on the same protocol version, before anything connects.
 
-enforced_by:
+When a user-started Update's own check finds that the host's identity changed, Farhelm refreshes the host connection at
+once, so Hosts can offer **Adopt** without waiting for a Retry when the connection confirms the mismatch. A duplicate
+takes precedence (R-K156Q). The refresh leaves a sign-in wait alone (R-MX1T3). If Hosts already shows **Adopt** or
+**Take over**, that offer stays and nothing is refreshed. Automatic updates don't refresh it, and Adopt still confirms
+the new identity through the host connection (R-B3258, R-3XSY1).
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_planning_names_the_recorded_identity_as_the_hosts,
+test:crates/farhelm-helm/src/provisioning.rs::confirmed_update_rechecks_identity_before_mutation,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::identity_advice_names_only_what_the_kind_of_host_has,
 test:crates/farhelm-helm/src/manager.rs::an_identity_mismatch_freezes_the_host_and_writes_nothing,
 test:crates/farhelm-helm/src/manager.rs::adopting_a_mismatched_identity_purges_the_old_cache_and_reconnects,
@@ -501,12 +512,15 @@ an ordinary SSH host holds under the environments-credentials part. On an ordina
 it recorded as delivered to the old install, and any credential delivery warning about it. This still holds under
 R-MXNY1.
 
+Adoption also clears any automatic-update pause left by a failed uninstall of the replaced installation (R-39HEM).
+
 Why: each permission is a judgment about the install the user knew, and a new identity, whether a reinstall or a
 different machine, is one they have not judged. The credential choices said which tokens to hand that install, and the
 new one has not been judged worthy of them. The same goes for the services the user let that install reach through
 outbound tunnels.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_yolo_launches,
+test:crates/farhelm-helm/src/provisioning.rs::adopt_ends_only_the_failed_uninstall_pause,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::adopts_help_says_what_adopting_resets_on_this_kind_of_host,
 test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_farhelm_commands,
 test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption,
@@ -615,12 +629,19 @@ says so, and so does the Update button's hover where Update is offered, and auto
 For automatic updates, this helm remembers the other owner on the host entry, also across restarts, until it connects to
 the host itself, or the user changes the entry's connection settings or adopts another identity.
 
+When a user-started Update's or Setup's own check of a listed host finds that another Farhelm owns it, Farhelm refreshes
+the host connection at once, so Hosts can offer **Take over** without waiting for a Retry when the connection confirms
+the owner and installation. A changed identity needs **Adopt** first (R-NEN0F). The refresh leaves a sign-in wait alone
+(R-MX1T3). If Hosts already shows **Adopt** or **Take over**, that offer stays and nothing is refreshed. Automatic
+updates don't refresh it.
+
 When nothing answers on the host, Setup and Update are refused only while Hosts still shows Take over from an earlier
 answer. Otherwise they go ahead, even if the entry remembers another owner, for example after a restart or when that
 owner was last seen on another protocol version, because Take over needs the host to answer (accepted gap, see also
 R-V0PFN).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_owned_elsewhere_host_refuses_setup_update_and_uninstall,
+test:crates/farhelm-helm/src/provisioning.rs::setup_and_update_refresh_once_on_finding_another_owner,
 test:crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_that_another_farhelm_manages,
 test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it,
 test:crates/farhelm-helm/src/manager.rs::a_skew_remedy_names_the_side_that_is_behind,

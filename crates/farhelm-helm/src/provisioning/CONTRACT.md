@@ -244,9 +244,13 @@ rule here that starts "Beyond R-..." adds to that product rule.
 
 **Plans and confirmation**
 
-- R-FPR86: Add and Update keep their concrete plan behind an opaque one-use confirmation id; planning only inspects, and
-  consuming the id first gets the files to install, then revalidates the facts the plan relied on before any planned
-  action.
+- R-FPR86: Add and Update keep their concrete plan behind an opaque one-use confirmation id; planning only inspects the
+  host (on the helm's side it can also register a supervisor that answers and refresh the host's connection, see
+  detail), and consuming the id first gets the files to install, then revalidates the facts the plan relied on before
+  any planned action.
+- R-89MR5: When a user-started Update's own check of a host finds a changed identity, or a user-started Update's or
+  Setup's own check of a listed host finds that another Farhelm owns it, the refusal refreshes that host's connection
+  once. Automatic updates and refusals while Hosts already offers Adopt or Take over never do.
 - R-4G4QQ: If Add or Update finds no answering supervisor while revalidating, it repeats the reach checks, on a Mac
   including the desktop-app check, before any planned action.
 - R-1NQV8: When Add or Update finds no answering supervisor while revalidating (R-4G4QQ), a changed native target, home,
@@ -474,9 +478,11 @@ rule here that starts "Beyond R-..." adds to that product rule.
 ### R-FPR86: One-use plans
 
 Beyond R-WXT75 (remote updates use the same one-use plan mechanism): Add and Update both retain the concrete plan behind
-an opaque, one-use confirmation id. Planning is inspection-only; consuming the id revalidates the host and registry
-facts the plan relied on before the run executes its planned actions. The files come before the final sign-in (R-XERNH)
-and the last checks because a download can take minutes: a sign-in can expire meanwhile, and the host can change.
+an opaque, one-use confirmation id. Planning changes nothing on the host. On the helm's side it can start or take over a
+sign-in check (R-V13MW, R-RTNHX), register a supervisor that already answers (R-5JEKM, R-DMXPN), and refresh the host's
+connection after a user-started refusal (R-89MR5). Consuming the id revalidates the host and registry facts the plan
+relied on before the run executes its planned actions. The files come before the final sign-in (R-XERNH) and the last
+checks because a download can take minutes: a sign-in can expire meanwhile, and the host can change.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
@@ -486,6 +492,32 @@ test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuse
 test:/crates/farhelm-helm/src/provisioning.rs::confirmed_linux_provisioning_refuses_a_changed_target,
 test:tests/automatic_sign_in.rs::a_confirmed_update_signs_in_after_its_download,
 test:/crates/farhelm-helm/src/provisioning.rs::update_route_plans_confirms_and_enforces_in_flight_exclusion
+
+### R-89MR5: Connection refresh after a refusal
+
+A changed identity prompts the refresh even when a build or schema refusal takes precedence in the reply. If Hosts
+already offers Adopt or Take over, the check leaves that offer alone even if it found something different. A refresh
+would withdraw the offer while it dials (R-NEN0F, R-QPEP8).
+
+The refresh requests one retry without asking for a fresh retry window. The actor keeps its ordinary retry rules,
+including a fresh window after losing a live connection or reviving a retired actor (R-DG7E9, R-2K0SM). The refresh
+preserves an open sign-in question and a saved sign-in wait (R-MX1T3). It never writes host state itself. Only the host
+connection confirms the identity and owner for Adopt and Take over (R-B3258, R-3XSY1). A failed refresh does not replace
+the refusal.
+
+An add has no listed host to refresh before its setup is confirmed. After that it counts as user-started, an agent's add
+included, because the user confirmed it (R-K4QZE). Whether a run is automatic is passed explicitly: planning resumed
+after a sign-in looks like a manual run otherwise.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::update_planning_names_the_recorded_identity_as_the_hosts,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_update_rechecks_identity_before_mutation,
+test:/crates/farhelm-helm/src/provisioning.rs::a_newer_replacement_still_prompts_a_connection_refresh,
+test:/crates/farhelm-helm/src/provisioning.rs::automatic_confirmation_leaves_the_sessions_connection_alone,
+test:/crates/farhelm-helm/src/provisioning.rs::setup_and_update_refresh_once_on_finding_another_owner,
+test:/crates/farhelm-helm/src/provisioning.rs::a_late_refusal_keeps_the_connections_offer,
+test:/crates/farhelm-helm/src/provisioning.rs::attach_waits_for_the_sessions_question_instead_of_retrying_it,
+test:/crates/farhelm-helm/src/provisioning.rs::a_refusal_revives_a_retired_host_but_keeps_a_saved_sign_in_wait,
+test:tests/automatic_sign_in.rs::automatic_planning_never_refreshes_on_refusal
 
 ### R-4G4QQ: A host with no supervisor is checked again
 

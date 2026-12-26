@@ -920,6 +920,67 @@ fn run_changes(
     }
 }
 
+/// A late connection check can add Adopt or Take over above Settings. Even though the menu has no captured target
+/// for that command, the changed frame must take no press and the menu must close. Reopening captures the new offer.
+#[gpui::test]
+fn a_new_adopt_or_take_over_offer_closes_the_open_menu(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&reference_hosts())]);
+    cx.simulate_resize(size(px(1600.), px(1400.)));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    for (state, item) in [
+        (
+            HostStateView::IdentityMismatch {
+                recorded: "old-id".into(),
+                reported: "new-id".into(),
+            },
+            "host-menu-adopt",
+        ),
+        (
+            crate::session_list::environment_tests::owned_elsewhere(None),
+            "host-menu-take-over",
+        ),
+    ] {
+        // A click beside the emptied panel could itself dismiss it. Check the close without a click too.
+        for press_at_once in [false, true] {
+            let mut listed = reference_hosts();
+            helm.push(hosts_changes(&listed));
+            test_support::settle(cx);
+            click(cx, "host-menu-toggle-2");
+            test_support::show_next_frame(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
+            assert!(
+                node(&frame(cx), item).is_none(),
+                "{item} was absent at open"
+            );
+            let press = center(cx, "host-menu-settings");
+
+            listed[1].state = state.clone();
+            let changes = decode_changes(hosts_changes(&listed)).unwrap();
+            cx.update(|window, cx| {
+                let store = session::current_store(cx).unwrap();
+                store.update(cx, |store, cx| store.apply(&changes, cx));
+                draw_emptied(window, cx);
+                if press_at_once {
+                    test_support::click_before_redraw(press, window, cx);
+                }
+            });
+            test_support::settle(cx);
+            assert!(
+                !any_open(cx),
+                "{item}: the menu closed without opening Settings"
+            );
+            assert!(helm.commands().is_empty(), "{item}: nothing was sent");
+            assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+            click(cx, "host-menu-toggle-2");
+            assert!(
+                node(&frame(cx), item).is_some(),
+                "{item} is offered on reopen"
+            );
+            keys(cx, "escape");
+        }
+    }
+}
+
 /// Why this matters: the menu redraws from the store while it is open, so a setup that ends as the user goes to press
 /// Settings takes Re-run away above it, and Uninstall comes to rest under the pointer. So the menu closes instead
 /// (R-2805S). A press on the frame that draws the change meets no command. The menu reopened at the end of the first
