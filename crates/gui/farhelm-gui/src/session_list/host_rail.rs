@@ -821,10 +821,12 @@ fn avatar(
     palette: &Palette,
 ) -> AnyElement {
     let id = host.id;
-    let help = identity(host, SharedString::from(format!("host-rail-help-{id}"))).text(format!(
-        ": {}",
-        status::state_words(host, reading, look.last_read)
-    ));
+    let help = status::state_words(
+        identity(host, SharedString::from(format!("host-rail-help-{id}"))),
+        host,
+        reading,
+        look.last_read,
+    );
     let mark = host_mark(host.icon, host.color, px(AVATAR_MARK), palette);
     let icon_box = status::icon_box(
         mark.into_any_element(),

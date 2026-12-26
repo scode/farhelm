@@ -79317,3 +79317,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   20 lines, tests included.
 - Execution: Fixed as decided. Change `zzuxlqooovmw`, bookmark `plan/session-pane-cards-offer-help/01-true-card-words`,
   [#6600](https://github.com/scode/farhelm/pull/6600/changes).
+
+## rail-tooltip-drops-build-string-isolation.md
+
+- Outcome: `fix code`
+- Assessment: You hover over a host that runs a newer Farhelm. If that host reports a version containing right-to-left
+  letters, the words around it, including the advice on what to update, can appear in the wrong order. Real Farhelm
+  versions never contain such letters, so it takes a modified host. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. host_rail/status.rs:91-94 appends `phase::hover(&host.state)` to a plain string;
+  phase.rs:207-239 builds a proper host sentence but returns only its flat accessible name; host_rail.rs avatar() adds
+  the result through `.text(...)`, as the app's own words. R-N9C6S: 'Host text is never concatenated with the app's
+  words in any other way than a host sentence.' Invisible and direction-control characters are still escaped, as
+  phase.rs's own docs say, so only ordinary right-to-left letters keep their effect. Not verified: The visual reordering
+  is inferred, and the helm passing the version through uncleaned was not re-read. Bucket: `other`. `other` is right:
+  display only, and only a tampered host could cause it, against its own tooltip.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Have the rail's status words build a host sentence instead of a string, so the version stays
+  isolated; extend the existing isolation test to a too-new host. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `lllzvuosrsqu`, bookmark
+  `plan/session-pane-cards-offer-help/02-rail-version-isolated`,
+  [#6601](https://github.com/scode/farhelm/pull/6601/changes).

@@ -198,34 +198,36 @@ pub(crate) fn tunnel_warning(host: &HostView) -> Option<&'static str> {
     }
 }
 
-/// The hover on a phase's words: for a host running a newer Farhelm, both builds (and both protocols for a skew) and
-/// the remedy, which is updating the helm; for any other host, the words themselves. Host builds are escaped, as the
-/// screen shows host text.
+/// `line` with the hover on a phase's words added: for a host running a newer Farhelm, both builds (and both protocols
+/// for a skew) and the remedy, which is updating the helm; for any other host, the words themselves.
+///
+/// It extends the caller's sentence instead of returning text because the reported build is host text (R-N9C6S,
+/// R-V21EK): flattened into a string it would lose its isolate, and a build with right-to-left letters would reorder the
+/// words around it. The rail adds it after the host's name, and the Hosts row shows it alone.
 ///
 /// The helm's own build for a connected host is this build's (`farhelm_proto::BUILD_VERSION`): the desktop app embeds
 /// the helm it shows, so the two are one build, as the old page was served by its own helm. A skewed host's versions
 /// come from the helm's refusal.
-pub(crate) fn hover(state: &HostStateView) -> SharedString {
+pub(crate) fn hover(line: HostSentence, state: &HostStateView) -> HostSentence {
     match state {
         HostStateView::Connected {
             newer_version: true,
             build_version,
             ..
-        } => HostSentence::new("host-too-new")
+        } => line
             .text("This host runs Farhelm ")
             .host(&pushed(build_version))
             .text(format!(
                 ", which is newer than your helm ({}). Update Farhelm on this machine.",
                 farhelm_proto::BUILD_VERSION,
-            ))
-            .accessible_name(),
+            )),
         HostStateView::VersionSkew {
             peer_protocol,
             peer_build,
             our_protocol,
             our_build,
             ..
-        } if peer_protocol > our_protocol => HostSentence::new("host-too-new")
+        } if peer_protocol > our_protocol => line
             .text("This host runs Farhelm ")
             .host(&pushed(peer_build))
             .text(format!(
@@ -234,9 +236,8 @@ pub(crate) fn hover(state: &HostStateView) -> SharedString {
             .host(&pushed(our_build))
             .text(format!(
                 ", protocol {our_protocol}). Update Farhelm on this machine."
-            ))
-            .accessible_name(),
-        _ => words(state).into(),
+            )),
+        _ => line.text(words(state)),
     }
 }
 

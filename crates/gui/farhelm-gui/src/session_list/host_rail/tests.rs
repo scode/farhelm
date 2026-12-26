@@ -445,23 +445,72 @@ fn a_hosts_names_are_shown_and_named_escaped(cx: &mut TestAppContext) {
     );
 }
 
-/// A right-to-left alias and its destination must each keep their direction inside the rail's status tooltip.
+/// Every value a host reported or the user named must keep its own direction inside the rail's status tooltip, or a
+/// right-to-left letter in one reorders the words around it (R-V21EK). Specified for an alias with its destination, and
+/// for the version of a too-new host, which the tooltip quotes after the state's words: connected, where the helm's own
+/// version is this build's and so the app's words, and refused for its newer protocol, where the helm sends its own
+/// version with the host's and each has an isolate of its own. The words stay in the order they are read in. The helm
+/// calls a connected host newer only when its version parses, and a version that parses has no such letters, so there
+/// the isolate is a second line of defense.
 #[gpui::test]
 fn a_rail_tooltip_keeps_its_host_values_in_separate_isolates(cx: &mut TestAppContext) {
     let alias = "שרת";
     let destination = "ops@example.invalid";
     let host = remote(3, destination).alias(alias);
-    let (_fake, cx) = open_main(cx, vec![listing(&[], &[]), hosts(&[host])]);
+    let (mut fake, cx) = open_main(cx, vec![listing(&[], &[]), hosts(&[host])]);
     assert_eq!(
         hover_help(cx, "host-rail-host-3").as_deref(),
         Some("שרת (ops@example.invalid): Connected")
     );
-    let lines = texts_within(&frame(cx), "host-rail-help-3");
-    for value in [alias, destination] {
+    assert_isolated(cx, "host-rail-help-3", &[alias, destination]);
+
+    let version = "9.0.0-גרסה";
+    let connected = HostStateView::Connected {
+        identity: Some("id-new".into()),
+        build_version: version.into(),
+        old_version: false,
+        newer_version: true,
+        refresh: RefreshView::Ok { sessions: 0 },
+    };
+    let refused = HostStateView::VersionSkew {
+        peer_protocol: 3,
+        peer_build: version.into(),
+        our_protocol: 2,
+        our_build: "0.16.0".into(),
+        remediation: "update the helm".into(),
+        other_manager: None,
+    };
+    let own = farhelm_proto::BUILD_VERSION;
+    let connected_words = format!(
+        "dev@build-box.invalid: Too new; This host runs Farhelm {version}, which is newer than your helm ({own}). Update Farhelm on \
+         this machine."
+    );
+    let refused_words = format!(
+        "dev@build-box.invalid: Too new; This host runs Farhelm {version} (protocol 3), which is newer than your helm (0.16.0, \
+         protocol 2). Update Farhelm on this machine."
+    );
+    for (state, words, values) in [
+        (connected, connected_words, vec![version]),
+        (refused, refused_words, vec![version, "0.16.0"]),
+    ] {
+        // Off the avatar first, so that the hover opens a tooltip with the new state's words.
+        cx.simulate_mouse_move(gpui::point(px(400.), px(300.)), None, Modifiers::none());
+        push_hosts(&mut fake, &[status_host(2, "ssh", state)], cx);
+        assert_eq!(hover_help(cx, "host-rail-host-2"), Some(words));
+        assert_isolated(cx, "host-rail-help-2", &values);
+    }
+}
+
+/// Assert that the sentence drawn under `id` paints each of `values` in a direction isolate of its own.
+fn assert_isolated(cx: &mut VisualTestContext, id: &str, values: &[&str]) {
+    let lines = texts_within(&frame(cx), id);
+    for value in values {
         assert!(
             lines
                 .iter()
-                .any(|line| crate::host_text::tests::paints_isolated(&line.text, value))
+                .any(|line| crate::host_text::tests::paints_isolated(&line.text, value)),
+            "{value} has no isolate of its own in {id}: {:?}",
+            lines.iter().map(|line| &line.text).collect::<Vec<_>>()
         );
     }
 }
@@ -2180,6 +2229,7 @@ fn state_words_keep_the_old_tooltips_order() {
     use crate::hosts::status::{HostStatus, Urgency};
     let host = status_host(2, "ssh", old_build());
     let words = status::state_words(
+        crate::host_text::HostSentence::new("words"),
         &host,
         &HostStatus {
             sign_in: None,
@@ -2190,8 +2240,8 @@ fn state_words_keep_the_old_tooltips_order() {
         true,
     );
     assert_eq!(
-        words,
-        "Old version; update available (showing last known status — host refresh failed); setup or update needs \
+        words.accessible_name(),
+        ": Old version; update available (showing last known status — host refresh failed); setup or update needs \
          attention; open Hosts for details"
     );
 }
@@ -2300,8 +2350,14 @@ fn failing_credentials_and_forwards_join_the_avatars_words_after_its_phase() {
         (false, false, "Connected"),
     ] {
         assert_eq!(
-            status::state_words(&troubled_sandbox(4, tunnels, credentials), &quiet, false),
-            words
+            status::state_words(
+                crate::host_text::HostSentence::new("words"),
+                &troubled_sandbox(4, tunnels, credentials),
+                &quiet,
+                false
+            )
+            .accessible_name(),
+            format!(": {words}")
         );
     }
 }

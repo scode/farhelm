@@ -1751,10 +1751,6 @@ consequences.
   handler (`host_rail/expansion.rs:113`) negates the live state at the press instead of using the drawn label, so it can
   save the opposite (`R-DT3YT`; `R-5NHH8` and `R-NX2GG` may accept it).
 
-- [`rail-tooltip-drops-build-string-isolation.md`](rail-tooltip-drops-build-string-isolation.md) — `state_words`
-  (`host_rail/status.rs:93`) flattens a too-new host's build string into app text, losing its text-direction isolation
-  in the avatar's tooltip (`R-N9C6S`).
-
 - [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — `state_words`
   (`host_rail/status.rs:69`) lets any open SSH question replace the host's phase, so a connected host with an update
   sign-in pending reads only 'Waiting for sign-in' (`R-CF9KE`).

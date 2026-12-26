@@ -1789,6 +1789,36 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
     }
 }
 
+/// A host refused for its newer protocol says why on hover, quoting the version it reported. That version is whatever the
+/// host sent, so it must keep an isolate of its own (R-V21EK), or right-to-left letters in it would reorder the words
+/// around it. Specified over the drawn row: the hover of a too-new host's phase holds the words in order and paints the
+/// host's version and the helm's each in an isolate of its own.
+#[gpui::test]
+fn a_too_new_hosts_row_keeps_the_reported_version_isolated(cx: &mut TestAppContext) {
+    let version = "9.0.0-גרסה";
+    let mut state = skew(3, 2);
+    if let HostStateView::VersionSkew { peer_build, .. } = &mut state {
+        *peer_build = version.into();
+    }
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&[host(2, "ssh", state)])]);
+    assert_eq!(
+        crate::session_list::host_rail::tests::hover_help(cx, "host-status-2"),
+        Some(format!(
+            "This host runs Farhelm {version} (protocol 3), which is newer than your helm (0.16.0, protocol 2). \
+             Update Farhelm on this machine."
+        ))
+    );
+    let lines = crate::session_list::tests::texts_within(&frame(cx), "host-status-help-2");
+    for value in [version, "0.16.0"] {
+        assert!(
+            lines
+                .iter()
+                .any(|line| crate::host_text::tests::paints_isolated(&line.text, value)),
+            "{value} has no isolate of its own"
+        );
+    }
+}
+
 // ---- Layout, with the real text system -----------------------------------------------------------------------------
 
 /// Why this matters: a host's name is unbounded user data, and the old row let the name give way first (its 4em floor

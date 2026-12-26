@@ -32,6 +32,7 @@ use gpui::{
 };
 
 use crate::assets::Icon;
+use crate::host_text::HostSentence;
 use crate::hosts::identity::phase;
 use crate::hosts::offers::runs_newer_version;
 use crate::hosts::status::{HostStatus, Urgency};
@@ -58,18 +59,29 @@ const RING_INSET: f32 = 1.;
 /// gave it `margin: -1px`, so it covers the button's 1-pixel edge and the marks sit where they did in the old rail.
 const ICON_BOX: f32 = 40.;
 
-/// What the avatar adds to its identity, in the old rail's order: the phase's words; then the work going on, or else
+/// `sentence`, the host's identity as [`super::identity`] starts it, with ": " and the avatar's state added, in the old
+/// rail's order: the phase's words; then the work going on, or else
 /// "update available" when the badge shows; "credentials not delivered" for any host whose Farhelm-managed
 /// credentials were not delivered, an ordinary SSH host's own or an environment's ([`HostView::credential_warning`]),
 /// and "tunnels failed" (with "retrying" during backoff) for a connected host's forwards ([`phase::tunnel_warning`]),
 /// both of which also turn its dot amber unless its phase is already red ([`phase::host_tone`], R-X5SGW); the too-new
 /// explanation for a host running a newer Farhelm; the last-read wording after a failed registry refresh
-/// (`last_read`); and the warning's explanation. The rail joins it to the host's identity as "<identity>: <words>".
-pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool) -> String {
-    let mut words = status
-        .sign_in
-        .map_or_else(|| phase::words(&host.state), |state| state.words())
-        .to_owned();
+/// (`last_read`); and the warning's explanation.
+///
+/// The words join the sentence itself, not a string beside it, because the too-new explanation quotes the version the
+/// host reported: it has to stay an isolated host value of its own (R-N9C6S, R-V21EK), like the name before it.
+pub(super) fn state_words(
+    sentence: HostSentence,
+    host: &HostView,
+    status: &HostStatus,
+    last_read: bool,
+) -> HostSentence {
+    let mut words = format!(
+        ": {}",
+        status
+            .sign_in
+            .map_or_else(|| phase::words(&host.state), |state| state.words())
+    );
     match (&status.live, status.update) {
         // One sentence: the verb is capitalized where it stands alone (the attention list's working rows), not here.
         (Some(live), _) => {
@@ -88,17 +100,17 @@ pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool)
         words.push_str("; ");
         words.push_str(warning);
     }
+    let mut sentence = sentence.text(words);
     if runs_newer_version(&host.state) {
-        words.push_str("; ");
-        words.push_str(&phase::hover(&host.state));
+        sentence = phase::hover(sentence.text("; "), &host.state);
     }
     if last_read {
-        words.push_str(" (showing last known status — host refresh failed)");
+        sentence = sentence.text(" (showing last known status — host refresh failed)");
     }
     if status.warned {
-        words.push_str("; setup or update needs attention; open Hosts for details");
+        sentence = sentence.text("; setup or update needs attention; open Hosts for details");
     }
-    words
+    sentence
 }
 
 /// Whether the host's mark is dimmed: it cannot serve sessions now. The old `rail_presentation`'s rule, which also
