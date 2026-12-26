@@ -531,11 +531,15 @@ screen. Capture and measure; require that offset and unchanged window size.
 S3: Repeat on empty background of the main pane's top row, away from buttons
 and tabs, moving about 100 left and 50 up. Capture and measure the same contract.
 S4: Double-click empty sidebar top-bar background with the documented native
-clickCount:2 option. Capture and measure a clearly larger zoomed frame.
-S5: In that zoomed window find empty band background again, double-click it,
-then capture and measure restoration of the frame from before S4.
+clickCount:2 option. Capture and measure. Expect a clearly larger frame.
+S5: Find empty sidebar band background again in the current window, double-click
+it, then capture and measure. Expect the frame from before S4.
 S6 and S7: Repeat zoom and restoration on empty main-pane top-row background,
 capturing and measuring each state.
+Even after an apparent miss finish all four double-click measurements, then
+complete the controls through the final close on the actual S7 frame. A miss
+can reverse later toggles. Never retry a gesture. Separate failures, permission
+prompts and uncertain input still stop the test.
 
 Press and move about 120 image pixels right while held on the agent tab, then
 on delete, releasing each. Query window_frame after EACH; require unchanged
@@ -566,9 +570,12 @@ and recheck its fresh AX state before measuring. If uncertain, report could-not-
 Capture its window image and call finder_frame before/after the same
 title-bar drag, away from controls.
 If Finder also does not move, report could-not-run:
-the input did not reach the guest. If a double-click does not zoom or restore,
-test the same double-click on an unselected folder in Finder icon view; require
-actual navigation. A Finder title-bar double-click is not an oracle because a
+the input did not reach the guest. Two or more missed double-clicks fail
+regardless of Finder. Only for one miss with three real toggles showing both
+enlargement and restoration, after the final measurement bind Finder. Using
+fresh AX state without extra screenshots, double-click an unselected folder
+icon in icon view. Report fail if it navigates, could-not-run if it doesn't.
+Describe what happened. A Finder title-bar double-click is not an oracle because a
 user setting can disable it. Unsupported/refused gestures mean could-not-run.
 A control moving the window, or not opening on its explicit click, is fail.
 Retain the measured frame history and actual native images; no file browsing.'''

@@ -21,8 +21,8 @@ import trial_commands as gate
 # These describe what the operator just did. Equal bounds tell us nothing
 # about which stationary control was exercised.
 FRAME_LABELS = dict(zip(skydive_commands.FRAMES, (
-    'Initial window', 'Sidebar dragged', 'Main dragged', 'Sidebar zoomed', 'Sidebar restored',
-    'Main zoomed', 'Main restored', 'Agent dragged', 'Delete dragged', 'Shell opened',
+    'Initial window', 'Sidebar dragged', 'Main dragged', 'Sidebar double-click 1', 'Sidebar double-click 2',
+    'Main double-click 1', 'Main double-click 2', 'Agent dragged', 'Delete dragged', 'Shell opened',
     'Agent selected', 'Shell selected', 'Agent reselected', 'Delete confirmation', 'Delete cancelled',
     'Shell closed', 'Gear dragged', 'Settings open', 'Settings closed',
 ), strict=True))
@@ -55,7 +55,10 @@ def drive(root, identity, first, exchange):
         position = len(state['steps'])
         token = f'{identity}:{position}:{command}' if command else ''
         try:
-            response = exchange(dict(task=identity, status=status, label=label(command) if command else '',
+            caption = label(command) if command else ''
+            if status == gate.CHECK_FINDER:
+                caption = gate.FINDER_ACTION
+            response = exchange(dict(task=identity, status=status, label=caption,
                                      token=token, starting=not status))
             if response is not None and (not token or response not in (token, 'terminal:' + token)):
                 raise RuntimeError('unexpected control input')
@@ -86,8 +89,11 @@ def drive(root, identity, first, exchange):
             status = gate.result(command, state)
             if status.startswith('STOP'):
                 print(status, flush=True)
-            command = None if status.startswith('STOP') else gate.next_command(root, state)
-            if not command and not status.startswith('STOP'):
+            if status.startswith('STOP') or status == gate.CHECK_FINDER:
+                command = None
+                continue
+            command = gate.next_command(root, state)
+            if not command:
                 status = 'Complete · ' + status
 
 

@@ -13,6 +13,7 @@ import skydive_commands
 import skydive_control as panel
 import trial_commands as gate
 from trial_guest import FORMAL_FILES, STAGED_FILES, INSTALLER, UPDATER
+from test_window_geometry import trace
 
 
 class Control(unittest.TestCase):
@@ -20,6 +21,7 @@ class Control(unittest.TestCase):
         """Use one disposable staged assignment per case. Never run an app or probe a user session."""
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = self.root / 'sequence.json'
+        self.real_probe = skydive_commands.probe
         self.probe = self.enterContext(patch.object(skydive_commands, 'probe'))
         self.stage()
 
@@ -69,6 +71,58 @@ class Control(unittest.TestCase):
         self.assertEqual(offers, [('install', ''), ('upgrade', 'INSTALLED AND LAUNCHED'),
                                   ('override', 'QUIT FOR OVERRIDE'), ('pending', 'OVERRIDE ACTIVE'),
                                   ('check', 'READY TO RESTART'), ('', 'Complete · RESTART VERIFIED')])
+
+    def test_final_measurement_offer(self):
+        """Only an isolated missed toggle ends helper work with a Finder instruction instead of Complete or STOP."""
+        desktop = dict(pid=101, start='earlier')
+        versions = dict(installed='1.2.3', bundle='1.2.3', cli=dict(stdout='farhelm 1.2.3'),
+                        running_versions=['1.2.3'], desktop_pids=[101])
+
+        def measure(ops, state, action, facts):
+            """Drive real frame probes after the simulated candidate launch."""
+            if action == 'launch':
+                state['trial_desktop'] = desktop
+            if action in skydive_commands.FRAMES:
+                ops.context['candidate'] = 'v1.2.3'
+                ops.version = lambda: versions
+                self.real_probe(ops, state, action, facts)
+
+        self.probe.side_effect = measure
+        for misses, drag_lost in (((), False), ((4,), False), ((5,), False), ((7,), False), ((4, 5), False),
+                                  ((), True), ((6,), True)):
+            with self.subTest(misses=misses, drag_lost=drag_lost):
+                self.stage()
+                frames = [row['observation']['frame'] for row in trace(misses)]
+                frames.extend([frames[-1]] * 9)
+                if drag_lost:
+                    frames[1] = frames[0]
+                offers = []
+
+                def accept(offer):
+                    """A disabled button must never send a further command."""
+                    offers.append(offer)
+                    if misses == (5,) and offer['token'].endswith(':frame19'):
+                        return 'terminal:' + offer['token']
+                    return offer['token'] or None
+
+                with (patch.object(gate, 'desktop', return_value=desktop), patch.object(skydive_commands, '_swift'),
+                      patch.object(skydive_commands, 'settle', side_effect=frames)):
+                    panel.drive(self.root, 'current', 'install', accept)
+                    if misses == (5,):
+                        # The fallback has no second line for the button caption.
+                        reply = gate.terminal(self.root, 'current', 'frame19')
+                        self.assertEqual(reply, 'Check Finder · Use icon view · Double-click an unselected folder icon')
+                        continue
+                self.assertEqual(offers[-2]['label'], 'F19 Settings closed')
+                self.assertEqual(offers[-1]['token'], '')
+                self.assertEqual(self.saved()['steps'][-1]['facts']['frames'], frames)
+                if drag_lost or len(misses) > 1:
+                    self.assertTrue(offers[-1]['status'].startswith('STOP'))
+                elif misses:
+                    self.assertEqual(offers[-1]['status'], 'Check Finder · Use icon view')
+                    self.assertEqual(offers[-1]['label'], 'Double-click an unselected folder icon')
+                else:
+                    self.assertEqual(offers[-1]['status'], 'Complete · OK 19')
 
     def test_duplicate_stationary_marker(self):
         """A stale click for F8 must not satisfy F9 even if it would measure identical geometry."""

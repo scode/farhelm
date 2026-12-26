@@ -340,7 +340,7 @@ class OperatorImport(unittest.TestCase):
 
         # A missed zoom or restore inverts the remaining toggles. The
         # window then stays zoomed across the stationary controls.
-        for missed in (4, 5):
+        for missed in (4, 5, 6, 7):
             toggles = json.loads(json.dumps(steps))
             frames = toggles[-1]['facts']['frames']
             ordinary, zoomed = frames[2:4]
@@ -351,11 +351,15 @@ class OperatorImport(unittest.TestCase):
                 step['facts']['frame'] = frames[number-1] = current
                 for sample in step['facts']['samples']:
                     sample['frame'] = current
-            toggles[-1]['ok'] = False
-            with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
-                _, failures, problem = skydive.reconcile(run, 'fresh', toggles)
-                self.assertFalse(failures)
-                self.assertIn('no effect', problem)
+            toggles[-1]['facts']['check_finder'] = True
+            for status, verdict in [('blocked', 'could-not-run'), ('fail', 'fail')]:
+                row = dict(status=status, detail='Finder stayed put' if status == 'blocked' else 'Finder navigated')
+                with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
+                    prefix, failures, problem = skydive.reconcile(run, 'fresh', toggles)
+                    self.assertIn('no effect', problem)
+                    result = skydive.assess(entry, 'window-drag', row, skydive_commands.FRAMES,
+                                            prefix, failures, problem, None)
+                    self.assertEqual(result[0], verdict)
             self.assertIn('frame19', skydive.reconcile(run, 'fresh', toggles)[1])
 
         # With no working double-click at all, Finder's silence is no
@@ -367,6 +371,7 @@ class OperatorImport(unittest.TestCase):
             for sample in step['facts']['samples']:
                 sample['frame'] = frames[2]
         stuck[-1]['ok'] = False
+        row = dict(status='blocked', detail='Finder stayed put')
         with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
             self.assertIn('did not enlarge', skydive.reconcile(run, 'fresh', stuck)[1]['frame19'])
 

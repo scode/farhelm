@@ -169,6 +169,12 @@ paths = ["scripts/install.sh","scripts/test-install-sh.sh","scripts/fixtures/ins
 open = ["SHARED/mac-bundle-layout.md","SHARED/updater-installer.md","SHARED/release-site.md","install-local","app-updates"]
 content = ["Contents/(MacOS|Versions)","running-version","Applications/Farhelm\\.app","farhelm-app-v","FARHELM_INSTALL_","exit 7[4-6]","SHA256SUMS","minisig","HANDOFF_FLOOR","UPGRADE_FLOOR"]
 
+[[trigger]]
+name = "mac-title-band-measurements"
+question = "Does the Mac release test still check title-band drags, zoom, restoration and control presses against the app's rules?"
+paths = ["releasing/mac-vm-test/window_geometry.py","releasing/mac-vm-test/test_window_geometry.py","releasing/mac-vm-test/checkpoint_contract.py","releasing/mac-vm-test/guest_tester.py","releasing/mac-vm-test/skydive_commands.py","releasing/mac-vm-test/skydive_assignment.py"]
+open = ["desktop-chrome-and-ui","crates/gui/farhelm-gui/src/desktop/CONTRACT.md"]
+
 [[allowance]]
 file = "CONTRACT/security.md"
 kind = "size"

@@ -23,7 +23,7 @@ from checkpoint_contract import (ANNOUNCEMENTS_TEST_PATH, EffectFailure, REMOTE_
                                  require_remote_host_start)
 from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER, require_versions, track_desktop
 import trial_commands
-from window_geometry import require_frame_changes, require_samples, settle
+from window_geometry import MissedToggle, require_frame_changes, require_samples, settle
 
 
 FRAMES = [f'frame{i}' for i in range(1, 20)]
@@ -469,7 +469,12 @@ def probe(ops, state, action, facts):
         frames.append(frame)
         if action == FRAMES[-1]:
             proof['frames'] = frames
-            require_frame_changes(frames)
+            try:
+                require_frame_changes(frames)
+            except MissedToggle:
+                # The measurement succeeded. Host replay still judges the
+                # frames against the operator's account of Finder delivery.
+                proof['check_finder'] = True
     elif pair.startswith('upgrade-'):
         history(ops, action, proof)
     else:
