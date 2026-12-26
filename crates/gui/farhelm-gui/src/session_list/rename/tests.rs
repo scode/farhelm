@@ -879,8 +879,8 @@ fn rename_names_the_local_host_as_the_rest_of_the_app_does(cx: &mut TestAppConte
 /// discarding the draft. The open session's terminal goes with the session, and focus must stay in the field rather
 /// than follow it out. Specified: after a typed letter, a complete listing without `a` moves the selection on to `b`
 /// and shows the unavailable line; the field keeps its text and focus, and typing still reaches it; Enter in the
-/// field, a click on Save, and Enter on the dialog itself (where that click leaves focus, as on any empty space) send
-/// nothing.
+/// field, a click on Save, and Enter wherever that click leaves focus send nothing. Assistive technology hears the
+/// unavailable line (R-R6TZG).
 #[gpui::test]
 fn a_complete_listing_without_the_session_disables_save_and_keeps_the_draft(
     cx: &mut TestAppContext,
@@ -907,9 +907,9 @@ fn a_complete_listing_without_the_session_disables_save_and_keeps_the_draft(
     );
     let opened = editor(cx);
     assert!(cx.update(|_, cx| opened.read(cx).unavailable));
-    assert!(
-        cx.debug_bounds("rename-unavailable").is_some(),
-        "it says why"
+    assert_eq!(
+        label_of(cx, "rename-unavailable").as_deref(),
+        Some("This session is no longer available. You can copy your text or cancel.")
     );
     assert!(
         cx.debug_bounds("rename-session-context").is_none(),

@@ -175,7 +175,7 @@ sessions-lifecycle, and the main pane in session-view.
 - R-VF6NP: A session belongs to at most one group.
 - R-59JH0: Groups can hold sessions from several hosts; membership belongs to the session on its host entry.
 - R-YF39B: Row and marked-rows menus share a Move to group submenu; New group… names and creates one group of the
-  targeted sessions, placed last.
+  targeted sessions, placed last, leaving out those the session list proves gone and saying so.
 - R-EQEC0: Group create and rename dialogs reuse session rename's header field and footer, with their own labels and no
   session context line.
 - R-GFF08: The helm trims group names and refuses an empty name or one another group has (ignoring case); the dialog
@@ -902,10 +902,19 @@ enforced_by: review
 ### R-YF39B: Move to group and New group…
 
 **New group…** opens a naming dialog and creates one group containing the targeted sessions (the row's session, or the
-marked sessions). New groups go at the end of the group order.
+marked sessions). New groups go at the end of the group order. If a complete, unfiltered session list shows, when the
+dialog opens or while it is open, that some of them are gone, the dialog says how many and Create leaves them out, also
+when a later list is filtered, cut or unreadable; if none is left, Create is unavailable. Only a complete, unfiltered
+list counts here, also for the open session: the exception that R-269TH makes for it belongs to the selection, not to
+this dialog. If a session is gone without that proof, the helm creates nothing and the dialog shows its refusal.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::marked_new_group_sends_one_request_and_clears_marks_at_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_leaves_out_a_session_that_went_while_it_was_open,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_is_unavailable_once_all_its_sessions_went,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_filtered_or_cut_list_leaves_no_session_out_of_a_new_group,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_session_proven_gone_stays_out_of_a_new_group,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_leaves_out_a_session_that_went_before_it_opened,
 review
 
 ### R-EQEC0: Group naming dialogs

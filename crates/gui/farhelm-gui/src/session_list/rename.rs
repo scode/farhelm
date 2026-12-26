@@ -25,7 +25,8 @@
 //!   flight the field is read-only, Cancel and Close are disabled, Escape does nothing (the layer manager asks the
 //!   editor's dismissal hook), and Save draws busy and ignores presses (the old app's busy rules; R-SA17S: "Close uses
 //!   the same cancellation and busy-state rules as Cancel"). Save is busy rather than disabled because a disabled
-//!   button gives up focus, and the old app kept a clicked Save focused.
+//!   button gives up focus, and the old app kept a clicked Save focused. A Save that is turned off because the subject
+//!   is gone is drawn and behaves the same way.
 //! - **Focus.** It starts in the title field, and Tab follows R-SA17S's order, with Close first even though it is
 //!   visually to the field's right. The body holds only text, so while it shows it is a stop of its own that the arrow
 //!   and page keys scroll (R-A06TZ): an escaped title or a refusal can be far longer than the window. Closing it,
@@ -35,8 +36,12 @@
 //!   focus before it). Opened with the shortcut, it goes to the open session's terminal, whatever held focus when the
 //!   shortcut was pressed (R-JV4T2: "closing that dialog returns focus to the terminal"; [`ReturnTo::Home`]).
 //! - **The session going away.** The editor has no layer subject, so nothing but the user closes it. When a complete
-//!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and disables Save, keeping the
+//!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and turns Save off, keeping the
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
+//! - **New group's sessions going away.** The helm refuses a whole new group over one missing session, so the editor
+//!   leaves out those that a complete listing proves gone, when it opens and while it is open, and says how many
+//!   (R-YF39B). They stay left out whatever a later listing shows. With none left it turns Create off, as for a
+//!   session.
 //! - **One request per session.** The shortcut and naming mode honor the same holds as the row menu
 //!   ([`menu::refused`]), including an inline confirmation and a change to the session's environment. The store
 //!   refuses a Save if other work started on the session while the editor was open, and the editor says so where it
@@ -209,13 +214,22 @@ pub(super) fn group(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    let subject = id.map_or_else(|| Subject::NewGroup { sessions, marked }, Subject::Group);
+    let mut subject = id.map_or_else(
+        || Subject::NewGroup {
+            asked: sessions.len(),
+            sessions,
+            marked,
+        },
+        Subject::Group,
+    );
     let operations = session::current_operations(cx)?;
     if operations.read(cx).in_flight(&subject.key()).is_some() {
         return None;
     }
     let store = session::current_store(cx)?;
-    let title = subject.title(store.read(cx).collections())?;
+    let collections = store.read(cx).collections();
+    subject.leave_out_gone(collections);
+    let title = subject.title(collections)?;
     open_editor(subject, &title, returns_to, mark, window, cx)
 }
 
@@ -273,7 +287,7 @@ fn open_editor(
             view: editor.clone().into(),
             container: cx.focus_handle(),
             start,
-            // None on purpose: the editor never closes when its session goes, it disables Save (module docs).
+            // None on purpose: the editor never closes when its session goes, it turns Save off (module docs).
             subject: None,
             main_action: Some(main_action),
             // R-K8WN2: Rename does not have the keep-focus-on-empty-click rule yet.
@@ -322,7 +336,10 @@ enum Subject {
     },
     Group(i64),
     NewGroup {
+        /// The sessions Create will put in the group: those the dialog was opened for, without the ones proven gone.
         sessions: Vec<String>,
+        /// How many sessions the dialog was opened for.
+        asked: usize,
         marked: Option<WeakEntity<SessionList>>,
     },
 }
@@ -351,8 +368,36 @@ impl Subject {
         }
     }
 
+    /// Drop the sessions of a new group that `collections` prove gone, for good: a later listing that is filtered, cut
+    /// or failed cannot tell that they are missing, and must not bring them back into the request (R-YF39B). The other
+    /// subjects have nothing to leave out.
+    fn leave_out_gone(&mut self, collections: &Collections) {
+        if let Self::NewGroup { sessions, .. } = self {
+            sessions.retain(|key| !session::listing_proves_gone(collections, key));
+        }
+    }
+
+    /// What the dialog says about the sessions a new group leaves out while some remain. With none left it is
+    /// [`Self::unavailable`] that speaks.
+    fn left_out(&self) -> Option<String> {
+        let Self::NewGroup {
+            sessions, asked, ..
+        } = self
+        else {
+            return None;
+        };
+        let gone = asked - sessions.len();
+        (gone > 0 && !sessions.is_empty()).then(|| {
+            let are = if gone == 1 { "is" } else { "are" };
+            format!(
+                "{gone} of the {asked} sessions {are} no longer available and will be left out."
+            )
+        })
+    }
+
     /// The group roster is complete even under a filter. A failed read
-    /// does not prove disappearance. New group creation validates its targets.
+    /// does not prove disappearance. New group is unavailable once every
+    /// session it was opened for is proven gone (R-YF39B).
     fn unavailable(&self, collections: &Collections, has_title: bool) -> bool {
         match self {
             Self::Session { key, .. } => session::listing_proves_gone(collections, key),
@@ -362,7 +407,7 @@ impl Subject {
                         .meta(Collection::Sessions)
                         .is_some_and(|meta| meta.availability == Availability::Available)
             }
-            Self::NewGroup { .. } => false,
+            Self::NewGroup { sessions, .. } => sessions.is_empty(),
         }
     }
 
@@ -397,7 +442,7 @@ pub(crate) struct RenameEditor {
     /// The title field (one row that keeps pasted line feeds) over its draft: the raw title until the user edits it,
     /// their text after.
     title: DraftInput,
-    /// Whether a complete listing has proved the session gone, which disables Save.
+    /// Whether the subject is gone ([`Subject::unavailable`]), which turns Save off.
     unavailable: bool,
     /// Whether the last Save was not even sent because other work held the subject, which the editor says until the next
     /// Save (R-08Z5Q). Kept here and not in the shared draft, whose other editors have their own ways to say it.
@@ -434,22 +479,27 @@ impl RenameEditor {
         let pushes = cx.observe_in(store, window, |editor, store, window, cx| {
             editor.pushed(&store, window, cx)
         });
+        // Only a new group can start with nothing left to act on. A session that naming mode opens for may be missing
+        // from the store because its row has not arrived yet.
+        let unavailable =
+            matches!(&subject, Subject::NewGroup { sessions, .. } if sessions.is_empty());
         RenameEditor {
             subject,
             current: HostText::from_host(title),
             title: title_field,
-            unavailable: false,
+            unavailable,
             busy: false,
             layer: None,
             _pushes: pushes,
         }
     }
 
-    /// The store changed: follow the session's title where the draft allows, and recompute whether the listing proves
-    /// the session gone. A listing that proves nothing leaves the last known title available for naming mode, which
-    /// also keeps the whole name selected if it was.
+    /// The store changed: follow the session's title where the draft allows, leave out a new group's sessions that the
+    /// listing proves gone, and recompute whether the subject is gone. A listing that proves nothing leaves the last
+    /// known title available for naming mode, which also keeps the whole name selected if it was.
     fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
         let collections = store.read(cx).collections();
+        self.subject.leave_out_gone(collections);
         let title = self.subject.title(collections);
         self.unavailable = self.subject.unavailable(collections, title.is_some());
         if let Some(title) = title {
@@ -567,11 +617,15 @@ impl Render for RenameEditor {
                 "The group's new name. Enter saves it.",
                 "This group is no longer available. You can copy the draft or cancel.",
             ),
-            Subject::NewGroup { .. } => (
+            Subject::NewGroup { asked, .. } => (
                 "New group",
                 "Group name",
                 "Enter saves the name and creates the group.",
-                "",
+                if asked == 1 {
+                    "This session is no longer available. You can copy the name or cancel."
+                } else {
+                    "These sessions are no longer available. You can copy the name or cancel."
+                },
             ),
         };
         // The buttons' words follow what is being named: a group has a name, not a title, and a new group is created,
@@ -654,18 +708,29 @@ impl Render for RenameEditor {
                         .host(&self.current),
                 )
         });
-        let has_body = current.is_some() || self.unavailable || refusal.is_some();
+        let left_out = self.subject.left_out();
+        let has_body =
+            current.is_some() || self.unavailable || left_out.is_some() || refusal.is_some();
         let body = div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .children(current)
+            // Both warnings are sentences and not bare text, which assistive technology would never hear (R-R6TZG): the
+            // user could make a smaller group than they asked for without knowing.
             .children(self.unavailable.then(|| {
                 div()
                     .debug_selector(|| "rename-unavailable".into())
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.warn))
-                    .child(unavailable)
+                    .child(HostSentence::new("rename-unavailable").text(unavailable))
+            }))
+            .children(left_out.map(|left_out| {
+                div()
+                    .debug_selector(|| "rename-left-out".into())
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.warn))
+                    .child(HostSentence::new("rename-left-out").text(left_out))
             }))
             .children(refusal.map(|refusal| {
                 // The helm's words may quote the refused title, so they are host text: escaped, as one labelled node.
@@ -697,9 +762,10 @@ impl Render for RenameEditor {
         .content(return_key_content(save_label, key_ink, palette))
         .tier(Tier::Primary)
         // Busy, not disabled, while a save is in flight: a disabled button drops out of focus, and the old app kept a
-        // clicked Save focused (`aria-disabled` only) so focus stayed on the action the user chose.
-        .busy(busy)
-        .disabled(self.unavailable)
+        // clicked Save focused (`aria-disabled` only) so focus stayed on the action the user chose. The same goes for a
+        // subject that is gone (R-WNTDZ): focus would pass to Cancel, and an Enter meant for this button would throw
+        // the typed name away. [`RenameEditor::save`] refuses in both cases.
+        .busy(busy || self.unavailable)
         .on_click(on_editor(weak.clone(), RenameEditor::save));
         let frame = DialogFrame::new("rename", heading, body, vec![cancel, save])
             .width(px(440.))
