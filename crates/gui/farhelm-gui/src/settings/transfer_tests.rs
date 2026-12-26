@@ -758,23 +758,26 @@ fn the_import_question_warns_when_ssh_tunnels_will_be_cleared(cx: &mut TestAppCo
 
 /// R-D49ES: an import can turn on folder trust, let agents on the imported hosts act without asking, and add commands
 /// that run in every new checkout. Someone importing a file they didn't write agrees to code running on their hosts, so
-/// the question has to say it, and saying it below the fold of a small window helps only if the keyboard can get there.
-/// Specified, for a file from this version and for one from another, in the smallest window, with sandboxes to delete
-/// first so that the question is long: a screen reader gets the replacement banner with the whole sentence; Tab reaches
-/// the question's text, and from there the keys bring the banner wholly into view.
-/// Where the banner starts depends on how the text wraps, so this runs on the real text system (R-VE9DD).
+/// the replacement warning (and any version-mismatch warning) must sit at the top of the question, wholly visible
+/// without scrolling at the smallest window size while the confirming button is clickable—and even after a refusal
+/// notice appears—while keyboard scrolling still brings lower details into view.
+///
+/// Specified, on the real text system (R-VE9DD) at `MIN_WINDOW_SIZE`:
+/// - For both a same-version file and a mismatched-version file with no blockers (Confirm enabled), the replacement
+///   banner (and the version-mismatch banner when versions differ) is wholly visible on open without scrolling, with
+///   the exact sentence announced once to a screen reader, and stays wholly visible after a refusal notice appears.
+/// - With four sandbox blockers making the body scroll, the replacement banner still starts wholly visible on open,
+///   and Tab to the scroll region plus Down brings the lower `keeps` note wholly into view.
 #[test]
 fn the_import_question_names_trust_permissions_and_commands() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         for (exported, current) in [("1.2.3", "1.2.3"), ("1.1.0", "1.2.3")] {
+            let mismatch = exported != current;
             let (mut fake, cx) = open_transfer(cx);
-            let mut inspected = inspection(exported, current);
-            inspected.blockers = ["one", "two", "three", "four"]
-                .map(|name| ConfigImportBlocker::EnvironmentHost { name: name.into() })
-                .into();
-            import_and_inspect(&mut fake, cx, inspected);
+            import_and_inspect(&mut fake, cx, inspection(exported, current));
             cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
             settle(cx);
+
             let banner = label_of(cx, "settings-import-replaces").expect("the replacement banner");
             assert_eq!(
                 labels(cx).iter().filter(|words| **words == banner).count(),
@@ -782,28 +785,67 @@ fn the_import_question_names_trust_permissions_and_commands() {
                 "{exported}: a screen reader gets the banner once"
             );
             assert!(
-            banner.contains(
-                "It also replaces folder trust, what agents on imported SSH hosts may do without asking, and the \
-                 commands run in new checkouts."
-            ),
-            "{exported}: {banner}"
-        );
-            assert!(
-                !shows_whole(cx, "settings-import-replaces", "prompt-body"),
-                "{exported}: the premise: the banner starts partly below the question's text area"
+                banner.contains(
+                    "It also replaces folder trust, what agents on imported SSH hosts may do without asking, and the \
+                     commands run in new checkouts."
+                ),
+                "{exported}: {banner}"
             );
-            reach(cx, "prompt-body-stop");
-            for _ in 0..40 {
-                if shows_whole(cx, "settings-import-replaces", "prompt-body") {
-                    break;
-                }
-                keys(cx, "down");
-            }
             assert!(
                 shows_whole(cx, "settings-import-replaces", "prompt-body"),
-                "{exported}: the keys bring the whole banner into view"
+                "{exported}: replacement warning must be wholly visible without scrolling at MIN_WINDOW_SIZE"
+            );
+            if mismatch {
+                assert!(
+                    shows_whole(cx, "settings-import-mismatch", "prompt-body"),
+                    "{exported}: version-mismatch warning must be wholly visible without scrolling at MIN_WINDOW_SIZE"
+                );
+            }
+
+            // Confirming and receiving a refusal keeps the replacement warning wholly visible without scrolling.
+            click(cx, "prompt-confirm");
+            settle(cx);
+            let (_, _, answer) = one_import(&mut fake);
+            answer.answer(Err(TransferError::Refused {
+                status: 409,
+                message: "the file changed after it was inspected".to_owned(),
+            }));
+            settle(cx);
+            assert!(
+                shows_whole(cx, "settings-import-replaces", "prompt-body"),
+                "{exported}: replacement warning stays wholly visible after a refusal at MIN_WINDOW_SIZE"
             );
         }
+
+        // With four blockers making the question long, the warning still leads above the fold and the keyboard still
+        // scrolls down to the lower details.
+        let (mut fake, cx) = open_transfer(cx);
+        let mut inspected = inspection("1.1.0", "1.2.3");
+        inspected.blockers = ["one", "two", "three", "four"]
+            .map(|name| ConfigImportBlocker::EnvironmentHost { name: name.into() })
+            .into();
+        import_and_inspect(&mut fake, cx, inspected);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert!(
+            shows_whole(cx, "settings-import-replaces", "prompt-body"),
+            "blocked mismatch: replacement warning still starts wholly visible"
+        );
+        assert!(
+            !shows_whole(cx, "settings-import-keeps", "prompt-body"),
+            "premise: lower details start below the fold with four blockers"
+        );
+        reach(cx, "prompt-body-stop");
+        for _ in 0..40 {
+            if shows_whole(cx, "settings-import-keeps", "prompt-body") {
+                break;
+            }
+            keys(cx, "down");
+        }
+        assert!(
+            shows_whole(cx, "settings-import-keeps", "prompt-body"),
+            "the keys bring the lower details into view"
+        );
     });
 }
 
@@ -982,6 +1024,11 @@ fn the_import_question_names_unsaved_drafts_it_discards(cx: &mut TestAppContext)
     import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
     let line = label_of(cx, "settings-import-unsaved-line").expect("the unsaved drafts line");
     assert!(line.contains("Add custom agent"), "{line}");
+    assert_eq!(
+        labels(cx).iter().filter(|words| **words == line).count(),
+        1,
+        "a screen reader gets the unsaved-changes line once"
+    );
 }
 
 /// R-51X61: a question must not open over what the user went on to do while the helm was checking the file; it would

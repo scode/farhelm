@@ -632,10 +632,10 @@ linux/settings-grok--dark.png 760ad1d9d18673d5ef00d0487c3362fc0ecb9762
 linux/settings-grok--light.png 3926a857f5ca5ac1bbdae98ed8b39da3e231a7a6
 linux/settings-hosts--dark.png 2f3884658cca18e5170253d28a972134ae52aa61
 linux/settings-hosts--light.png 6c1a0c6c59911f423bbf0d911068aacebf39ee25
-linux/settings-import-clears-tunnels--dark.png 6bb4a05554bc6a8e805b2d6a416b98bed3899bef
-linux/settings-import-clears-tunnels--light.png c5ab17b2901ae8e4b8aaae031605fe89df759d6f
-linux/settings-import-question--dark.png 45e54b0bbcafb6cf367301ec7c5c74c2fa6adfb6
-linux/settings-import-question--light.png a19e971a1adf1ad934df27cb1f249bed1ce95ba4
+linux/settings-import-clears-tunnels--dark.png 36663108c900d7a7bd78c26612d43f708fcf0ad3
+linux/settings-import-clears-tunnels--light.png c9ef7b3edefba285550fd3d69d08924936b52aa6
+linux/settings-import-question--dark.png 0a1cc3e798fbf22db27a556debaf4b7199677267
+linux/settings-import-question--light.png aad7195c2a983cfd963e734b82afc23108aa2542
 linux/settings-muse--dark.png 1255b1a2c7657e94be04e2f003a75575a8bc62b1
 linux/settings-muse--light.png 0bf9d0944b1c6b28d1e0ed3e95a80166bacf9b7c
 linux/settings-notifications--dark.png 9c480843efad128d2e6e3a5f6d5ba1ce462274f7

@@ -1204,28 +1204,22 @@ impl Render for ImportSummary {
                     )
                 }))
         });
+        // Lead with the destructive replacement warning (plus any version-mismatch and unsaved-changes warnings) ahead
+        // of bundle counts and blockers so the consequence of confirming stays wholly visible on open without scrolling
+        // even at `MIN_WINDOW_SIZE` (R-D49ES).
         div()
             .flex()
             .flex_col()
             .gap(px(BODY_GAP))
             .text_size(metrics::TEXT_MD)
             .text_color(theme::color(palette.fg_0))
-            .child(versions)
-            .children(mismatch_banner)
-            .child(text_line("settings-import-holds", holds))
-            .child(text_line("settings-import-credentials", credentials))
-            .child(text_line("settings-import-tunnels", tunnels))
-            .children(blockers)
             .child(banner(
                 "settings-import-replaces",
                 "",
                 HostSentence::new("settings-import-replaces-text").text(REPLACES_ALL),
                 cx,
             ))
-            .child(
-                text_line("settings-import-keeps", KEEPS.to_owned())
-                    .text_color(theme::color(palette.fg_1)),
-            )
+            .children(mismatch_banner)
             .children(self.unsaved.clone().map(|sentence| {
                 div()
                     .id("settings-import-unsaved-line")
@@ -1234,6 +1228,15 @@ impl Render for ImportSummary {
                     .text_color(theme::color(palette.warn_bright))
                     .child(sentence.named_by_parent())
             }))
+            .child(versions)
+            .child(text_line("settings-import-holds", holds))
+            .child(text_line("settings-import-credentials", credentials))
+            .child(text_line("settings-import-tunnels", tunnels))
+            .children(blockers)
+            .child(
+                text_line("settings-import-keeps", KEEPS.to_owned())
+                    .text_color(theme::color(palette.fg_1)),
+            )
     }
 }
 
@@ -1245,6 +1248,7 @@ fn text_line(id: &'static str, text: String) -> Stateful<Div> {
     let text = SharedString::from(text);
     div()
         .id(id)
+        .debug_selector(|| id.to_owned())
         .role(Role::Label)
         .aria_label(text.clone())
         .child(text)
