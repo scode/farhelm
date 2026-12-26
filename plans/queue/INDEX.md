@@ -21,7 +21,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
-- [complete] `confirm-old-template.md` — Confirm irreversible template deletion.
+- [landing 63a946] `confirm-old-template.md` — Confirm irreversible template deletion.
 - [complete] `confirm-tensorlake-key.md` — Confirm clearing a saved Tensorlake key.
 - [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
 - [complete] `import-losses.md` — Explain what importing settings replaces.
