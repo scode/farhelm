@@ -32,10 +32,9 @@
 //! anywhere first clears the record, and a press the band acts on records its row again, so any other press in between
 //! breaks the pair. The same listeners start an armed drag once the pointer has moved past a small threshold.
 //!
-//! The band is macOS only; on Linux the rows are drawn without it (R-ZF97Y: "The Linux window layout keeps its existing
-//! appearance and gains no title-band drag or zoom behavior"). The same press rule also serves the title bar the Linux
-//! window draws for itself where the compositor draws none ([`title_bar_row`]; `linux_title_bar`), which is not part of
-//! the app's layout but a stand-in for the compositor's own bar.
+//! The band is macOS only; on Linux the rows are drawn without it (R-ZF97Y). The same press rule also serves the title
+//! bar the Linux window draws for itself where the compositor draws none ([`title_bar_row`]; `linux_title_bar`,
+//! R-8DCBW), which is not part of the app's layout but a stand-in for the compositor's own bar.
 
 use gpui::{
     App, Global, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,

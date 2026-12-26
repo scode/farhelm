@@ -5,10 +5,9 @@
 //! compositor the window draws a minimal bar of its own: the window's title, then fixed Minimize, Maximize (or Restore)
 //! and Close buttons, with a drag on its background and a double-click that maximizes or restores, through the macOS
 //! band's own press rule (`title_band::title_bar_row`). Where the compositor draws its title bar (KDE's KWin), this
-//! draws nothing. The migration's coordinator settled on 2026-11-13 that the Linux app draws this bar; it is recorded
-//! as a deviation from R-ZF97Y's "the Linux window layout keeps its existing appearance", which assumed a
-//! compositor's bar. The GPUI prototype's extras (following the desktop's button layout, a right-click window menu) are
-//! left out.
+//! draws nothing. The bar's rule is R-8DCBW; R-ZF97Y covers the app's own rows below it. The migration's coordinator
+//! settled on 2026-11-13 that the Linux app draws this bar. The GPUI prototype's extras (following the desktop's button
+//! layout, a right-click window menu) are left out.
 //!
 //! GPUI asks every Linux window for the compositor's decorations (`dress_window` makes that explicit) and falls back to
 //! drawing them itself when the compositor declines, which it reports through `Window::window_decorations`. That answer
