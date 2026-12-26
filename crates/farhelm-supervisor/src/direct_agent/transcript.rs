@@ -93,16 +93,21 @@ pub(crate) const MAX_KEPT_LABEL: usize = 1024;
 
 /// `text` cut to at most `max` bytes at a character boundary, with a marker
 /// when anything was cut.
+///
+/// The number in the marker is how many bytes of `text` this cut left out,
+/// not how long `text` was, so the user can tell a little missing from
+/// almost everything. It knows nothing of an earlier cut: a text cut twice
+/// names only what the second cut took, so a caller that can cuts once.
 pub(crate) fn clamp_text(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
-    let marker = format!(" … [{} bytes cut]", text.len());
-    let mut end = max.saturating_sub(marker.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{marker}", &text[..end])
+    let marker = |cut: usize| format!(" … [{cut} bytes cut]");
+    // How many digits the number has depends on where the cut falls, which
+    // depends on the room the marker leaves. The whole length has at least as
+    // many digits as any part of it, so room for that is always enough.
+    let end = text.floor_char_boundary(max.saturating_sub(marker(text.len()).len()));
+    format!("{}{}", &text[..end], marker(text.len() - end))
 }
 
 /// A short label fitted to [`MAX_KEPT_LABEL`].
@@ -1380,6 +1385,44 @@ mod tests {
         CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentPhase, ModeInfo,
         NoticeKind, PlanStatus, QueuedPrompt, SessionMeta,
     };
+
+    /// Why: the marker is all the user gets about what a cut left out. It
+    /// used to give the length of the whole text, so a page of output that
+    /// lost two lines read as if everything was missing.
+    ///
+    /// Specified: a cut text fits its limit and is a beginning of the text
+    /// followed by the marker, and the length of that beginning plus the
+    /// number in the marker is the text's length. That holds one byte over
+    /// the limit, where 1003 of 1025 bytes stay and 22 are cut, for a text a
+    /// thousand times as long, for the lengths at which the number of bytes
+    /// cut has fewer digits than the text's length, and for characters of
+    /// several bytes that the limit falls inside. A text at the limit is
+    /// kept whole, without a marker.
+    #[test]
+    fn a_cut_text_says_how_many_bytes_it_left_out() {
+        assert_eq!(clamp_text(&"x".repeat(1024), 1024), "x".repeat(1024));
+        assert_eq!(
+            clamp_text(&"x".repeat(1025), 1024),
+            format!("{} … [22 bytes cut]", "x".repeat(1003))
+        );
+        let texts = ["x".repeat(1024 * 1024), "é".repeat(700), "a🦀".repeat(400)]
+            .into_iter()
+            .chain((1025..1200).map(|length| "x".repeat(length)))
+            .chain((9_990..10_010).map(|length| "x".repeat(length)));
+        for text in texts {
+            for max in [1021, 1022, 1023, 1024] {
+                let clamped = clamp_text(&text, max);
+                assert!(clamped.len() <= max, "{} bytes", clamped.len());
+                let (kept, marker) = clamped.rsplit_once(" … [").expect("a marker");
+                assert!(text.starts_with(kept), "{kept:.80}");
+                let cut: usize = marker
+                    .strip_suffix(" bytes cut]")
+                    .and_then(|cut| cut.parse().ok())
+                    .expect("a number of bytes");
+                assert_eq!(kept.len() + cut, text.len(), "cut to {max}");
+            }
+        }
+    }
 
     /// Session metadata far past the event bound: 64 configuration options
     /// of 64 choices with long names, 64 modes and 64 commands, the most

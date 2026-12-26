@@ -26,9 +26,8 @@ cut is confirmed from source. The unverified premise is how much output Antigrav
 itself.
 
 Possible cover: R-PS4ZX says a single event is cut to fit its bound and R-F20D9 says the control shows "the whole
-retained body". Neither says which end is kept or accepts losing the end. `bytes-cut-marker-reports-whole-size.md`
-covers the wrong number in the marker and nothing else here. `failed-command-preview-shows-start` from the same review
-is about the first look at output that was kept.
+retained body". Neither says which end is kept or accepts losing the end. `failed-command-preview-shows-start` from the
+same review is about the first look at output that was kept.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.

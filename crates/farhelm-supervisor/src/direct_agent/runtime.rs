@@ -1215,8 +1215,8 @@ impl Core {
     ///
     /// It is shortened here to what the error excerpt can quote with the
     /// mark ([`CUT_STDERR_LINE`]). The excerpt would otherwise cut it a
-    /// second time, and name the length of this beginning as if it were the
-    /// line's.
+    /// second time, and count only what that cut took from this beginning,
+    /// as if nothing else of the line were missing.
     ///
     /// A line that begins blank is skipped like a blank one: there is nothing
     /// of it to show, and the mark alone would push a real reason out.
@@ -1242,7 +1242,6 @@ impl Core {
         if text.trim().is_empty() {
             return;
         }
-        let text = clamp_text(text, MAX_STDERR_LINE);
         // Before the agent answers its handshake, stderr is what the launch
         // prints (a managed checkout's progress, a login shell's banner),
         // and the user sees it; after, it is the agent's own logging, kept
@@ -1256,20 +1255,23 @@ impl Core {
         if starting {
             self.stderr_notices = self.stderr_notices.saturating_add(1);
             if self.stderr_notices <= STARTUP_STDERR_NOTICES {
-                self.notice(NoticeKind::CheckoutPrep, text.clone());
+                self.notice(NoticeKind::CheckoutPrep, clamp_text(text, MAX_STDERR_LINE));
             }
         }
         if self.stderr_tail.len() >= MAX_STDERR_TAIL {
             self.stderr_tail.pop_front();
         }
         // A line the excerpt can't quote whole is cut here, once, to a length
-        // that leaves room for short lines after it.
+        // that leaves room for short lines after it. It is cut from the line
+        // and not from the notice's text, so that the marker counts all that
+        // is missing: bytes that aren't UTF-8 grow when they are decoded, and
+        // can take a line past the notice's bound too.
         let kept = if text.len() > EXCERPT_BYTES {
             CUT_STDERR_LINE
         } else {
             EXCERPT_BYTES
         };
-        self.stderr_tail.push_back(clamp_text(&text, kept));
+        self.stderr_tail.push_back(clamp_text(text, kept));
     }
 
     /// Output from `_from` to `to` is gone. Only where it ends matters: the
