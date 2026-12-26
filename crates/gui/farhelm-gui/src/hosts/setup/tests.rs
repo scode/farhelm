@@ -221,7 +221,8 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
 /// host has been checked (R-DJG9G). Specified: a `provisionable` reply closes Add host and opens "Set up host ·
 /// dev@newbox" with its summary, the plan's lead, step names, short paths and explanation, Copy plan and the footer
 /// note; the answers read Cancel, "Set up, don't ask again" and Set up in that order; focus is on Cancel; nothing more
-/// was sent. A preference change during the probe cannot give the earlier Add permission to install.
+/// was sent. A screen reader can read every part of the plan (R-R6TZG), a path in full and a hidden character spelled
+/// out (R-07RYQ). A preference change during the probe cannot give the earlier Add permission to install.
 #[gpui::test]
 fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppContext) {
     let (mut helm, cx, _add) = open_rail_with(cx, vec![preferences(false)]);
@@ -230,7 +231,9 @@ fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppCont
     click(cx, "add-host-submit");
     let (probe, _) = one_probe(&mut helm);
     change_skip_after_probe(&mut helm, cx, true);
-    helm.reply(probe, 200, Some(plan_reply()));
+    let mut reply = plan_reply();
+    reply["steps"]["steps"][1]["explanation"] = json!("To dev\u{202e}box");
+    helm.reply(probe, 200, Some(reply));
     settle(cx);
     assert_eq!(
         label(cx, "prompt").as_deref(),
@@ -250,6 +253,16 @@ fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppCont
         "Change \"don't ask again\" anytime in Settings (the gear at the bottom of the navigation rail).",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
+    }
+    let path = "/home/dev/.local/state/farhelm";
+    for (part, words) in [
+        ("lead", "Farhelm will set up dev@newbox (ubuntu, x86_64):"),
+        ("name-create-directories", "Create directories"),
+        (&format!("path-create-directories-{path}"), path),
+        ("explanation-upload-farhelm", "To dev<U+202E>box"),
+    ] {
+        let read = label(cx, &format!("setup-plan-{part}"));
+        assert_eq!(read.as_deref(), Some(words), "{part}");
     }
     let answers: Vec<String> = frame(cx)
         .into_iter()

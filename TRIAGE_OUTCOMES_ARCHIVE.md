@@ -82059,3 +82059,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `uospopulnswv`, bookmark
   `plan/screen-readers-hear-changes/05-outline-keeps-focus`,
   [#6664](https://github.com/scode/farhelm/pull/6664/changes).
+
+## question-consequences-silent-to-screen-readers.md
+
+- Outcome: `fix code`
+- Assessment: A screen reader user deletes or stops something and Farhelm asks for confirmation. The question's title
+  and buttons are read, but lines in Farhelm's own words that say what will be lost are not available to the screen
+  reader. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. A line of the app's own words is
+  drawn as a bare string (crates/gui/farhelm-gui/src/host_text.rs, Line::render), and a bare string has no element id
+  and so no accessibility node (vendor/gpui/src/elements/text.rs:314). Such lines are the summary in
+  components/dialog.rs:447-453 and the question lines and reason in prompt.rs (anchored form about :1135, full form
+  about :1177). The containers carry only a dialog role and the title. Lines that include a host value are exposed, so
+  some questions are read in part. Not verified: Not tried with a screen reader. Bucket: `high`. Possibly highest: for a
+  screen reader user every such confirmation hides its consequence. rare reflects how few users that is. What settles
+  it: R-R6TZG: "All consent, warning and status text shown in the desktop app is exposed to assistive technology". The
+  gaps R-R42A3 names are only approval cards and the Add host request, and it calls such a gap "a known drift to fix
+  toward the rule, never a reason to change the rule".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Give the app-worded summary, lines and reason a labelled text node where questions and dialogs
+  draw them, and assert it in the prompt tests. About 90 lines, tests included. Size gate: if the diff goes over about
+  100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment),
+  execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `txnlnxuwzzqq`, bookmark `plan/screen-readers-hear-changes/06-question-words`,
+  [#6665](https://github.com/scode/farhelm/pull/6665/changes).

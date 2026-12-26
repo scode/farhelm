@@ -100,7 +100,7 @@ use crate::assets;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, tensorlake_unconfirmed};
 use crate::focus::{self, Mark};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{LayerId, Subject};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
@@ -651,7 +651,8 @@ impl Render for RemoveBody {
             .text_size(px(BODY_TEXT))
             .child(
                 // `.host-settings-value.host-dialog-destination`: the ordinary ink, wrapping anywhere.
-                host_text::element(&self.destination)
+                div()
+                    .child(HostSentence::new("host-remove-destination").host(&self.destination))
                     .my(px(DESTINATION_MARGIN))
                     .font_family(assets::TERMINAL_FONT)
                     .text_color(theme::color(palette.fg_0)),

@@ -41,7 +41,7 @@ use super::remove::phase_summary;
 use crate::assets;
 use crate::components::{HoverHelp, Role, Tier};
 use crate::focus::Mark;
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{LayerId, Subject};
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
@@ -344,7 +344,8 @@ impl Render for ForgetBody {
             .text_color(theme::color(palette.fg_1))
             .child(
                 // The title may shorten the name, so the destination is here in full (R-E05H7).
-                host_text::element(&self.destination)
+                div()
+                    .child(HostSentence::new("host-forget-destination").host(&self.destination))
                     .font_family(assets::TERMINAL_FONT)
                     .text_color(theme::color(palette.fg_0)),
             )

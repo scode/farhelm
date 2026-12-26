@@ -1123,6 +1123,8 @@ pub(super) fn has_line(about: About, cx: &App) -> bool {
 
 /// One step of the plan, as host text.
 struct Step {
+    /// The helm's id for the action, which the ids of the step's words and paths are made of.
+    id: String,
     name: HostText,
     /// Each path's short spelling, shown, and its full one, the chip's hover.
     paths: Vec<(HostText, HostText)>,
@@ -1159,6 +1161,7 @@ impl PlanBody {
                 .steps
                 .iter()
                 .map(|step| Step {
+                    id: step.id.clone(),
                     name: text(&step.name),
                     paths: step
                         .paths
@@ -1185,7 +1188,12 @@ impl Render for PlanBody {
             .justify_between()
             .gap(px(12.))
             .mb(px(14.))
-            .child(host_text::element(&self.lead).flex_1().min_w_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(prose("setup-plan-lead", &self.lead)),
+            )
             .child(
                 copy_button(
                     "setup-copy-plan",
@@ -1231,6 +1239,11 @@ impl Render for PlanBody {
                     .map(|kept| note("plan-kept", "plan-kept-text", kept, cx).mt(px(14.))),
             )
     }
+}
+
+/// Words of the plan that the user reads for their meaning, as a sentence that a screen reader can read (R-R6TZG).
+fn prose(id: impl Into<SharedString>, words: &HostText) -> HostSentence {
+    HostSentence::new(id.into()).host(words)
 }
 
 /// A note of the plan that is no step of it, on an amber wash with an amber edge: the old `.provisioning-plan-kept`,
@@ -1286,13 +1299,15 @@ impl PlanBody {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::color(palette.accent))
             .child((index + 1).to_string());
-        let paths = step.paths.iter().enumerate().map(|(n, (short, full))| {
-            let id = SharedString::from(format!("setup-plan-path-{index}-{n}"));
-            let help = HoverHelp::sentence(
-                HostSentence::new(SharedString::from(format!("{id}-help"))).host(full),
-            );
+        let id = |part: &str| SharedString::from(format!("setup-plan-{part}-{}", step.id));
+        let paths = step.paths.iter().map(|(short, full)| {
+            let id = SharedString::from(format!("{}-{}", id("path"), full.raw()));
+            let full = HostSentence::new(SharedString::from(format!("{id}-help"))).host(full);
+            let help = HoverHelp::sentence(full.clone());
             let chip = div()
                 .id(id.clone())
+                .role(Role::Label)
+                .aria_label(full.accessible_name())
                 .max_w_full()
                 .py(px(2.))
                 .px(px(6.))
@@ -1312,9 +1327,10 @@ impl PlanBody {
             .flex()
             .flex_col()
             .child(
-                host_text::element(&step.name)
+                div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::color(palette.fg_0)),
+                    .text_color(theme::color(palette.fg_0))
+                    .child(prose(id("name"), &step.name)),
             )
             .when(!step.paths.is_empty(), |detail| {
                 detail.child(
@@ -1328,10 +1344,11 @@ impl PlanBody {
                 )
             })
             .children(step.explanation.as_ref().map(|explanation| {
-                host_text::element(explanation)
+                div()
                     .mt(px(5.))
                     .text_size(px(SMALL_TEXT))
                     .text_color(theme::color(palette.fg_dim))
+                    .child(prose(id("explanation"), explanation))
             }));
         div()
             .relative()

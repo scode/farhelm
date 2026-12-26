@@ -1992,7 +1992,7 @@ impl Render for Rows {
             .children(rows.enumerate().map(|(index, (target, consequence))| {
                 let key = &target.key;
                 let id = |part: &str| SharedString::from(format!("bulk-target-{part}-{key}"));
-                let status = target.status.line(id("status"));
+                let status = target.status.line(id("status")).sentence(id("status"));
                 let selector = format!("bulk-target-{key}");
                 // `.bulk-delete-row`: 14 pixels above and below, ruled off from the row before it; the identity line
                 // (status, then the title wrapping in what is left), the host under it, then what the action does.
@@ -2012,8 +2012,8 @@ impl Render for Rows {
                             .gap(px(8.))
                             .min_w_0()
                             .child({
-                                // The status cell's own id, for tests that read its words: the ended status's host
-                                // sentence inside it already takes `bulk-target-status-<key>`.
+                                // The status cell's own id, for tests that read its words: the sentence inside it
+                                // already takes `bulk-target-status-<key>`.
                                 let selector = format!("bulk-target-word-{key}");
                                 div()
                                     .id(ElementId::Name(selector.clone().into()))

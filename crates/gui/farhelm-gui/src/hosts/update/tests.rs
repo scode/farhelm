@@ -242,7 +242,8 @@ fn a_refused_plan_opens_the_refusal_dialog_naming_the_host(cx: &mut TestAppConte
         .collect::<Vec<_>>()
         .join(" ");
     assert!(painted.contains("Couldn't complete this action"));
-    assert!(painted.contains("dev@build-box"));
+    let address = label(cx, "host-refusal-destination");
+    assert_eq!(address.as_deref(), Some("dev@build-box"));
     assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
     assert_eq!(label(cx, "host-error-2"), None, "not under the row too");
     assert_eq!(label(cx, "host-run-title-2"), None, "the row stays folded");

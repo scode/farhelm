@@ -845,11 +845,11 @@ fn a_finished_stop_batch_leaves_the_open_sessions_terminal_focused(cx: &mut Test
 /// keeps Tab within a modal's "keyboard scroll regions"). Specified: Delete of a (running, in a managed checkout), b
 /// (exited, on a host named `a-very-long-host.example.test`) and c (status unknown) asks "Delete 3 sessions?" with
 /// focus on Confirm, rows saying "Running", "Exited (code 0)" and "Unknown", each title, b's full host, each row's
-/// Delete consequence and the managed checkout's line once; Tab from Confirm reaches the text's scroll stop, a region
-/// named "Sessions affected"; Cancel then sends nothing, keeps the three marks and returns focus to the bar's Delete,
-/// where the click put it before the question opened (Linux's click rule, pinned), though focus was last on the stop.
-/// The old app returned it to the ⋯ instead. (The stop is there whether or not the rows overflow, under the dialog
-/// frame's rule, tested with it; Skip session confirmations is
+/// Delete consequence and the managed checkout's line once; a screen reader can read each status (R-R6TZG); Tab
+/// from Confirm reaches the text's scroll stop, a region named "Sessions affected"; Cancel then sends nothing, keeps
+/// the three marks and returns focus to the bar's Delete, where the click put it before the question opened (Linux's
+/// click rule, pinned), though focus was last on the stop. The old app returned it to the ⋯ instead. (The stop is there
+/// whether or not the rows overflow, under the dialog frame's rule, tested with it; Skip session confirmations is
 /// `skip_session_confirmations_runs_bulk_stop_and_delete_unasked`'s.)
 #[gpui::test]
 fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut TestAppContext) {
@@ -906,6 +906,9 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
         "only a is in a managed checkout"
     );
     for (id, words) in [
+        ("bulk-target-status-a", "Running"),
+        ("bulk-target-status-b", "Exited (code 0)"),
+        ("bulk-target-status-c", "Unknown"),
         ("bulk-target-title-a", "a"),
         ("bulk-target-host-b", "a-very-long-host.example.test"),
         ("bulk-target-managed-checkout-a", MANAGED_CHECKOUT),

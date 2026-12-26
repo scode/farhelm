@@ -37,7 +37,7 @@ use super::identity::{display_name, host_mark};
 use crate::assets;
 use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
 use crate::focus::{Mark, ReturnTo};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Dialog, LayerId, Subject};
 use crate::operations::OpKey;
 use crate::prompt::ActionFrame;
@@ -254,7 +254,8 @@ impl Render for RefusalDialog {
             .text_size(px(BODY_TEXT))
             .text_color(theme::color(palette.fg_0))
             .child(
-                host_text::element(&refusal.destination)
+                div()
+                    .child(HostSentence::new("host-refusal-destination").host(&refusal.destination))
                     .my(px(DESTINATION_MARGIN))
                     .font_family(assets::TERMINAL_FONT),
             )
