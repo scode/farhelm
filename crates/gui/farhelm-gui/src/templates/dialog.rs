@@ -157,11 +157,11 @@ impl Hint {
     }
 }
 
-/// The help paragraph above the panes, the old dialog's words with this platform's chords.
+/// The help paragraph above the panes, with this platform's chords.
 fn help_text() -> String {
     format!(
-        "Templates save reusable session settings and only change the fields they include. Type tl:name in the \
-         session launcher to apply one, or stack several so later ones override earlier ones. Mark one template with \
+        "Templates save session settings you can reuse. Type tl:name in the \
+         session launcher to apply one, or stack several to combine their settings. Mark one template with \
          ⚡ to quick-launch it with {}, or assign number shortcuts for {}. Press {}, type names or number keys, and \
          hit Enter to combine partial templates in one launch.",
         super::QUICK_LAUNCH_SHORTCUT_NAME,

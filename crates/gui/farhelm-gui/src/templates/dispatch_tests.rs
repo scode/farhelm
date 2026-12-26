@@ -511,8 +511,8 @@ fn an_incomplete_mark_opens_new_with_its_choices_and_banner(cx: &mut TestAppCont
     assert_eq!(banner(cx), None, "an edit took the banner away");
 }
 
-/// R-98DHP: "With no harness selected yet, a typed known model fills in its owning harness", and a template
-/// applies as the same edits by hand do. That needs the catalog, so a quick launch reads it before applying. Specified:
+/// A template's model picks its owning harness when none is selected (R-98DHP, R-VBXRE).
+/// That needs the catalog, so a quick launch reads it before applying. Specified:
 /// with `model-only` marked, the chord opens New with the model applied, its agent type Codex picked by the catalog (the
 /// footer names it), and the needs-more-choices banner, not a refusal.
 #[gpui::test]
@@ -1512,8 +1512,8 @@ fn a_templates_model_shows_in_the_emptied_field(cx: &mut TestAppContext) {
     assert_eq!(launcher::view_tests::field_words(cx), ["gpt-x"]);
 }
 
-/// Applying a template is the same as making its edits by hand (R-VBXRE), and choosing a custom agent by hand gives it
-/// the model text that had no agent to go to (R-BFTM7). Specified, in New with `my-model` typed, refused for want of an
+/// Choosing a custom agent by template gives it the model text that had no agent to go to (R-VBXRE, R-BFTM7).
+/// Specified, in New with `my-model` typed, refused for want of an
 /// agent type: a template that only names a registered custom agent gives that agent `my-model`; one that also names a
 /// model brings its own.
 #[gpui::test]
@@ -3501,7 +3501,7 @@ fn the_chord_launches_a_templates_wrapper_prefix(cx: &mut TestAppContext) {
     assert!(unseen(cx), "a quick launch New never showed");
 }
 
-/// R-KP0KP: a sequence's templates stack, later ones winning, and Enter "directly launches"
+/// R-KP0KP: a sequence's templates stack and Enter "directly launches"
 /// when together they make a complete setup, though one alone does not (the old "launch sequence stacks a number
 /// template and bolt without showing New"; the pieces are `sequence_tests` and `a_sequences_enter_launches_unseen`).
 /// Specified: with key 1 on `partial` (a folder only) and ⚡ on `go`, the prefix, 1, the ⚡ chord and Enter send one

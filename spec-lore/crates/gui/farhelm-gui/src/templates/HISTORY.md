@@ -94,6 +94,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-72V1B, R-6BFEX): the `template-validation-and-stacking` plan kept the free-text model box for custom
   IDs. The editor and Save as template now check that text and the folder with the shared value check. The app still
   checks a GitHub destination separately, using the same parser as when it applies the template.
+- 2026-12-26 (R-P14BV): replaying a template's own YOLO answer as a hand edit could undo the shared fold's decision,
+  including in Restart with. Replay now takes the answer from the fold, even when it leaves the question open. Source is
+  the `template-validation-and-stacking` plan.
 
 ## Retired old-app rules
 

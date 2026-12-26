@@ -121,8 +121,7 @@ parts; the GUI launcher's own rules are the launcher parts.
   every failing field and how to fix or clear it.
 - R-4BFBR: An edit that switches a template between agent-launch and command-launch is refused; delete and recreate
   instead.
-- R-HC4R4: A command line in a template write, or a nonblank resume command in a template edit, needs `--yolo` or
-  `--no-yolo` with it.
+- R-HC4R4: A command line or a nonblank resume command in a template write needs `--yolo` or `--no-yolo` with it.
 - R-VEA30: Agent template writes may set a managed checkout destination, with the same repository spellings as create.
 - R-2AB7P: Template create and edit take `--quick-launch` and `--key DIGIT` (edit also the `--no-…` forms); assigning
   moves the binding, and clearing one not held is refused.
@@ -222,8 +221,14 @@ test:crates/farhelm-helm/src/agent_launch.rs::refusals_name_the_template_or_flag
 
 ### R-RWJSJ: Templates may supply required flags
 
+An explicit `--yolo` or `--no-yolo` replaces the templates' answer and speaks for every command line of the resulting
+launch, a template's included. A custom agent declaration still refuses `--no-yolo`. A `--command` or nonblank
+`--resume-command` given without either flag drops a template's "not YOLO" (R-GGHZ4). The launch is then refused naming
+both flags, unless a custom agent declaration supplies the answer (R-3R2PJ).
+
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_supplies_the_launch_folder_title_and_host,
-test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host
+test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host,
+test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line
 
 ### R-4FDET: Spawn keeps its own host
 
@@ -513,12 +518,16 @@ test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_sw
 
 ### R-HC4R4: A command line needs a YOLO assertion
 
-An edit needs the answer whenever it gives a nonblank resume command, even an unchanged one. `--no-resume-command` and a
-blank value need none. The answer replaces the stored one and speaks for both command lines, so it is `--yolo` when
-either one bypasses safety checks. Why: the stored answer was given about the command lines the template had then, and
-it covers the resume command too (R-TFMRJ), so a resume command must not inherit an answer nobody gave about it.
+A create or an edit needs the answer whenever it gives a nonblank resume command, even one an edit leaves unchanged.
+`--no-resume-command` and a blank value need none. The answer speaks for both command lines, so it is `--yolo` when
+either one bypasses safety checks, and an edit's answer replaces the stored one.
+
+The answer covers the resume command too (R-TFMRJ), so a resume command must not inherit an answer nobody gave about it,
+from the stored template or from one it is stacked on.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_creates_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm/src/agent_instructions.rs::the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command,
 test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete, review
 
 ### R-VEA30: Checkout templates

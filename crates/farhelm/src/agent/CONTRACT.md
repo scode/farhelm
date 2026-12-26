@@ -3,7 +3,7 @@ summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, lis
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
 implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
-implements_rules = ["R-X7A0R","R-06X43","R-V8RAK"]
+implements_rules = ["R-X7A0R","R-06X43","R-V8RAK","R-GGHZ4"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -208,8 +208,9 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
   agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
-  refusals above, R-8TTK1 and the exceptions R-6W088 lists (Cursor, old Grok, a template edit's resume command without a
-  YOLO answer, and template writes that fail the save checks). A new retirement is a decision to surface (R-V6CP2).
+  refusals above, R-8TTK1 and the exceptions R-6W088 lists (Cursor, old Grok, a template write's nonblank resume command
+  without a YOLO answer, how stacked templates' YOLO answers combine, and template writes that fail the save checks). A
+  new retirement is a decision to surface (R-V6CP2).
 
 ## Rules
 
@@ -667,8 +668,9 @@ Why: the instructions pointer and `farhelm agent instructions` put that text in 
 conversation's, so the agent keeps typing and parsing what it was told after the binary behind it has changed.
 
 An agent taught to choose Cursor or old Grok gets a refusal with a remedy, including when it tries to save that choice
-in a template (R-6W088). An agent taught that only `--command` needs a YOLO answer gets a refusal that names the flags
-to add (R-HC4R4, R-6W088).
+in a template (R-6W088). An agent taught that a template write's resume command needs no YOLO answer, or that one
+template's "not YOLO" covers a command line another template or a flag supplies, gets a refusal that names the flags to
+add (R-HC4R4, R-GGHZ4, R-6W088).
 
 An agent whose template write fails the save checks gets a refusal that names each field and how to fix or clear it
 (R-6W088). That includes `--permissions` for an agent type that always runs in YOLO mode, and `default` for a choice the
@@ -677,5 +679,7 @@ agent type does not have, both accepted before.
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::the_manual_distinguishes_grok_launch_and_restart_choices,
 test:crates/farhelm/src/agent_instructions.rs::the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_creates_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval, review

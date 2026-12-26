@@ -493,13 +493,14 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_term
 
 ### R-KP0KP: What Enter does
 
-Later edits win. A direct launch goes through the same defaults, validation and admission as quick launch. In the
-session launcher each completed sequence is one refusal unit, and the pill says "apply" instead of "launch".
+Apply the stacking rules in R-GGHZ4. A direct launch goes through the same defaults, validation and admission as quick
+launch. In the session launcher each completed sequence is one refusal unit, and the pill says "apply" instead of
+"launch".
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::enter_applies_in_order_through_the_captured_bindings,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequences_enter_launches_unseen,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_in_the_launcher_applies_or_refuses_there
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_in_the_launcher_applies_or_refuses_there, review
 
 ### R-KQ634: An unbound key in a sequence
 

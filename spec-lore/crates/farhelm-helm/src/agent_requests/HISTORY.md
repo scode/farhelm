@@ -11,6 +11,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   remove because null already means reset. Clearing the last agent setting on a template with no stored launch kind
   could otherwise hide a switch to Command. The helm checks that switch against the stored choices, then checks the
   values that would go on the card.
+- 2026-12-26 (R-CRWGR): the maintainer approved applying the edit's YOLO check to new templates in the
+  `template-validation-and-stacking` plan. A template with only a resume command can supply the command that Restart
+  runs, so the helm requires an answer before asking for approval.
 
 ## Keyed agent creates
 

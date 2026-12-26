@@ -71,3 +71,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-5EZHH, R-A2R2Q): the `template-validation-and-stacking` plan put agent writes through the same value
   check. Returning every issue lets the editor mark individual rows and the helm name every remedy in one reply, even
   when the template leaves the agent type open.
+- 2026-12-26 (R-4WMR6, R-YMH1Y): the maintainer approved combining YOLO answers in `apply_template` in the
+  `template-validation-and-stacking` plan. The shared fold knows which earlier commands a template left in place.
+  Declaring a custom agent still supplies YOLO without changing the explicit answer. Giving a command without an answer
+  drops an earlier "not YOLO" even under that declaration, so switching back to a built-in agent cannot bring it back.

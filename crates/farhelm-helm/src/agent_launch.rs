@@ -6,10 +6,8 @@
 //! The helm does this rather than the CLI or the supervisor because it owns
 //! both inputs that are not on the command line: the templates
 //! (`templates.rs`) and the release catalog an agent launch is composed
-//! from (`launches.rs`). The application itself is the wire crate's
-//! `farhelm_proto::launcher::apply_templates`, the same function the
-//! launcher's `tl:` search runs, so the CLI and the GUI cannot disagree
-//! about what a template means.
+//! from (`launches.rs`). The batch helper calls `farhelm_proto::launcher::apply_template`
+//! for each template (R-WKNSN).
 //!
 //! What is deliberately absent: the remembered GUI defaults. An empty
 //! launcher here is empty, so a field no template or flag set is a refusal
@@ -119,7 +117,8 @@ fn flag_refusal(refusal: TemplateRefusal) -> anyhow::Error {
 }
 
 /// Resolve `templates` (by exact name, in order) and then `edits` into a
-/// launch, a folder and a title.
+/// launch, a folder and a title. An explicit YOLO flag covers the whole
+/// launch, including a command the flags leave untouched (R-RWJSJ).
 ///
 /// `stored` is the helm's template catalog, `known_hosts` the identities a
 /// template's host may name, and `spawn` whether the create is a spawn,
@@ -286,7 +285,7 @@ fn resolve_with(
     if flags.fields.name.is_some() {
         flags.fields.name_kind = Some(TemplateNameKind::Fixed);
     }
-    let state = apply_template(&state, &flags, &context).map_err(|mut refusal| {
+    let mut state = apply_template(&state, &flags, &context).map_err(|mut refusal| {
         // The shared refusal of a retired agent type names no flag, because the app shows it too. This caller passed
         // one, so say what to pass instead (R-BA5NJ).
         if refusal.field == "agent type"
@@ -296,6 +295,12 @@ fn resolve_with(
         }
         flag_refusal(refusal)
     })?;
+    // An explicit flag answers for both command lines, including one
+    // supplied by a template (R-RWJSJ, R-4WMR6). Apply it only after
+    // the fold has had a chance to refuse --no-yolo for a custom agent.
+    if let Some(answer) = edits.yolo {
+        state.yolo = Some(answer);
+    }
 
     let (cwd, github_repo) = match state.destination {
         Some(TemplateDestination::Folder(folder)) if !folder.is_empty() => (folder, None),
@@ -348,8 +353,8 @@ fn resolve_with(
             }
             let Some(yolo) = effective_command_yolo(state.command_agent, state.yolo) else {
                 return Err(invalid(
-                    "a command launch needs --yolo or --no-yolo unless a template sets its YOLO \
-                     answer"
+                    "a command launch needs --yolo or --no-yolo unless templates supply \
+                     a YOLO answer for every command line"
                         .to_string(),
                 ));
             };
@@ -522,6 +527,7 @@ mod tests {
 
     /// A CLI effort override is folded after its template has selected the registration. `default`
     /// clears the template's effort, and a Command declaration keeps the ID without composing its command.
+    /// Its mandatory YOLO answer must survive the CLI's usual precedence for explicit flags.
     #[farhelm_testtrace::test]
     fn custom_agent_choices_follow_template_and_command_rules() {
         let catalog = [CustomAgent {
@@ -580,6 +586,25 @@ mod tests {
         .unwrap();
         assert_eq!(resolved.launch.custom_agent(), Some("acme-code"));
         assert_eq!(resolved.launch.yolo(), Some(true));
+        let refusal = message(
+            resolve(
+                std::slice::from_ref(&command_template),
+                &["acme-command".into()],
+                &TemplateFields {
+                    yolo: Some(false),
+                    ..Default::default()
+                },
+                &[],
+                &catalog,
+                false,
+                false,
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            refusal.contains("--no-yolo") && refusal.contains("custom agents"),
+            "{refusal}"
+        );
         assert_eq!(
             resolved.launch.display_command(),
             "exec alternate {farhelm_args}"
@@ -908,6 +933,76 @@ mod tests {
                 assert_eq!(explicit.title.as_deref(), Some("exact"));
                 assert_eq!(explicit.title_kind, Some(TemplateNameKind::Fixed));
             }
+        }
+    }
+
+    /// A resume template's "not YOLO" cannot erase a warning or answer
+    /// for a start command left in place. In the other direction, a new
+    /// resume command can't inherit "not YOLO" from a start command.
+    /// An explicit --no-yolo still answers for both.
+    #[farhelm_testtrace::test]
+    fn stacked_command_templates_need_an_answer_for_every_command_line() {
+        const START: &str = "claude {farhelm_args}";
+        const RESUME: &str = "claude --resume {conversation} {farhelm_args}";
+        let start = |yolo| TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Claude),
+            command: Some(START.into()),
+            destination: folder("/w"),
+            yolo,
+            ..Default::default()
+        };
+        let resume = |yolo| TemplateFields {
+            resume_command: Some(Some(RESUME.into())),
+            yolo,
+            ..Default::default()
+        };
+        let no = TemplateFields {
+            yolo: Some(false),
+            ..Default::default()
+        };
+        let stored = [
+            template("yolo-cmd", start(Some(true))),
+            template("not-yolo-cmd", start(Some(false))),
+            template("unanswered-cmd", start(None)),
+            template("not-yolo-resume", resume(Some(false))),
+            template("unanswered-resume", resume(None)),
+            template("only-not-yolo", no.clone()),
+        ];
+        let launch = |names: &[&str], flags: &TemplateFields| {
+            let names: Vec<String> = names.iter().map(|name| (*name).into()).collect();
+            resolve(&stored, &names, flags, &[], &[], false, false)
+        };
+        let none = TemplateFields::default();
+        for (names, flags, yolo, has_resume) in [
+            (&["yolo-cmd", "not-yolo-resume"][..], &none, true, true),
+            (&["yolo-cmd"][..], &no, false, false),
+            (&["yolo-cmd"][..], &resume(Some(false)), false, true),
+        ] {
+            let resolved = launch(names, flags).unwrap();
+            assert_eq!(
+                resolved.launch,
+                SessionLaunch::Command(CommandLaunch {
+                    command: START.into(),
+                    agent: Some(LaunchHarness::Claude),
+                    custom_agent: None,
+                    yolo,
+                    resume: has_resume.then(|| RESUME.into()),
+                }),
+                "{names:?} with {flags:?}"
+            );
+        }
+        for (names, flags) in [
+            (&["not-yolo-cmd"][..], &resume(None)),
+            (&["not-yolo-cmd", "unanswered-resume"][..], &none),
+            (&["unanswered-cmd", "not-yolo-resume"][..], &none),
+            (&["unanswered-cmd", "only-not-yolo"][..], &none),
+        ] {
+            let refusal = message(launch(names, flags).unwrap_err());
+            assert!(
+                refusal.contains("--yolo") && refusal.contains("--no-yolo"),
+                "{names:?} with {flags:?}: {refusal}"
+            );
         }
     }
 

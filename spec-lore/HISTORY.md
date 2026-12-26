@@ -1127,6 +1127,15 @@ retired: R-KCWCF
   types can leave any of the four unusable, and an agent cannot recreate a template whose command text the listing
   withholds. The maintainer also approved refusing writes that fail the save checks even from agents taught by an
   earlier release that the writes worked.
+- 2026-12-26 (R-GGHZ4, R-VBXRE, R-DSP39, R-XR5J9, R-RWJSJ): the maintainer approved an exception to "later wins" in the
+  `template-validation-and-stacking` plan. Stacking a start command and a resume command could lose a YOLO warning in
+  either order. A template's "not YOLO" cannot speak for a command it leaves in place, and a command supplied without an
+  answer cannot borrow an earlier "not YOLO". That includes a command supplied under a custom declaration, since a later
+  template can switch back to a built-in agent. An explicit answer in the form or a flag still covers both commands.
+- 2026-12-26 (R-HC4R4, R-6W088, R-ZZXEG): in the `template-validation-and-stacking` plan the maintainer approved
+  requiring a YOLO answer even when a new template supplies only a resume command. The maintainer also approved applying
+  both this refusal and the stacking rules to agents taught by earlier releases. A launch they expect to run can now be
+  refused for a missing answer, or count as YOLO despite a later template's "not YOLO".
 
 ## Durability and upgrades
 

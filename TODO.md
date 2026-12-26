@@ -439,20 +439,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   without typing into an unattended terminal — or fall back to a clearer cancellation notice if background uploads turn
   out unexpectedly costly. From plan `files-arrive-whole`. Plan: `plans/queue/background-file-uploads.md`.
 
-- **Apply one save-time validation standard across the desktop template editor and agent template commands.** Update
-  agent template create and edit commands to refuse any setting the template's agent type does not offer (model, effort,
-  approvals, and initial prompt) before showing an approval card, naming the incompatible fields and adding explicit
-  options so an agent can clear leftover fields deliberately on edit rather than silently dropping user choices
-  (`review_feedback_queue/agent-template-saved-with-unoffered-choices.md`). In the same change, apply three missing
-  save-time checks across both the desktop editor (including Save as template) and agent template commands: refuse a
-  built-in catalog model known to belong exclusively to another agent, refuse a model ID containing spaces (trimming
-  outer whitespace), and refuse a folder path that is neither absolute nor under `~`, explaining how to fix each
-  (`review_feedback_queue/template-keeps-other-agents-model.md`,
-  `review_feedback_queue/template-saves-model-with-space.md`,
-  `review_feedback_queue/template-saves-relative-folder.md`). Keep partial templates without an agent type, unknown
-  well-formed custom model IDs, and repair, export, import, and Delete with Undo of already-stored templates working.
-  From plan `template-editor-refuses-bad-values`. Plan: `plans/queue/template-validation-and-stacking.md`.
-
 - **Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and
   real pre-cut totals.** Fix the remaining rough edges in how the chat view trims and summarizes large edit tool calls
   in one coordinated follow-up (`review_feedback_queue/cut-diff-shows-untouched-lines-changed.md`; triage
@@ -500,15 +486,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   where you came from without answering, and protect any SSH tunnel consent warning raised above the cards so the
   shortcut cannot activate controls behind it. Confirm the cross-platform key chord during planning. From plan
   `approval-cards-tell-everything`. Plan: `plans/queue/approval-card-focus-and-shortcut.md`.
-
-- **Require a YOLO answer on new resume-only templates and fix template stacking in both directions.** Require agents
-  creating a new launch template with a nonblank resume command to state explicitly whether it bypasses safety checks
-  (matching template edits). Also fix template stacking across New session (making the GUI apply the combined safety
-  result rather than individual template fields), CLI and agent `--template` stacking, and older partial templates: a
-  partial template supplying a start or resume command without a safety answer must not inherit an earlier template's
-  "not YOLO" label, and a "not YOLO" resume-only (or launch-only) template must not erase an earlier template's YOLO
-  warning for a command that remains. From plan `approval-cards-tell-everything`. Plan:
-  `plans/queue/template-validation-and-stacking.md`.
 
 - **Fix the Restart approval heading for fresh-start sessions and auto-clear stale Add host refusal lines.** Update the
   Restart approval card heading and its label in the waiting-requests list whenever a fresh conversation is possible

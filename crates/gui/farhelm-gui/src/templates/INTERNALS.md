@@ -103,7 +103,8 @@ in the root parts `templates` and `templates-quick-launch`.
 **Application**
 
 - R-P14BV: Applying templates takes one batch at a time, all or nothing: fold on a snapshot, then replay the accepted
-  templates through the draft's hand-edit methods, setting directly only what has no hand edit.
+  templates through the draft's hand-edit methods, setting directly only what has no hand edit and the YOLO answer the
+  fold settled.
 - R-XWHTV: Before folding, the UI drops template assignments equal to the held values (Replace with's host; Restart
   with's kind, agent, host, folder, title); others refuse (exceptions in detail).
 - R-01R5P: Because a batch replays through hand edits, remembered defaults, recent setups and a pending checkout preview
@@ -517,11 +518,14 @@ Applying templates in the GPUI app (`apply.rs`) takes one batch at a time: one `
 completed sequence. It first removes the batch's assignments that match held values and folds the batch with
 `apply_template` on a snapshot of the launcher's draft, so a refusal anywhere in it applies nothing. It then replays the
 exact cleaned templates the fold accepted through the draft's own hand-edit methods (launch kind, agent type or the
-command's declared agent, model, effort, permissions and custom words, wrapper prefix, the command fields, host, the
-folder or the repository pick, name), and sets directly only what has no hand edit: the session name's base or fixed
-kind, the removal of a retired container choice, and the initial prompt the fold leaves.
+command's declared agent, model, effort, permissions and custom words, wrapper prefix, the command and resume text,
+host, the folder or the repository pick, name). It sets the session name's base or fixed kind directly, removes a
+retired container choice and sets the initial prompt the fold leaves. It also sets the combined YOLO answer directly
+(R-GGHZ4), since replaying an individual template's answer could lose a warning about a command that stayed.
 
-enforced_by: test:apply_tests.rs::a_refusal_anywhere_in_the_batch_leaves_the_draft_unchanged
+enforced_by: test:apply_tests.rs::a_refusal_anywhere_in_the_batch_leaves_the_draft_unchanged,
+test:apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits,
+test:apply_tests.rs::restart_with_combines_yolo_with_the_stored_command
 
 ### R-XWHTV: Assignments equal to held values are dropped before the fold
 

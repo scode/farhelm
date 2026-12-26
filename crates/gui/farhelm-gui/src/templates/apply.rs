@@ -1,13 +1,11 @@
 //! Applying launch templates to the session launcher's draft.
 //!
-//! R-VBXRE and R-DSP39: applying a template "makes the edits it contains, in the same way and with the same
-//! effects as making them by hand", launch kind first, then agent type, then every other field, and a template that
-//! does not apply is "refused with a message naming the field, and nothing from it is applied" (R-94924). R-XWHTV
-//! and R-P14BV say how: remove the assignments that repeat what the launcher's mode holds fixed, fold the templates
-//! with the shared `farhelm_proto::launcher::apply_template` on a snapshot of the launcher (so a refusal changes
-//! nothing), then replay the exact cleaned templates the fold accepted through the launcher's own edit methods. The
-//! replay is what makes remembered wrapper prefixes, the folder re-seed on a host change and every other side effect
-//! of a hand edit follow exactly as they would by hand, with no provenance tracking for templates.
+//! A refusal names the field and leaves the draft untouched (R-94924). Remove the assignments that repeat what
+//! the launcher's mode holds fixed, then fold the templates with `farhelm_proto::launcher::apply_template` on a
+//! snapshot of the launcher (R-XWHTV). Replay the cleaned templates the fold accepted, launch kind first, then
+//! agent type, then the other fields (R-DSP39). Using the launcher's own edit methods gives a template the same
+//! side effects as a hand edit, including remembered wrapper prefixes and the folder re-seed on a host change
+//! (R-VBXRE, R-P14BV).
 //!
 //! Here's the TLDR of the shape:
 //!
@@ -15,8 +13,10 @@
 //!   captures the launcher through it too (R-PQZPJ: the panel "shares the snapshot reader used for application").
 //! - [`apply`] takes one batch (one `tl:` pick, one shortcut press, one completed sequence) and applies all of it or
 //!   none of it. The fold decides; the replay only repeats what the fold accepted.
-//! - The few things that have no hand edit are set directly: the session name's kind, a retired container choice's
-//!   removal, and the initial prompt the fold leaves, including one kept dormant by a different launch type.
+//! - Set the YOLO answer directly from the fold (R-4WMR6). Answering by hand speaks for both commands. A template
+//!   can leave one of them in place, so its answer alone can't tell us what to show.
+//! - Also set directly the few things that have no hand edit, namely the session name's kind, a retired container
+//!   choice's removal, and the initial prompt the fold leaves, including one kept dormant by a different launch type.
 //!   A writer that put the folded state straight into the draft would be a second
 //!   application path, and it would skip every side effect the hand edits carry.
 //!
@@ -191,9 +191,9 @@ pub struct Applied {
     pub model_set: bool,
 }
 
-/// Apply `templates` to `draft` in order, later ones winning where they overlap, all or nothing.
+/// Apply `templates` to `draft` in order, all or nothing. The fold combines YOLO answers (R-GGHZ4).
 ///
-/// On success the draft holds every edit, made through its hand-edit methods, and [`Applied`] says what the view
+/// On success the draft holds every edit and [`Applied`] says what the view
 /// shows for it. On a refusal the draft is untouched and the error is the sentence the launcher shows where it shows a
 /// `tl:` refusal; the first refusal in template order wins.
 ///
@@ -524,10 +524,10 @@ fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<Tem
     })
 }
 
-/// Make one cleaned template's edits through the draft's hand-edit methods, in R-DSP39's order. `applied` is the
+/// Replay one cleaned template in R-DSP39's order. `applied` is the
 /// fold's state after this template, which says what the draft alone cannot: which agent type a model belongs to,
-/// whether it is a custom id, and the name's kind. `repository` is the template's repository destination as `check`
-/// parsed it. `notice` is [`Applied::notice`] so far: each edit that reports a notice replaces it, and choosing the
+/// whether it is a custom id, the name's kind and the combined YOLO answer. `repository` is the destination `check`
+/// parsed. `notice` is [`Applied::notice`] so far: each edit that reports a notice replaces it, and choosing the
 /// default model clears it, as the launcher's view does for the same hand edits.
 fn replay(
     draft: &mut LaunchDraft,
@@ -675,8 +675,9 @@ fn replay(
     if let Some(command) = &fields.command {
         draft.edit_command(command.clone());
     }
-    if let Some(yolo) = fields.yolo {
-        draft.choose_command_yolo(yolo);
+    if fields.sets_command_fields() {
+        // Even a template without an answer can invalidate an earlier No by adding a command (R-4WMR6).
+        draft.command.yolo = applied.yolo;
     }
     if let Some(resume) = &fields.resume_command {
         // Present text switches Resume on with it; an explicit null switches it off and empties the text, as the old

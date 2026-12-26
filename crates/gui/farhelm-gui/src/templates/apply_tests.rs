@@ -2,9 +2,8 @@
 //!
 //! The oracle is `CONTRACT/templates.md`, R-JCMPE (Restart with), this module's `INTERNALS.md` and the old app's
 //! template tests at reference commit `24bc0580` (`list/create_form.rs` and `list/create_form/draft.rs`), where they
-//! tested behavior rather than the old form's wiring. Each test states the rule it pins, because the replay's whole
-//! point is that a template behaves exactly like the same edits by hand, and a shortcut taken in the replay would only
-//! show up as a subtle difference in some side effect.
+//! tested behavior rather than the old form's wiring. Check the side effects that replay owes the hand-edit methods
+//! (R-VBXRE) and the combined YOLO answer it owes the fold (R-GGHZ4).
 
 use std::collections::BTreeMap;
 
@@ -279,7 +278,8 @@ fn template_switch_to_builtin_reconciles_the_custom_effort() {
 }
 
 /// Generic Custom is a deliberate declaration with its own command. Its template clears a previously
-/// selected registration and retains the same compulsory YOLO policy.
+/// selected registration. Its compulsory YOLO lasts only while Custom is selected, and the new command invalidates
+/// the previous No. Switching back to a built-in must leave the question open.
 #[test]
 fn generic_custom_command_template_clears_an_old_registration() {
     let fixture = Fixture::new();
@@ -327,8 +327,8 @@ fn generic_custom_command_template_clears_an_old_registration() {
     fixture.apply(&mut draft, &[codex]).unwrap();
     assert_eq!(
         draft.command.effective_yolo(),
-        Some(false),
-        "the built-in keeps its explicit answer"
+        None,
+        "the earlier No didn't cover the command the Custom template supplied"
     );
 }
 
@@ -398,9 +398,8 @@ fn restart_body(
 // Stacking and order
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// R-GGHZ4's own example: applying `my-codex` and then `myproject-webbuilder` applies both, and fields the later one
-/// leaves out keep what the earlier one set. This is what makes templates composable, so the batch fold and the
-/// replay must both carry every earlier edit forward.
+/// In R-GGHZ4's example the project template supplies the final name and location. The model and effort from
+/// the first template must survive replay for the pair to give the project the intended agent setup.
 #[test]
 fn templates_stack_with_the_later_winning_where_they_overlap() {
     let fixture = Fixture::new();
@@ -439,9 +438,74 @@ fn templates_stack_with_the_later_winning_where_they_overlap() {
     );
 }
 
-/// The launch kind applies before the agent type (R-DSP39: "in order: launch kind, agent type, then every other
-/// field"), so a template that switches to Command and names an agent declares that agent for the command instead of
-/// choosing it on the Agent tab. The Agent tab's own choices are left alone.
+/// Adding a resume command can't use No to dismiss a warning or answer for the start command. Conversely,
+/// an earlier No doesn't cover a new resume command (R-GGHZ4). Replay has to get this right even when the
+/// start command came from a previous pick or a hand edit. A subsequent hand answer covers both.
+#[test]
+fn command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits() {
+    let fixture = Fixture::new();
+    let command = "claude {farhelm_args}";
+    let resume = "claude --resume {conversation} {farhelm_args}";
+    for (first, second, expected) in [
+        (Some(true), Some(false), Some(true)),
+        (None, Some(false), None),
+        (Some(false), None, None),
+    ] {
+        let start = template(
+            "start",
+            TemplateFields {
+                kind: Some(LauncherKind::Command),
+                agent: Some(LaunchHarness::Claude),
+                command: Some(command.into()),
+                yolo: first,
+                ..TemplateFields::default()
+            },
+        );
+        let add_resume = template(
+            "resume",
+            TemplateFields {
+                resume_command: Some(Some(resume.into())),
+                yolo: second,
+                ..TemplateFields::default()
+            },
+        );
+        let mut batch = new_draft();
+        fixture
+            .apply(&mut batch, &[start.clone(), add_resume.clone()])
+            .unwrap();
+
+        let mut picks = new_draft();
+        fixture.apply(&mut picks, &[start]).unwrap();
+        let mut hand = new_draft();
+        hand.choose_tab(Tab::Command);
+        hand.choose_command_agent(Some(LaunchHarness::Claude));
+        hand.edit_command(command.into());
+        if let Some(answer) = first {
+            hand.choose_command_yolo(answer);
+        }
+        for draft in [&mut picks, &mut hand] {
+            assert_eq!(draft.command.command, command);
+            assert_eq!(draft.command.yolo, first);
+            fixture
+                .apply(draft, std::slice::from_ref(&add_resume))
+                .unwrap();
+        }
+        for (source, mut draft) in [("batch", batch), ("picks", picks), ("hand", hand)] {
+            assert_eq!(draft.command.command, command);
+            assert!(draft.command.resume_on);
+            assert_eq!(draft.command.resume, resume);
+            assert_eq!(
+                draft.command.yolo, expected,
+                "{source}: {first:?} then {second:?}"
+            );
+            draft.choose_command_yolo(false);
+            assert_eq!(draft.command.yolo, Some(false));
+        }
+    }
+}
+
+/// The launch kind applies before the agent type (R-DSP39), so a template that switches to Command and names an
+/// agent declares that agent for the command. The Agent tab's own choices are left alone.
 #[test]
 fn the_launch_kind_applies_before_the_agent_type() {
     let fixture = Fixture::new();
@@ -1143,8 +1207,7 @@ fn a_templates_folder_is_bound_to_the_host_it_names() {
     }
 }
 
-/// R-VBXRE: applying a template makes its edits "in the same way and with the same effects as making
-/// them by hand". A repository destination is the repository field's choice, so it goes through
+/// A template's repository destination is the repository field's choice (R-VBXRE), so it goes through
 /// `LaunchDraft::choose_repository`, which also asks the helm for a new checkout preview; a folder destination is the
 /// folder edit, which also returns a checkout draft to that folder. Specified: a repository template makes the
 /// destination a managed checkout of that repository, chosen once, with the set-aside folder as it was; a later folder
@@ -1549,6 +1612,48 @@ fn restart_with_applies_a_partial_command_template_and_sends_it() {
         })
     );
     assert_eq!(body.with, None);
+}
+
+/// Restart with retains the session's resume command. A replacement start command's No can't dismiss its
+/// YOLO warning, and a stored No can't cover an unanswered replacement (R-GGHZ4). In the latter case
+/// Restart with must withhold the request until the user answers.
+#[test]
+fn restart_with_combines_yolo_with_the_stored_command() {
+    let fixture = Fixture::new();
+    let resume = "claude --resume {conversation} {farhelm_args}";
+    let replacement = "claude --model sonnet {farhelm_args}";
+    for (stored, answer, expected) in [(true, Some(false), Some(true)), (false, None, None)] {
+        let mut session = session(SessionLaunch::Command(CommandLaunch {
+            custom_agent: None,
+            command: "claude {farhelm_args}".into(),
+            yolo: stored,
+            agent: Some(LaunchHarness::Claude),
+            resume: Some(resume.into()),
+        }));
+        session.restart_offer = RestartOffer::Resume;
+        let mut draft = LaunchDraft::restart_with("s1", &session, Some(1)).unwrap();
+        assert!(draft.command.resume_on);
+        assert_eq!(draft.command.resume, resume);
+        assert_eq!(draft.command.yolo, Some(stored));
+        let edit = template(
+            "start",
+            TemplateFields {
+                command: Some(replacement.into()),
+                yolo: answer,
+                ..TemplateFields::default()
+            },
+        );
+        fixture.apply(&mut draft, &[edit]).unwrap();
+        assert_eq!(draft.command.command, replacement);
+        assert_eq!(draft.command.resume, resume);
+        assert_eq!(draft.command.yolo, expected);
+        if expected.is_none() {
+            assert!(restart_body(&fixture, &draft, &session.launch).is_none());
+            draft.choose_command_yolo(false);
+        }
+        let body = restart_body(&fixture, &draft, &session.launch).unwrap();
+        assert_eq!(body.with_command.unwrap().yolo, stored);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2275,8 +2380,8 @@ fn repository_template() -> LaunchTemplate {
     )
 }
 
-/// R-GGHZ4 (where templates overlap, the later one wins) and R-VBXRE: a template that puts sessions in the home folder
-/// of a new environment replaces a repository chosen before it, as pressing Folder in the form does. The folder is fixed
+/// A template that puts sessions in the home folder of a new environment replaces a repository chosen before it,
+/// as pressing Folder in the form does (R-GGHZ4, R-VBXRE). The folder is fixed
 /// there, so its text cannot show the change; a repository left chosen would be cloned at Launch instead, in a quick
 /// sequence without the user ever seeing the form. Specified: with the repository chosen by hand, and with it chosen by
 /// an earlier template of the same batch, the draft ends in the container on Folder, with no checkout and folder `~`.

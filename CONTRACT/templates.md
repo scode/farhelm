@@ -14,23 +14,24 @@ template commands are in the agent CLI parts.
 
 **What a template is**
 
-- R-VBXRE: Applying a template is exactly the same as making its edits by hand: it sets only its own fields, the result
-  stays editable, and templates can be applied in sequence.
+- R-VBXRE: Applying a template is the same as making its edits by hand, except for how YOLO answers combine (R-GGHZ4).
+  It sets only its own fields, the result stays editable, and templates can be applied in sequence.
 - R-BHA7C: A session records the launch that resulted, never which templates produced it, so editing or deleting a
   template cannot affect any session.
 - R-CYBYP: Launch templates belong to the helm in one catalog for every managed host; a command a template carries must
   still exist on the host that runs it.
 - R-95D6P: Farhelm ships no built-in templates.
 - R-GGHZ4: Fields a template omits keep the launcher's current values, so templates stack and the later one wins on
-  overlap.
+  overlap, with one exception. A template's "not YOLO" never replaces the answer for a command line it leaves in place,
+  and a command line added without an answer drops an earlier "not YOLO".
 - R-WVAEC: A field the launch requires that no applied template set must still be filled in by hand; that friction is
   accepted.
 
 **Applying a template**
 
 - R-5D77E: `tl:name` in launcher search offers templates by name; accepting one applies it.
-- R-DSP39: Applying a template makes its edits exactly as hand edits would, in order: launch kind, agent type, then
-  every other field.
+- R-DSP39: Applying a template sets the launch kind first, the agent type second, then every other field. Each edit
+  works as it would by hand, except that YOLO answers combine per R-GGHZ4.
 - R-RP52A: A template may set any launcher field (list in detail).
 - R-YT3JS: A template session name is a base name by default: in a managed checkout it is numbered -2..-50 when taken;
   fixed names never number (detail).
@@ -126,11 +127,12 @@ template commands are in the agent CLI parts.
 
 ### R-VBXRE: A template is hand edits
 
-A launch template is a named, partial set of launcher edits. Applying one is exactly the same as making its edits by
-hand in the launcher, and nothing more.
+A launch template is a named, partial set of launcher edits. Applying one is the same as making its edits by hand in the
+launcher, except that its YOLO answer combines with the current one as R-GGHZ4 says.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_stack_with_the_later_winning_where_they_overlap,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits,
 review
 
 ### R-BHA7C: Sessions do not remember templates
@@ -151,9 +153,22 @@ enforced_by: review
 
 Applying `my-codex` and then `myproject-webbuilder` applies both, the later one winning where they overlap.
 
+The YOLO answer covers both command lines of a launch (R-TFMRJ), so "later wins" would let an answer about one speak for
+the other. A template that gives a nonblank start or resume command without an answer drops an earlier "not YOLO" and
+leaves the question open. An earlier YOLO stays. Clearing only the resume command leaves the answer alone.
+
+A template's "not YOLO" counts only when no earlier start or resume command stays in place. Otherwise the earlier
+answer, or the lack of one, stands. That includes a template that sets only the answer. A template's YOLO always counts.
+An answer given by hand or by a command-line flag (R-RWJSJ) still replaces the current one.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_stack_with_the_later_winning_where_they_overlap,
-test:crates/farhelm-proto/src/launcher.rs::templates_stack_and_null_resets_a_choice
+test:crates/farhelm-proto/src/launcher.rs::templates_stack_and_null_resets_a_choice,
+test:crates/farhelm-proto/src/launcher.rs::template_yolo_answers_cover_both_command_lines,
+test:crates/farhelm-proto/src/launcher.rs::template_custom_declaration_only_drops_an_answer_with_a_new_line,
+test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_combines_yolo_with_the_stored_command
 
 ### R-WVAEC: Required fields no template set
 
@@ -172,7 +187,8 @@ that agent type by hand does. Its agent-launch fields and command-launch fields 
 once the template's own launch kind, if any, has been applied.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_launch_kind_applies_before_the_agent_type,
-test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest
+test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits
 
 ### R-RP52A: The fields a template may set
 

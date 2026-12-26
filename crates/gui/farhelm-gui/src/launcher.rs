@@ -31,8 +31,8 @@
 //! own:
 //!
 //! - **Edits.** Every hand edit is one method on [`draft::LaunchDraft`] that carries all of the edit's effects
-//!   (reconciliation, the remembered wrapper prefix, the escalation banner). Applying a launch template "is exactly the
-//!   same as making its edits by hand" (R-VBXRE), so it goes through these same methods, as the composer search's
+//!   (reconciliation, the remembered wrapper prefix, the escalation banner). Launch templates use the folded YOLO
+//!   answer (R-GGHZ4) and go through these methods for other edits (R-VBXRE), as the composer search's
 //!   results do (a recent setup instead restores a whole stored launch, as Clone's seeding does). A template's
 //!   escalation is judged once, after all its edits ([`draft::LaunchDraft::escalation_since`] from the draft before
 //!   it), not edit by edit (R-4XYRN).

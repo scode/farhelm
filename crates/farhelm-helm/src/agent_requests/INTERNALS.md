@@ -16,8 +16,8 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 
 **Resolving creates**
 
-- R-WKNSN: The helm applies the templates, then the flags, to an empty launcher with the GUI's `apply_templates`, so the
-  CLI and `tl:` agree; a flag refusal names the flag.
+- R-WKNSN: The helm applies the templates, then the flags, to an empty launcher using the same `apply_template` as the
+  GUI, so the CLI and `tl:` agree. A flag refusal names the flag.
 - R-4DWBD: A CLI-resolved launch is validated by the same `sessions::resolve_launch_request` as a REST create.
 - R-WGTQK: A managed-checkout agent create completes keyed recovery, then previews a Base name; only a supervisor-reply
   Conflict advances the name (exceptions in detail).
@@ -61,9 +61,9 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 **Template writes**
 
 - R-CRWGR: Before any card, the helm refuses a template edit with nothing to change or clear, a field both set and
-  cleared, a `--command` or an edit's nonblank `--resume-command` without a YOLO assertion, a switch of launch kind even
-  when clearing the last agent-only setting (R-4BFBR), a result that would mix agent-launch and command-launch choices,
-  and a result that fails the shared value check.
+  cleared, a `--command` or nonblank `--resume-command` without a YOLO assertion, a switch of launch kind even when
+  clearing the last agent-only setting (R-4BFBR), a result that would mix agent-launch and command-launch choices, and a
+  result that fails the shared value check.
 - R-NA2KE: An approved agent template write or delete lands only on the template the card was built from; a change while
   the card waited is refused (agent path only).
 - R-VAWDN: On approval the store checks the named template and the whole ⚡/number-key snapshot from the card in one
@@ -119,13 +119,14 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_
 
 ### R-WKNSN: One template application
 
-Beyond R-RWJSJ (an explicit flag wins over a template): `agent_launch::resolve` calls the same `apply_templates` the GUI
-uses. A flag refusal reads like `--model applies to an agent launch ...` rather than naming an unnamed template.
+The helm uses `apply_templates` for the named templates and `apply_template` for the flags (R-RWJSJ). The former calls
+the latter for each template, as the GUI does. A flag refusal reads like `--model applies to an agent launch ...` rather
+than naming an unnamed template.
 
 Why: so the CLI and `tl:` cannot disagree about what a template means.
 
 enforced_by: test:crates/farhelm-helm/src/agent_launch.rs::flags_edit_the_templates_result_and_win_over_it,
-test:crates/farhelm-helm/src/agent_launch.rs::refusals_name_the_template_or_flag_at_fault
+test:crates/farhelm-helm/src/agent_launch.rs::refusals_name_the_template_or_flag_at_fault, review
 
 ### R-4DWBD: One launch validation
 
@@ -242,9 +243,8 @@ enforced_by: review
 
 ### R-CRWGR: Template writes refused before the card
 
-Beyond R-HC4R4 (a command line in a template write, or a nonblank resume command in an edit, needs `--yolo` or
-`--no-yolo`): the YOLO assertion is `--yolo` or `--no-yolo`. An edit cannot add a command to an agent template by
-clearing its last agent-only setting (R-4BFBR).
+The YOLO assertion for a command line or nonblank resume command in a template write is `--yolo` or `--no-yolo`
+(R-HC4R4). An edit cannot add a command to an agent template by clearing its last agent-only setting (R-4BFBR).
 
 Why: a template mixing agent-launch and command-launch choices could never be applied by
 `farhelm_proto::launcher::apply_template`. One whose agent type does not offer its settings is usually refused there
@@ -252,6 +252,7 @@ too, so the agent hears it before the user is asked to approve it.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_creates_resume_command_needs_its_own_yolo_answer,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_refuse_setting_and_clearing_the_same_field,
 test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,

@@ -3543,16 +3543,9 @@ async fn write_template_for_agent(
             )));
         }
     }
-    // A template's stored YOLO answer was given about the command lines it had
-    // then, so a write that gives a new command line needs an answer of its
-    // own: keeping the stored answer would carry "not YOLO" over to a command
-    // nobody said it about (R-HC4R4). The answer covers the resume command
-    // too, and a plain Restart runs that without another check (R-PSRNR).
-    //
-    // `--command` needs an answer on create and edit alike. A resume command
-    // needs one only on edit, because a new template has no earlier answer to
-    // inherit. The check looks at what the edit gives, not at whether that
-    // differs from what is stored.
+    // Plain Restart runs the resume command without another check
+    // (R-PSRNR). Require an answer even when the agent repeats a saved
+    // command or gives only a resume command for stacking (R-HC4R4).
     if fields.yolo.is_none() {
         if fields.command.is_some() {
             return Err(crate::sessions::invalid_request(
@@ -3563,13 +3556,12 @@ async fn write_template_for_agent(
             &fields.resume_command,
             Some(Some(resume)) if !resume.trim().is_empty()
         );
-        if !create && gives_resume_command {
-            // An agent taught by an earlier release that --resume-command goes
-            // alone has only this message to go by (R-ZZXEG). It says what the
-            // answer covers, since a wrong --no-yolo would replace a stored yes.
+        if gives_resume_command {
+            // An agent taught by an earlier release that --resume-command
+            // goes alone has only this message to go by (R-ZZXEG).
             return Err(crate::sessions::invalid_request(
-                "--resume-command needs --yolo or --no-yolo; that choice covers the template's \
-                 command too, so use --yolo if either bypasses safety checks"
+                "--resume-command needs --yolo or --no-yolo. That choice covers the template's \
+                 command too, if set. Use --yolo if either bypasses safety checks"
                     .to_string(),
             ));
         }
@@ -16549,8 +16541,8 @@ mod tests {
                     host: None,
                 },
                 ErrorKind::InvalidRequest,
-                "--resume-command needs --yolo or --no-yolo; that choice covers the template's \
-                 command too, so use --yolo if either bypasses safety checks",
+                "--resume-command needs --yolo or --no-yolo. That choice covers the template's \
+                 command too, if set. Use --yolo if either bypasses safety checks",
             ),
             (
                 AgentVerb::TemplateEdit {
@@ -16908,9 +16900,7 @@ mod tests {
     /// command, and changes nothing. With an answer it reaches a card that
     /// shows that answer, whichever one the template held. An edit that
     /// removes the resume command, or gives a blank one, needs no answer and
-    /// keeps the stored one. A create that gives only a resume command still
-    /// needs none: agents were taught that form, and only the edit is an
-    /// approved exception to keeping it (R-6W088).
+    /// keeps the stored one.
     #[farhelm_testtrace::test]
     async fn a_template_edits_resume_command_needs_its_own_yolo_answer() {
         const STORED: &str = "tool --resume {conversation} {farhelm_args}";
@@ -16999,33 +16989,57 @@ mod tests {
             let written = task.await.unwrap();
             assert!(matches!(written, AgentOutcome::Ok { .. }), "{written:?}");
         }
+    }
 
-        let mut task = tokio::spawn(async move {
-            let verb = AgentVerb::TemplateCreate {
-                shortcuts: Default::default(),
-                name: "new".to_string(),
-                fields: farhelm_proto::launcher::TemplateFields {
-                    resume_command: Some(Some(NEW.to_string())),
-                    ..Default::default()
+    /// A resume-only template can add a command to another template's
+    /// launch. Require its own answer before approval and tell agents
+    /// taught the older syntax which flags to use (R-6W088). A blank
+    /// value or an explicit reset supplies no command to answer for.
+    #[farhelm_testtrace::test]
+    async fn a_template_creates_resume_command_needs_its_own_yolo_answer() {
+        use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+        const RESUME: &str = "tool --resume {conversation} {farhelm_args}";
+        let (h, origin) = template_fleet().await;
+        let create = |name: &str, fields| AgentVerb::TemplateCreate {
+            name: name.into(),
+            fields,
+            host: None,
+            shortcuts: Default::default(),
+        };
+        let fields = |resume: Option<&str>, yolo| TemplateFields {
+            resume_command: Some(resume.map(str::to_owned)),
+            yolo,
+            ..Default::default()
+        };
+        refused_template_write(
+            &h,
+            origin,
+            create("unanswered", fields(Some(RESUME), None)),
+            &[
+                "--resume-command",
+                "--yolo",
+                "--no-yolo",
+                "covers the template's command too",
+            ],
+        )
+        .await;
+        for (name, given) in [
+            ("yes", fields(Some(RESUME), Some(true))),
+            ("no", fields(Some(RESUME), Some(false))),
+            ("blank", fields(Some(" "), None)),
+            ("reset", fields(None, None)),
+        ] {
+            approve_template_write(
+                &h,
+                origin,
+                create(name, given.clone()),
+                TemplateFields {
+                    kind: Some(LauncherKind::Command),
+                    ..given
                 },
-                host: None,
-            };
-            handler.handle(origin, "local-live", verb).await
-        });
-        let card = await_card_or_outcome(&h, &mut task).await;
-        match card.action {
-            ApprovalAction::TemplateWrite { fields, .. } => {
-                assert_eq!(fields.resume_command, Some(Some(NEW.to_string())));
-                assert_eq!(fields.yolo, None, "the card claims no answer");
-            }
-            other => panic!("a template card, got {other:?}"),
+            )
+            .await;
         }
-        assert_eq!(
-            answer_card(&h, "allow").await,
-            axum::http::StatusCode::NO_CONTENT
-        );
-        let created = task.await.unwrap();
-        assert!(matches!(created, AgentOutcome::Ok { .. }), "{created:?}");
     }
 
     /// Spec: an approved template write or delete lands only on the template
