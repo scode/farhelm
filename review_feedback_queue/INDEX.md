@@ -2066,10 +2066,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`real-helm-tests-skip-collections-and-config.md`](real-helm-tests-skip-collections-and-config.md) — Test gap:
-  `tests/real_helm.rs:188` claims all pushed collections and transfer routes but omits `SshQuestions`,
-  `SshSignInCompletions`, `CustomAgents` and configuration export, inspection and import.
-
 - [`agent-host-remove-rename-rules-disagree.md`](agent-host-remove-rename-rules-disagree.md) — Spec text: `R-ZC715` and
   `R-4H358`'s summary refuse an agent's host remove when any shown field changed, while `R-4H358`'s detail, `R-N4JZD`
   and the code let it go ahead after a rename.

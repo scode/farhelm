@@ -1,10 +1,13 @@
 //! The client against a real helm, run in process.
 //!
-//! Each test starts its own helm the way the desktop app does (`run_embedded` on a thread, port 0, a fresh state
-//! directory) and talks to it through the client's real WebSocket code. These are the tests that catch the
-//! client and the helm disagreeing about the wire, which the channel's scripted unit tests cannot.
+//! Each test starts its own helm the way the desktop app does (`run_embedded` on a thread, port 0, a state directory of
+//! its own) and talks to it through the client's real WebSocket and HTTP code. These are the tests that catch the
+//! client and the helm disagreeing about the wire, which the scripted unit tests cannot: the UI channel with its pushed
+//! collections and commands, the file transfers as far as the helm's own refusals, and exporting, inspecting and
+//! importing a configuration.
 //!
-//! The helm has no hosts here, so nothing reaches a supervisor; the collections are whatever an empty helm serves.
+//! No supervisor runs here, so the helm's own host stays unreachable and there is no session. The collections are
+//! whatever such a helm serves, and what a test puts in them.
 //! Every wait is bounded by [`STEP`] so a regression fails rather than hangs. The one sleep is an observation window
 //! for something that must not happen (an automatic retry), and says so.
 #![allow(
@@ -17,12 +20,15 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use farhelm_helm::store::{DialedAs, FirstContactOutcome, HelmStore};
 use farhelm_helm_client::collections::Collections;
 use farhelm_helm_client::{
     ApiPath, ChannelConfig, ChannelEvent, ChannelEvents, ChannelState, CommandFuture,
     HelmConnection, HelmEndpoint, Method, PushedState, TransferError,
 };
-use farhelm_proto::ui_channel::{Collection, HostView, Preferences};
+use farhelm_proto::gui_api::config_bundle::{ConfigBundleCounts, ConfigImportResult};
+use farhelm_proto::launcher::LaunchTemplate;
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, Preferences};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -43,11 +49,17 @@ struct Helm {
 }
 
 impl Helm {
+    /// A helm that has never run before.
     fn start() -> Helm {
-        let state = tempfile::tempdir().unwrap();
+        Helm::start_in(tempfile::tempdir().unwrap())
+    }
+
+    /// A helm on the state directory `state` inside `dir`, which a test may have prepared. The helm creates it when it
+    /// is missing. `dir` lives as long as the helm.
+    fn start_in(dir: tempfile::TempDir) -> Helm {
         let args = farhelm_helm::HelmArgs {
             port: 0,
-            state_dir: state.path().join("state"),
+            state_dir: dir.path().join("state"),
             devbuild: false,
             desktop_login_path_available: None,
             ssh_askpass_program: None,
@@ -70,7 +82,7 @@ impl Helm {
             secret: ready.native_device_secret,
             shutdown: Some(shutdown),
             thread: Some(thread),
-            _state: state,
+            _state: dir,
         }
     }
 
@@ -175,6 +187,11 @@ impl Gui {
             .expect("the preferences entry is held")
             .clone()
     }
+
+    /// The template named `name`, while the helm's pushed templates hold it.
+    fn template(&self, name: &str) -> Option<LaunchTemplate> {
+        self.collections.get::<LaunchTemplate>(name).cloned()
+    }
 }
 
 fn open(endpoint: HelmEndpoint) -> (HelmConnection, Gui) {
@@ -187,11 +204,11 @@ fn open(endpoint: HelmEndpoint) -> (HelmConnection, Gui) {
 // ---------------------------------------------------------------------------
 
 /// The GUI's whole model of the helm starts from the snapshot and is kept current by changes the helm pushes before
-/// each reply. This pins both against the real helm: all ten pushed collections arrive on open, whatever entries a
-/// fresh helm holds in them decode as the client's types (a snapshot entry that does not decode breaks the channel
-/// before `Connected`), and a command's effect is already in the GUI's collections when its reply resolves, with no
-/// refetch. A fresh helm has no templates, notices, provisioning runs or recipes (so no recipe places either), so their
-/// entry shapes are pinned by the helm's `every_pushed_collection_round_trips_through_its_proto_type`, not here.
+/// each reply. This pins both against the real helm: every pushed collection arrives on open, whatever entries a fresh
+/// helm holds in them decode as the client's types (a snapshot entry that does not decode breaks the channel before
+/// `Connected`), and a command's effect is already in the GUI's collections when its reply resolves, with no refetch. A
+/// fresh helm has no templates, custom agents, notices, provisioning runs or recipes (so no recipe places either), so
+/// their entry shapes are pinned by the helm's `every_pushed_collection_round_trips_through_its_proto_type`, not here.
 #[test]
 fn a_command_s_changes_are_applied_before_its_reply_resolves() {
     let helm = Helm::start();
@@ -207,16 +224,39 @@ fn a_command_s_changes_are_applied_before_its_reply_resolves() {
             Collection::Hosts,
             Collection::Preferences,
             Collection::Approvals,
+            Collection::SshQuestions,
+            Collection::SshSignInCompletions,
             Collection::Templates,
+            Collection::CustomAgents,
             Collection::Notices,
             Collection::Announcements,
             Collection::HostProgress,
             Collection::Recipes,
             Collection::RecipePlaces,
         ] {
-            assert!(
-                gui.collections.meta(collection).is_some(),
-                "{collection:?} was not in the snapshot"
+            // Only here to stop compiling when a collection is added: it has no `_` arm on purpose. Name the new one
+            // here and in the list above, which nothing else would notice was short.
+            match collection {
+                Collection::Sessions
+                | Collection::Hosts
+                | Collection::Preferences
+                | Collection::Approvals
+                | Collection::SshQuestions
+                | Collection::SshSignInCompletions
+                | Collection::Templates
+                | Collection::CustomAgents
+                | Collection::Notices
+                | Collection::Announcements
+                | Collection::HostProgress
+                | Collection::Recipes
+                | Collection::RecipePlaces => {}
+            }
+            // The helm also sends the state of a list that it could not read, so being there is not enough.
+            let meta = gui.collections.meta(collection);
+            assert_eq!(
+                meta.map(|meta| &meta.availability),
+                Some(&Availability::Available),
+                "{collection:?} did not arrive readable"
             );
         }
         assert_ne!(
@@ -395,6 +435,100 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
             error,
             refused(401, "the helm did not accept this app's credential")
         );
+    });
+}
+
+/// Why: a configuration export is what a user moves to a new computer or keeps as a backup, and it is only worth
+/// something if this app and its helm agree on every step of getting it back. The scripted transfer tests show what the
+/// client sends and reads; only a real helm shows that the two fit.
+/// Specified: a template saved through the UI channel goes into an export, the export's inspection counts exactly
+/// one template, the version of this same build and nothing in the import's way, and importing the file with the
+/// inspected digest (R-D49ES) brings the deleted template back, prompt included, in the pushed templates.
+///
+/// The bundle carries no credentials and no SSH host: the helm would dial a host. A helm refuses an import until its
+/// own host has reported an identity (R-CC2S1), and no supervisor runs here to report one, so the test records it
+/// before the helm starts.
+#[test]
+fn a_configuration_survives_export_inspection_and_import() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&state_dir)
+        .unwrap();
+    block_on(async {
+        let store = HelmStore::open(&state_dir.join("helm.db")).await.unwrap();
+        let hosts = store.list_hosts().await.unwrap();
+        let [own] = hosts.as_slice() else {
+            panic!("a new helm lists only its own host: {hosts:?}")
+        };
+        let recorded = store
+            .record_first_contact(own.id, &DialedAs::of(own), "the-tests-own-host")
+            .await
+            .unwrap();
+        assert_eq!(recorded, FirstContactOutcome::Recorded);
+    });
+    let helm = Helm::start_in(dir);
+    let (connection, mut gui) = open(helm.endpoint());
+    let transfers = connection.transfers();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("farhelm.tar.gz");
+    block_on(async {
+        gui.until_state(ChannelState::Connected).await;
+        let path = ApiPath::api(&["templates", "review"]).unwrap();
+        let put = connection.channel().command(
+            Method::Put,
+            path.clone(),
+            Some(serde_json::json!({"prompt": "look for races"})),
+        );
+        let reply = gui.run(put).await;
+        assert!((200..300).contains(&reply.status), "{reply:?}");
+        let saved = gui.template("review").expect("the template was saved");
+        assert_eq!(saved.fields.prompt.as_deref(), Some("look for races"));
+
+        within_step(transfers.export_config(false, false, file.clone()))
+            .await
+            .unwrap();
+        let delete = connection.channel().command(Method::Delete, path, None);
+        let reply = gui.run(delete).await;
+        assert!((200..300).contains(&reply.status), "{reply:?}");
+        assert_eq!(
+            gui.template("review"),
+            None,
+            "the premise: only the file still has the template"
+        );
+
+        let inspected = within_step(transfers.inspect_config_import(file.clone()))
+            .await
+            .unwrap();
+        let counts = ConfigBundleCounts {
+            launch_templates: 1,
+            ..ConfigBundleCounts::default()
+        };
+        assert_eq!(inspected.counts, counts);
+        assert_eq!(inspected.blockers, []);
+        assert!(inspected.version_matches(), "{inspected:?}");
+        assert!(!inspected.includes_credentials);
+
+        let imported = within_step(transfers.import_config(file, &inspected.bundle_sha256, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            imported,
+            ConfigImportResult {
+                imported: counts,
+                removed_ssh_hosts: 0,
+            }
+        );
+        // The answer and the push travel on separate connections, so the push may come after it.
+        within_step(async {
+            while gui.template("review").is_none() {
+                gui.apply_next().await;
+            }
+        })
+        .await;
+        assert_eq!(gui.template("review"), Some(saved));
     });
 }
 
