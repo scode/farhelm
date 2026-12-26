@@ -27,7 +27,7 @@ callers register are in the contract); and the host rail's notices panel (`crate
 - R-N5WFK: Sidebar and rail help go right only; menus, selects and the two panels try right, then left.
 - R-73T0V: If both sides fail, ordinary placement: 6 px above, else 28 px below, else the roomier side.
 - R-2Q12Z: Top-band controls, footer buttons and question answers try 28 px below before 6 px above.
-- R-3Q60E: An open popover keeps its space; help that would cover it moves above or hides for that frame.
+- R-3Q60E: An open popover keeps its space; help that would cover it takes its fallback place or hides for that frame.
 - R-2VKQY: List help shares the sidebar's notch and ring and uses the right side.
 - R-G7PMY: Divider and terminal scrollbar help side is fixed; a scroll box takes the roomier side, right on ties.
 - R-7X9NK: Tall-control help that cannot fit beside falls back at the same reference height.
@@ -111,7 +111,8 @@ For sidebar and rail controls, only the right side is eligible. Menus, select ch
 panels try the right and then the left. A beside candidate must clear the other open panels.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::menu_help_uses_the_right_then_left_edge_before_falling_back
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::menu_help_uses_the_right_then_left_edge_before_falling_back,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_an_open_row_menu_clear
 
 ### R-73T0V: The fallback
 
@@ -134,10 +135,14 @@ test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::below_first_help_respect
 
 ### R-3Q60E: Open popovers keep their space
 
-An open popover keeps its space. If the preferred card would cover it, try above, and hide the card for that frame if
-the popover still needs the space. An answer inside an anchored question can use space in that question's panel.
+An open popover keeps its space. If the preferred card would cover it, help beside a surface tries its fallback
+(R-73T0V), and below-first help tries above; the card is hidden for that frame if the popover still needs the space. The
+fallback of help for a control inside a popover gives way only to the popovers above that one. Rail help that would
+cover an open popover is hidden at once (R-CXNA1). An answer inside an anchored question can use space in that
+question's panel.
 
-enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_gives_an_open_menu_its_space, review
+enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_gives_an_open_menu_its_space,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_an_open_row_menu_clear, review
 
 ### R-2VKQY: List help
 

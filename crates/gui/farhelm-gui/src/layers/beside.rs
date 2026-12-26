@@ -6,9 +6,13 @@
 //! commit `24bc0580`, along with the notch and ring rules in `app.css`.
 //!
 //! - **Beside.** The card sits 6 pixels beyond the surface, vertically centered on the control and clamped 4 pixels
-//!   inside the content area. A menu can flip left and give way to an open submenu. The sidebar uses the right edge.
-//! - **Fallback.** A card that can't fit outside the surface at its measured width uses ordinary placement. Ordinary
-//!   help sits 6 pixels above the control, then tries 28 pixels below, then uses the roomier side and clamps to fit.
+//!   inside the content area. A menu can flip left and give way to an open submenu. The sidebar uses the right edge,
+//!   unless an open popover needs that space.
+//! - **Fallback.** A card that can't fit outside the surface at its measured width, or would cover an open popover
+//!   there, uses ordinary placement. Ordinary help sits 6 pixels above the control, then tries 28 pixels below, then
+//!   uses the roomier side and clamps to fit. A fallback that would cover an open popover too isn't drawn; for a
+//!   control inside a popover, only the ones above it count. Rail help never falls back over a popover: it is hidden at
+//!   once.
 //! - **Notch.** The visible half of the old 10 by 10 square turned 45 degrees (`.farhelm-tooltip-pointer`, app.css
 //!   lines 1884-1898): a triangle in the card's fill with the border color on its two outer edges, under the card, the
 //!   square's center on the near edge level with the control's center, but never nearer the card's top or
@@ -178,8 +182,7 @@ impl HelpEdges {
                     HelpPlacement::Rail(_) => {
                         clears_panels(placed, size, &self.panels).then_some(placed)
                     }
-                    HelpPlacement::List { .. } => keep_clear(placed, ordinary, size, &self.panels),
-                    _ => Some(placed),
+                    _ => keep_clear(placed, ordinary, size, &self.panels),
                 }
             }
             HelpPlacement::Tall(side) => {
@@ -190,8 +193,9 @@ impl HelpEdges {
     }
 }
 
-/// A column's item stays hoverable when its menu opens beside it. Use ordinary help if the list's preferred
-/// position would cover that open menu, and leave the menu clear if the fallback would also cover it.
+/// A column's item stays hoverable when its menu opens beside it, and so does everything in the sidebar while a menu,
+/// anchored question or pop-up panel is open there. Use ordinary help if the preferred position would cover an open one,
+/// and draw nothing this frame if the fallback would also cover it.
 fn keep_clear(
     beside: Placed,
     ordinary: impl FnOnce() -> Placed,
@@ -553,7 +557,7 @@ impl PlacedBeside {
 
 /// What a frame of [`PlacedBeside`] paints, as its prepaint decided.
 pub(super) enum Painting {
-    /// A focused stop has no bounds, or the card would obscure a higher menu panel.
+    /// A focused stop has no bounds, or the card would cover an open popover that keeps its space.
     Nothing,
     /// The card alone: the fallback placement, ordinary help, or help keyboard focus owns.
     Card,

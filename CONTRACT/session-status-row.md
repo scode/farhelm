@@ -38,7 +38,8 @@ part; each harness's own status reading is in its harness part.
 - R-G2PSX: The summary card opens from the title or any unmarked part of the open button, in either density and on
   keyboard focus.
 - R-2XVX8: Session-row hovers sit just right of the sidebar, centred on the target with a notch and accent ring; without
-  room they fall back to above or below (details in detail).
+  room, or where they would cover an open menu, anchored question or pop-up panel, they fall back to above or below, and
+  stay hidden only while that would cover an open one too (details in detail).
 - R-Q8MNT: The summary card names title, status, agent, host, managed checkout, directory, start and last-activity times
   and the click action, and may clip in a short window (accepted gap in detail).
 - R-XJB4D: The card's agent line keeps the stored launch facts and adds "YOLO observed" on observed evidence (a
@@ -277,13 +278,14 @@ test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::tab_onto_a_rows_o
 Every session-row hover, including the summary card and the notification bell's, sits just right of the sidebar,
 vertically centred on its target and shifted only to fit the window. A left-edge notch points back to the target's
 centre, clamped to the box's straight edge. A thin accent ring identifies a control while its help shows; status marks
-get the notch alone, with no ring. When there is no room to the right, the hover uses ordinary above/below placement
-without a notch or ring.
+get the notch alone, with no ring. When there is no room to the right, or the hover would cover an open menu, anchored
+question or pop-up panel (such as the notification list) there, it uses ordinary above/below placement without a notch
+or ring. It stays hidden while that would cover an open one too.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::status_marks_show_help_beside_the_sidebar_without_a_ring,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::row_controls_show_help_beside_the_sidebar_with_a_ring,
-review
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_an_open_row_menu_clear, review
 
 ### R-Q8MNT: What the summary card names
 

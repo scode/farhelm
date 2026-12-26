@@ -2485,26 +2485,6 @@
   hover tests instead, after checking that they cover the rule. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## sidebar-help-covers-open-menu.md
-
-- Outcome: `fix code`
-- Assessment: You open a session's menu in the sidebar, then your pointer rests on another control there. Its help card
-  can appear on top of the menu you are trying to use. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. layers/beside.rs, HelpEdges::place: rail help avoids open panels and list help uses keep_clear, but
-  sidebar (Beside) help falls to the default arm, which returns the placement unchecked. begin_tooltip
-  (layers/tooltip.rs:816) does not consider open menus, and the session menu opens beside the sidebar
-  (session_list/menu.rs:332), in the same space as the help. Rules read in full: R-3Q60E, R-N5WFK. Paths under
-  crates/gui/farhelm-gui/src/. Not verified: Confirmed from the source and geometry, not by running the app. Bucket:
-  `other`. `other` is right: an annoyance; moving the pointer clears it. What settles it: R-3Q60E: "An open popover
-  keeps its space. If the preferred card would cover it, try above, and hide the card for that frame if the popover
-  still needs the space." R-N5WFK: "A beside candidate must clear the other open panels."
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Apply the check that list help already uses to sidebar help, with a test. About 50 lines, tests
-  included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
-  the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## recovery-preference-moved-on-test-cannot-fail.md
 
 - Outcome: `fix code`

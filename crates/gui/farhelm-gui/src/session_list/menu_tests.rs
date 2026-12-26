@@ -431,6 +431,46 @@ fn mute_help_leaves_the_open_submenu_clear(cx: &mut TestAppContext) {
     assert!(!card.intersects(&submenu), "the help clears the submenu");
 }
 
+/// Why this matters: a row's menu opens where the sidebar's own help goes. A pointer resting on a row drew the summary
+/// over the menu the user was choosing from (`sidebar-help-covers-open-menu`).
+///
+/// Specification: with no menu, a's summary sits beside the sidebar. With a's menu open, resting on a's row shows the
+/// summary clear of the menu, resting on b's row draws no help over it, and the menu stays open.
+#[gpui::test]
+fn sidebar_help_leaves_an_open_row_menu_clear(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    cx.simulate_resize(size(px(1280.), px(820.)));
+    test_support::settle(cx);
+    let rest_on = |cx: &mut VisualTestContext, row: &'static str| {
+        // On the title, past the slots that can hold marks with help of their own, and left of where the menu can be.
+        let row = test_support::bounds(cx, row);
+        let at = point(row.left() + px(60.), row.center().y);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::settle(cx);
+        test_support::advance(cx, layers::HOVER_DELAY);
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+    };
+    let help = rest_on(cx, "session-row-a").expect("the premise: a row shows its summary");
+    assert_eq!(help.side(), layers::TooltipSide::Beside);
+    let beside = test_support::bounds(cx, "tooltip-card");
+
+    test_support::click(cx, "session-menu-a");
+    let menu = test_support::bounds(cx, "session-menu");
+    assert!(
+        beside.intersects(&menu),
+        "the premise: the summary's own place is the menu's"
+    );
+    let on_a = rest_on(cx, "session-row-a").expect("the summary still shows");
+    let card = test_support::bounds(cx, "tooltip-card");
+    assert!(!card.intersects(&menu), "{card:?} covers {menu:?}");
+    let on_b = rest_on(cx, "session-row-b").expect("the premise: the hover reached b");
+    assert_ne!(on_b.owner, on_a.owner);
+    if let Some(card) = cx.debug_bounds("tooltip-card") {
+        assert!(!card.intersects(&menu), "{card:?} covers {menu:?}");
+    }
+    assert!(drawn(cx, "session-menu"), "the menu stays open");
+}
+
 /// R-2805S: a menu goes away "when the thing it is about is gone (a deleted session's open menu, say)", and focus
 /// never stays inside something that is no longer drawn. This is the popover-movement acceptance case the layer
 /// manager left to the first real menu. Run under Linux's click rule, where the click focuses b's button, so the button
