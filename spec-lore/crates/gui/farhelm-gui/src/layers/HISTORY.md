@@ -101,6 +101,11 @@ retired: R-3EVZS
 - 2026-12-24 (R-EN4P4): choosing a waiting request whose header holds focus became an exception to "a focused card
   control going away sends focus into the topmost dialog, or home" (R-613A0); source: the triage outcome
   `choosing-waiting-request-sends-focus-to-terminal.md`.
+- 2026-12-26 (R-EN4P4, R-54J4H, R-613A0, R-P1QYF): the maintainer chose Shift+Cmd+A on a Mac and Ctrl+Shift+A on Linux
+  to focus Copy ID and decided that keyboard focus follows the next waiting card even over an open dialog or menu.
+  Escape or the last card going away then needs a safe way back. Remembering the dialog's last control replaces the
+  2026-12-24 choice to do without it, since the closest control could be Delete. The decision that clicking a card
+  button leaves the keyboard where it was stands. Source: plan `approval-card-focus-and-shortcut`.
 
 ## Help that comes and goes
 

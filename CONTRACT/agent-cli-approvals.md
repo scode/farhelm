@@ -84,7 +84,7 @@ inside a sandbox or container in agent-cli-environments.
 - R-PMH0P: While requests wait, one expanded card sits centered at the top of the main area, below an open session's
   tabs, clear of the sidebar and the terminal's prompt.
 - R-8H1WV: The oldest request opens first and the others are headers below it; a selected header stays expanded until
-  its request is answered or expires; the card shows how many wait.
+  its request is answered or expires. The card shows how many wait and the shortcut that focuses it.
 - R-TV19V: Every card kind uses the same width and top anchor and one aligned list of labelled facts; labels may stack
   above values in a narrow pane.
 - R-NXJE0: On a card, identifiers stay on one line and scroll sideways, URLs and permission flags wrap in full, and long
@@ -101,7 +101,8 @@ inside a sandbox or container in agent-cli-environments.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
   the region scrolls as a whole.
 - R-WSGMQ: At ordinary sizes the rest of the app stays usable while cards wait (except that a direct agent's ask bar or
-  form is treated as covered while a card waits, R-N40W8, R-YC4WY), and cards stay answerable over open dialogs.
+  form is treated as covered while a card waits, R-N40W8, R-YC4WY), and cards stay answerable over open dialogs and
+  reachable from the keyboard with one shortcut (R-54J4H).
 - R-6DGH0: The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, or the buttons
   move or change size on screen (not by scrolling of the region), and always ignore the second and later clicks of a
   double-click.
@@ -455,10 +456,12 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::with_a_session_open_t
 ### R-8H1WV: Which request is expanded
 
 Selecting a header expands that request instead; after the selected request is answered or expires, the oldest remaining
-request opens. Requests from other hosts are among the headers.
+request opens. Requests from other hosts are among the headers. The shortcut is shown beside the waiting count, in this
+platform's form.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::the_oldest_request_opens_until_the_user_chooses_another_while_it_waits,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_open_card_shows_the_approval_shortcut,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_oldest_opens_and_a_chosen_header_stays_until_its_request_ends,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_card_paints_its_badge_heading_count_from_line_facts_and_answers
 
@@ -536,12 +539,17 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_
 
 ### R-WSGMQ: The app stays usable
 
+While a request waits, the approval-card shortcut moves the keyboard to the open card from anywhere in the window,
+without closing a dialog or losing a draft, and Escape goes back without answering. R-54J4H and R-P1QYF have the
+exceptions.
+
 While any approval card waits, a direct agent's permission ask bar is treated as covered and accepts no answers until
 all waiting cards clear, even when the card does not overlap the bar (R-N40W8). A form the agent asks the user to fill
 in (R-YC4WY) is covered the same way: it takes no Submit, Decline or Cancel question and doesn't open by itself until
 then. Filling in one that is already in use still works.
 
 enforced_by: test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_is_answerable_over_an_open_dialog,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::approval_shortcut_from_dialog,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_approval_card_goes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard

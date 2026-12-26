@@ -35,7 +35,7 @@
 //!   When the focused shell tab closes, the terminal set chooses the nearest earlier surviving tab or the main
 //!   terminal. The session pane makes that terminal home, so the ordinary home move transfers focus.
 //! - **The dialog stack's trap and restore**, together with the layer manager, which records who opened each layer and
-//!   what was focused at the time. Tab and Shift+Tab stay inside the topmost layer; closing a layer returns focus to
+//!   what was focused at the time. Tab and Shift+Tab inside a dialog stay there. Closing a layer returns focus to
 //!   where it was before it opened (R-DK175), or home or a control its opener named instead ([`ReturnTo`]; the button
 //!   that opened it gets focus back only if it held focus then, which a macOS click never gives it); when the focused
 //!   control disappears inside a dialog or menu, focus moves to the closest remaining control there (by the controls'
@@ -124,7 +124,8 @@
 //! NOTE: Agent approval cards (the layer manager's approval region, [`layers::install_approval_region`]) are the one
 //! place outside the topmost layer that keeps Tab in where focus may be while one is open
 //! ([`layers::focus_allowed_on`], which [`invariant_violation`] and [`undo_stray_focus`] ask). A dialog closing behind
-//! a card leaves focus on it. Losing a card control has its own recovery rule (R-EN4P4, [`return_from_card`]).
+//! a card leaves focus on it. See [`walk`] for Tab's boundary (R-EN4P4), [`recover_lost_focus`] for moving on to
+//! another card (R-613A0), and [`return_from_card`] for the return shared with Escape (R-P1QYF).
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -315,7 +316,7 @@ impl Closing {
 /// would otherwise reach the agent just as it would after a dialog closed. A key that ends an armed launch sequence
 /// arms it from the sequence's handler, with `held_only` set (R-22S0V), as does Escape cancelling a drag or a Shift
 /// sweep in the session list (R-7PYY6). The layer manager calls this directly for a dismissed layer that takes no
-/// focus.
+/// focus. Escape leaving an approval card uses the same guard (R-P1QYF).
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
 /// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own
@@ -595,6 +596,12 @@ pub struct WindowFocus {
     /// Whether the last allowed focus was on a card. By the time GPUI reports the loss the frame no longer
     /// draws the control, so we can't ask which container it was in then.
     on_card: bool,
+    /// The last page control, kept through a visit to the cards and layers opened from them. Remember
+    /// it on the page because a screen reader can enter the region without going through [`apply`].
+    pre_card_focus: Option<WeakFocusHandle>,
+    /// A layer returned to a card that the frame on screen still shows. Until a frame actually draws
+    /// focus there, losing it is part of closing the layer, not a keyboard user finishing a card.
+    returning_to_card: Option<WeakFocusHandle>,
     /// The [`scroll_region`]s around the element being prepared, innermost last. Filled and emptied within each region's
     /// own prepaint, so it is empty between frames; a control recorded while it is not empty sits in its last entry.
     regions_open: Vec<ScrollHandle>,
@@ -732,6 +739,8 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         returned: None,
         in_layers: None,
         on_card: false,
+        pre_card_focus: None,
+        returning_to_card: None,
         regions_open: Vec::new(),
         recorded: 0,
         keyboard: false,
@@ -810,7 +819,12 @@ pub fn choose_terminal(terminal: &FocusHandle, chosen: &Mark, window: &mut Windo
         set_home(Some(terminal), window, cx);
         return;
     }
-    state.update(cx, |state, _| state.home = Some(terminal.downgrade()));
+    state.update(cx, |state, _| {
+        state.home = Some(terminal.downgrade());
+        // Even if the first frame never draws this terminal, the user has left the cards.
+        state.on_card = false;
+        state.pre_card_focus = None;
+    });
     apply_and_reveal(Move::To(terminal), window, cx);
 }
 
@@ -830,6 +844,21 @@ pub fn focus_control(target: &FocusHandle, chosen: &Mark, window: &mut Window, c
         return;
     }
     apply_and_reveal(Move::To(target), window, cx);
+}
+
+/// The waiting-approval shortcut can cross a dialog's focus boundary without dismissing it (R-54J4H).
+pub(crate) fn focus_approval_card(window: &mut Window, cx: &mut App) {
+    if let Some(target) = layers::approval_landing(window, cx) {
+        apply_and_reveal(Move::To(&target), window, cx);
+    }
+}
+
+/// A focused waiting header is about to disappear. Its card supplies Copy ID before it has a position
+/// (R-613A0), so the region also asks for a reveal once that first frame has drawn it.
+pub(crate) fn focus_chosen_approval(copy_id: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if !layers::above_approval_region_open(window, cx) {
+        apply_and_reveal(Move::To(copy_id), window, cx);
+    }
 }
 
 /// Move focus to `target`, a control inside the topmost layer that holds focus (a dialog, or a menu above it), because
@@ -1147,10 +1176,25 @@ fn resting_place(window: &Window, cx: &App) -> Option<FocusHandle> {
 /// and reads it. The focus move asks for the frame that shows it, as every focus move does.
 fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if frame_focus == window.focused(cx) {
-        if frame_focus.is_some_and(|focus| !is_drawn(&focus, window, cx)) {
+        if frame_focus
+            .as_ref()
+            .is_some_and(|focus| !is_drawn(focus, window, cx))
+        {
             recover_lost_focus(window, cx);
             reveal_focused(window, cx);
             return;
+        }
+        // Only this finished frame proves that a layer really gave focus back to its card. The
+        // prepaint observation in `root` still reads the frame before the layer closed.
+        if let Some(focused) = frame_focus
+            && let Some(state) = state(window, cx)
+            && state
+                .read(cx)
+                .returning_to_card
+                .as_ref()
+                .is_some_and(|target| *target == focused.downgrade())
+        {
+            state.update(cx, |state, _| state.returning_to_card = None);
         }
         undo_stray_focus(window, cx);
     }
@@ -1204,24 +1248,45 @@ pub(crate) fn undo_stray_focus(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// Undoing a stray request can take us back to the card itself. The layer keeps its own control separately,
-/// for when that card goes away (R-EN4P4).
+/// for when that card goes away (R-EN4P4). On the page each newly observed control replaces the previous
+/// candidate, so a later trip to the cards can never return to an older one.
 fn remember_focus(focused: &FocusHandle, window: &Window, cx: &mut App) {
     let Some(state) = state(window, cx) else {
         return;
     };
     let on_card = layers::approval_container(window, cx)
         .is_some_and(|region| region.contains(focused, window));
-    if !on_card && layers::focus_layer_open(window, cx) {
+    // A tab-through popover can stay open with focus on its toggle, which belongs to the page.
+    let trapped = layers::trap(window, cx).is_some();
+    let in_layer = !on_card
+        && (trapped
+            || layers::top_container(window, cx).is_some_and(|top| top.contains(focused, window)));
+    if in_layer {
         layers::remember_focus(focused, window, cx);
     }
-    let trapped = layers::trap(window, cx).is_some();
-    if !trapped && state.read(cx).on_card == on_card {
+    let keep_origin = on_card || (in_layer && layers::in_approval_layer(focused, window, cx));
+    let weak = focused.downgrade();
+    if !on_card
+        && !in_layer
+        && !state.read(cx).on_card
+        && state.read(cx).pre_card_focus.as_ref() == Some(&weak)
+    {
         return;
     }
     state.update(cx, |state, _| {
         state.on_card = on_card;
+        if !keep_origin {
+            state.pre_card_focus = (!in_layer).then(|| weak.clone());
+        }
+        if state
+            .returning_to_card
+            .as_ref()
+            .is_some_and(|target| target != &weak)
+        {
+            state.returning_to_card = None;
+        }
         if trapped {
-            state.in_layers = Some(focused.downgrade());
+            state.in_layers = Some(weak);
         }
     });
 }
@@ -1987,7 +2052,8 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 
 /// Tab or Shift+Tab, and Option-Tab: the next or previous tab stop, staying inside the topmost layer when one is open
 /// (R-FSJA7: every modal dialog keeps Tab within its controls, and R-KR9GC: inside a dialog or menu focus stays
-/// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]).
+/// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]),
+/// and a walk starting in the approval region (R-EN4P4).
 /// With `every` false, buttons are skipped ([`TabReach::TextFieldsAndPopups`]); Option-Tab and
 /// [`TabReach::EveryControl`] pass `true`.
 ///
@@ -2014,7 +2080,16 @@ fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
 
 /// [`step`]'s focus move, without the scroll into view.
 fn walk(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
-    let trap = layers::trap(window, cx);
+    let mut trap = layers::trap(window, cx);
+    // A dialog's own Tab still skips the cards. Only a walk starting on a card borrows the
+    // region's boundary, and never under the raised warning (R-EN4P4).
+    if trap.is_some()
+        && !layers::above_approval_region_open(window, cx)
+        && let Some(region) = layers::approval_container(window, cx)
+        && region.contains_focused(window, cx)
+    {
+        trap = Some(region);
+    }
     if let Some(through) = layers::tab_through(window, cx)
         && walk_through(&through, trap.as_ref(), forward, every, window, cx)
     {
@@ -2283,6 +2358,11 @@ pub(crate) fn menu_highlight_shown(window: &Window, cx: &App) -> bool {
 /// A key press that closed a layer stops swallowing fresh presses of its key here, keeping only its held repeats
 /// ([`Closing`]): another tap of Escape can dismiss the new layer. The layer's own controls handle held Enter.
 pub(crate) fn enter_layer(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    // A missing start control needs recovery in this layer, even before its first frame. Keep the
+    // page origin for the trip back through the card that opened it.
+    if let Some(state) = state(window, cx) {
+        state.update(cx, |state, _| state.on_card = false);
+    }
     if let Some(closing) = installed_mut::<MovedOn>(cx).and_then(|moved| moved.closing.as_mut()) {
         closing.fresh_presses = false;
     }
@@ -2445,6 +2525,7 @@ pub(crate) fn return_to(
                 let mark = Mark::take(cx);
                 state.update(cx, |state, _| {
                     state.returned = Some((mark, place.downgrade()));
+                    state.returning_to_card = opener_on_card.then(|| place.downgrade());
                 });
             }
             apply(Move::To(&place), window, cx);
@@ -2472,11 +2553,26 @@ pub(crate) fn return_to(
 /// A control vanished, possibly before we could undo a stray focus request. A press on the page's empty
 /// space goes straight to [`recover`] instead, even if the card had focus.
 fn recover_lost_focus(window: &mut Window, cx: &mut App) {
-    if state(window, cx).is_some_and(|state| state.read(cx).on_card) {
-        return_from_card(None, window, cx);
-    } else {
+    let Some(state) = state(window, cx).filter(|state| state.read(cx).on_card) else {
         recover(window, cx);
+        return;
+    };
+    // R-613A0. The caller reveals the chosen control once the frame has supplied its position.
+    if state.read(cx).returning_to_card.is_none()
+        && last_input_was_keyboard(window, cx)
+        && let Some(target) = layers::approval_landing(window, cx)
+    {
+        apply(Move::Recover(&target), window, cx);
+    } else {
+        return_from_card(None, window, cx);
     }
+}
+
+/// Escape gives the keyboard back without answering or dismissing anything (R-P1QYF).
+pub(crate) fn leave_approval_card(window: &mut Window, cx: &mut App) {
+    note_closing(false, window, cx);
+    return_from_card(None, window, cx);
+    reveal_focused(window, cx);
 }
 
 /// Return from an approval card (R-EN4P4). Proximity alone could pick Delete even though the user left the
@@ -2484,7 +2580,16 @@ fn recover_lost_focus(window: &mut Window, cx: &mut App) {
 /// R-BTVHC keeps the container fallback unreachable for a question, even while an answer is in flight.
 fn return_from_card(instead: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     let Some(container) = layers::top_container(window, cx) else {
-        recover(window, cx);
+        let previous =
+            state(window, cx).and_then(|state| state.read(cx).pre_card_focus.as_ref()?.upgrade());
+        if let Some(control) = previous
+            && is_drawn(&control, window, cx)
+            && !control_kind(&control, window, cx).is_some_and(ControlKind::destructive)
+        {
+            apply(Move::Recover(&control), window, cx);
+        } else {
+            recover(window, cx);
+        }
         return;
     };
     // The covering layer's fallback arrives directly if the opener was already gone at close, or through

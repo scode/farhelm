@@ -12,7 +12,7 @@
 - [Files and attachments](#files-and-attachments) (9)
 - [Host setup and connections](#host-setup-and-connections) (52)
 - [Installation and updates](#installation-and-updates) (24)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (27)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (26)
 - [Launch templates](#launch-templates) (21)
 - [Launcher](#launcher) (51)
 - [Notifications and feedback](#notifications-and-feedback) (14)
@@ -979,10 +979,6 @@
 - [`no-key-leaves-a-focused-terminal.md`](no-key-leaves-a-focused-terminal.md) — Once a session's terminal has focus, a
   keyboard user has no key that reaches the sidebar, the filters, the session's buttons, the hints above the terminal,
   Hosts or Settings. They need a mouse.
-
-- [`no-shortcut-reaches-approval-cards.md`](no-shortcut-reaches-approval-cards.md) — When an agent asks for approval
-  while the user is typing in a terminal or a dialog, no key moves to the card. Without a mouse it cannot be answered
-  there, and it is refused after nine minutes.
 
 - [`quick-switcher-highlight-silent.md`](quick-switcher-highlight-silent.md) — A screen reader user moving through the
   quick switcher with the arrow keys is not told which session Enter will open, and two sessions with the same title

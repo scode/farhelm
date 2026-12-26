@@ -1,7 +1,7 @@
 //! The expanded approval card, drawn from the card model ([`super::model::Card`]).
 //!
-//! CONTRACT/agent-cli-approvals.md: the "Agent request" badge and the action as the heading, the waiting count, the
-//! compact From line with Copy ID, one aligned list of labelled facts (labels stacking above values in a narrow pane),
+//! CONTRACT/agent-cli-approvals.md: the "Agent request" badge and the action as the heading, the waiting count and
+//! shortcut, the compact From line with Copy ID, one aligned list of labelled facts (stacked in a narrow pane),
 //! single-line values that scroll sideways within themselves, URLs and permission flags wrapping in full, commands and
 //! prompts in bounded boxes that keep all their text, the Permissions chips, the notes, and the answer bar with Deny
 //! apart at the right and the buttons wrapping in a narrow pane. A box or a sideways value that doesn't fit says how
@@ -36,10 +36,11 @@ use super::model::{
     sentence_case,
 };
 use super::region::{BarWatch, bar_tracker};
+use crate::actions::FOCUS_APPROVAL_SHORTCUT_NAME;
 use crate::assets;
 use crate::components::{
-    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, more_mark, rows_below,
-    scroll_handle, scroll_stop_on_axis, units,
+    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, key_chip, more_mark,
+    rows_below, scroll_handle, scroll_stop_on_axis, units,
 };
 use crate::focus;
 use crate::host_text::{self, HostSentence, HostText};
@@ -75,8 +76,8 @@ pub struct CardState {
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
     pub body_scroll: Option<ScrollHandle>,
-    /// The focus handle of Copy ID, kept by the region, which moves focus there when the user opens this card from a
-    /// focused waiting header (R-613A0); `None` where nothing moves focus to it, and the button keeps its own.
+    /// The region supplies Copy ID's handle so the shortcut and moves between cards land on the same harmless
+    /// control (R-54J4H, R-613A0). Outside the region the button keeps its own handle.
     pub copy_id: Option<FocusHandle>,
 }
 
@@ -255,7 +256,8 @@ fn measured(part: impl IntoElement, height: Option<Rc<Cell<gpui::Pixels>>>) -> A
 
 // ---- The header and the From line ----------------------------------------------------------------------------------
 
-/// The badge, the heading and the waiting count (`.approval-card-header`).
+/// Keep the shortcut with the waiting count inside the measured header. When the pair wraps below a long
+/// heading, that extra line has to count toward the region's minimum height (R-83KZX).
 fn header(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement {
     div()
         .flex()
@@ -293,10 +295,20 @@ fn header(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement
         .child(
             div()
                 .ml_auto()
+                .flex()
+                .flex_wrap()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
                 .text_color(theme::color(palette.fg_dim))
                 .text_size(metrics::TEXT_SM)
                 .line_height(SMALL_LINE)
-                .child(count(state.waiting)),
+                .child(div().child(count(state.waiting)))
+                .child(key_chip(
+                    FOCUS_APPROVAL_SHORTCUT_NAME,
+                    palette.fg_1,
+                    palette,
+                )),
         )
 }
 

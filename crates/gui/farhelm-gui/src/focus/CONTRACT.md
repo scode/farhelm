@@ -2,7 +2,7 @@
 summary = "Keyboard and focus: the focus coordinator (the only code that moves focus; homes, traps, opener records, press-to-focus, reveal) and actions and keymap (actions declared once, the terminal pass-through table, physical keys, the one keystroke interceptor and capture slot)."
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/session_list","vendor"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments","templates-quick-launch","direct-agents","helm-connection","open-url-and-tunnels"]
-implements_rules = ["R-6VHWT","R-EF4P7","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH","R-SD38R","R-2743Q"]
+implements_rules = ["R-6VHWT","R-EF4P7","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH","R-SD38R","R-2743Q","R-WSGMQ"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/actions_tests.rs"
@@ -335,8 +335,9 @@ enforced_by: review
 After every in-process test step: exactly one element holds focus, the frame on screen draws it, and while a layer that
 keeps Tab inside it (a dialog, a question over the page, a menu with its submenus) is open, it is inside the topmost
 such layer (or a layer opened above it) or in an agent approval card. A card is any control inside the layer manager's
-approval region. That region is the one place outside the layer the invariant accepts. R-EN4P4 says where focus returns
-when a card control goes away. The harness runs `focus::invariant_violation` after every step.
+approval region. That region is the one place outside the layer the invariant accepts. R-54J4H, R-EN4P4, R-613A0 and
+R-P1QYF say how the coordinator enters it, keeps Tab in it, moves between waiting cards and returns from it. The harness
+runs `focus::invariant_violation` after every step.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_an_element_the_frame_does_not_draw
@@ -424,7 +425,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_o
 A listed (repeat-ignoring) action's handler must take every key that reaches it, even when it does nothing.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_in_a_terminal_runs_once_and_never_reaches_it
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_in_a_terminal_runs_once_and_never_reaches_it,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal
 
 ### R-VDCN9: Delete and Rename refuse during composition
 
@@ -465,6 +467,7 @@ included), and held repeats with them.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::an_armed_capture_takes_every_key_down_before_the_terminal_bindings_and_rows,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::voice_capture_rejects_the_approval_shortcut,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_reaches_an_armed_capture_before_the_dismiss_binding
 
 ### R-08A13: Consumed or cancel

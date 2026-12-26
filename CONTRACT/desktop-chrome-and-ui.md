@@ -756,10 +756,10 @@ test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its
 
 ### R-1W0T8: One form per shortcut
 
-The quick switcher, the template list, ⚡, terminal text size, terminal tab switching, paste via file upload and this
-dialog follow the operating system (Cmd on macOS, the Linux chord on Linux). New, Delete, Rename, the number keys and
-the sequence prefix use Command only in the Mac desktop app. The voice shortcut shows the configured key or chord on
-macOS (Right Option by default). Linux omits the row.
+The quick switcher, the template list, ⚡, focusing a waiting approval card, terminal text size, terminal tab switching,
+paste via file upload and this dialog follow the operating system (Cmd on macOS, the Linux chord on Linux). New, Delete,
+Rename, the number keys and the sequence prefix use Command only in the Mac desktop app. The voice shortcut shows the
+configured key or chord on macOS (Right Option by default). Linux omits the row.
 
 enforced_by: test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::voice_shows_the_configured_shortcut_only_on_the_mac,
 test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone

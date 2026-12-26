@@ -1060,10 +1060,6 @@ consequences.
   presses Update in the attention list loses the button at once, and focus jumps to the open session's terminal. The Tab
   and Enter meant for the next host go to the agent there.
 
-- [`answered-approval-sends-focus-to-terminal.md`](answered-approval-sends-focus-to-terminal.md) — A keyboard user who
-  answers one of several waiting requests is moved into the session's terminal and not to the next card, so they lose
-  their place, and another Enter goes to the agent there.
-
 - [`build-snapshot-button-loses-focus.md`](build-snapshot-button-loses-focus.md) — When a keyboard user starts Build
   snapshot in Settings, the button disappears and focus jumps to the nearest control, probably another recipe's Build
   button, where a second Enter starts another billed build.

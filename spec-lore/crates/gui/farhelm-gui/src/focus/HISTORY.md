@@ -50,6 +50,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-XBPQ5): undoing a stray focus request used to pick the closest control in the dialog when the approval
   card that had focus was gone. That could put the keyboard on Delete. The same safe return now applies whether or not a
   screen reader asked to move focus as the card went away (R-EN4P4). Source: plan `approval-card-focus-and-shortcut`.
+- 2026-12-26 (R-B6QNX): Escape leaving a card can put the keyboard back in a terminal, so the same half-second guard
+  applies as after closing the last dialog. Over a dialog a fresh second Escape still dismisses it. Source: plan
+  `approval-card-focus-and-shortcut`.
 
 ## Findings
 
