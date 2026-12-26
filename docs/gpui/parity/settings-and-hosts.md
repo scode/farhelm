@@ -1591,9 +1591,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   under reduced motion); here the warning is the same box, the danger outline on its dim fill, without the pulse.
 - **The file-types field is drawn on Linux too.** The old field was the desktop app's (`native_desktop`), which was the
   Mac app; R-BTDV3 puts it in every desktop app, labelled Ctrl-click outside macOS.
-- **A refused file-types save keeps the helm's words until the next Save.** The old field cleared its outcome line on
-  any input; here the helm's refusal stays under the field, as the checkout fields' does, until the next Save starts.
-  The parser's reason, which the field finds before sending anything, still goes as soon as the list changes.
+- **A refused file-types save keeps the helm's words until the next Save or Discard.** The old field cleared its outcome
+  line on any input; here the helm's refusal stays under the field until the next Save starts or Discard. The parser's
+  reason, which the field finds before sending anything, still goes as soon as the list changes.
 - **A file-types Save while another preference save is out says so.** The list saves under the preference row's key, as
   every Settings preference does, so such a Save sends nothing and shows Settings' busy line under the field; the old
   field had its own request and no such line.
@@ -1665,12 +1665,12 @@ Where the port does not match the old app, and why. Each stays until the work na
 
 ### Notifications
 
-- **A refusal stays until the next save starts.** The old form cleared its outcome line on any edit; here the helm's
-  words stay under the form, as every Settings failure line does, until the next Save.
+- **A refusal stays until the next save starts or Discard.** The old form cleared its outcome line on any edit; here the
+  helm's words stay under the form until the next Save or Discard.
 - **A Send test after a refused Save shows its outcome below the save's refusal.** The old form had one outcome line,
   which a Send test emptied before showing its own. Here the refused save's words are the draft's and stay until the
-  next save, as above, so the test's "Test alert sent" or its refusal shows beneath them; the two lines are about
-  different requests, and the test used the settings the helm stores, not the refused ones.
+  next save starts or Discard, as above, so the test's "Test alert sent" or its refusal shows beneath them; the two
+  lines are about different requests, and the test used the settings the helm stores, not the refused ones.
 - **Save is refused while another Settings save is in flight**, with the same line under the form, as Agent trust's
   switches are (above): ntfy alerts are helm configuration with no operation key of their own, so they save under the
   preference row's key.

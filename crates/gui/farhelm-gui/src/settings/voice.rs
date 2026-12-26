@@ -404,9 +404,12 @@ impl Preamble {
         self.input.edit_revision()
     }
 
-    /// Discard also retires any diagnosis of the abandoned text.
+    /// Discard also retires any diagnosis of the abandoned text: the form's own, the helm's refusal, and the line
+    /// saying that its Save met another save.
     pub(super) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.discard(window.window_handle(), cx);
+        self.input.forget_refusal();
+        self.refused = Refused::default();
         self.invalid = None;
         cx.notify();
     }

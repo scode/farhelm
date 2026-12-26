@@ -12,9 +12,9 @@
 //!
 //! One [`Refused`] per view (the Settings dialog, a checkout field, the ntfy form, a host's dialog) remembers the one
 //! control whose press was refused last, so the line explains only the latest refused press. It stays until a save from
-//! that view starts, which shows the key was free again, or another press in it is refused. The blocking save usually
-//! ends long before that, so the words are in the past tense: they say what happened to the press, not what is running
-//! now.
+//! that view starts, which shows the key was free again, or another press in it is refused; the file types and voice
+//! preamble forms also drop it when the user discards the text that press was to save. The blocking save usually ends
+//! long before that, so the words are in the past tense: they say what happened to the press, not what is running now.
 //!
 //! Only the lead-in is this area's. The reason is the store's, which every area gives after a lead-in of its own (the
 //! module docs of [`crate::operations`]), so a press refused this way reads the same in Settings as anywhere else. It

@@ -81,6 +81,9 @@ fn repeated_safe_types_do_not_hide_a_later_warning() {
 /// The field's Save.
 const SAVE: &str = "settings-footer-save-terminal";
 
+/// The field's Discard.
+const DISCARD: &str = "settings-footer-discard-terminal";
+
 /// The preference row storing `list` as its file types; `None` never saved.
 fn row(list: Option<&str>) -> Preferences {
     Preferences {
@@ -164,7 +167,9 @@ fn the_field_shows_the_default_then_follows_a_pushed_list(cx: &mut TestAppContex
 /// and sends nothing; Save sends one `PUT /api/preferences` with only `open_extensions: "json, md, html"`, with Save
 /// busy and saying "Saving…" while it is out; the helm pushes the row with that list and then replies, as it does for
 /// every save, and the field then holds the stored spelling and "File types saved" shows. The push comes while the
-/// field is saving, when its draft does not follow, so this is the path the field takes up the stored list itself.
+/// field is saving, when its draft does not follow, so this is the path the field takes up the stored list itself. An
+/// edit after that, discarded, puts the stored list back without "File types saved", which would read as though the
+/// discarded text had been saved.
 #[gpui::test]
 fn save_sends_the_normalized_list_and_says_it_was_saved(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
@@ -188,6 +193,10 @@ fn save_sends_the_normalized_list_and_says_it_was_saved(cx: &mut TestAppContext)
     assert_eq!(typed(cx), "json, md, html");
     assert!(drawn(cx, "settings-file-types-saved"));
     assert!(painted(cx).contains("File types saved"));
+    fill(cx, ID, "md");
+    click(cx, DISCARD);
+    assert_eq!(typed(cx), "json, md, html");
+    assert!(!drawn(cx, "settings-file-types-saved"));
 }
 
 /// R-66G6T: "The warnings follow the draft as typed, including when another entry is malformed", and a list the helm
@@ -213,7 +222,8 @@ fn a_malformed_list_sends_nothing_and_says_why(cx: &mut TestAppContext) {
 
 /// R-66G6T: "A refused save leaves the draft and the current helm policy unchanged and shows the reason inline."
 /// Specified: a Save of `md, sh` refused with 400 "fixture refusal" shows those words, no saved line, and the field
-/// still holds `md, sh`.
+/// still holds `md, sh`; Discard then puts the default list back and takes the words away, since they were about the
+/// discarded list.
 #[gpui::test]
 fn a_refused_save_keeps_the_draft_and_shows_the_helms_words(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
@@ -226,6 +236,9 @@ fn a_refused_save_keeps_the_draft_and_shows_the_helms_words(cx: &mut TestAppCont
     assert!(painted(cx).contains("fixture refusal"));
     assert!(!drawn(cx, "settings-file-types-saved"));
     assert_eq!(typed(cx), "md, sh");
+    click(cx, DISCARD);
+    assert_eq!(typed(cx), DEFAULT);
+    assert!(!drawn(cx, "settings-file-types-error"));
 }
 
 /// R-BTDV3: "saving an empty list disables opening while downloads still save", so an empty field is a list to save,
@@ -253,7 +266,7 @@ fn enter_never_saves(cx: &mut TestAppContext) {
 
 /// The list is saved under the preference row's key, like every Settings preference, so a Save while another of those
 /// saves is out cannot start, and must say so rather than look lost. Specified: with a link choice's save out, Save
-/// sends nothing and draws the busy line under the field.
+/// sends nothing and draws the busy line under the field; Discard, with that save still out, takes the line away.
 #[gpui::test]
 fn a_save_while_another_preference_save_is_out_says_so(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
@@ -267,4 +280,7 @@ fn a_save_while_another_preference_save_is_out_says_so(cx: &mut TestAppContext) 
     press_save(cx);
     assert_eq!(sent(&mut helm), [], "nothing is sent");
     assert!(drawn(cx, "settings-file-types-busy"));
+    click(cx, DISCARD);
+    assert_eq!(typed(cx), DEFAULT);
+    assert!(!drawn(cx, "settings-file-types-busy"));
 }

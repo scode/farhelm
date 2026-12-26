@@ -3846,23 +3846,6 @@
   unsaved choice never applies outside that control. Then align R-Z9VG6, R-MX3GK and R-P8E54 with it. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## discard-keeps-failed-save-error.md
-
-- Outcome: `fix code`
-- Assessment: A Settings save is refused, so you press Discard. The field goes back to the saved value, but the error
-  about the text you threw away stays under it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. settings/file_types.rs, discard (about :206-210), and settings/voice.rs, discard, clear only the local
-  validation error; the helm's refusal is cleared only when the next save starts (voice.rs:493 draws it). The voice
-  form's comment says 'Discard also retires any diagnosis of the abandoned text.' The notification and key forms do
-  clear it. Checkout fields must keep their reason (R-8YPQ2), so the fix should not be made in the shared draft for
-  everyone. Bucket: `other`. other is right: stale text only.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Give these two forms a user Discard that also clears the refusal and the 'busy' line. About 45
-  lines, tests included.
-- Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
 ## close-rule-omits-recipe-delete-exception.md
 
 - Outcome: `fix spec`
@@ -3915,21 +3898,6 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Skip a form with nothing left to save when its turn comes, or count a discard as an edit that
   withdraws the approval. About 50 lines, tests included.
-- Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
-## discard-revives-saved-line.md
-
-- Outcome: `fix code`
-- Assessment: You save a setting, start another edit and then discard it. The word Saved appears again, as if the text
-  you just threw away had been saved. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
-  line is shown when a save has succeeded and the field is not being edited: settings/ntfy.rs (about :1390),
-  file_types.rs (about :339) and checkout_field.rs (about :687). None of the three discards (ntfy.rs:867,
-  file_types.rs:206, checkout_field.rs:432) clears that mark. Bucket: `other`. other is right: misleading text, the
-  stored value is correct.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Clear the saved mark in each form's Discard. About 45 lines, tests included.
 - Execution: planned in `plans/queue/settings-pages-keep-edits.md`
 
 ## undelivered-credential-wording-drift.md

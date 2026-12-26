@@ -14,9 +14,9 @@
 //!   ntfy form. While it is out the field is read-only and Save says "Saving…"; a done save says "File types saved" and
 //!   the field takes the helm's stored spelling from the store as the reply settles (the helm pushes the row before it
 //!   replies, while the saving draft does not follow it); a refusal keeps the draft and shows the helm's words until
-//!   the next Save. The parser's reason shows only while the draft is still the text it was found in. A press while
-//!   another Settings save holds the key sends nothing and says so ([`Refused`]). Enter never saves, as in the old
-//!   field.
+//!   the next Save or Discard. The parser's reason shows only while the draft is still the text it was found in. A
+//!   press while another Settings save holds the key sends nothing and says so ([`Refused`]). Enter never saves, as in
+//!   the old field.
 //! - **Each risky type gets a standing warning**, beside the field and following the draft as typed, even when another
 //!   entry in it is malformed ([`warnings`]): HTML-like types the browser warning, any other type outside the
 //!   recognized set the default-app warning.
@@ -201,10 +201,15 @@ impl FileTypes {
         self.input.edit_revision()
     }
 
-    /// Restore the last pushed list, including the default spelling when the helm has no explicit setting.
+    /// Restore the last pushed list, including the default spelling when the helm has no explicit setting. Every line
+    /// about the abandoned list goes with it, and so does the saved line of a save before that edit, which would
+    /// otherwise come back and read as though the discarded text had been saved.
     pub(super) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.discard(window.window_handle(), cx);
+        self.input.forget_refusal();
+        self.refused = Refused::default();
         self.invalid = None;
+        self.saved = false;
         cx.notify();
     }
 

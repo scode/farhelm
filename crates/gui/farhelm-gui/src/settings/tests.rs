@@ -4620,8 +4620,9 @@ fn checkouts_reads_its_routes_once_and_stays_locked_until_they_answer(cx: &mut T
 /// than what was typed. The save is work under the preference row's key like every Settings save. Specified: typing
 /// "  ~/edited  " and Save sends `PUT /api/checkout-root` with `{"root": "~/edited"}` while the preference row's key
 /// holds a save, Save reads "Saving…" and the field takes no typing; the helm's done reply sends one GET of the route
-/// and shows "Checkout folder saved", and its answer shows "~/edited"; typing hides the saved line; emptying the field
-/// and Save sends `{"root": null}`.
+/// and shows "Checkout folder saved", and its answer shows "~/edited"; typing hides the saved line, and Discard puts
+/// "~/edited" back without it, since it would read as though the discarded text had been saved; emptying the field and
+/// Save sends `{"root": null}`.
 #[gpui::test]
 fn the_folder_saves_an_edited_draft_trimmed_and_reads_it_back(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -4660,6 +4661,13 @@ fn the_folder_saves_an_edited_draft_trimmed_and_reads_it_back(cx: &mut TestAppCo
         !drawn(cx, "checkout-folder-saved"),
         "an edit hides the line"
     );
+    click(cx, "settings-footer-discard-checkouts");
+    assert_eq!(text(cx, Field::Folder), "~/edited");
+    assert!(
+        !drawn(cx, "checkout-folder-saved"),
+        "Discard does not bring it back"
+    );
+    type_into(cx, Field::Folder, "/x");
     let erase = vec!["backspace"; text(cx, Field::Folder).chars().count()].join(" ");
     keys(cx, &erase);
     assert_eq!(
@@ -5223,7 +5231,9 @@ fn one_checkout_save_writes_both_changed_fields_in_order(cx: &mut TestAppContext
     assert!(!any_open(cx), "the waiting close went on");
 }
 
-/// Discarding Clear saved token restores the input's ability to accept a replacement.
+/// Discarding Clear saved token restores the input's ability to accept a replacement. After that replacement is saved,
+/// a further edit and its Discard leave no "ntfy alert settings saved": it would read as though the discarded text had
+/// been saved.
 #[gpui::test]
 fn discarding_an_ntfy_clear_unlocks_the_token_field(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -5242,8 +5252,23 @@ fn discarding_an_ntfy_clear_unlocks_the_token_field(cx: &mut TestAppContext) {
         "Discard does not write the token"
     );
     fill(cx, "ntfy-token", "replacement");
-    let (_, body) = save_ntfy(&mut helm, cx);
+    let (id, body) = save_ntfy(&mut helm, cx);
     assert_eq!(body["token"], "replacement");
+
+    helm.reply(
+        id,
+        200,
+        Some(ntfy("https://ntfy.sh", "alerts", "default", true)),
+    );
+    settle(cx);
+    assert!(drawn(cx, "ntfy-saved"), "the premise: the save is done");
+    fill(cx, "ntfy-topic", "discarded");
+    click(cx, NOTIFICATIONS_DISCARD);
+    assert!(
+        !drawn(cx, NOTIFICATIONS_DISCARD),
+        "the premise: the edit, which alone hides the line, is gone"
+    );
+    assert!(!drawn(cx, "ntfy-saved"));
 }
 
 /// Closing must name hidden forms and keep later drafts when a save fails. The first refusal selects that form's
