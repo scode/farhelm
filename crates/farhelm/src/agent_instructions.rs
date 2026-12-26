@@ -260,8 +260,9 @@ fn render(agent: &Command) -> String {
          Clone requires an exact source session id and, for an ordinary source, a destination host; cwd, title, and the\n\
          source's launch inherit. Spawn creates on this host only, from --inherit-agent (this\n\
          session's own launch) or from the same launch flags as create, never both; a template\n\
-         that sets a host or managed checkout is refused there. Clone takes no repository\n\
-         option and copies the source's existing directory. Clone and --inherit-agent refuse\n\
+         that sets a host, sandbox, container or managed checkout is refused there.\n\
+         Clone takes no repository option and copies the source's existing directory.\n\
+         Clone and --inherit-agent refuse\n\
          sessions from before launch kinds and those that selected or declared a retired\n\
          agent type. Use create with a new launch instead.\n\
          \n\

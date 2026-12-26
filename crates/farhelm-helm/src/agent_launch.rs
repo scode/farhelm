@@ -122,7 +122,8 @@ fn flag_refusal(refusal: TemplateRefusal) -> anyhow::Error {
 ///
 /// `stored` is the helm's template catalog, `known_hosts` the identities a
 /// template's host may name, and `spawn` whether the create is a spawn,
-/// which keeps its own host and so refuses a template that sets one.
+/// which keeps its own host and refuses any template that selects
+/// an installed host or a new environment.
 ///
 /// `host_given` says the request named a host with `--host`. See
 /// [`resolve_placed`] for the override and R-1Z1R5 for spawn's fixed host.
@@ -237,11 +238,23 @@ fn resolve_with(
         host_fixed: spawn,
     };
     let mut state =
-        apply_templates(&LauncherState::default(), named, &context).map_err(|refusal| {
+        apply_templates(&LauncherState::default(), named.iter().copied(), &context).map_err(|refusal| {
             if spawn && refusal.field == "host" {
+                // Spawn stops at the first placement. Name that refusal,
+                // but give advice for the last placement, which wins on
+                // create. Neither action should silently drop a sandbox.
+                let last = named.iter().rev().find(|t| {
+                    t.fields.host.is_some() || t.fields.launch_target().is_some()
+                });
+                let remedy = if last.is_some_and(|t| t.fields.host.is_none()) {
+                    "If an earlier attempt might have succeeded, check farhelm agent sessions first. \
+                     To start the session in a new sandbox or container, run farhelm agent create \
+                     with the same --template flags in order, without --host or --idempotency-key."
+                } else {
+                    "Use farhelm agent create --host to create elsewhere."
+                };
                 invalid(format!(
-                    "template {:?} sets a host, and farhelm spawn always creates on its own host; \
-                 use farhelm agent create --host to create elsewhere",
+                    "Template {:?} sets where the session starts. farhelm spawn always creates on its own host. {remedy}",
                     refusal.template
                 ))
             } else {
@@ -756,6 +769,63 @@ mod tests {
         format!("{error:#}")
     }
 
+    /// Read the refusal with the same empty recipe catalog spawn has.
+    /// The advice has to work before a create checks recipe availability.
+    fn spawn_refusal(stored: &[LaunchTemplate], names: &[String]) -> String {
+        let edits = TemplateFields::default();
+        message(resolve(stored, names, &edits, &[], &[], true, false).unwrap_err())
+    }
+
+    /// The remedy for a refused spawn must keep the session isolated.
+    /// Check the suggested create for both old sandbox templates and
+    /// templates that name a particular container host.
+    #[farhelm_testtrace::test]
+    fn spawn_advice_preserves_the_templates_environment() {
+        for (place, legacy) in [
+            (farhelm_proto::Place::TensorlakeAccount, true),
+            (farhelm_proto::Place::PodmanHost(7), false),
+        ] {
+            let target = farhelm_proto::LaunchTarget::Environment {
+                recipe: "dev".into(),
+                place,
+            };
+            let mut fields = TemplateFields {
+                kind: Some(LauncherKind::Command),
+                command: Some("true".into()),
+                yolo: Some(false),
+                destination: folder("~"),
+                ..Default::default()
+            };
+            if legacy {
+                fields.recipe = Some("dev".into());
+            } else {
+                fields.target = Some(target.clone());
+            }
+            let stored = [template("isolated", fields)];
+            let names = ["isolated".to_string()];
+            let edits = TemplateFields::default();
+            let advice = spawn_refusal(&stored, &names);
+            assert!(advice.contains("\"isolated\""), "{advice}");
+            assert!(advice.contains("farhelm agent sessions"), "{advice}");
+            assert!(
+                advice.contains("farhelm agent create with the same --template flags in order"),
+                "{advice}"
+            );
+            assert!(
+                advice.contains("without --host or --idempotency-key"),
+                "{advice}"
+            );
+            let placement = Placement {
+                custom_agents: &[],
+                known_hosts: &[],
+                known_recipes: &["dev".to_string()],
+                known_places: &[place],
+            };
+            let (_, placed) = resolve_placed(&stored, &names, &edits, &placement, false).unwrap();
+            assert_eq!(placed, Some(target));
+        }
+    }
+
     /// Spec: placement templates stack as in the launcher, a later placement
     /// replacing an earlier one, so an installed-host template under a recipe
     /// template resolves to the recipe target and the reverse order to the
@@ -811,6 +881,18 @@ mod tests {
             )
             .unwrap()
         };
+        // Both orders fail at the first placement on spawn. The advice
+        // must still agree with what create will do with the whole stack.
+        let isolated = spawn_refusal(&stored, &["on-host".into(), "in-container".into()]);
+        assert!(
+            isolated.contains("without --host or --idempotency-key"),
+            "{isolated}"
+        );
+        let ordinary = spawn_refusal(&stored, &["in-container".into(), "on-host".into()]);
+        assert!(
+            ordinary.contains("farhelm agent create --host"),
+            "{ordinary}"
+        );
         let (resolution, placed) = resolved(&["on-host", "in-container"], &placement, false);
         assert_eq!(placed, Some(target.clone()));
         assert_eq!(
@@ -1239,9 +1321,8 @@ mod tests {
             true,
             false,
         );
-        assert!(
-            message(spawned.unwrap_err()).contains("farhelm spawn always creates on its own host")
-        );
+        let advice = message(spawned.unwrap_err());
+        assert!(advice.contains("farhelm agent create --host"), "{advice}");
         let created = resolve(
             &stored,
             &["elsewhere".to_string(), "runner".to_string()],

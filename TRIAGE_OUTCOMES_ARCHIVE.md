@@ -84349,3 +84349,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   unchanged. The two resize findings remain separate.
 - Execution: change `ntppuqnulpxmqywwsvxknxkxvnktvzwn`, bookmark `plan/close-restart-screen/01-outcome`.
   [#6909](https://github.com/scode/farhelm/pull/6909/changes)
+
+## spawn-recipe-template-advice-drops-sandbox.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by source inspection. The refusal uses the host message for a recipe too. Following that advice
+  can drop isolation. A recipe can be used without naming a host. No runtime reproduction.
+- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
+  2026-12-26. The maintainer chose “All four messages”. Keep the launch in its sandbox.
+- Completion criteria: When a sandbox or container template prevents spawning, explain how to create the session from
+  that template without naming a host or supplying a retry key. Keep the separate advice for templates that specify a
+  host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
+- Execution: change `yotymvtsupwyzsuusvwkmlrkkorklply`, bookmark `plan/sandbox-advice/01-outcome`
+  [#6922](https://github.com/scode/farhelm/pull/6922/changes)
