@@ -16,8 +16,8 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, and R-Q6EV7's older launches with a bare `--` in Custom
-  flags; evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, and R-Q6EV7's older launches with a bare `--`
+  in Custom flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4 and R-Q6EV7's older launches).
@@ -73,12 +73,13 @@ part.
   so a later Restart uses the recorded conversation (accepted gap in detail: some reports whose session's terminal is
   gone).
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
-  window, and Farhelm may then keep following it (accepted). For a directly integrated agent, Restart can keep the
-  matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
-  already visible at the decision.
+  window, and Farhelm may then keep following it (accepted). A change recorded while Restart runs can also make it
+  refuse after the agent was stopped, sometimes with no Restart on offer afterwards (accepted, detail). For a directly
+  integrated agent, Restart can keep the matching conversation and transcript it selected if a clear completes after
+  that decision. It still refuses a mismatch already visible at the decision.
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
-  and older launches with a bare `--` in Custom flags, in detail).
+  R-AZTQ6's clock set back, and older launches with a bare `--` in Custom flags, in detail).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -166,9 +167,9 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 without a recorded finished turn whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build
 2.x itself can open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart
-may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F and
-R-Q6EV7's older launches with a bare `--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot
-resume, bounded by R-0ASFV.
+may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F
+and R-Q6EV7's older launches with a bare `--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session
+cannot resume, bounded by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
@@ -179,8 +180,8 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
-R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26
-runs a fresh command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
+R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, and R-Q6EV7's older launches with a bare `--` in Custom flags. Only
+R-KFY26 runs a fresh command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -190,8 +191,9 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects
 This covers a conversation Claude never saved, as before its first prompt. A finished turn is recorded when Farhelm
 admits Claude's `Stop` for the conversation the session is in, and lasts until Farhelm admits a report of another
 conversation; older builds recorded none. With one, Restart resumes by ID whether or not Farhelm can see the file. If
-Claude cannot find it, Claude says so and exits; Farhelm starts nothing else and keeps the ID. R-0ASFV limits only the
-evidence allowance of R-XH7Z4, not this case.
+Claude cannot find it, Claude says so and exits; Farhelm starts nothing else and keeps the ID. When Restart does run the
+start command, a Restart with runs the replacement launch's, not the old one's. R-0ASFV limits only the evidence
+allowance of R-XH7Z4, not this case.
 
 Accepted gap: a conversation with real content still starts fresh, with the notification, when its file is missing and
 no finished turn is recorded: its first turn was interrupted, the report was lost or refused, the session left the
@@ -385,6 +387,13 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_superviso
 Replaced means by clicking, `/clear` in the agent, or similar. Farhelm then continues with the conversation Restart
 resumed instead of the one the agent had switched to.
 
+For an agent in a terminal, Restart reads the recorded conversation before it stops the agent. If Farhelm records
+another one before the relaunch, or changes what it recorded for the same one, except for the form in which a Claude
+conversation is stored (R-8G7M0), Restart's last comparison stops the relaunch, after the agent has been stopped, and
+the session keeps what was recorded last. A second Restart resumes that conversation if it can be resumed. If it cannot,
+because the agent had not saved it yet, Restart is then unavailable (R-F9K19), except where Claude's runs the start
+command (R-KFY26). Accepted: comparing once more just before the stop would only narrow the window.
+
 For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
 together and compares that conversation with the one it would resume. If by then the agent has switched to a
 conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Restart refuses it, to try again shortly
@@ -401,17 +410,19 @@ been stopped; otherwise the brief window above applies.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
 review
 
 ### R-Q6EV7: Never learning a conversation is a defect
 
 This is separate from the brief window of R-BPTZ2. The session-tracking notifications (the notifications-notices part)
-mitigate failures to learn a conversation. The accepted exceptions are Codex conversations started through MCP or
-recorded with an unknown source (R-WB6GW), and a Codex session that never runs the hooks Farhelm's per-session profile
-carries (R-T7RS3): its trusted project's own configuration overrides them, or Codex reads a home the profile did not go
-to (a structured launch's wrapper that runs Codex with its own home in a container or sandbox, or a command launch —
-which is not probed — that uses a home other than the login shell's `$CODEX_HOME` or `$HOME/.codex`, such as inline
-`CODEX_HOME=`, a `PATH` wrapper that changes `CODEX_HOME`, or another program).
+mitigate failures to learn a conversation. The accepted exceptions are a Grok conversation refused because the
+computer's clock was set back (R-AZTQ6), Codex conversations started through MCP or recorded with an unknown source
+(R-WB6GW), and a Codex session that never runs the hooks Farhelm's per-session profile carries (R-T7RS3): its trusted
+project's own configuration overrides them, or Codex reads a home the profile did not go to (a structured launch's
+wrapper that runs Codex with its own home in a container or sandbox, or a command launch — which is not probed — that
+uses a home other than the login shell's `$CODEX_HOME` or `$HOME/.codex`, such as inline `CODEX_HOME=`, a `PATH` wrapper
+that changes `CODEX_HOME`, or another program).
 
 An OMP agent found after an older supervisor database was restored is an accepted exception too: its reports are refused
 until its next Restart (R-6BT3F), so Farhelm never learns a conversation it opens before then.

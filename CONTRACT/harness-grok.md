@@ -53,7 +53,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   gaps in detail).
 - R-J5WYD: Only a Grok `SessionStart` with source `new` or `load` and an RFC3339 timestamp selects a UUID;
   `UserPromptSubmit` and `Stop` only enrich it, and child-marked callbacks never select.
-- R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp; the same UUID may advance but not lower it;
+- R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp, so a conversation started or loaded after
+  the computer's clock is set back may be ignored (accepted, detail); the same UUID may advance but not lower it;
   enrichment inherits the selection's timestamp; the order survives a supervisor restart (ancestor correction in
   R-P5SW6). An equal repeat of the same UUID preserves an established path and may fill an absent one.
 - R-BJG3D: At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute
@@ -179,6 +180,11 @@ test:crates/farhelm-supervisor/src/agent_kind/grok.rs::enrichment_is_confined_to
 A selection stores the callback's canonical RFC3339 timestamp in the locator. An equal repeat of the same UUID preserves
 an established path and may fill an absent one. Enrichment must match the selected UUID. This locator transition is what
 makes the order survive a supervisor restart. A recorded ancestor's correction is R-P5SW6.
+
+Accepted: after the computer's clock is set back, a conversation that Grok starts or loads can carry an earlier time
+than the stored one. Farhelm then refuses it as older, without telling the user, and Restart resumes the earlier
+conversation, until Grok starts or loads a conversation with a later time than the stored one. Why: ordering reports by
+arrival instead would risk accepting late ones.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/grok.rs::different_sessions_require_a_strictly_newer_selection_time,

@@ -1282,10 +1282,6 @@ consequences.
   — Spec manifests: moving `INTERNALS.md` rules into `launcher/*` and `settings/*` child modules (`#5461`) made them
   unrouted when editing the parent and sibling files that implement them.
 
-- [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
-  text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`
-  dropped 504 carry-on and Restart-with obligations without moving them to detail.
-
 - [`trailing-hosts-terminal-split-omits-depends-and-implements.md`](trailing-hosts-terminal-split-omits-depends-and-implements.md)
   — Spec manifests: the `hosts` -> `hosts/terminal` split (`#5461`) omits the `hosts` -> `hosts/terminal` `depends`
   edge, several `hosts/terminal` `implements` parts, and `SHARED/running-sessions` participation.
@@ -1693,14 +1689,6 @@ consequences.
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
-
-- [`restart-races-conversation-switch.md`](restart-races-conversation-switch.md) — A conversation switch while Restart
-  stops a terminal agent (`service/core.rs:13302`) can leave the agent stopped, the Restart refused and, for an unsaved
-  Codex or Grok conversation, no Restart on offer (`R-BPTZ2` covers part).
-
-- [`grok-clock-step-back-keeps-old-conversation.md`](grok-clock-step-back-keeps-old-conversation.md) — After a host's
-  clock steps back, `GrokLocator::merge_report` (`agent_kind/grok.rs:235`) refuses a new Grok conversation until the
-  clock catches up, so Restart silently resumes the old one (wall-clock stamps unverified).
 
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
