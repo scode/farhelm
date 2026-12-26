@@ -17,6 +17,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   including after the agent exits. Keep cleanup and confirmation conditions unchanged. Source was the decision on
   `restart-kills-background-jobs-unannounced.md` in #6855.
 
+- 2026-12-26 (R-X6VMT, R-1TMAS, R-91B8Y) The maintainer chose to explain in New terminal help that exiting the shell can
+  end even detached jobs. Keep the existing cleanup and silent exit without adding a question.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape
