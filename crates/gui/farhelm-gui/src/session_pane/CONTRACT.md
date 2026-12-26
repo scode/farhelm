@@ -108,7 +108,8 @@ A throttled interaction schedules one send for its session at the end of the gap
 checks only that the session still reads as waiting, since the interaction it stands for already passed the window and
 open-session checks. The delay stays well inside the shortest grace period the Settings card offers.
 
-enforced_by: test:interaction_tests.rs::the_interaction_signal_is_throttled_but_not_lost
+enforced_by: test:interaction_tests.rs::the_interaction_signal_is_throttled_but_not_lost,
+test:interaction_tests.rs::a_held_back_signal_is_dropped_once_the_session_stops_waiting
 
 ### R-WKF9D: When the Claude trust hint shows
 

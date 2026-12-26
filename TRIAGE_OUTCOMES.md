@@ -381,23 +381,6 @@
   lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## suspended-card-golden-readiness-check-inert.md
-
-- Outcome: `fix code`
-- Assessment: No user sees this. The reference picture of a suspended session is meant to wait until a button is
-  disabled, but the wait does nothing, so a picture taken too early could be accepted or fail at random. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/goldens/session_pane.rs
-  around :290-325 reads the node's `disabled` value, which vendor/gpui window.rs (around :4922) takes from the
-  accessibility flag. A search of vendor/gpui/src and crates/gui finds nothing that sets that flag (no `set_disabled`).
-  Not verified: Whether a too-early frame is ever captured in practice. Bucket: `other`.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Check whether the button accepts clicks instead of the flag nothing sets. About 8 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-gui-sessions.md`
-
 ## enter-on-closing-choice-menu-sends-command.md
 
 - Outcome: `fix code`
@@ -472,25 +455,6 @@
   `fix code`.
 - Completion criteria: Assert that the age track's right edge lies inside the row's item, and that the painted title
   ends in an ellipsis. About 10 lines, tests included.
-- Execution: planned in `plans/queue/tests-gui-sessions.md`
-
-## held-interaction-signal-drop-untested.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm holds back an alert when it sees you working in a session that waits for you, and it sends that
-  signal at most every two seconds. A delayed signal must be dropped if the session stops waiting first. If that broke,
-  a leftover signal could go out for a session that no longer needs you, and no test would notice. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. session_pane.rs, signal: the delayed send checks reads_waiting
-  before sending. R-11XY6 names interaction_tests.rs::the_interaction_signal_is_throttled_but_not_lost, which keeps the
-  session blocked throughout and changes only whether the window is active. No other test in that file covers it (read
-  lines 90-215). Not verified: The voice tests that use the same delay were not read; the finding says they do not cover
-  it. Bucket: `other`. 'other' is right: the code is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a test: hold a signal back, make the session stop waiting, let the delay pass, and expect no
-  send. About 25 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## unavailable-card-tests-skip-host-states.md
