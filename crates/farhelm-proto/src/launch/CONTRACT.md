@@ -130,6 +130,8 @@ rule here names the shared type or function every side uses, so no side keeps it
 
 - R-AZKKN: Template application is one pure function shared by UI and helm, giving a new launcher state or a refusal
   naming the field, in launch kind, agent type, rest order.
+- R-4WMR6: `apply_template` alone combines a template's YOLO answer with the current one (R-GGHZ4). Callers never replay
+  a template's own answer, and only an explicit `--yolo` or `--no-yolo` (R-RWJSJ) replaces the result.
 - R-53JY9: Choosing an agent type runs the shared `reconcile_harness_selection`, so a click, a search result and a
   template reconcile alike.
 - R-TZYXB: Model changes drop unsupported efforts; on an agent-type change a matching catalog entry keeps the model,
@@ -159,8 +161,9 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-HX6HR: Before the catalog arrives the launcher waits on an exact family word in `CATALOG_FAMILIES` rather than
   treating it as custom, except an unlabelled exact agent name with no agent selected (R-5N5HH says which chosen agents
   count as none); a helm test pins that list.
-- R-YMH1Y: Desktop and CLI take a launch's YOLO answer from `effective_command_yolo`; a custom declaration supplies YOLO
-  for its command without discarding the draft's explicit answer.
+- R-YMH1Y: Desktop and CLI take a launch's YOLO answer from `effective_command_yolo`. A custom declaration supplies YOLO
+  for its command without itself discarding the draft's explicit answer (a template's unanswered command line can,
+  R-GGHZ4).
 
 **Custom agent IDs**
 
@@ -406,6 +409,17 @@ gives a new launcher state or a refusal naming the field.
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest,
 test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it
 
+### R-4WMR6: Combining YOLO answers
+
+The app's replay sets the draft from the folded state. The helm applies command-line flags through the same function,
+then lets an explicit `--yolo` or `--no-yolo` replace the result (R-RWJSJ). An answer the user gives in the form is a
+later edit.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_yolo_answers_cover_both_command_lines,
+test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_combines_yolo_with_the_stored_command, review
+
 ### R-53JY9: One reconciliation
 
 `reconcile_harness_selection` lives in the same module as `apply_template`, together with the model-catalog row type.
@@ -520,9 +534,12 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agent_and_model_words_
 ### R-YMH1Y: The effective YOLO answer
 
 Beyond R-3R2PJ (a custom agent declaration supplies the YOLO answer): the draft's explicit answer stays available to a
-later built-in command.
+later built-in command, unless a template that gave a command line without an answer dropped it (R-GGHZ4).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-proto/src/launcher.rs::template_custom_declaration_only_drops_an_answer_with_a_new_line,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::generic_custom_command_template_clears_an_old_registration,
+review
 
 ### R-7K330: The ID reservation guards new IDs only
 

@@ -308,7 +308,7 @@ pub enum Chip<'a> {
 pub enum Outcome {
     /// Nothing was queued: R-BK6BT, "Enter with nothing queued cancels and opens nothing".
     Nothing,
-    /// Apply these templates, by name, in this order, later ones winning (R-KP0KP). Never empty; duplicates are kept,
+    /// Apply these templates, by name, in this order (R-KP0KP, R-GGHZ4). Never empty; duplicates are kept,
     /// because queuing a template twice applies it twice. Every name was in the slice given to [`Sequence::enter`].
     Apply(Vec<String>),
     /// The sequence is refused as a whole; nothing in it applies.

@@ -107,11 +107,14 @@ enforced_by: review
 ### R-XR5J9: Declaring a custom agent in a Command launch
 
 Either declaration carries its own command, optional resume command and reporting behavior. A later built-in or
-undeclared command still uses the explicit YOLO answer the user or a template set.
+undeclared command still uses the explicit YOLO answer the user or a template set, combined as R-GGHZ4 says.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::custom_escalation_marks_yolo_until_a_template_switches_registrations,
-test:crates/farhelm-helm/src/agent_launch.rs::custom_agent_choices_follow_template_and_command_rules, review
+test:crates/farhelm-helm/src/agent_launch.rs::custom_agent_choices_follow_template_and_command_rules,
+test:crates/farhelm-proto/src/launcher.rs::template_custom_declaration_only_drops_an_answer_with_a_new_line,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::generic_custom_command_template_clears_an_old_registration,
+review
 
 ### R-ZKT83: No explicit No for Custom templates
 

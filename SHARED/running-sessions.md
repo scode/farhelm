@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service/core/vendor"]
+participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service/core/vendor"]
 parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","templates","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
 +++
 
@@ -44,9 +44,10 @@ binds any change to the host or to code that starts or talks to one. The agent h
 
 - R-6W088: This file is the maintainer's compatibility decision for what sessions hold. Earlier exceptions stand (list
   in detail). Refusing new Cursor and old Grok launches, copies and template selections is an explicit exception
-  (R-BA5NJ, R-HPYP7, R-WQSFF). So are refusing an agent's template edit that gives a resume command without a YOLO
-  answer (R-HC4R4) and refusing a template write that fails the save checks (R-V8RAK). Old Grok Restart also requires
-  proof of compatibility (R-SMPC8).
+  (R-BA5NJ, R-HPYP7, R-WQSFF). So are refusing an agent's template write that gives a nonblank resume command without a
+  YOLO answer (R-HC4R4), refusing a command launch whose stacked templates and flags leave a command line without a YOLO
+  answer (R-GGHZ4, R-RWJSJ), keeping such a stack YOLO despite a later template's "not YOLO" (R-GGHZ4), and refusing a
+  template write that fails the save checks (R-V8RAK). Old Grok Restart also requires proof of compatibility (R-SMPC8).
 - R-20Q1W: Entry-bound session identity is an explicit exception: spawn, create and clone print full session IDs, and
   bare targets learned earlier are refused as R-XY671 says.
 - R-48TET: The exact authenticated own-bare ID stays accepted on its requesting entry, with equality checked before full
@@ -184,14 +185,18 @@ feature): this file is that decision for what sessions hold, and it applies from
 it stay as they were: R-GFN9V, R-ZZF7A, R-AZYTS, R-Q21HW, R-YD6ZS, R-97ZB5, R-EY4Z6, R-E1GAQ, R-NE68J, R-YM73E, R-FTXSA
 and R-K80C8. Entry-bound session identity is one further explicit exception (R-20Q1W, R-48TET, R-TR19B, R-HDD92,
 R-WYR92, R-DZJJT). These refusals also apply to agents taught the old selections by an earlier release. An agent taught
-by an earlier release that a template edit takes `--resume-command` alone is refused too, with a message that names
-`--yolo` and `--no-yolo` (R-HC4R4).
+by an earlier release that a template write takes a nonblank `--resume-command` alone is refused too, with a message
+that names `--yolo` and `--no-yolo` (R-HC4R4). So is one that relies on a template's "not YOLO" for a command line that
+another template, `--command` or `--resume-command` supplies, in either order (R-GGHZ4, R-RWJSJ). A "not YOLO" template
+stacked on a YOLO command line that stays no longer makes the launch "not YOLO". Only `--no-yolo` does.
 
 An agent whose template write holds a setting its agent type does not offer, a current model only other agents offer, a
 blank model ID or one with whitespace, or a folder other than an absolute path, `~` or a path under `~/` is refused as
 well. The message names each field and how to fix or clear it (R-D3VJ6).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_creates_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_creates_report_all_bad_values_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retained_fields_before_approval, review
 

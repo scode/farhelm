@@ -3,11 +3,9 @@
 //! for another one, and launch templates (`CONTRACT/templates.md`).
 //!
 //! These live in the wire crate rather than in either side because they must
-//! agree exactly. The desktop app applies a template through the launcher's own
-//! setters; the helm applies the same template for `farhelm agent create
-//! --template` and for spawn's template resolution. A template that applied
-//! one way in the GUI and another way from the CLI would make "applying a
-//! template is exactly making its edits by hand" false on one of them.
+//! agree exactly. The desktop app replays the edits in its launcher and
+//! takes the combined YOLO answer from here (R-4WMR6). The helm uses the
+//! same result for `farhelm agent create --template` and spawn.
 //!
 //! Nothing here validates a launch as a whole; that is the
 //! helm's compiler for an agent launch and [`crate::CommandLaunch::validate`]
@@ -1077,7 +1075,8 @@ fn harness_word(harness: LaunchHarness) -> String {
 }
 
 /// Apply one template to the launcher, all or nothing, in R-DSP39's fixed
-/// order: launch kind first, then agent type, then every other field.
+/// order. The returned YOLO answer accounts for both command lines, even
+/// when the template only touched one (R-4WMR6).
 ///
 /// Choosing an agent type on the agent launch kind reconciles the choices
 /// made for another type exactly as picking it by hand does
@@ -1400,9 +1399,26 @@ pub fn apply_template(
         if let Some(command) = &fields.command {
             next.command = command.clone();
         }
-        if let Some(yolo) = fields.yolo {
-            next.yolo = Some(yolo);
-        }
+        // Judge the old lines before replacements and explicit resets.
+        // An answer belongs to the launch as a whole (R-GGHZ4).
+        let nonblank = |line: &str| !line.trim().is_empty();
+        let command_stays = (fields.command.is_none() && nonblank(&state.command))
+            || (fields.resume_command.is_none()
+                && state.resume_command.as_deref().is_some_and(nonblank));
+        let adds_command = fields.command.as_deref().is_some_and(nonblank)
+            || fields
+                .resume_command
+                .as_ref()
+                .and_then(Option::as_deref)
+                .is_some_and(nonblank);
+        next.yolo = match fields.yolo {
+            // This template cannot vouch for a line it left alone.
+            Some(false) if command_stays => state.yolo,
+            Some(answer) => Some(answer),
+            // An old warning survives, but nobody vouched for the new line.
+            None if adds_command && state.yolo == Some(false) => None,
+            None => state.yolo,
+        };
         if let Some(resume) = &fields.resume_command {
             next.resume_command = resume.clone();
         }
@@ -1501,9 +1517,8 @@ pub fn apply_template(
     Ok(next)
 }
 
-/// Apply templates one after another, each to the result of the last, so
-/// later ones win where they overlap (R-GGHZ4: templates stack). The first
-/// refusal stops the whole sequence with nothing applied.
+/// Each template sees the previous one's result, including the combined
+/// YOLO answer (R-GGHZ4). The first refusal leaves the original state intact.
 pub fn apply_templates<'t>(
     state: &LauncherState,
     templates: impl IntoIterator<Item = &'t LaunchTemplate>,
@@ -2244,6 +2259,118 @@ mod tests {
         }
     }
 
+    /// One answer covers two lines. Exercise both orders so neither adding a
+    /// resume command nor keeping one can silently lose a warning (R-GGHZ4).
+    #[test]
+    fn template_yolo_answers_cover_both_command_lines() {
+        let context = context(&[], &[], false);
+        for prior in [None, Some(false), Some(true)] {
+            for replace_start in [false, true] {
+                let state = LauncherState {
+                    kind: Some(LauncherKind::Command),
+                    command: "start".into(),
+                    resume_command: Some("resume".into()),
+                    yolo: prior,
+                    ..Default::default()
+                };
+                let apply = |start: bool, resume: Option<Option<&str>>, answer| {
+                    let fields = TemplateFields {
+                        command: start.then(|| "new".into()),
+                        resume_command: resume.map(|line| line.map(str::to_owned)),
+                        yolo: answer,
+                        ..Default::default()
+                    };
+                    apply_template(&state, &template("second", fields), &context)
+                        .unwrap()
+                        .yolo
+                };
+                let resume = (!replace_start).then_some(Some("again"));
+                assert_eq!(apply(replace_start, resume, Some(false)), prior);
+                assert_eq!(apply(replace_start, resume, Some(true)), Some(true));
+                assert_eq!(
+                    apply(replace_start, resume, None),
+                    prior.filter(|answer| *answer)
+                );
+                assert_eq!(apply(false, None, Some(false)), prior);
+                assert_eq!(apply(false, Some(None), None), prior);
+                assert_eq!(apply(false, Some(Some(" ")), None), prior);
+                for answer in [false, true] {
+                    assert_eq!(apply(true, Some(None), Some(answer)), Some(answer));
+                }
+                assert_eq!(
+                    apply(true, Some(Some("again")), None),
+                    prior.filter(|answer| *answer)
+                );
+            }
+        }
+
+        // The form can have Resume enabled with no command entered.
+        // Replacing Start then replaces the only actual command.
+        let empty_resume = LauncherState {
+            kind: Some(LauncherKind::Command),
+            command: "start".into(),
+            resume_command: Some(" ".into()),
+            yolo: Some(true),
+            ..Default::default()
+        };
+        let replacement = template(
+            "replacement",
+            TemplateFields {
+                command: Some("new".into()),
+                yolo: Some(false),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            apply_template(&empty_resume, &replacement, &context)
+                .unwrap()
+                .yolo,
+            Some(false)
+        );
+    }
+
+    /// A custom declaration supplies its own effective answer, but switching
+    /// back must not resurrect an answer about a command that was replaced.
+    #[test]
+    fn template_custom_declaration_only_drops_an_answer_with_a_new_line() {
+        let context = context(&[], &[], false);
+        for replace in [false, true] {
+            let first = template(
+                "first",
+                TemplateFields {
+                    kind: Some(LauncherKind::Command),
+                    command: Some("original".into()),
+                    yolo: Some(false),
+                    ..Default::default()
+                },
+            );
+            let custom = template(
+                "custom",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Custom),
+                    command: replace.then(|| "replacement".into()),
+                    ..Default::default()
+                },
+            );
+            let builtin = template(
+                "builtin",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Claude),
+                    ..Default::default()
+                },
+            );
+            let state =
+                apply_templates(&LauncherState::default(), [&first, &custom], &context).unwrap();
+            assert_eq!(
+                effective_command_yolo(state.command_agent, state.yolo),
+                Some(true)
+            );
+            let result = apply_template(&state, &builtin, &context).unwrap();
+            assert_eq!(result.command_agent, Some(LaunchHarness::Claude));
+            assert_eq!(result.yolo, (!replace).then_some(false));
+        }
+    }
+
     /// A saved Cursor field stays readable for repair on either tab. Even a later
     /// template changing the agent cannot make the original edit applicable.
     #[test]
@@ -2737,7 +2864,7 @@ mod tests {
     ///
     /// Why: the order is what makes a template that sets both a kind and an
     /// agent type mean the same thing however its fields are listed, and
-    /// "exactly as by hand" is R-VBXRE's whole definition of applying one.
+    /// agent choices must reconcile as they do by hand (R-VBXRE).
     #[test]
     fn a_template_applies_kind_then_agent_type_then_the_rest() {
         let catalog = catalog();
@@ -2818,7 +2945,7 @@ mod tests {
         }
     }
 
-    /// Spec: templates stack, the later winning where they overlap, and a
+    /// Spec: later model choices replace earlier ones, and a
     /// field a template leaves out keeps the launcher's value, while `null`
     /// resets a choice to the agent type's default.
     ///
@@ -3108,8 +3235,7 @@ mod tests {
     /// when another type accepts that spelling as a shorthand.
     ///
     /// Why: the helm applies templates with this function for the agent CLI,
-    /// and R-VBXRE requires a template to have exactly the effects of the
-    /// same edits by hand, so every reconciliation the launcher runs on those
+    /// and R-VBXRE covers model edits, so every reconciliation the launcher runs on those
     /// edits must run here too, or the CLI would build a launch the GUI never
     /// could.
     #[test]

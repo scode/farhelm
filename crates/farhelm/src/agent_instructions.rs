@@ -193,10 +193,12 @@ fn render(agent: &Command) -> String {
          OMP's guarded choice approves workspace edits and asks about other actions. Your\n\
          own rules and in-session mode switches can loosen these modes. Older saved agent launches without a\n\
          recorded permission mode count as YOLO.\n\
-         A command launch uses --command. Declaring a custom agent supplies YOLO. Otherwise supply\n\
-         --yolo or --no-yolo to state whether it bypasses human, classifier and sandbox\n\
-         safety checks. Farhelm believes the statement and never\n\
-         checks the command, so say it truthfully. On a command launch --agent TYPE declares\n\
+         A command launch uses --command or a template that supplies it. One YOLO answer\n\
+         covers both start and resume. Declaring a custom agent supplies YOLO and rules\n\
+         out --no-yolo. Otherwise, pass --yolo or --no-yolo unless the templates supply\n\
+         the answer. Use --yolo if either command bypasses human, classifier, AI reviewer\n\
+         and sandbox safety checks. Farhelm never inspects the commands to decide this.\n\
+         On a command launch --agent TYPE declares\n\
          the agent type the command runs. Bash and Zsh are shell types and cannot be\n\
          declared there, and neither can antigravity-acp, which runs only as an agent\n\
          launch. The command must then contain {farhelm_args} as one\n\
@@ -210,6 +212,13 @@ fn render(agent: &Command) -> String {
          a fresh managed checkout. A choice nothing\n\
          set is the agent type's default, never the user's remembered GUI choice; pass default\n\
          to reset one a template set.\n\
+         A template's \"not YOLO\" applies only if no earlier start or resume command\n\
+         stays in place. Adding a command without an answer drops an earlier \"not YOLO\"\n\
+         but keeps an earlier YOLO. This applies to commands from another template and\n\
+         to --command and nonblank --resume-command. For example, if a template says\n\
+         \"not YOLO\" and you add --resume-command, answer again. An explicit --yolo or\n\
+         --no-yolo overrides the templates' answer for both commands, including any\n\
+         command supplied by a template.\n\
          A template that selects or declares a retired agent type such as Grok (old)\n\
          cannot be applied, even for quick launch. A later template or --agent flag cannot\n\
          override the refusal. To edit the template you must change the retired agent type, even\n\
@@ -234,10 +243,11 @@ fn render(agent: &Command) -> String {
          and clear the same field. Passing default saves a reset and still requires support\n\
          for that setting. To remove another field or switch between agent and command\n\
          launches, delete and recreate the template.\n\
-         --command always needs --yolo or --no-yolo, and so\n\
-         does --resume-command on edit. That choice covers both the template's command and its\n\
-         resume command: use --yolo if either bypasses safety checks. The\n\
-         --quick-launch flag marks a template: an agent launch needs an agent, and a command\n\
+         On template create and edit, pair --command or a nonblank --resume-command with\n\
+         --yolo or --no-yolo, even if you repeat the saved command. Use --yolo if either\n\
+         command bypasses safety checks. A blank --resume-command or --no-resume-command\n\
+         alone needs no answer.\n\
+         The --quick-launch flag marks a template: an agent launch needs an agent, and a command\n\
          launch needs a nonblank command. With no launch kind, judge it as an agent launch.\n\
          --key DIGIT assigns any template a number key (1–9 or 0). Both move an existing\n\
          mark or key from another template, and the approval card names the move. On edit,\n\
@@ -452,11 +462,10 @@ fn verb_lines(agent: &Command) -> Vec<String> {
         .iter()
         .map(|(name, verb)| {
             let mut usage = format!("farhelm agent {name}");
-            // A required choice between flags (create's `--yolo` or
-            // `--no-yolo`) is one required token, rendered at its first
-            // member as `(--yolo | --no-yolo)`: each member alone is
-            // optional to clap, and spelling them `[--yolo] [--no-yolo]`
-            // would tell an agent it may pass neither.
+            // Render a required group once at its first member. Listing the
+            // flags individually would make every choice look optional.
+            // Conditional requirements such as a launch's YOLO answer depend
+            // on the templates the helm resolves and belong in the prose.
             let required_groups: Vec<&clap::ArgGroup> = verb
                 .get_groups()
                 .filter(|group| group.is_required_set())
@@ -691,16 +700,18 @@ mod tests {
         }
     }
 
-    /// An agent that edits only a template's resume command is refused unless
-    /// it says whether the command bypasses safety checks (R-HC4R4). The
-    /// manual has to say so first, and that the answer speaks for the
-    /// template's other command too, which the agent may never have seen.
+    /// A nonblank resume command needs an answer on either template write (R-HC4R4).
+    /// Teach the launch case too. A template's "not YOLO" cannot speak for
+    /// an added command, but the agent's explicit answer covers both lines,
+    /// even one the templates listing withheld.
     #[farhelm_testtrace::test]
     fn the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command() {
         let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
         for guidance in [
-            "--command always needs --yolo or --no-yolo, and so does --resume-command on edit.",
-            "That choice covers both the template's command and its resume command: use --yolo if either bypasses safety checks.",
+            "On template create and edit, pair --command or a nonblank --resume-command with --yolo or --no-yolo",
+            "Use --yolo if either command bypasses safety checks.",
+            "if a template says \"not YOLO\" and you add --resume-command, answer again.",
+            "An explicit --yolo or --no-yolo overrides the templates' answer for both commands",
         ] {
             assert!(
                 manual.contains(guidance),

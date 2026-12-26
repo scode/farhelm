@@ -14,6 +14,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `--permissions` to a YOLO-only agent or pass `default` for a choice the agent type lacked. The refusal now gives the
   remedy for each field, including the four edit-only clear flags where applicable. An explicit clear lets the agent
   repair the template without guessing at the other fields.
+- 2026-12-26 (R-ZZXEG): in the `template-validation-and-stacking` plan the maintainer approved two more exceptions for
+  agents taught by earlier releases. Creating a template with a nonblank resume command now needs a YOLO answer too.
+  Stacking can leave the launch unanswered or keep a YOLO warning where a template's "not YOLO" used to cover both
+  commands. A refusal for a missing answer names both flags because either answers for the whole launch.
 
 ## Agent profiles
 

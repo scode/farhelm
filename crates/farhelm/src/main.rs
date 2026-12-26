@@ -1108,13 +1108,18 @@ const LAUNCH_FLAG_IDS: [&str; 13] = [
 ///
 /// The flags travel as launcher edits, not as a launch: the helm applies
 /// the `--template`s first, in order, then the [`LaunchEditFlags`] as further
-/// edits, and validates the result exactly like a GUI launch
+/// edits. An explicit YOLO answer covers the whole result (R-4WMR6).
+/// The helm validates the result exactly like a GUI launch
 /// (`farhelm-helm`'s `agent_launch`). Nothing is checked against a launch
 /// here, because a template may supply what a flag leaves out.
 #[derive(clap::Args, Debug, Clone, Default)]
 struct LaunchFlags {
     /// Apply a launch template by its exact name; repeat to apply several,
     /// in order. `farhelm agent templates` lists them.
+    /// A template's "not YOLO" applies only if no earlier start or resume
+    /// command stays in place. A command added by a template or flag without
+    /// a YOLO answer cancels an earlier "not YOLO" but keeps an earlier YOLO.
+    /// If the launch still needs an answer, pass --yolo or --no-yolo.
     #[arg(long = "template", value_name = "NAME")]
     templates: Vec<String>,
     #[command(flatten)]
@@ -1174,21 +1179,26 @@ struct LaunchEditFlags {
     wrapper: Option<WrapperPrefix>,
     /// Make this a command launch interpreted by non-interactive Bash.
     /// Shell expansion and operators apply. A custom agent declaration counts as YOLO.
-    /// When writing a template, pair --command with --yolo or --no-yolo. That choice covers the
-    /// template's resume command too: use --yolo if either bypasses safety checks.
+    /// On template create and edit, pair --command with --yolo or --no-yolo.
+    /// Use --yolo if either the start or resume command bypasses safety checks.
     #[arg(long, value_name = "CMD")]
     command: Option<String>,
-    /// The command bypasses its approval/classifier/sandbox safety checks. Farhelm believes this
-    /// and never reads the command to check it.
+    /// The start or resume command bypasses approval, classifier, AI reviewer and sandbox
+    /// safety checks. Farhelm takes your word for it. On launch, this overrides
+    /// the templates' answer for both commands, including any from a template.
+    /// On template create and edit, it sets the template's answer for both commands.
     #[arg(long, conflicts_with = "no_yolo")]
     yolo: bool,
-    /// The command retains a safety check that can refuse or ask (it is not YOLO).
+    /// Every command retains a safety check that can refuse or ask. On launch,
+    /// this overrides the templates' answer for both start and resume, including
+    /// any command from a template. On template create and edit, it sets the
+    /// template's answer for its own commands. A custom agent rules out --no-yolo.
     #[arg(long)]
     no_yolo: bool,
     /// Command that resumes a conversation, with {conversation} and
     /// {farhelm_args}; needs --agent. Without it, no Restart.
-    /// When editing a template, pair --resume-command with --yolo or --no-yolo. That choice
-    /// covers the template's command too: use --yolo if either bypasses safety checks.
+    /// On template create and edit, pair a nonblank --resume-command with
+    /// --yolo or --no-yolo. Use --yolo if either command bypasses safety checks.
     #[arg(long, value_name = "CMD")]
     resume_command: Option<String>,
     /// Drop a resume command a template set, so the session cannot be

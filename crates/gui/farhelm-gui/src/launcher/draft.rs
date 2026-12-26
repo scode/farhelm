@@ -23,8 +23,8 @@
 //! - Every hand edit is one method (`choose_*`, `edit_*`) that applies the edit with all its side effects:
 //!   reconciliation on an agent switch, the remembered wrapper prefix for the new agent, clearing what no longer fits,
 //!   and the permission-escalation detection the red banner shows. These methods are the launcher's seam for anything
-//!   that edits the draft the way a hand edit does: the composer search's results use them, and so will applying a
-//!   launch template (R-DSP39: applying one makes its edits "exactly as hand edits would").
+//!   that edits the draft the way a hand edit does. Composer search results and launch templates use them
+//!   (R-DSP39). Templates take the combined YOLO answer from the fold (R-GGHZ4).
 //!
 //! The draft is a snapshot of the source taken when the launcher opens, as the old app's was: a session that changes
 //! underneath an open Clone does not reseed it. The helm validates every launch again; nothing here turns a model id
@@ -1205,6 +1205,8 @@ impl LaunchDraft {
         self.command.command = text;
     }
 
+    /// A hand answer covers both commands. Template replay uses the fold's answer instead, since a template
+    /// can add a command without answering for it or leave a command it knows nothing about.
     pub fn choose_command_yolo(&mut self, yolo: bool) {
         self.command.yolo = Some(yolo);
     }
