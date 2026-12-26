@@ -866,6 +866,39 @@ fn the_cursor_follows_the_program_and_blinks_by_default() {
     assert!(!cursor(&emulator).visible);
 }
 
+// ---- Terminal state -----------------------------------------------------------
+
+/// Each mouse mode a program turns on reaches the client as that mode, and
+/// as off once the program turns it off again.
+///
+/// Why: the app sends clicks, drags and motion to the program only as far
+/// as this mode says. If it were wrong or always off, clicking inside a
+/// full-screen program would do nothing or select text. Spec: for DECSET
+/// 1000, 1002 and 1003, the state read from the emulator, encoded and
+/// applied, gives the client `Click`, `Drag` and `Motion`; after the
+/// matching DECRST it is `Off`. That the stream sends a changed state at all
+/// (R-AT0XX) is not checked here.
+#[test]
+fn each_mouse_mode_reaches_the_client() {
+    let mut emulator = emulator(20, 3, 100, b"");
+    let mut client = started_client(20, 3);
+    for (mode, expected) in [
+        (1000, MouseMode::Click),
+        (1002, MouseMode::Drag),
+        (1003, MouseMode::Motion),
+    ] {
+        for (action, expected) in [('h', expected), ('l', MouseMode::Off)] {
+            feed(&mut emulator, format!("\x1b[?{mode}{action}").as_bytes());
+            deliver(&mut client, &[GridOutput::State(terminal_state(&emulator))]);
+            assert_eq!(
+                client.state.map(|state| state.mouse),
+                Some(expected),
+                "mode {mode}, {action}"
+            );
+        }
+    }
+}
+
 // ---- History ------------------------------------------------------------------
 
 /// History is numbered once and later reads append from where the last
