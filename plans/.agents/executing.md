@@ -74,7 +74,8 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
 `Defer spec review to landing (#6855)` for one of those outcomes, skip the step 11 spec review while the work follows
 the plan. The landing monitor normally checks the same work again. With no executor review, the first condition for
 skipping that check fails, so the monitor reviews the full rebased change even in a round of one. Record “Spec review
-deferred to landing (#6855)” in the log and delivery report.
+deferred to landing (#6855)” in the log and delivery report and count the execution skip per
+`.agents/spec-review-measurement.md`, "Recording a pass".
 
 Before each push and again before delivery, compare the actual change with the plan, including its approved spec edits
 and decisions. If execution diverges from the plan or you cannot tell, use the normal step 11 review for the rest of the

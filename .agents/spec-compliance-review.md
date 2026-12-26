@@ -36,6 +36,9 @@ complete pass per unchanged set of premises, never repeated for wording polish a
 
 ## Inputs
 
+For a plan, the caller records each pass under `.agents/spec-review-measurement.md`, "Recording a pass", including
+replacements and skips. The reviewer does no accounting.
+
 The caller gives the reviewer a read-only checkout at the reviewed head (for a drafted plan, the planning baseline) and:
 
 - what is being checked. At planning: the TODO entry or triage outcome verbatim, the drafted plan or goal file, and the

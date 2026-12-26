@@ -246,6 +246,9 @@ rule. For the 59 outcomes recorded in #6855, the maintainer deferred the executo
 follows the plan (`plans/.agents/executing.md`, "Executing one plan"). A deferred review never qualifies for the
 clean-rebase skip.
 
+Before commissioning reviews, the planner, executor and landing monitor read `.agents/spec-review-measurement.md`.
+Record every spec pass, including skips, and the round's independent cross-plan review. Measurement never gates work.
+
 The user-facing text review (`.agents/user-facing-text-review.md`) runs once at the very end of a plan whose stack adds
 or changes any user-visible in-app wording (`plans/.agents/executing.md`, "Executing one plan", step 11, right after the
 whole-stack spec-compliance review and before writing the report). Unlike the other sub-agents above, it is hard-coded
