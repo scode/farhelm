@@ -132,3 +132,38 @@ assertion `left == right` failed: fixture premise: the server, but not its pane 
 Class: fixture-premise
 
 Cause: established
+
+## 2026-12-26 — `service::handlers::tests::github_checkout_dispatch_paths_preserve_authority_and_require_configuration` in `crates/farhelm-supervisor/src/service/handlers.rs`
+
+This unit test failed alone in a run of 7625 tests. Its last part makes the program that keeps a session's terminal
+refuse to start, and expects the create to fail with that program's own words. It got another reason: Farhelm could not
+read the process it had just started. The stand-in for that program (`refusable_host_program` in
+`crates/farhelm-supervisor/src/service/core.rs`) prints its refusal and exits at once, without reading what Farhelm
+sends it. Farhelm looks up the process right after starting it (`host_launch.rs`), and by then the stand-in can be gone.
+Changing the stand-in to read its input to the end before it refuses keeps it alive until Farhelm has looked, and the
+failure went away.
+
+```text
+thread 'service::handlers::tests::github_checkout_dispatch_paths_preserve_authority_and_require_configuration' panicked at crates/farhelm-supervisor/src/service/handlers.rs:8613:9:
+the host's refusal is what failed the create: the session's terminal host did not start; the managed checkout itself was allocated and is kept for inspection and deletion: starting the session's terminal host: its first stage's process could not be read
+```
+
+- Failing run `9cffc016-b91c-4562-8e9c-b70d12e53c11`: `cargo nextest run --locked --workspace --exclude farhelm-gui`,
+  four nextest slots, zero retries, on a rented Linux x86-64 machine that ran nothing else (Ubuntu 24.04.4). It was test
+  6694 of the run and failed on the assertion after 0.13 seconds. The tree was a clean snapshot of a landing round's
+  stack that changes neither the test nor its stand-in. Kernel and load are unavailable.
+- Repeated on the same machine with eight slots and nothing else running: 164 failures in 400 attempts, all with this
+  message. With `cat > /dev/null` added before the stand-in's refusal: 0 failures in 400. The recorder ids of these two
+  runs were not kept.
+- Whether it ever failed on the machine it was written on is unknown. FLAKES.md and its archive have no earlier entry
+  for it.
+- The part that fails came with #6468 on 2026-12-25. Two tests in
+  `crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs` use the same stand-in and passed in the failing
+  run.
+- Where the evidence lives: the failing run is retained privately by the agent that landed the round, and may be
+  deleted.
+- Disposition: open. The change to the stand-in that is described above is the fix to make.
+
+Class: fixture-premise
+
+Cause: established

@@ -486,6 +486,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ### Difficult deflake
 
+- **A test about a session whose terminal program refuses to start can get another reason than the refusal.**
+  `service::handlers::tests::github_checkout_dispatch_paths_preserve_authority_and_require_configuration` in
+  `crates/farhelm-supervisor/src/service/handlers.rs` starts a stand-in that refuses and exits at once. Farhelm
+  sometimes finds it gone when it looks up the new process, and reports that instead. It failed 164 of 400 times on an
+  x86-64 machine. Making the stand-in (`refusable_host_program` in `crates/farhelm-supervisor/src/service/core.rs`) read
+  its input to the end before it refuses fixes it: 0 of 400. Evidence is in `FLAKES.md`, 2026-12-26.
+
 ## Broken tests
 
 ## Code cleanup
