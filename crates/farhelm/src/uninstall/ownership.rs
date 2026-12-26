@@ -520,7 +520,8 @@ pub(super) fn pasteable(path: &Path) -> Option<&str> {
         .filter(|text| !text.chars().any(char::is_control))
 }
 
-/// The `lsof` command that shows what holds `path`, if one can be printed.
+/// List processes using `path` with `lsof`, or return `None` if the command would be unsafe to paste.
+/// A match alone cannot identify a lock holder.
 pub(super) fn lsof_command(path: &Path) -> Option<String> {
     pasteable(path).map(|path| format!("lsof {}", farhelm_proto::text::shell_quote(path)))
 }

@@ -12,18 +12,6 @@
   host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
 - Execution: planned in `plans/queue/sandbox-advice.md`
 
-## uninstall-lsof-lists-harmless-sessions.md
-
-- Outcome: `fix code`
-- Assessment: Partly verified. The suggested Mac list can include processes backing sessions that do not hold the
-  uninstall lock. Ending them risks live work. Actual Mac output was not observed. No runtime reproduction.
-- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
-  2026-12-26. The maintainer chose “All four messages”. Warn that the Mac list can include live sessions.
-- Completion criteria: Explain that the Mac process list includes possible blockers and can include programs that keep
-  sessions alive. Do not instruct users to quit every match or imply that every listed program blocks uninstall. Check
-  the corrected guidance in the affected paths.
-- Execution: planned in `plans/queue/mac-uninstall-list.md`
-
 ## quick-launch-inherits-last-approvals.md
 
 - Outcome: `fix spec+code`
