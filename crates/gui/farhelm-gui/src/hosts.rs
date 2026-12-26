@@ -52,10 +52,10 @@
 //! list's Update rows call [`update::start`] and [`update::start_all`] too.
 //!
 //! What the host rail and the attention list show about each host is [`status`], which draws nothing: the sidebar
-//! reads [`status::host_status`] (the update badge, the work going on and the setup or Update warning) and
+//! reads [`status::host_status`] (the update badge, the work going on and setup, Update or uninstall warnings) and
 //! [`status::auto_updates_on`] and [`status::auto_update_failed`], redraws on [`status::observe_changes`], and calls
 //! [`update::start`] for one host's Update, [`update::start_all`] for Update all over the hosts it shows,
-//! [`status::always_update`] and [`status::retry_auto_update`]. A warning lasts until Hosts opens, so the sidebar calls
+//! [`status::always_update`] and [`status::retry_auto_update`]. Opening Hosts acknowledges the marks, so the sidebar calls
 //! [`HostsPanel::shown`] wherever it shows the panel, as it calls [`HostsPanel::hidden`] wherever it hides it. The
 //! attention list's Details shows the panel and then asks it to bring that host's row into view with its menu toggle
 //! focused ([`HostsPanel::reveal`]).
@@ -365,10 +365,10 @@ impl HostsPanel {
     /// loop waking every second. The sidebar calls it where it hides the panel; a reset needs no call
     /// ([`HostsPanel::follow_runs`]). The next draw takes what it needs again.
     ///
-    /// It also tells the rail's state that Hosts no longer shows, so a setup or Update that fails from now on warns the
-    /// host's rail avatar again ([`status`]). That state keeps its own copy of whether Hosts shows, so every path that
-    /// hides the panel must call this, and every path that shows it [`HostsPanel::shown`]; one that forgets leaves
-    /// warnings raised while Hosts shows, or never acknowledged when it opens.
+    /// It also tells the rail's state that Hosts no longer shows, so a failed or uncertain setup, Update or uninstall
+    /// marks the host's avatar again ([`status`]). That state keeps its own copy of whether Hosts shows. Every path
+    /// that hides the panel must call this, and every path that shows it must call [`HostsPanel::shown`]. Missing
+    /// a call can leave warnings raised while Hosts shows or suppress them after it closes.
     pub fn hidden(&mut self, cx: &mut App) {
         self.reveal = None;
         let runs = self.runs.current(cx);
@@ -378,9 +378,9 @@ impl HostsPanel {
         status::closed(cx);
     }
 
-    /// The sidebar started drawing the panel (Hosts shows instead of Sessions): acknowledge every host's setup or
-    /// Update warning, and warn of none while it shows, since the panel's rows show the failure itself (R-6V03Q: the
-    /// warning shows "until Hosts opens"). The sidebar calls it wherever it shows the panel, the attention list's
+    /// Acknowledge the rail's setup, Update and uninstall marks while Hosts shows. The rows can still explain them
+    /// during this visit, even if the helm has replaced the run (R-6V03Q, R-JPHQX).
+    /// The sidebar calls it wherever it shows the panel, the attention list's
     /// Details included, as it calls [`HostsPanel::hidden`] wherever it hides it; a reset needs no call, since what the
     /// rail's state keeps belongs to one UI session and the sidebar shows Sessions after a reset. Every path that shows
     /// the panel must call it, a test's or a golden scene's included, since the rail's state keeps its own copy of
@@ -520,6 +520,8 @@ struct RowInput<'a> {
     /// The attention list chose this host's failure independently of the global Details switch.
     chosen: bool,
     progress: Option<&'a ProvisioningView>,
+    /// Acknowledged warnings whose run is no longer in the progress section.
+    detail_warnings: status::Warnings,
     refusal: Option<&'a Failure>,
     seen: Option<&'a progress::Seen>,
     status: Option<progress::Status>,
@@ -630,6 +632,7 @@ impl Render for HostsPanel {
                             host,
                             chosen,
                             progress,
+                            detail_warnings: status::detail_warnings(host.id, progress, cx),
                             refusal: operations.and_then(|operations| operations.failure(&op_key)),
                             seen,
                             status,
@@ -1058,6 +1061,14 @@ impl HostsPanel {
         } else {
             Vec::new()
         };
+        // A vanished run can leave an otherwise folded row with no explanation at all. Show the same words
+        // the user followed here without forcing the other details open.
+        if input.detail_warnings.any() {
+            let words = input.detail_warnings.words().collect::<Vec<_>>().join("; ");
+            let line =
+                HostSentence::new(SharedString::from(format!("host-run-warning-{id}"))).text(words);
+            lines.insert(0, detail_line(Kind::Evidence, line, palette));
+        }
         // The remedy is the last detail line, so its button follows it.
         if open
             && phase::fixed_in_settings(host)

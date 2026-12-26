@@ -1970,6 +1970,10 @@ retired: R-976QA
   that has not finished its own sign-in, but not to a run that is going on, which may need the sign-in. R-X9EF2, which
   already named the other changes that wait for a launch on any host, now names Sign in too; source: the triage outcome
   for `sign-in-button-silent-during-launch` and the `screen-readers-hear-changes` plan.
+- 2026-12-26 (R-6V03Q, R-13RXQ, R-1AZV3, R-JPHQX, R-2CZJV, R-X9NQB, R-XJVWX): the maintainer authorized the spec changes
+  in the `host-setup-update-and-uninstall-follow-ups` plan. Failed and uncertain uninstalls join setup and Update
+  failures on the avatar and in the attention list. A required Update keeps its button. Adopt clears a failed
+  uninstall's mark only while that run is still the latest. A refusal before the run starts keeps its dialog or notice.
 
 ## Host setup and provisioning
 

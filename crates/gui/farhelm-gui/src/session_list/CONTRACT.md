@@ -102,7 +102,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
   header actions reachable.
 - R-1WSEW: The attention classifier treats a routine lifecycle transition as neither a Problem nor an Update;
-  independent provisioning progress and unseen setup warnings keep their precedence.
+  independent provisioning progress and unacknowledged setup, Update or uninstall failures and uncertain outcomes keep
+  their precedence.
 
 **Checkout trash**
 

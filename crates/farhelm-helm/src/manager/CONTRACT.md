@@ -90,6 +90,7 @@ module promises on top of that product rule.
 - R-MBSGY: Host probe, Update plan, uninstall plan, destination or alias change and an ordinary SSH host's credentials
   save answer within the 20-second host reply bound, each saying where its late outcome shows (list in detail).
 - R-VW8VG: Host management commits its registry write first and converges the live connection actors after it.
+- R-74XK6: Remove tears the host's actor down by the ID it just committed, without a registry read that could fail.
 - R-1A68K: Add rolls its registry row back if no actor could be started for the host.
 - R-KNKQM: Retarget keeps its durable write when converging the actor fails, so convergence is not guaranteed
   (exceptions in detail).
@@ -314,6 +315,10 @@ updates the actors. Retry changes no host configuration. The user's Retry clears
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
 review
+
+### R-74XK6: Remove needs no registry read
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_and_its_cached_sessions, review
 
 ### R-1A68K: Add fails closed
 

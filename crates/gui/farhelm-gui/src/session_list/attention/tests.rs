@@ -35,7 +35,7 @@ use crate::host_text::HostText;
 use crate::host_text::tests::{SPOOFING_CORPUS, paints_isolated};
 use crate::hosts::identity::tests::listed_environment;
 use crate::hosts::progress::tests::step;
-use crate::hosts::status::{Activity, HostStatus, Live, Steps, Urgency};
+use crate::hosts::status::{Activity, HostStatus, Live, Steps, Urgency, Warnings};
 use crate::hosts::tests::{
     aliased, connected, host, hosts, progress, run, skew, skew_managed_elsewhere,
 };
@@ -52,6 +52,46 @@ use crate::test_support::{self, any_open, drawn, focused_id, frame, meta};
 use crate::{assets, bootstrap};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
+
+/// The edge is already amber after a failed Update. Both an uninstall failure and an uncertain retry must still
+/// draw attention once each, with the most definite result first in the row's words. When both results
+/// arrive in one push they share one cue and neither replays on the next frame.
+#[test]
+fn an_uninstall_failure_cues_once_even_after_a_failed_update() {
+    let mut memory = Memory::default();
+    let host = remote(2, "build", connected());
+    let mut status = idle();
+    let cue = |memory: &mut Memory, status: &HostStatus| {
+        memory.new_cues(
+            &classify([(&host, status)], false),
+            &[(&host, status.clone())],
+            |_| None,
+        )
+    };
+    status.warnings.setup_or_update = true;
+    assert!(cue(&mut memory, &status).is_empty(), "baseline");
+    status.warnings.uninstall_failed = true;
+    assert_eq!(cue(&mut memory, &status), HashSet::from([2]));
+    assert!(cue(&mut memory, &status).is_empty());
+    status.warnings.uninstall_unknown = true;
+    assert_eq!(cue(&mut memory, &status), HashSet::from([2]));
+    assert!(cue(&mut memory, &status).is_empty());
+    let rows = classify([(&host, &status)], false);
+    assert_eq!(rows[0].kind, Kind::Problem);
+    assert_eq!(
+        rows[0].words,
+        "Uninstall failed; Uninstall status unknown; Setup or update needs attention"
+    );
+
+    // A replacement uninstall can already have failed by the time the first run disappears.
+    let mut together = Memory::default();
+    let mut status = idle();
+    assert!(cue(&mut together, &status).is_empty());
+    status.warnings.uninstall_failed = true;
+    status.warnings.uninstall_unknown = true;
+    assert_eq!(cue(&mut together, &status), HashSet::from([2]));
+    assert!(cue(&mut together, &status).is_empty());
+}
 
 /// A standing problem on initial connect is the baseline. Later changes of actionable reason get one cue,
 /// and the short gap between questions in one connection cannot repeat the flight.
@@ -78,7 +118,10 @@ fn cue_reasons_follow_one_sign_in_and_distinguish_retrying_from_identity_failure
         ..idle()
     };
     let warned = HostStatus {
-        warned: true,
+        warnings: Warnings {
+            setup_or_update: true,
+            ..Default::default()
+        },
         ..idle()
     };
     let code = crate::sign_in::tests::question("first", 2, "Code:", false);
@@ -197,7 +240,7 @@ fn idle() -> HostStatus {
         sign_in: None,
         update: None,
         live: None,
-        warned: false,
+        warnings: Default::default(),
     }
 }
 
@@ -387,14 +430,20 @@ fn rows_group_problems_then_work_then_updates_in_registry_order() {
                     activity: Activity::Setup,
                     steps: Some(steps.clone()),
                 }),
-                warned: true,
+                warnings: Warnings {
+                    setup_or_update: true,
+                    ..Default::default()
+                },
                 ..idle()
             },
         ),
         (
             remote(4, "warned", old_build()),
             HostStatus {
-                warned: true,
+                warnings: Warnings {
+                    setup_or_update: true,
+                    ..Default::default()
+                },
                 ..behind(Urgency::Optional)
             },
         ),
@@ -419,7 +468,7 @@ fn rows_group_problems_then_work_then_updates_in_registry_order() {
     );
     assert_eq!(rows[2].steps, Some(steps));
     assert!(
-        rows[2].warning,
+        rows[2].warnings.any(),
         "show the unresolved warning beside progress"
     );
 }
@@ -452,7 +501,7 @@ fn a_skewed_host_managed_elsewhere_has_its_ordinary_row_without_an_edge() {
     let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
     let shape: Vec<(i64, Kind, bool, bool)> = rows
         .iter()
-        .map(|row| (row.host.id, row.kind, row.cue.is_some(), row.warning))
+        .map(|row| (row.host.id, row.kind, row.cue.is_some(), row.warnings.any()))
         .collect();
     assert_eq!(
         shape,
@@ -524,7 +573,10 @@ fn each_problem_has_its_words_and_healthy_hosts_have_none() {
     }
     assert_eq!(words(skew(28, 29), behind(Urgency::Required)), None);
     let warned = HostStatus {
-        warned: true,
+        warnings: Warnings {
+            setup_or_update: true,
+            ..Default::default()
+        },
         ..idle()
     };
     assert_eq!(
@@ -605,7 +657,10 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
         (
             env(3, deleting(None)),
             HostStatus {
-                warned: true,
+                warnings: Warnings {
+                    setup_or_update: true,
+                    ..Default::default()
+                },
                 ..idle()
             },
         ),
@@ -690,7 +745,10 @@ fn credentials_and_tunnels_join_a_rows_words() {
         Some("Credentials not delivered; Tunnels failed")
     );
     let warned = HostStatus {
-        warned: true,
+        warnings: Warnings {
+            setup_or_update: true,
+            ..Default::default()
+        },
         ..idle()
     };
     assert_eq!(
@@ -836,7 +894,10 @@ fn a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_war
         view
     };
     let warned = HostStatus {
-        warned: true,
+        warnings: Warnings {
+            setup_or_update: true,
+            ..Default::default()
+        },
         ..behind(Urgency::Required)
     };
     let listed = [
@@ -867,7 +928,14 @@ fn a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_war
     let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
     let shape: Vec<(i64, Kind, &str, bool)> = rows
         .iter()
-        .map(|row| (row.host.id, row.kind, row.words.as_str(), row.warning))
+        .map(|row| {
+            (
+                row.host.id,
+                row.kind,
+                row.words.as_str(),
+                row.warnings.any(),
+            )
+        })
         .collect();
     let required = Kind::Update { required: true };
     assert_eq!(
@@ -895,7 +963,10 @@ fn dismissal_hides_only_optional_updates_until_a_new_host_has_one() {
         (
             remote(4, "warned", old_build()),
             HostStatus {
-                warned: true,
+                warnings: Warnings {
+                    setup_or_update: true,
+                    ..Default::default()
+                },
                 ..behind(Urgency::Optional)
             },
         ),
@@ -1077,13 +1148,15 @@ fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppCon
 /// R-R6TZG). Specified: a skewed host with undelivered credentials whose Update failed while Hosts was closed draws one
 /// row, offering Update and no Details, saying its sessions stay unreachable, and named "<identity>: Update required —
 /// sessions stay unreachable until this host is updated; Setup or update needs attention; open Hosts for details".
+/// A subsequent uninstall failure joins that name without displacing the required Update. Opening the row
+/// acknowledges the marks but still explains displaced and lost results for that visit.
 #[gpui::test]
 fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestAppContext) {
-    use farhelm_proto::provisioning::ProvisioningOperation::Update;
+    use farhelm_proto::provisioning::ProvisioningOperation::{Uninstall, Update};
     let mut skewed = remote(6, "skewed", skew(28, 29));
     skewed.credential_warning = Some("the supervisor refused the file".into());
     let listed = [host(1, "local", connected()), skewed];
-    let (_fake, cx) = open(
+    let (mut fake, cx) = open(
         cx,
         &listed,
         &[run(6, Update, RunStatus::Failed)],
@@ -1111,6 +1184,73 @@ fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestApp
             }),
         "the row says its sessions stay unreachable"
     );
+
+    // An uninstall can displace the Update's run without settling either the failure or the protocol skew.
+    let mut uninstall = run(6, Uninstall, RunStatus::Failed);
+    uninstall.run_id = Some("uninstall".into());
+    push_run(&mut fake, uninstall, cx);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-attention-update-6").is_some());
+    assert!(
+        label(&nodes, "host-attention-open-6")
+            .contains("Uninstall failed; Setup or update needs attention")
+    );
+
+    test_support::click(cx, "host-attention-open-6");
+    assert!(!drawn(cx, "host-rail-warning-6"));
+    test_support::click(cx, "host-details-toggle");
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-run-title-6"), "Host uninstall Failed");
+    assert_eq!(
+        label(&nodes, "host-run-warning-6"),
+        "Setup or update needs attention"
+    );
+    test_support::click(cx, "hosts-panel-toggle");
+    assert!(!drawn(cx, "host-rail-warning-6"));
+
+    // Reverse the order. A successful retry during the visit still resolves its own warning.
+    let mut failed = run(6, Uninstall, RunStatus::Failed);
+    failed.run_id = Some("second-uninstall".into());
+    push_run(&mut fake, failed, cx);
+    let mut update = run(6, Update, RunStatus::Failed);
+    update.run_id = Some("second-update".into());
+    push_run(&mut fake, update, cx);
+    assert!(drawn(cx, "host-rail-warning-6"));
+    test_support::click(cx, "host-attention-open-6");
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-run-title-6"), "Host update Failed");
+    assert_eq!(label(&nodes, "host-run-warning-6"), "Uninstall failed");
+    let mut retry = run(6, Update, RunStatus::Completed);
+    retry.run_id = Some("retry".into());
+    push_run(&mut fake, retry, cx);
+    assert_eq!(label(&frame(cx), "host-run-warning-6"), "Uninstall failed");
+    test_support::click(cx, "hosts-panel-toggle");
+
+    // No progress entry remains to explain this one, even with Details on.
+    let mut vanished = run(6, Uninstall, RunStatus::Running);
+    vanished.run_id = Some("vanished".into());
+    push_run(&mut fake, vanished, cx);
+    assert!(label(&frame(cx), "host-attention-open-6").contains("Uninstalling"));
+    fake.push(CollectionChanges {
+        collection: Collection::HostProgress,
+        meta: meta(&[]),
+        upsert: Vec::new(),
+        remove: vec![HostView::key(6)],
+    });
+    test_support::settle(cx);
+    assert!(label(&frame(cx), "host-attention-open-6").contains("Uninstall status unknown"));
+    test_support::click(cx, "host-attention-open-6");
+    assert_eq!(
+        label(&frame(cx), "host-run-warning-6"),
+        "Uninstall status unknown"
+    );
+    assert!(node(&frame(cx), "host-run-title-6").is_none());
+    test_support::click(cx, "hosts-panel-toggle");
+    assert!(!drawn(cx, "host-rail-warning-6"));
+    test_support::click(cx, "host-attention-open-6");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-row-6").is_some());
+    assert!(node(&nodes, "host-run-warning-6").is_none());
 }
 
 /// Why this matters: a sign-in row takes precedence over a failed Update and its edge is amber anyway, so its

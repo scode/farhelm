@@ -7,7 +7,7 @@
 //! `.hosts-toggle-update` and progress-ring rules, at reference commit `24bc0580`.
 //!
 //! Every fact here is read, never kept: the phase from the pushed host entry, and the update badge, the work going on
-//! and the setup or Update warning from [`crate::hosts::status`], which owns those rules so that the rail, the Hosts
+//! and the run warnings from [`crate::hosts::status`], which owns those rules so that the rail, the Hosts
 //! panel's inline `↑ Update` and the attention list cannot disagree. This module only draws them:
 //!
 //! - **The connection dot**, at the mark's lower right on a backing in the rail's own background, in the ink of the
@@ -16,7 +16,7 @@
 //!   arrows amber and gave urgency's red only to the Hosts control ("urgency is specific to this toggle").
 //! - **The ring**, a dashed accent circle while a setup, Update or uninstall runs, in the inverse ink on the pressed
 //!   avatar and back in the accent while the Hosts panel shows (when the pressed avatar wears its quieter look).
-//! - **The warning mark**, an amber dot at the lower left, while a setup or Update failed unseen.
+//! - **The warning mark**, an amber dot at the lower left for unseen setup, Update or uninstall trouble.
 //! - **Dimming**, the mark at 45% for a host that cannot serve sessions now: unreachable, suspended, or a sandbox
 //!   starting, suspending or resuming, as the old rail dimmed them.
 //!
@@ -102,8 +102,11 @@ pub(super) fn state_words(
     if last_read {
         sentence = sentence.text(" (showing last known status — host refresh failed)");
     }
-    if status.warned {
-        sentence = sentence.text("; setup or update needs attention; open Hosts for details");
+    if status.warnings.any() {
+        for warning in status.warnings.words() {
+            sentence = sentence.text(format!("; {}", warning.to_lowercase()));
+        }
+        sentence = sentence.text("; open Hosts for details");
     }
     sentence
 }
@@ -244,7 +247,7 @@ fn avatar_marks(
                 badge(palette.warn, palette).debug_selector(|| format!("host-rail-update-{id}")),
             )
         })
-        .when(status.warned, |marks| {
+        .when(status.warnings.any(), |marks| {
             marks.child(
                 corner_dot(palette.warn, palette)
                     .debug_selector(|| format!("host-rail-warning-{id}"))

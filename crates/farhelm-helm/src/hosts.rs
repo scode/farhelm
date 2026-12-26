@@ -2060,8 +2060,8 @@ pub(crate) fn provision_lock_or_busy(
 }
 
 /// The one removal, shared by the GUI's remove and an agent's approved one:
-/// delete the row and its cached sessions, purge the host's provisioning
-/// memory, stop its actor and close its localhost tunnels. The caller keeps
+/// delete the row and its cached sessions, stop its actor, purge the host's
+/// provisioning memory and close its localhost tunnels. The caller keeps
 /// the provisioning lock for the whole operation and any bookkeeping that
 /// depends on its result.
 ///

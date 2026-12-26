@@ -2156,10 +2156,8 @@ fn a_registered_hosts_ring_goes_with_its_run_and_leaves_another_avatars_menu_ope
     assert!(!panel_shown(cx), "Hosts never opened");
 }
 
-/// Why this matters: R-13RXQ: "A setup or Update warning has its own avatar mark and hover", "The warning mark and its
-/// hover explanation sit alongside the connection dot", and opening Hosts acknowledges it. The rule of when a warning
-/// shows is `hosts::status`'s and tested there; this is the rail drawing it. Specified: a remote whose Update run
-/// failed while Hosts was closed draws the warning mark beside its dot and is named "...: Connected; setup or update
+/// Check the rail's drawing of R-13RXQ here. The `hosts::status` tests cover when the warning shows. A remote
+/// whose Update failed while Hosts was closed draws the warning mark beside its dot and is named "...: Connected; setup or update
 /// needs attention; open Hosts for details"; after Hosts is opened and closed again, the mark is gone and the name is
 /// "...: Connected".
 #[gpui::test]
@@ -2235,7 +2233,10 @@ fn state_words_keep_the_old_tooltips_order() {
             sign_in: None,
             update: Some(Urgency::Optional),
             live: None,
-            warned: true,
+            warnings: crate::hosts::status::Warnings {
+                setup_or_update: true,
+                ..Default::default()
+            },
         },
         true,
     );
@@ -2268,7 +2269,7 @@ fn an_open_sign_in_joins_the_connection_words_unless_the_connection_waits_for_it
                 sign_in: Some(sign_in),
                 update,
                 live: None,
-                warned: false,
+                warnings: Default::default(),
             },
             false,
         )
@@ -2406,7 +2407,7 @@ fn failing_credentials_and_forwards_join_the_avatars_words_after_its_phase() {
         sign_in: None,
         update: None,
         live: None,
-        warned: false,
+        warnings: Default::default(),
     };
     for (tunnels, credentials, words) in [
         (true, false, "Connected; tunnels failed, retrying"),

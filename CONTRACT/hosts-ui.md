@@ -26,11 +26,12 @@ itself in the session-list part.
   readers; R-8E8QE (the hosts-connection part) states the same promise.
 - R-X5SGW: Rail avatar marks: connection dot (phase), update badge, ring for setup/update/uninstall, dimmed when
   unreachable; host colors identify hosts only.
-- R-13RXQ: A setup or Update warning has its own avatar mark and hover; acknowledging it changes neither diagnostic nor
-  connection state.
-- R-6V03Q: A setup or Update that fails or is uncertain while Hosts is closed puts a warning mark on the rail avatar
-  until Hosts opens, a later run of that same action succeeds, or setup recovery by discovery resolves that failed setup
-  (a retry or another action does not clear it).
+- R-13RXQ: A setup, Update or uninstall warning has its own avatar mark and hover. Acknowledging it changes neither
+  diagnostic nor connection state.
+- R-6V03Q: A setup, Update or uninstall that fails or is uncertain while Hosts is closed puts a warning mark on the rail
+  avatar until Hosts opens, a later run of that same action succeeds, setup recovery by discovery resolves that failed
+  setup, or Adopt clears that failed uninstall while it is still the latest run (a retry or another action does not
+  clear it). An uninstall refused before it starts, or whose reply can't be used, raises no mark by itself (see detail).
 - R-NCQ3X: An uncertain initial Add marks only its authoritative matching host if one registered; otherwise its Add
   notice remains.
 - R-8TFXG: An uncertain Update after a destination or installation change warns that host entry; Connected or a current
@@ -70,7 +71,7 @@ itself in the session-list part.
 - R-TK8NV: Hosts never opens by itself.
 - R-1AZV3: While Hosts is closed, a host setup or host command that was refused, didn't start, didn't finish in time or
   has to be chosen again posts a notice, if its message shows only in Hosts; the notice's button opens Hosts. A refusal
-  that raises the setup or Update warning mark posts none.
+  that raises the host warning mark (R-6V03Q) posts none.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
@@ -129,8 +130,8 @@ itself in the session-list part.
   launch this window sent is pending, another request that holds that host's actions is in flight, or a setup, update,
   uninstall or address-change check the user started on that host has not finished its own sign-in.
 - R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a required update or a problem, and
-  a problem shows ahead of an optional update (a required protocol-skew update takes precedence over a credential or
-  setup/Update warning).
+  a problem shows ahead of an optional update (a required protocol-skew update takes precedence over a credential,
+  setup, Update or uninstall warning).
 - R-8VXDR: Attention rows are ordered problems, then working hosts, then updates, in registry (rail) order within each
   group.
 - R-7PNC1: Working rows say Setting up/Updating/Uninstalling (the run's actual verb) plus the step name when known, with
@@ -139,8 +140,9 @@ itself in the session-list part.
   row shares the button's plain tooltip.
 - R-AYWDD: A connection interruption during setup, update or uninstall does not replace its progress row with a problem.
 - R-JPHQX: Problem rows offer Details for a fixed set of conditions, including failed outbound tunnels on connected SSH
-  and environment hosts (list in detail). A protocol skew with a required Update stays an Update row even alongside a
-  credential or setup/Update warning, and an environment being destroyed is a working Deleting row.
+  and environment hosts, setup and Update warnings, and failed or unknown-outcome uninstalls (list in detail). A
+  protocol skew with a required Update stays an Update row even alongside a credential, setup, Update or uninstall
+  warning, and an environment being destroyed is a working Deleting row.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -149,8 +151,9 @@ itself in the session-list part.
 
 **The attention list: the amber cue**
 
-- R-XJVWX: An attention row has an amber left edge while SSH needs an answer or retry, setup or update failed, or the
-  host has an identity or ownership problem (another owner on a different protocol version gives none: see detail).
+- R-XJVWX: An attention row has an amber left edge while SSH needs an answer or retry, a setup, Update or uninstall
+  failed or is uncertain, or the host has an identity or ownership problem (another owner on a different protocol
+  version gives none, see detail).
 - R-GE1TY: When such a condition first appears in a visible row, an amber light travels from the window centre and
   flashes the row (about 1 s, no focus or input; reduced motion in detail).
 - R-FAQTN: Ordinary connection retries get neither the cue nor the amber edge.
@@ -159,8 +162,8 @@ itself in the session-list part.
 **The attention list: updates**
 
 - R-X9NQB: Update rows use the rail's update-badge test and offer Update; a required update says the host's sessions
-  stay unreachable until updated and stays an Update row even if undelivered credentials or a setup/Update warning is
-  also present.
+  stay unreachable until updated and stays an Update row even if undelivered credentials or a setup, Update or uninstall
+  warning is also present.
 - R-KNYCP: The header reads 'N hosts need attention' and offers Update all only when 2+ displayed rows offer Update; it
   updates exactly those hosts, independently.
 - R-TH874: These Update actions keep their existing confirmations and refusals.
@@ -235,10 +238,11 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::running_work_ri
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_red_phase_stays_red_beside_undelivered_credentials,
 review
 
-### R-13RXQ: The setup or Update warning mark
+### R-13RXQ: The setup, Update or uninstall warning mark
 
 The warning mark and its hover explanation sit alongside the connection dot, available-update badge and any running
-ring. Acknowledging the warning does not change the host's diagnostic or connection state.
+ring. The hover's words match the kind of warning. Acknowledging the warning does not change the host's diagnostic or
+connection state.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_failed_update_marks_the_avatar_until_hosts_opens,
@@ -247,15 +251,27 @@ review
 
 ### R-6V03Q: How long the warning mark lasts
 
-When setup or Update fails or has an uncertain outcome while Hosts is closed, the host's rail avatar shows a warning
-mark until Hosts is opened or a later run of that same action succeeds. Starting a retry does not acknowledge the
-warning, and an unrelated successful action does not clear it. Setup recovery by discovery can resolve the same failed
-setup run, and so clear the warning.
+When a setup, Update or uninstall fails or has an uncertain outcome while Hosts is closed, the host's rail avatar shows
+a warning mark until Hosts is opened or a later run of that same action succeeds. Starting a retry does not acknowledge
+the warning, and an unrelated action does not clear it. Setup recovery by discovery can resolve the same failed setup
+run, and so clear the warning. Adopt clears a failed uninstall's mark while that uninstall is still the host's latest
+run. It does not clear the mark of an uncertain uninstall, or of one that another run has replaced.
+
+An outcome is uncertain when a running run disappears or is replaced during the same UI session while the host stays
+listed, or when the reply to a setup or Update request can't be used. An uninstall request that is refused, or whose
+reply can't be used, raises no mark. A dialog shows the message, or it waits in Hosts with a notice (R-1AZV3). If its
+run started after all, that run's own result still marks the avatar. Runs are not kept across a restart of Farhelm, so
+none is reported as uncertain after one.
+
+A host without a rail avatar (R-45WQF) shows these warnings in the attention list and Hosts only.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_failure_while_hosts_is_closed_warns_until_hosts_opens,
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::only_a_later_success_of_the_same_action_clears_the_warning,
-test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_run_that_ends_unseen_is_uncertain_and_uninstall_never_warns,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_run_that_ends_unseen_is_uncertain,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::uninstall_results_warn_only_while_hosts_is_closed,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::replacing_a_failed_uninstall_keeps_its_mark,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::adopting_from_the_avatar_clears_the_failed_uninstall_but_retry_does_not,
 review
 
 ### R-NCQ3X: An uncertain initial Add
@@ -405,8 +421,8 @@ enforced_by: review
 The notice says that there is a message, without repeating it, and names the host when it is one that Hosts lists.
 Opening it brings that host's row into view. It goes when Hosts opens, when its message is replaced or cleared, when the
 user starts another command on that host, when the host is gone, or on a reset. A line at the top of Hosts is shared by
-all hosts, so work on another host, or opening Add host, can clear it. A warning mark left by an earlier result doesn't
-hold a notice back (R-6V03Q).
+all hosts, so work on another host, or opening Add host, can clear it. A warning mark left by an earlier setup, Update
+or uninstall doesn't hold a notice back (R-6V03Q).
 
 Why: Hosts never opens by itself (R-TK8NV), so a message drawn only there would go unseen.
 
@@ -676,8 +692,8 @@ test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_can_be_answered_dur
 ### R-2CZJV: Which reason a host's row shows
 
 For a host with no SSH sign-in row, the row shows live setup, update or uninstall progress in preference to anything
-else, a required protocol-skew update in preference to an undelivered-credentials or setup/Update warning, and any
-problem in preference to an optional update.
+else, a required protocol-skew update in preference to an undelivered-credentials, setup, Update or uninstall warning,
+and any problem in preference to an optional update.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_problems_then_work_then_updates_in_registry_order,
@@ -724,11 +740,12 @@ Problem rows offer **Details**. Besides the SSH sign-in rows (R-9ZQ3Y), the prob
 Identity unverified, Duplicate, Retired (worded **Disconnected**), a protocol skew without an available Update or with
 the host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH
 host or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's
-own trouble (**Resume failed**, **Stopped**, **Delete failed**), and an unacknowledged setup or Update warning, which
-reads **Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB),
-not a problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
-warnings stay visible in Hosts details (and an unacknowledged setup or Update warning still keeps the row's amber edge
-and accessible status). An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
+own trouble (**Resume failed**, **Stopped**, **Delete failed**), an unacknowledged failed or unknown-outcome uninstall
+(**Uninstall failed** or **Uninstall status unknown**), and an unacknowledged setup or Update failure or uncertain
+outcome (**Setup or update needs attention**). A protocol skew whose required Update is on offer is an Update row
+(R-X9NQB) even if **Credentials not delivered** or any of these setup, Update or uninstall conditions is also present.
+Those stay visible in Hosts details, and each setup, Update or uninstall condition still keeps the row's amber edge and
+accessible status. An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
 Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
 own trouble shows. An ordinary SSH host can also stay connected while its sessions lack the credentials or tunnels they
@@ -738,6 +755,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_row_keeps_its_update_and_names_its_warning,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning
 
@@ -765,8 +783,8 @@ test:crates/gui/farhelm-gui/src/hosts/tests.rs::reveal_focuses_a_far_rows_toggle
 
 ### R-XJVWX: The amber edge
 
-An attention row keeps an amber left edge while SSH needs an answer or retry, a setup or update failure needs attention,
-or a host has an identity or ownership problem.
+An attention row keeps an amber left edge while SSH needs an answer or retry, an unacknowledged setup, Update or
+uninstall failure or uncertain outcome needs attention (R-6V03Q), or a host has an identity or ownership problem.
 
 Another helm's ownership of a host on a different protocol version gives no edge. On a lower protocol with its Update on
 offer, the host is a required Update row (R-X9NQB), and the Update button's hover names the other helm (R-B6TC1).
@@ -784,6 +802,7 @@ a brief stationary flash is shown instead.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::cue_reasons_follow_one_sign_in_and_distinguish_retrying_from_identity_failure,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_uninstall_failure_cues_once_even_after_a_failed_update,
 test:crates/gui/farhelm-gui/src/layers/cue.rs::a_cue_leaves_input_and_focus_on_its_anchor,
 test:crates/gui/farhelm-gui/src/layers/cue.rs::activation_paints_and_expires_the_stationary_flash
 
@@ -805,10 +824,10 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::cue_reasons_fol
 Update rows use the rail's update badge test, not the Hosts heading's Update all list (R-X1ZRS): an available Update and
 either an older build (an optional update) or a lower peer protocol (a required one). They offer **Update** for that
 host (and participate in **Update all** and **Always update**). Required updates say that sessions on the host stay
-unreachable until it is updated; when **Credentials not delivered** or an unacknowledged setup or Update warning is also
-present on that host, the row remains a required Update row (showing **Update required** and the unreachable-sessions
-line, with the warning kept in Hosts details and, for a setup or Update warning, the row's amber edge and accessible
-status) rather than turning into a Problem row.
+unreachable until it is updated. When **Credentials not delivered** or a setup, Update or uninstall warning (R-JPHQX) is
+also present on that host, the row remains a required Update row (showing **Update required** and the
+unreachable-sessions line, with the warning kept in Hosts and, for a setup, Update or uninstall warning, the row's amber
+edge and accessible status).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::the_badge_needs_an_available_update_and_an_older_build_or_protocol,
