@@ -266,10 +266,6 @@ consequences.
   (`farhelm-grid-model/src/links.rs`, `paths.rs`) don't know typographic quotes or the ellipsis character, so one
   directly after an address or path breaks the link.
 
-- [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
-  (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
-  code between them as Markdown (`R-Z6HX9`).
-
 - [`exact-command-name-loses-to-longer-one.md`](exact-command-name-loses-to-longer-one.md) — `default_highlight`
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
   `/review-pr` if the agent lists that first.

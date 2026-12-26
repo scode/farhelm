@@ -263,6 +263,7 @@ reply with no retained row shows neither and still counts as a reply for groupin
 
 enforced_by: test:transcript.rs::reply_padding_never_takes_the_mark_or_age,
 test:transcript.rs::reply_padding_stops_at_the_first_retained_line,
+test:transcript.rs::a_tilde_fence_keeps_blank_lines_and_pipe_tables_literal,
 test:transcript.rs::padding_alone_finishes_without_a_row, test:transcript.rs::padding_alone_separates_work_groups,
 test:tests/tables.rs::a_table_after_reply_padding_counts_only_its_heading_until_the_first_value
 
