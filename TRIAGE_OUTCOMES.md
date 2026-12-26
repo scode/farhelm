@@ -38,23 +38,6 @@
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
 - Execution: planned in `plans/queue/template-mode-help.md`
 
-## suspended-container-promise-ignores-reboot.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. Suspend help and the paused card promise resumed processes. A host reboot
-  can leave only files and a cold start. No reboot was performed. No live reproduction.
-- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
-  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
-  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
-  change.” Qualify what survives Suspend. In the maintainer’s words, “As long as "warning" here means spelling out the
-  consequences and not adding a separate dialogue that gets in your way, that's what. If that's what you mean by "warn
-  about all six," we need to talk more. If "warn about all six" just means clarifying in the appropriate place what's
-  going to happen, without adding an additional dialogue in your face, let's go.”
-- Completion criteria: In container Suspend help and on the paused card, explain that a host reboot can lose running
-  processes even when files survive. Keep Tensorlake’s separate behavior clear. Change wording only. No additional
-  dialog, job tracking or change to cleanup.
-- Execution: planned in `plans/queue/suspend-limits.md`
-
 ## restart-kills-background-jobs-unannounced.md
 
 - Outcome: `fix spec+code`
