@@ -88,3 +88,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`active-downloads-list`](reports/active-downloads-list.report.md) landed 2026-12-26 in #6842, #6853, #6864: Compact active-downloads list with progress, Cancel, and unseen finished results.
 - [`background-file-uploads`](reports/background-file-uploads.report.md) landed 2026-12-26 in #6875: Let ordinary file uploads finish across session switches.
 - [`menu-escape-focus-and-waiting-forms`](reports/menu-escape-focus-and-waiting-forms.report.md) landed 2026-12-26 in #6847, #6856, #6861, #6868: Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
+- [`chat-malformed-requests-and-transcript`](reports/chat-malformed-requests-and-transcript.report.md) landed 2026-12-26 in #6845, #6848, #6850, #6857: Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
