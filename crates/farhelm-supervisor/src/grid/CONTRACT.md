@@ -3,7 +3,7 @@ summary = "Viewer pipeline: an emulator's screen and history as grid messages, v
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-terminal-emulator","crates/terminal-host"]
 wire_depends = ["crates/farhelm-helm-client"]
 implements = ["terminal-core","terminal-links","host-operation-waits","keyboard-focus"]
-implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF","R-KXZG3"]
+implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF","R-KXZG3","R-H041Z","R-T1YQK"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/examples/grid_stream_bench.rs"

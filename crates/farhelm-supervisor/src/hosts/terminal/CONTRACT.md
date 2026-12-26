@@ -2,7 +2,7 @@
 summary = "Each terminal host's supervisor-side runtime: snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning, and how supervisor verbs probe a host."
 depends = ["crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view","sessions-delete","sessions-restart","session-creation","direct-agents"]
-implements_rules = ["R-9BG71","R-B6ZV0"]
+implements_rules = ["R-9BG71","R-B6ZV0","R-H041Z","R-T1YQK"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hosts/terminal.rs"
@@ -88,8 +88,10 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
   prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (exceptions for
   a no-tabs Delete and for a covered tab in detail).
-- R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
-  the shared notifier wakes the reap pass so exits are recorded promptly.
+- R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal. It
+  reads size, completed resize request and size change count together. Both counters start over on re-adoption. The
+  host's size at adoption is available before replay finishes. The shared notifier wakes the reap pass so exits are
+  recorded promptly.
 - R-KQHJK: Stop, Restart, Delete and the rollback of a create or a Restart whose host started take their kill root from
   the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or over a
   recorded host's verified connection, re-checked against the process table, also when only that child still runs; a
@@ -339,7 +341,21 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a
 The ticker samples a host's screen and title from the supervisor's emulator only once the runtime has caught up with the
 host's journal. The shared liveness notifier wakes the ticker's reap pass, so a host agent's exit is recorded promptly.
 
+For activity sampling (R-H041Z, R-T1YQK), the runtime reports the emulator's size, the latest local resize request known
+to have taken effect and the count of actual size changes (R-P686G) together. After a drag away and back, matching
+dimensions alone cannot tell whether the request has taken effect or whether the emulator reflowed twice or not at all.
+Both counts belong to one runtime. Re-adoption (R-WQRM7) starts them over even when the run and screen stay the same.
+The runtime also keeps the size the host reported at adoption, independently of replay and subsequent resizes. That size
+tells the sampler whether the host was already at the requested size when the runtime took over.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_return_resize_completes_at_its_own_journal_position,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_coalesced_resize_completes_without_a_record,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_resize_lost_with_a_connection_is_sent_again,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::reattaching_after_readoption_counts_the_first_commands_output,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::the_adopted_size_is_independent_of_replay_and_later_resizes,
+test:crates/farhelm-supervisor/src/service/ticker.rs::readoption_counts_output_at_the_confirmed_resize_target,
+test:crates/farhelm-supervisor/src/service/ticker.rs::reattaching_during_replay_keeps_only_the_remaining_redraw_sample,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_ticker_records_a_host_agents_exit_on_its_announcement,
 review
 

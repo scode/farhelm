@@ -17,8 +17,8 @@ conversations are captured and resumed is the sessions-restart part.
 
 - R-HSP22: Running/waiting/idle detection for raw TUIs is heuristic best-effort screen observation, waiting vs idle
   especially (accepted).
-- R-H041Z: The generic reader reports running on changing text (a resize's redraw aside, R-R1Z4Y) and idle after
-  consecutive unchanged samples, and never reports waiting.
+- R-H041Z: The generic reader reports running on changing text (a passive resize redraw aside, until keyboard or paste
+  input arrives, R-R1Z4Y) and idle after consecutive unchanged samples, and never reports waiting.
 - R-9PXZ6: Claude Code, Codex and Muse have dedicated readers of busy, at-rest and verified-dialog screens; Antigravity
   (TUI) recognizes only workspace trust (details in detail).
 - R-FN3KM: OMP and Grok use generic activity only; their and Antigravity (TUI)'s approval prompts show running/idle,
@@ -137,13 +137,31 @@ enforced_by: review
 ### R-H041Z: The generic reader
 
 Every raw-TUI agent without a dedicated reader uses it, counting changes alone. Text that differs in the first two
-samples after the terminal's size changed is taken for the redraw and starts no work (R-R1Z4Y). A directly integrated
-agent has no screen to read: it reports its activity over its protocol (part `direct-agents`).
+samples after the terminal's size changed is taken for the redraw and starts no work unless real keyboard or paste input
+arrives first (mouse and focus events do not end that window, R-R1Z4Y). A directly integrated agent has no screen to
+read and reports its activity over its protocol (part `direct-agents`).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::generic_reading_needs_a_comparison_and_a_full_quiet_streak,
 test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_ends_the_resize_window_even_before_the_size_changes,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_before_the_first_sample_clears_the_attach_resize,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_clears_only_the_pending_resize,
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_attach_resize_before_the_first_sample_protects_the_second,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_clears_a_resize_back_to_the_last_sampled_size,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_drag_back_between_samples_protects_only_actual_redraws,
+test:crates/farhelm-supervisor/src/service/ticker.rs::readoption_leaves_old_resize_requests_and_input_behind,
+test:crates/farhelm-supervisor/src/service/ticker.rs::readoption_counts_output_at_the_confirmed_resize_target,
+test:crates/farhelm-supervisor/src/service/ticker.rs::reattaching_during_replay_keeps_only_the_remaining_redraw_sample,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::reattaching_after_readoption_counts_the_first_commands_output,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_return_resize_completes_at_its_own_journal_position,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_coalesced_resize_completes_without_a_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::only_the_agent_attachment_changes_the_resize_window,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::reports_and_empty_input_leave_the_resize_window_alone,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::keys_and_text_reach_the_program,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_bracketed_paste_is_wrapped_once,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::empty_paste_parts_add_nothing,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does
 
 ### R-9PXZ6: Dedicated readers

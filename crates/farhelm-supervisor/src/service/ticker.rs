@@ -352,13 +352,31 @@ impl Observation {
 /// hold in order to prove that a wedged sampler cannot delay a request.
 pub(crate) const SAMPLING_ADMISSION_PERMITS: usize = 1;
 
-/// How many samples after a change of the terminal's size only set the text
-/// that later samples are compared with (R-R1Z4Y).
+/// How many samples after a resize only set the text later samples are
+/// compared with, unless the user types or pastes first (R-R1Z4Y).
 ///
 /// Two rather than one, because the sampler reads the text before the size
 /// and the program redraws some time after the resize: the first sample can
 /// still hold the old text, or a redraw that is half done.
 const RESIZE_BASELINE_SAMPLES: u8 = 2;
+
+/// The last resize requested but not yet seen in a sample. A request can
+/// replace another before the terminal host even sees it, so only the
+/// latest target matters. A sample at an intermediate size still gets
+/// its own redraw window. On a drag back to the original width, only
+/// the request number distinguishes an old capture at that width from
+/// a sample after the host applied the return resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingResize {
+    target: Size,
+    /// Zero means the host confirmed this size at re-adoption.
+    /// Every caught-up sample then suffices, even before the first
+    /// request from the new runtime completes.
+    request: u64,
+    /// Input arrived after the request. Seeing this size must not start
+    /// ignoring output again, even if the emulator took a while to catch up.
+    cleared: bool,
+}
 
 /// What the sampler last observed on one session's agent terminal.
 ///
@@ -440,6 +458,13 @@ pub(crate) struct ActivitySample {
     pub(crate) comparison: Option<String>,
     /// The terminal's size at the latest sample, or `None` before the first.
     size: Option<Size>,
+    /// Size changes actually applied by the emulator at that sample.
+    /// Two can reflow the screen and leave the dimensions unchanged.
+    /// Unknown until the first sample from this runtime.
+    resizes: Option<u64>,
+    /// Kept even before the first sample, when an attach can already
+    /// have resized a reloaded terminal and the user can already type.
+    pending_resize: Option<PendingResize>,
     /// How many of the coming samples are still a new starting point after a
     /// size change; see [`ActivitySample::note_size`].
     resize_baselines: u8,
@@ -616,6 +641,129 @@ impl ActivitySample {
             .changed
     }
 
+    /// Re-adoption keeps the run's screen, dimensions and any remaining
+    /// redraw samples. Only the request numbers and count of reflows
+    /// start over. Replay can restore the same screen from a different
+    /// checkpoint, so even an increase in the count proves nothing.
+    ///
+    /// A command may already have produced its entire answer at the
+    /// requested size. Keep its clearance for the first recovered
+    /// sample only if the host confirms that size (R-ZF624).
+    pub(super) fn readopted(&mut self, adopted_size: Option<Size>) {
+        self.pending_resize = self
+            .pending_resize
+            .filter(|pending| pending.cleared && Some(pending.target) == adopted_size)
+            .map(|pending| PendingResize {
+                request: 0,
+                ..pending
+            });
+        self.resizes = None;
+    }
+
+    /// Check under the activity lock, which also orders re-adoption.
+    /// The old runtime is permanently unavailable before the new one
+    /// can be installed (R-4ZJMK). Its last capture or an attachment
+    /// still draining on it must not change the new runtime's window.
+    fn accepts(&self, terminal: &HostTerminal) -> bool {
+        !matches!(
+            terminal.liveness(),
+            crate::hosts::Liveness::Unavailable { .. }
+        )
+    }
+
+    /// Publish to the size watch and record the request atomically to
+    /// the sampler. Otherwise its first baseline can already be at the
+    /// new width and the second, redrawn frame would count as work.
+    /// The callback must only queue the request, never wait for it.
+    pub(super) fn queue_resize(
+        activity: &std::sync::Mutex<Self>,
+        terminal: &HostTerminal,
+        target: Size,
+        previous: Option<Size>,
+        queue: impl FnOnce() -> Result<u64, crate::hosts::ResizeRefused>,
+    ) -> Result<(), crate::hosts::ResizeRefused> {
+        let mut sample = activity.lock().expect("activity mutex poisoned");
+        let current = sample.accepts(terminal);
+        let request = queue()?;
+        if current {
+            // During replay a same-size reattach must not restart a
+            // window that typing already ended. Trust the adoption
+            // size (R-ZF624) only with a matching retained screen and
+            // no newer request. Before the run's first sample there
+            // is no screen to compare with.
+            let previous = if sample.pending_resize.is_none() && sample.size == Some(target) {
+                previous.or_else(|| terminal.adopted_size())
+            } else {
+                previous
+            };
+            sample.note_resize(target, previous, request);
+        }
+        Ok(())
+    }
+
+    /// Start allowing for a redraw as soon as the supervisor queues a
+    /// resize. The sampled size can lag behind both the request and the
+    /// user's first keystroke. Without a retained sample, keep the
+    /// request through replay even if the historical size matches.
+    fn note_resize(&mut self, target: Size, previous: Option<Size>, request: u64) {
+        // A reconnect repeating the same request must leave a cleared
+        // window alone. But a drag from 80 to 40 and back to 80 is a
+        // new request even if the sampler has yet to see 40.
+        if let Some(pending) = &mut self.pending_resize {
+            if pending.target == target {
+                if pending.request != 0 {
+                    pending.request = request;
+                    return;
+                }
+                // A same-size reattach cannot postpone an already
+                // confirmed resize. A different live size proves
+                // this request would resize the host again.
+                if previous.is_none_or(|size| size == target) {
+                    return;
+                }
+            }
+        } else if self.size.is_none_or(|last| last == target)
+            && (self.resizes.is_some() || previous == Some(target))
+        {
+            // Before this runtime's first sample, a no-op has to
+            // agree with both the host's size and any screen retained
+            // across re-adoption.
+            return;
+        }
+        self.pending_resize = Some(PendingResize {
+            target,
+            request,
+            cleared: false,
+        });
+        self.resize_baselines = RESIZE_BASELINE_SAMPLES;
+    }
+
+    /// A key can echo as soon as it reaches the pump. A sample of that
+    /// echo must see the window cleared. Pass only the nonblocking queue
+    /// handoff here, after encoding and collecting the whole paste.
+    pub(super) fn queue_user_input(
+        activity: &std::sync::Mutex<Self>,
+        terminal: &HostTerminal,
+        queue: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let mut sample = activity.lock().expect("activity mutex poisoned");
+        let current = sample.accepts(terminal);
+        queue()?;
+        if current {
+            sample.note_user_input();
+        }
+        Ok(())
+    }
+
+    /// Count changes again from the first key or completed paste queued
+    /// for this terminal. Input alone says nothing about work (R-R1Z4Y).
+    fn note_user_input(&mut self) {
+        self.resize_baselines = 0;
+        if let Some(pending) = &mut self.pending_resize {
+            pending.cleared = true;
+        }
+    }
+
     /// Note the terminal's size at a sample, before [`Self::observe_screen`]
     /// folds that sample's text in.
     ///
@@ -624,18 +772,43 @@ impl ActivitySample {
     /// counting: an idle session would read running, move up the list and
     /// say that it was active just now. So once the size changed, this
     /// sample and the next one (`RESIZE_BASELINE_SAMPLES`) only replace the
-    /// text later samples are compared with. Every further change starts that
-    /// over, so nothing counts while a window is being dragged. The cost is
-    /// that work which starts within those samples is noticed about two
-    /// samples later, or not at all when its output also ends within them.
+    /// text later samples are compared with. Every further change starts
+    /// that over unless input already cleared this resize's window. Work
+    /// that starts and finishes without input within those samples can
+    /// still go unnoticed.
     ///
-    /// A run's first size is no change: the first sample is a baseline of
-    /// its own.
-    pub(crate) fn note_size(&mut self, size: Size) {
-        if self.size.is_some_and(|last| last != size) {
+    /// A run's first sample is already a baseline. If an attach resized
+    /// the terminal before that sample, it counts as the first of the two.
+    pub(crate) fn note_size(&mut self, size: Size, completed: u64, resizes: u64) {
+        if self
+            .pending_resize
+            .is_some_and(|pending| pending.cleared && pending.target == size)
+        {
+            // Even a redraw window from an intermediate size ends here.
+            self.resize_baselines = 0;
+        } else if self.size.is_some_and(|last| last != size)
+            || self.resizes.is_some_and(|last| last != resizes)
+            || self
+                .pending_resize
+                .is_some_and(|pending| pending.request == 0)
+        {
+            // A drag away and back can finish between captures.
+            // A coalesced request for the same size reflows nothing.
+            // A confirmed size at re-adoption that differs from this
+            // first sample also proves a resize since recovery.
             self.resize_baselines = RESIZE_BASELINE_SAMPLES;
         }
+        // Completion at a different size means a later independent
+        // resize has already overtaken this one. Don't let a clearance
+        // survive to an unrelated return to the same size.
+        if self
+            .pending_resize
+            .is_some_and(|pending| completed >= pending.request)
+        {
+            self.pending_resize = None;
+        }
         self.size = Some(size);
+        self.resizes = Some(resizes);
     }
 
     /// Fold one successful capture through the session's reader: update the
@@ -1673,7 +1846,7 @@ async fn sample_terminals(
         // Read after the text: a resize that lands between the two is then
         // noted with this sample, and the redraw still falls within the
         // samples that `note_size` sets aside.
-        let size = terminal.size();
+        let (size, completed, resizes) = terminal.sampled_size();
         // The title is the reader's to ask for: only Codex uses it (its
         // spinner lives there while prose streams).
         let title = if reader.wants_title() {
@@ -1690,11 +1863,14 @@ async fn sample_terminals(
         let status_before = super::status::live_status(entry);
         let (observation, report_fallback, permission_changed) = {
             let mut activity = entry.run.activity.lock().expect("activity mutex poisoned");
+            if !activity.accepts(terminal) {
+                continue;
+            }
             let trust_changed =
                 activity.observe_trust(entry.info.launch.agent_type(), reader, &tail);
             let permission_changed =
                 trust_changed | activity.observe_permission(entry.info.launch.agent_type(), &tail);
-            activity.note_size(size);
+            activity.note_size(size, completed, resizes);
             let observation = activity.observe_screen(reader, &tail, &title);
             activity.note_work_after_input(submitted, &observation, Instant::now());
             let report = activity.note_fallback(&observation, reader.has_screen_rules());
@@ -4224,6 +4400,354 @@ mod tests {
         Size { cols, rows: 24 }
     }
 
+    /// An idle generic session with a known size. Starting from idle
+    /// lets the next sample test both recency and work-start ordering.
+    fn idle_before_resize() -> ActivitySample {
+        let mut sample = ActivitySample::default();
+        sample.note_size(columns(80), 0, 0);
+        for _ in 0..=QUIET_SAMPLES_BEFORE_IDLE {
+            sample.observe("$ ".to_owned());
+        }
+        assert_eq!(sample.reading.state, ScreenState::Idle);
+        sample
+    }
+
+    /// A short command after attach can finish before the next sample.
+    /// Count its output whether or not that sample sees the requested
+    /// size yet, including when the first redraw already happened.
+    #[farhelm_testtrace::test]
+    fn input_ends_the_resize_window_even_before_the_size_changes() {
+        let reader = reader_for(AgentKind::Generic);
+        for (redrawn, cols) in [(false, 80), (false, 40), (true, 40)] {
+            let mut sample = idle_before_resize();
+            sample.note_resize(columns(40), Some(columns(80)), 1);
+            if redrawn {
+                sample.note_size(columns(40), 1, 1);
+                assert!(!sample.observe("redraw".to_owned()));
+            }
+            sample.note_user_input();
+            let applied = u64::from(cols == 40);
+            sample.note_size(columns(cols), applied, applied);
+            let output = sample.observe_screen(reader, "ls", "");
+            assert!(output.starts_work());
+            assert!(output.dates_activity());
+            sample.note_size(columns(40), 1, 1);
+            assert!(sample.observe("ls\nfile".to_owned()));
+        }
+    }
+
+    /// On reload the viewer can reattach and type before the first
+    /// capture. That capture still only establishes the baseline, but
+    /// seeing the requested size later must not hide the command's reply.
+    /// During replay we have no reliable previous size, even when the
+    /// historical screen happens to be at the requested width.
+    #[farhelm_testtrace::test]
+    fn input_before_the_first_sample_clears_the_attach_resize() {
+        for previous in [None, Some(columns(80))] {
+            let activity = ActivitySample::reloaded();
+            let mut sample = activity.lock().unwrap();
+            sample.note_resize(columns(40), previous, 1);
+            sample.note_user_input();
+            sample.note_size(columns(80), 0, 0);
+            assert!(!sample.observe("$ ".to_owned()));
+            assert!(sample.startup_provisional);
+            sample.note_size(columns(40), 1, 1);
+            let output = sample.observe_screen(reader_for(AgentKind::Generic), "ls", "");
+            assert!(output.dates_activity());
+            assert!(!sample.startup_provisional);
+        }
+    }
+
+    /// A reloaded shell can still be drawing its prompt at the new
+    /// width when sampled for the first time. Its finished redraw must
+    /// leave the session provisional. Typing ends that grace period,
+    /// and an attach known to leave the size unchanged gets none to
+    /// begin with. During replay the old size is unknown, so allow
+    /// for a redraw even at the original width.
+    #[farhelm_testtrace::test]
+    async fn an_attach_resize_before_the_first_sample_protects_the_second() {
+        let reader = reader_for(AgentKind::Generic);
+        let terminal = a_terminal();
+        let known = Some(columns(80));
+        for (previous, width, typed) in [
+            (known, 40, false),
+            (known, 40, true),
+            (known, 80, false),
+            (None, 80, false),
+            (None, 80, true),
+        ] {
+            let activity = ActivitySample::reloaded();
+            let target = columns(width);
+            ActivitySample::queue_resize(&activity, &terminal, target, previous, || {
+                assert!(
+                    activity.try_lock().is_err(),
+                    "a sample could race the resize"
+                );
+                Ok(1)
+            })
+            .unwrap();
+            let mut sample = activity.lock().unwrap();
+            let resizes = u64::from(width != 80);
+            sample.note_size(target, 1, resizes);
+            assert!(
+                !sample
+                    .observe_screen(reader, "baseline", "")
+                    .dates_activity()
+            );
+            assert!(sample.startup_provisional);
+            drop(sample);
+            if typed {
+                ActivitySample::queue_user_input(&activity, &terminal, || {
+                    assert!(activity.try_lock().is_err(), "a sample could race the echo");
+                    Ok(())
+                })
+                .unwrap();
+            } else {
+                // Failed delivery must not clear a real resize window.
+                let failed = ActivitySample::queue_user_input(&activity, &terminal, || {
+                    anyhow::bail!("closed")
+                });
+                assert!(failed.is_err());
+            }
+            let mut sample = activity.lock().unwrap();
+            sample.note_size(target, 1, resizes);
+            let second = sample.observe_screen(reader, "changed", "");
+            let redraw = !typed && (previous.is_none() || width != 80);
+            assert_eq!(second.dates_activity(), !redraw);
+            assert_eq!(sample.startup_provisional, redraw);
+            sample.note_size(target, 1, resizes);
+            assert!(sample.observe_screen(reader, "output", "").dates_activity());
+        }
+    }
+
+    /// A short answer can already be on screen at re-adoption. Count
+    /// it on the first recovered sample, even if a viewer reattaches
+    /// at that width before replay finishes. A later passive resize
+    /// back to this width must still get its two redraw samples.
+    #[farhelm_testtrace::test]
+    fn readoption_counts_output_at_the_confirmed_resize_target() {
+        let wide = columns(80);
+        let narrow = columns(40);
+        let reader = reader_for(AgentKind::Generic);
+        for (reattach, previous) in [(false, None), (true, None), (true, Some(narrow))] {
+            let mut sample = idle_before_resize();
+            sample.note_resize(narrow, Some(wide), 5);
+            sample.note_user_input();
+            sample.readopted(Some(narrow));
+            if reattach {
+                sample.note_resize(narrow, previous, 1);
+            }
+            sample.note_size(narrow, 0, 0);
+            let answer = sample.observe_screen(reader, "answer", "");
+            assert!(answer.dates_activity());
+            assert!(answer.starts_work());
+
+            // No local request has completed yet. The first capture
+            // alone must suffice to retire the old clearance.
+            sample.note_size(wide, 0, 1);
+            assert!(!sample.observe("wide".to_owned()));
+            sample.note_size(narrow, 0, 2);
+            assert!(!sample.observe("narrow".to_owned()));
+            assert!(!sample.observe("settled".to_owned()));
+            assert!(sample.observe("new output".to_owned()));
+        }
+
+        // The host had already narrowed at adoption. A return to the
+        // old width before the first sample is a fresh resize too.
+        let mut sample = idle_before_resize();
+        sample.note_resize(narrow, Some(wide), 5);
+        sample.note_user_input();
+        sample.readopted(Some(narrow));
+        sample.note_size(wide, 0, 1);
+        assert!(!sample.observe("wide".to_owned()));
+        assert!(!sample.observe("settled".to_owned()));
+    }
+
+    /// The first redraw retired the request before the user typed.
+    /// Reattaching during replay at that same size must neither hide
+    /// the answer nor extend a passive window past its remaining sample.
+    #[farhelm_testtrace::test]
+    async fn reattaching_during_replay_keeps_only_the_remaining_redraw_sample() {
+        use crate::hosts::terminal::test_host::adopt_test_host_recovering;
+        use crate::service::core::tests::host_terminals::wait_for;
+
+        let reader = reader_for(AgentKind::Generic);
+        let wide = columns(80);
+        let narrow = columns(40);
+        for typed in [true, false] {
+            let mut sample = idle_before_resize();
+            sample.note_resize(narrow, Some(wide), 1);
+            sample.note_size(narrow, 1, 1);
+            assert!(!sample.observe("narrow".to_owned()));
+            sample.note_resize(wide, Some(narrow), 2);
+            sample.note_size(wide, 2, 2);
+            assert!(!sample.observe("first redraw".to_owned()));
+            assert!(sample.pending_resize.is_none());
+            assert_eq!(sample.reading.state, ScreenState::Idle);
+            if typed {
+                sample.note_user_input();
+            }
+
+            let text = if typed { "answer" } else { "second redraw" };
+            let (terminal, host) = adopt_test_host_recovering(None, text.as_bytes().to_vec()).await;
+            assert_eq!(terminal.adopted_size(), Some(wide));
+            assert!(!terminal.status().caught_up);
+            sample.readopted(terminal.adopted_size());
+            let activity = std::sync::Mutex::new(sample);
+            ActivitySample::queue_resize(&activity, &terminal, wide, None, || {
+                terminal.resize(wide)
+            })
+            .unwrap();
+            host.replay_journaled(text.len());
+            wait_for(&terminal, "replay", |t| t.status().caught_up).await;
+
+            let tail = terminal.screen_tail(SAMPLE_TAIL_BYTES);
+            assert!(tail.contains(text));
+            let (size, completed, resizes) = terminal.sampled_size();
+            assert_eq!((size, resizes), (wide, 0));
+            let mut sample = activity.lock().unwrap();
+            sample.note_size(size, completed, resizes);
+            let recovered = sample.observe_screen(reader, &tail, "");
+            assert_eq!(recovered.dates_activity(), typed);
+            assert_eq!(recovered.starts_work(), typed);
+            assert!(sample.observe("more output".to_owned()));
+        }
+    }
+
+    /// An attachment can outlast its runtime. Neither a late resize nor
+    /// a key accepted by its pump can affect the new runtime's redraw.
+    /// The host is still wide, so the old request to narrow it never
+    /// took effect. A new request for that width gets no clearance.
+    #[farhelm_testtrace::test]
+    async fn readoption_leaves_old_resize_requests_and_input_behind() {
+        let old = HostTerminal::fixed_for_test(crate::hosts::Liveness::Unavailable {
+            reason: crate::hosts::Unavailability::Busy,
+            peer: None,
+        });
+        let new = a_terminal();
+        let wide = columns(80);
+        let narrow = columns(40);
+        let mut sample = idle_before_resize();
+        sample.note_resize(narrow, Some(wide), 5);
+        sample.note_user_input();
+        sample.readopted(Some(wide));
+        assert!(!sample.accepts(&old), "a stale capture must be discarded");
+        let activity = std::sync::Mutex::new(sample);
+        ActivitySample::queue_resize(&activity, &new, narrow, Some(wide), || Ok(1)).unwrap();
+        ActivitySample::queue_user_input(&activity, &old, || Ok(())).unwrap();
+        let mut sample = activity.lock().unwrap();
+        sample.note_size(narrow, 1, 1);
+        assert!(!sample.observe("redraw".to_owned()));
+        assert!(!sample.observe("settled".to_owned()));
+        drop(sample);
+        ActivitySample::queue_resize(&activity, &old, wide, Some(narrow), || Ok(6)).unwrap();
+        assert!(activity.lock().unwrap().observe("work".to_owned()));
+    }
+
+    /// A sample in flight can use up one redraw sample before either
+    /// resize takes effect. If both reflow the screen before the next
+    /// capture, ignore two more samples even at the original width.
+    /// A coalesced drag or duplicate request must not buy extra time,
+    /// and typing must still clear the whole window.
+    #[farhelm_testtrace::test]
+    fn a_drag_back_between_samples_protects_only_actual_redraws() {
+        let reader = reader_for(AgentKind::Generic);
+        let wide = columns(80);
+        for (resizes, typed) in [(2, false), (0, false), (2, true)] {
+            let mut sample = idle_before_resize();
+            sample.note_resize(columns(40), Some(wide), 1);
+            sample.note_resize(wide, Some(wide), 2);
+            if typed {
+                sample.note_user_input();
+            }
+            sample.note_size(wide, 0, 0);
+            assert!(!sample.observe("$ ".to_owned()));
+            sample.note_size(wide, 2, resizes);
+            let first = sample.observe_screen(reader, "first", "");
+            assert_eq!(first.dates_activity(), typed);
+            assert_eq!(first.starts_work(), typed);
+
+            // A reconnect repeats the width but causes no further reflow.
+            sample.note_resize(wide, Some(wide), 3);
+            sample.note_size(wide, 3, resizes);
+            let second = sample.observe_screen(reader, "second", "");
+            assert_eq!(second.dates_activity(), typed || resizes == 0);
+            assert_eq!(second.starts_work(), resizes == 0);
+            sample.note_size(wide, 3, resizes);
+            let third = sample.observe_screen(reader, "third", "");
+            assert!(third.dates_activity());
+            assert_eq!(third.starts_work(), !typed && resizes == 2);
+        }
+    }
+
+    /// A drag away and back can leave an old sample in flight even
+    /// at the original width. It must not consume the clearance owed
+    /// to the final width and hide a short command's output there.
+    #[farhelm_testtrace::test]
+    fn input_clears_a_resize_back_to_the_last_sampled_size() {
+        let mut sample = idle_before_resize();
+        sample.note_resize(columns(40), Some(columns(80)), 1);
+        sample.note_resize(columns(80), Some(columns(80)), 2);
+        sample.note_user_input();
+        sample.note_size(columns(80), 0, 0);
+        assert!(!sample.observe("$ ".to_owned()));
+        sample.note_size(columns(40), 0, 1);
+        assert!(!sample.observe("intermediate redraw".to_owned()));
+        sample.note_size(columns(80), 2, 2);
+        let output = sample.observe_screen(reader_for(AgentKind::Generic), "output", "");
+        assert!(output.starts_work());
+        assert!(output.dates_activity());
+
+        // After that return, a later passive resize back to 80 gets
+        // its usual redraw window.
+        sample.note_size(columns(40), 2, 3);
+        assert!(!sample.observe("narrow".to_owned()));
+        sample.note_size(columns(80), 2, 4);
+        assert!(!sample.observe("wide".to_owned()));
+    }
+
+    /// Reattaching at the same size keeps the window cleared even when
+    /// the sampler has yet to see the first request. Dragging back to
+    /// the original width starts a new window, and a later resize to
+    /// the narrow width (requested or just observed) gets both redraw
+    /// samples again.
+    #[farhelm_testtrace::test]
+    fn input_clears_only_the_pending_resize() {
+        let mut sample = idle_before_resize();
+        sample.note_resize(columns(40), Some(columns(80)), 1);
+        sample.note_user_input();
+        sample.note_resize(columns(40), Some(columns(80)), 2);
+        sample.note_size(columns(40), 2, 1);
+        assert!(sample.observe("output after reattach".to_owned()));
+
+        for request_again in [false, true] {
+            let mut sample = idle_before_resize();
+            sample.note_resize(columns(40), Some(columns(80)), 1);
+            sample.note_user_input();
+            sample.note_resize(columns(80), Some(columns(80)), 2);
+            assert!(!sample.observe("dragged back".to_owned()));
+            if request_again {
+                sample.note_resize(columns(40), Some(columns(80)), 3);
+                assert!(!sample.observe("before size catches up".to_owned()));
+            }
+            sample.note_size(columns(40), if request_again { 3 } else { 2 }, 1);
+            assert!(!sample.observe("redraw".to_owned()));
+            assert!(!sample.observe("redrawn".to_owned()));
+            assert_eq!(sample.reading.state, ScreenState::Idle);
+            assert!(sample.observe("output".to_owned()));
+        }
+
+        // A drag through another size can be sampled on the way to the
+        // requested size. Only the latter has already seen input.
+        let mut sample = idle_before_resize();
+        sample.note_resize(columns(40), Some(columns(80)), 1);
+        sample.note_user_input();
+        sample.note_size(columns(60), 0, 1);
+        assert!(!sample.observe("intermediate redraw".to_owned()));
+        sample.note_size(columns(40), 1, 2);
+        assert!(sample.observe("output".to_owned()));
+    }
+
     /// A resize's redraw is not work. An idle session on change counting
     /// whose text is rewrapped in the two samples from a size change on stays
     /// idle, its activity is not dated and no work starts, and the quiet
@@ -4239,7 +4763,7 @@ mod tests {
         let reader = reader_for(AgentKind::Generic);
         let mut sample = ActivitySample::default();
         let mut observe = |cols: u16, text: &str| {
-            sample.note_size(columns(cols));
+            sample.note_size(columns(cols), 0, 0);
             let observed = sample.observe_screen(reader, text, "");
             (
                 observed.dates_activity(),
@@ -4428,10 +4952,10 @@ mod tests {
         let reader = reader_for(AgentKind::Codex);
         let idle = "output\n› Ask Codex to do anything\n  status line\n  ? for shortcuts";
         let mut sample = ActivitySample::default();
-        sample.note_size(columns(80));
+        sample.note_size(columns(80), 0, 0);
         sample.observe_screen(reader, idle, "codex");
         assert_eq!(sample.reading.state, ScreenState::Idle, "fixture premise");
-        sample.note_size(columns(40));
+        sample.note_size(columns(40), 0, 1);
         let rewrapped = "out\nput\n› Ask Codex to do anything\n  status line\n  ? for shortcuts";
         let observed = sample.observe_screen(reader, rewrapped, "⠋ task | codex");
         assert!(observed.dates_activity() && observed.starts_work());
@@ -4450,7 +4974,7 @@ mod tests {
     fn an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle() {
         let reader = reader_for(AgentKind::Codex);
         let mut sample = ActivitySample::default();
-        sample.note_size(columns(80));
+        sample.note_size(columns(80), 0, 0);
         for draft in ["Ask Codex to do anything", "edited draft"] {
             let idle = format!("output\n› {draft}\n  status line\n  ? for shortcuts");
             sample.observe_screen(reader, &idle, "codex");
@@ -4464,7 +4988,7 @@ mod tests {
             (ScreenState::Idle, true, 0),
             "fixture premise: recognized idle, with no quiet streak"
         );
-        sample.note_size(columns(40));
+        sample.note_size(columns(40), 0, 1);
         let torn = sample.observe_screen(reader, "output", "codex");
         assert!(!torn.dates_activity() && !torn.starts_work());
         assert_eq!(sample.reading.state, ScreenState::Idle);
@@ -4493,13 +5017,13 @@ mod tests {
     fn a_resize_s_redraw_does_not_end_the_startup_gap() {
         let activity = ActivitySample::reloaded();
         let mut sample = activity.lock().expect("activity mutex");
-        sample.note_size(columns(80));
+        sample.note_size(columns(80), 0, 0);
         sample.observe("one two three".to_string());
-        sample.note_size(columns(40));
+        sample.note_size(columns(40), 0, 1);
         assert!(!sample.observe("one two\nthree".to_string()));
         assert!(sample.startup_provisional, "a rewrap is not evidence");
         for _ in 0..QUIET_SAMPLES_BEFORE_IDLE {
-            sample.note_size(columns(40));
+            sample.note_size(columns(40), 0, 1);
             sample.observe("one two\nthree".to_string());
         }
         assert!(!sample.startup_provisional);

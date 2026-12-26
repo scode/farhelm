@@ -2166,7 +2166,12 @@ async fn handle_attach(
     // failure would have left its terminal reflowed to a size
     // nobody is using. A direct agent has no window to size.
     if let AttachTarget::Grid(terminal) = &target
-        && let Err(e) = terminal.resize(terminal_host::protocol::Size { cols, rows })
+        && let Err(e) = resize_terminal(
+            terminal,
+            &key,
+            &entry,
+            terminal_host::protocol::Size { cols, rows },
+        )
     {
         warn!(session = %session_id, error = %e, "resize during attach failed");
     }
@@ -2371,10 +2376,41 @@ async fn handle_resize(
         // session on it) down. Each terminal has a host of its own, so
         // a resize reaches only the terminal this channel names
         // (PLAN_M4.md item 3: resize goes per terminal).
-        if let Err(e) = terminal.resize(terminal_host::protocol::Size { cols, rows }) {
+        if let Err(e) = resize_terminal(
+            &terminal,
+            &route.key,
+            &route.entry,
+            terminal_host::protocol::Size { cols, rows },
+        ) {
             warn!(session = %session_id, error = %e, "resize failed");
         }
     }
+}
+
+/// Both attach and resize hold the attachments lock until the request is
+/// recorded, so the next input can clear its redraw window even before
+/// the emulator applies it. Shell tabs have no bearing on session status.
+fn resize_terminal(
+    terminal: &crate::hosts::HostTerminal,
+    key: &AttachmentKey,
+    entry: &SessionEntry,
+    size: terminal_host::protocol::Size,
+) -> Result<(), crate::hosts::ResizeRefused> {
+    if key.terminal != TerminalId::Agent {
+        return terminal.resize(size).map(|_| ());
+    }
+    // While replaying, the published size can be from an earlier
+    // screen. It can't establish that this attach is a no-op. Read
+    // the status without touching the emulator (R-Z2KD2, R-ZF624).
+    let status = terminal.status();
+    let previous = status.caught_up.then_some(status.size);
+    super::ticker::ActivitySample::queue_resize(
+        &entry.run.activity,
+        terminal,
+        size,
+        previous,
+        || terminal.resize(size),
+    )
 }
 
 /// Wire fields owned by the admitted restart task after the connection yields.

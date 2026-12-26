@@ -1124,10 +1124,10 @@ class Smoke(unittest.TestCase):
         """Choosing an order is a write of the shared preference (`PUT /api/preferences`, `list_sort`), and the helm
         re-sorts the list it pushes; the window never sorts. So only the real helm shows that a choice took effect: it
         stores the word and serves the list in that order. Specified, on three basic sessions this step seeds with
-        titles of its own (created in the order b, c, a, and titled so that alphabetical order is a, b, c), after lines
-        typed, once all three are idle, into the one the helm lists last by creation make it the most recently active,
-        so that the helm's activity order of the three differs from its creation order (checked as the premise, with the
-        window drawing the activity order): choosing Newest created from the title's menu makes the helm store
+        titles of its own (created in the order b, c, a, and titled so that alphabetical order is a, b, c), the step
+        waits for all three to go idle. Typing a line into the one the helm lists last by creation makes it the most
+        recently active. Once the helm's activity order differs from creation order and the window draws the activity
+        order, choosing Newest created from the title's menu makes the helm store
         `created`, the title name the order with focus on it, and the window show the three in the order the helm itself
         lists them by creation; choosing Title A–Z does the same for `title`, in the helm's title order, which differs
         from the creation order by the titles. The window's order is read from where each title first appears in the
@@ -1171,27 +1171,22 @@ class Smoke(unittest.TestCase):
         # session the helm lists last by creation moves it to the front by activity while it stays last by creation.
         # That session is taken from the helm's own creation order, not from the order the step seeded them in: seeds
         # made within one second share a creation stamp, and the helm breaks that tie by id, so the first seeded need
-        # not list last. Only a move from idle into running starts a work burst (R-8TS0Q), so the lines
-        # are typed once the supervisor reads all three idle. Opening the session can resize its terminal, and output
-        # in the first two samples after a resize counts as its redraw, never as work (R-R1Z4Y). A single line can fall
-        # into those samples whole and move nothing, so the step types another one until the helm's order shows the work.
+        # not list last. Wait for idle so the line starts a work burst (R-8TS0Q). Typing ends any redraw window
+        # from opening the terminal (R-R1Z4Y), so the one line has to suffice.
         gui_agent.wait_for_statuses(lambda: gui_agent.listed_states(RUN), {id: "idle" for id in ids})
         oldest = helm_order("created")[-1]
         oldest_id = ids[titles.index(oldest)]
         self.ok("click", f"text:{oldest}")
         eventually(lambda: last_selected() == oldest_id, "premise: the helm remembering the session as selected")
         self.ok("terminal-text", "--wait", "FAKE-AGENT READY")
+        line = f"order-{tag}."
+        self.ok("type", "--keys", line)
+        self.ok("press", "enter")
+        self.ok("terminal-text", "--wait", f"echo:{line}")
         orders = {}
-        typed = 0
 
         def orders_differ() -> bool:
-            """Types one more line, waits for its echo, and says whether the helm's two orders differ by now."""
-            nonlocal typed
-            typed += 1
-            line = f"order-{tag}-{typed}."
-            self.ok("type", "--keys", line)
-            self.ok("press", "enter")
-            self.ok("terminal-text", "--wait", f"echo:{line}")
+            """Check whether the helm has listed the work yet, keeping both orders for the timeout report."""
             orders["activity"], orders["created"] = helm_order("activity"), helm_order("created")
             return orders["activity"] != orders["created"]
 

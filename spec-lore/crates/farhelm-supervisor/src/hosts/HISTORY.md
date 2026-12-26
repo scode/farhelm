@@ -2,6 +2,14 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Terminal activity
+
+- 2026-12-26 (R-ZF624) A drag away and back can finish between samples. The runtime reports which request took effect
+  and how many times the emulator changed size so the ticker can ignore a passive redraw without hiding a command typed
+  after the drag. The host's size at adoption lets a replacement runtime preserve the effect of input even when the
+  previous runtime ended before the next sample. Source: post-resize activity TODO (pf-107), plan
+  `session-activity-and-status-follow-ups`, PR 1, following `viewer-resize-counts-as-agent-activity.md`.
+
 ## Agent hosts
 
 - 2026-12-08 (R-9Q4QD, R-YQ6Q2, R-M3TA9, R-ZRHFN, R-R8SFF, R-R41GB): agent hosts got their own socket directory,

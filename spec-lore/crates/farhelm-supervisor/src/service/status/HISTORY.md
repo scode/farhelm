@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Last activity
 
+- 2026-12-26 (R-R1Z4Y) The supervisor records a resize on request so keyboard or paste input can end the redraw window
+  even before a sample sees the new size. Otherwise that sample could hide the command's entire output. This is the
+  post-resize activity TODO (pf-107) in the `session-activity-and-status-follow-ups` plan, following
+  `viewer-resize-counts-as-agent-activity.md`.
 - 2026-12-24 (R-R1Z4Y): only what a directly integrated agent does dates its activity. Until then every line of its
   protocol did, so the reply to a changed model made an idle session read as just active, and all output read after a
   supervisor restart got the time of the restart. The maintainer decided that work which finished while the supervisor
