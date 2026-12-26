@@ -114,12 +114,9 @@ fn retry_sends_one_attempt_under_the_hosts_key(cx: &mut TestAppContext) {
     assert!(!details_switch(&frame(cx)), "Details is still off");
 }
 
-/// The menu can authorize only the owner it named when it opened. A push before Enter redraws the row for a new
-/// owner, but the menu still shows and sends the older owner so the helm can reject the stale choice. Retry and
-/// Remove remain available while provisioning is refused.
-#[gpui::test]
-fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
-    let state = HostStateView::OwnedElsewhere {
+/// Give the local and SSH rows the same owner so only the host kind distinguishes their cleanup warnings.
+fn owned_elsewhere() -> HostStateView {
+    HostStateView::OwnedElsewhere {
         suspending_observed_at: None,
         host_identity: "installation-1".into(),
         owner: farhelm_proto::HelmOwnerRefusal {
@@ -128,8 +125,48 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
             connected: true,
             last_connected_at: 42,
         },
-    };
-    let (mut helm, cx) = panel(cx, &listed_with(state));
+    }
+}
+
+/// This machine has no credential choices. Warn that cleanup can remove both files and may fail.
+/// Enter on the initial answer must leave the previous owner and its delivered copies alone.
+#[gpui::test]
+fn local_takeover_warns_about_best_effort_removal_and_defaults_to_cancel(cx: &mut TestAppContext) {
+    let local = host(1, "local", owned_elsewhere());
+    assert!(local.credentials.is_none());
+    let (mut helm, cx) = panel(cx, &[local]);
+    click(cx, "host-menu-toggle-1");
+    click(cx, "host-menu-take-over");
+    assert_eq!(
+        label(cx, "host-take-over-summary").as_deref(),
+        Some(
+            "Local (this machine) is managed by another Farhelm (helm cd34). That Farhelm is connected now."
+        )
+    );
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Take over"));
+    let warning = label(cx, "host-take-over-credentials").unwrap();
+    for phrase in ["API", "GitHub token", "try to remove", "last copies"] {
+        assert!(
+            warning.contains(phrase),
+            "{phrase:?} missing from {warning:?}"
+        );
+    }
+    assert!(!warning.contains("None"), "{warning}");
+    assert!(helm.commands().is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty(), "Cancel cannot start cleanup");
+}
+
+/// A push before Enter redraws the row for a new owner. The question must still name the owner the menu showed
+/// and explain what an empty selection removes. Only confirmation sends that older revision, so the helm can
+/// reject the stale choice and the user can read the reason in the question.
+#[gpui::test]
+fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
+    let listed = listed_with(owned_elsewhere());
+    assert_eq!(listed[1].credentials, Some(Default::default()));
+    let (mut helm, cx) = panel(cx, &listed);
     assert_eq!(
         label(cx, "host-status-2").as_deref(),
         Some("Managed by another Farhelm")
@@ -176,6 +213,30 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
     keys(cx, "down");
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-take-over"));
     keys(cx, "enter");
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Take over"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let summary = label(cx, "host-take-over-summary").unwrap();
+    assert_eq!(
+        summary,
+        "build-box is managed by another Farhelm (helm cd34). That Farhelm is connected now."
+    );
+    let warning = label(cx, "host-take-over-credentials").unwrap();
+    for phrase in [
+        "API",
+        "GitHub token",
+        "None",
+        "replacing",
+        "remove",
+        "last copies",
+    ] {
+        assert!(
+            warning.contains(phrase),
+            "{phrase:?} missing from {warning:?}"
+        );
+    }
+    assert_eq!(work(cx), None);
+    assert!(helm.commands().is_empty(), "the menu press only asks");
+    click(cx, "prompt-confirm");
     let (id, body) = one_command(&mut helm, Method::Post, "/api/hosts/2/take-over");
     assert_eq!(
         body,
@@ -185,10 +246,68 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
         })
     );
     assert_eq!(work(cx), Some(Work::TakeOverHost { registers: false }));
-    let refusal = "The host's owner changed. Review the current owner and try again.";
+    assert_eq!(label(cx, "host-take-over-summary"), Some(summary));
+    // The helm's own words don't say that this question keeps the old owner.
+    let refusal = "host 2 is no longer awaiting this takeover; check its current state";
     helm.reply(id, 409, Some(json!(refusal)));
     settle(cx);
-    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(refusal));
+    assert_eq!(
+        label(cx, "host-refusal-reason"),
+        Some(format!(
+            "Couldn't take over this host: {refusal}. If the host's owner or state changed, cancel and reopen the host menu."
+        ))
+    );
+    assert_eq!(label(cx, "host-take-over-credentials"), Some(warning));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// A confirmation may outlive the menu's idle check. Starting a launch or another host
+/// request in that gap must leave a reason and a working Cancel without sending Take over.
+#[gpui::test]
+fn takeover_can_be_cancelled_when_new_work_blocks_confirmation(cx: &mut TestAppContext) {
+    for (work, key, reason) in [
+        (
+            Work::RetryHost,
+            OpKey::host("2"),
+            format!(
+                "Not started: {}",
+                crate::operations::NotStarted::BUSY_REASON
+            ),
+        ),
+        (
+            Work::Launch,
+            OpKey::new_launch(),
+            "Can't take over this host while a session is launching. Try again once it finishes."
+                .to_owned(),
+        ),
+    ] {
+        let (mut helm, cx) = panel(cx, &listed_with(owned_elsewhere()));
+        click(cx, "host-menu-toggle-2");
+        click(cx, "host-menu-take-over");
+        start_work(&mut helm, cx, work, key);
+        click(cx, "prompt-confirm");
+        assert!(helm.commands().is_empty());
+        assert_eq!(label(cx, "prompt-reason"), Some(reason));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        keys(cx, "enter");
+        assert!(!any_open(cx));
+    }
+}
+
+/// Keep consent frozen until the helm answers. A successful answer must release
+/// the modal so the user can follow the host's connection in the panel.
+#[gpui::test]
+fn takeover_closes_only_when_the_helm_accepts(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, &listed_with(owned_elsewhere()));
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-take-over");
+    click(cx, "prompt-confirm");
+    let (id, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/take-over");
+    keys(cx, "escape");
+    assert!(any_open(cx));
+    helm.reply(id, 200, Some(json!({})));
+    settle(cx);
+    assert!(!any_open(cx));
 }
 
 /// A recycled address can point at a different machine. Enter on Adopt must first explain
@@ -249,10 +368,9 @@ fn local_adoption_refuses_a_concurrent_launch(cx: &mut TestAppContext) {
     let _launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
     click(cx, "prompt-confirm");
     assert!(helm.commands().is_empty());
-    assert!(
-        label(cx, "prompt-reason")
-            .unwrap()
-            .contains(LAUNCH_IN_FLIGHT)
+    assert_eq!(
+        label(cx, "prompt-reason").as_deref(),
+        Some("Can't adopt this host while a session is launching. Try again once it finishes.")
     );
     keys(cx, "escape");
     assert!(!any_open(cx));
@@ -312,7 +430,9 @@ fn adopt_sends_the_identity_it_showed_and_keeps_a_refusal_in_the_question(cx: &m
     );
     let refusal = label(cx, "host-adopt-refused").unwrap();
     assert!(
-        refusal.starts_with("Couldn't adopt") && refusal.ends_with(&words),
+        refusal.starts_with(&format!(
+            "Couldn't adopt this host: {words}. If the host ID"
+        )),
         "{refusal}"
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));

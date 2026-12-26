@@ -96,7 +96,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
   best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
-  failures are logged only.
+  failures are logged only. Before Take over, warn that Farhelm will try to remove both files and they may be the last
+  copies.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex logins, strips them from recipes (to None, snapshots unchanged), and
   on next connect refreshes recipe hosts that may still hold a Farhelm-managed Claude token; Codex logins are left alone
@@ -432,9 +433,11 @@ test:crates/farhelm-helm/src/provisioning.rs::removing_temporary_copies_is_narro
 ### R-QXX9C: Taking over the local host removes delivered credentials
 
 A removal that fails or does not finish can leave the file in place until a later connection retries it. The helm logs
-the failure. The local host has no credentials of its own for a warning to describe.
+the failure. The local host has no credentials of its own for a delivery warning to describe. The Take over question
+(R-T95MM) warns that Farhelm will try to remove both files and they could be the last copies.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/remedies/tests.rs::local_takeover_warns_about_best_effort_removal_and_defaults_to_cancel,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_local_take_over_removes_both_files_even_after_a_restart,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unanswered_local_removals_give_up_together_and_stay_due

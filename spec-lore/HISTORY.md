@@ -47,6 +47,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   Explain both outcomes and the settings that reset, so the user can back out and correct a wrong SSH address. Source:
   triage outcome `adopt-drops-sessions-without-asking.md`, plan `confirm-adopt`.
 
+- 2026-12-26 (R-T95MM, R-QXX9C) The maintainer chose to ask before Take over from every entry point and explain which
+  credentials the new installation replaces or removes. The host menu used to act immediately, and the Add host question
+  left out the risk of losing the last copies. On the local host both removals remain best effort. Source is the triage
+  outcome `take-over-deletes-delivered-credentials.md`.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape

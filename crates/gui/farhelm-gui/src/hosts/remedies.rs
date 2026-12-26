@@ -1,5 +1,5 @@
-//! The host menu's connection remedies: Retry, which tries a host's connection again now, and Adopt, which accepts the
-//! identity a reinstalled or replaced host reports.
+//! The host menu's connection remedies. Retry reconnects, Adopt accepts a different installation's
+//! identity and Take over transfers control of the same installation from another Farhelm.
 //!
 //! The Adopt question, menu help and mismatch remedy say what adopting resets with the same words, by kind of host
 //! ([`super::identity::phase::adopting_resets`]; R-NEN0F, R-NQMYN).
@@ -7,6 +7,8 @@
 //! old app's `on_retry` and `on_adopt` (`hosts.rs`) and `retry_host` and `adopt_host` (`api.rs`), at reference commit
 //! `24bc0580`. Here's the TLDR of its rules:
 //!
+//! - **Take over** asks the same question as Add. Its answer sends the installation and
+//!   ownership revision captured when the menu opened.
 //! - **The identity shown.** Retry acts immediately. Adopt asks first and only sends the identity the menu froze
 //!   when it opened. The helm refuses an approval of an identity the host no longer
 //!   reports, so a re-probe between the menu and the click becomes a refusal the user answers by looking again, not the
@@ -20,12 +22,12 @@
 //!   That attempt can wait on the provider for longer than the UI channel allows, so the helm answers at its reply
 //!   bound that the deletion carries on. That 504 ([`CARRIES_ON`]) is no refusal: it opens nothing and its record is
 //!   dropped, and the pushed hosts list shows the deletion and how it ends.
-//! - **A refusal** stays in the Adopt question. Without a question it opens the host refusal dialog through the mark of
-//!   the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
+//! - **A refusal** stays in the Adopt or Take over question. Without a question it opens the host refusal dialog
+//!   through the mark of the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
 //!   moved on) stays under the row, which opens for it, and gets a window notice while Hosts is closed.
-//! - **During a launch.** Both refuse to start while a session launch is in flight ([`super::launch_in_flight`]),
+//! - **During a launch.** Retry and Adopt refuse to start while a session launch is in flight ([`super::launch_in_flight`]),
 //!   saying "Retry <name>: not started, …" or "Adopt <name>: not started, …" on the Hosts panel's line, as the old
-//!   app's page-wide lock held both. Once Adopt has opened its question, the refusal appears there instead.
+//!   app's page-wide lock held both. An open Adopt or Take over question shows the refusal itself.
 //!   Adopt changes the registry's entry, which every host registry change waits for;
 //!   Retry changes none, but on a connected host it drops the connection, which can cut short a launch's create still
 //!   waiting on that host (decided by the migration's settings-and-hosts area on 2026-11-15). The line is the latest
@@ -45,6 +47,7 @@ use farhelm_proto::ui_channel::{HostStateView, HostView};
 use gpui::{AnyWindowHandle, App, FocusHandle, Window};
 use serde_json::json;
 
+use super::add::TakeoverCredentials;
 use super::identity::{display_name, phase};
 use super::listed;
 use super::offers::HostKind;
@@ -52,15 +55,14 @@ use super::refusal;
 use super::status::{self, About};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, sentence_gap};
 use crate::layers::Subject;
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
 use crate::session_list::environment::CARRIES_ON;
 
-/// Which of the two remedies, without what it carries: what tells the Hosts panel's "not started" lines of the two
-/// apart, so a start of one clears only its own (`super::setup::remedy_not_started`).
+/// Starting a remedy clears only its own "not started" line on the Hosts panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Retry,
@@ -73,24 +75,30 @@ pub(super) enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TakeoverTarget {
     host_identity: String,
-    owner_revision: String,
-    pub(super) owner_tag: String,
+    pub(super) owner: farhelm_proto::HelmOwnerRefusal,
+    name: crate::host_text::HostText,
+    credentials: TakeoverCredentials,
 }
 
 impl TakeoverTarget {
-    pub(super) fn of(state: &HostStateView) -> Option<Self> {
+    pub(super) fn of(view: &HostView) -> Option<Self> {
         let HostStateView::OwnedElsewhere {
             host_identity,
             owner,
             ..
-        } = state
+        } = &view.state
         else {
             return None;
         };
         Some(Self {
             host_identity: host_identity.clone(),
-            owner_revision: owner.owner_revision.clone(),
-            owner_tag: owner.tag.clone(),
+            owner: owner.clone(),
+            name: display_name(view),
+            credentials: if view.is_local() {
+                TakeoverCredentials::Local
+            } else {
+                TakeoverCredentials::Listed
+            },
         })
     }
 }
@@ -132,7 +140,7 @@ impl Remedy {
                 ApiPath::api(&["hosts", &key, "take-over"])?,
                 Some(json!({
                     "host_identity": target.host_identity,
-                    "owner_revision": target.owner_revision,
+                    "owner_revision": target.owner.owner_revision,
                 })),
                 "POST /api/hosts/[host]/take-over",
             ),
@@ -144,6 +152,15 @@ impl Remedy {
                 "POST /api/hosts/[host]/retry-delete",
             ),
         })
+    }
+
+    /// The remedy as the end of "Can't ..." or "Couldn't ...", for a refusal inside a question about this host.
+    fn on_this_host(&self) -> &'static str {
+        match self {
+            Remedy::Retry | Remedy::DeleteAgain => "retry this host",
+            Remedy::Adopt(_) => "adopt this host",
+            Remedy::TakeOver(_) => "take over this host",
+        }
     }
 
     /// The refusal dialog's title action, the old dialog's words.
@@ -303,7 +320,8 @@ pub(super) fn adopt(
     );
 }
 
-/// Retry with the ownership approval shown by the row or its menu.
+/// Confirm the owner named by the menu. The helm checks the original revision,
+/// so an ownership change during either the menu or the question cannot inherit consent.
 pub(super) fn take_over(
     host: i64,
     target: TakeoverTarget,
@@ -311,12 +329,28 @@ pub(super) fn take_over(
     window: &mut Window,
     cx: &mut App,
 ) {
-    send(
-        host,
-        Remedy::TakeOver(target),
-        None,
-        mark,
-        window.window_handle(),
+    let Some(store) = session::current_store(cx) else {
+        return;
+    };
+    let key = HostView::key(host);
+    let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
+    let question =
+        super::add::takeover_question(&target.name, &target.owner, target.credentials, cx);
+    prompt::ask_fallible(
+        question,
+        Some(subject),
+        &mark,
+        move |(), attempt, window, cx| {
+            send(
+                host,
+                Remedy::TakeOver(target.clone()),
+                Some(attempt),
+                Mark::take(cx),
+                window.window_handle(),
+                cx,
+            );
+        },
+        window,
         cx,
     );
 }
@@ -346,7 +380,13 @@ fn send(
     status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {
         if let Some(attempt) = attempt {
-            attempt.failed(format!("Adopt: {}", super::LAUNCH_IN_FLIGHT), cx);
+            attempt.failed(
+                format!(
+                    "Can't {} while a session is launching. Try again once it finishes.",
+                    remedy.on_this_host()
+                ),
+                cx,
+            );
         } else {
             report_launch_hold(host, &remedy, cx);
         }
@@ -360,7 +400,10 @@ fn send(
         Err(error) => {
             tracing::debug!(?error, "host remedy not built");
             if let Some(attempt) = attempt {
-                attempt.failed("Couldn't start adopting this host.", cx);
+                attempt.failed(
+                    format!("Couldn't {}. Cancel and try again.", remedy.on_this_host()),
+                    cx,
+                );
             }
             return false;
         }
@@ -388,12 +431,25 @@ fn send(
             // by the pushed phase. Neither belongs in a second dialog or under the row.
             if attempt.is_some() || (can_carry_on && refusal.status == CARRIES_ON) {
                 if let Some(attempt) = attempt {
-                    attempt.failed(
-                        HostSentence::new("host-adopt-refused")
-                            .text("Couldn't adopt this host (cancel and reopen the host menu if the ID changed again): ")
-                            .host(&refusal.words),
-                        cx,
-                    );
+                    // The question keeps the ID or owner it named, so trying again here can't succeed once that has
+                    // changed.
+                    let (reason, advice) = if matches!(remedy, Remedy::Adopt(_)) {
+                        (
+                            HostSentence::new("host-adopt-refused").text("Couldn't adopt this host: "),
+                            "If the host ID or state changed, cancel and reopen the host menu.",
+                        )
+                    } else {
+                        (
+                            HostSentence::new("host-refusal-reason")
+                                .text("Couldn't take over this host: "),
+                            "If the host's owner or state changed, cancel and reopen the host menu.",
+                        )
+                    };
+                    let reason = reason
+                        .host(&refusal.words)
+                        .text(sentence_gap(&refusal.words))
+                        .text(advice);
+                    attempt.failed(reason, cx);
                 }
                 if let Some(operations) = session::current_operations(cx) {
                     operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));

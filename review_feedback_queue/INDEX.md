@@ -57,10 +57,6 @@ consequences.
   question closes itself after two minutes with no limit shown and no word that it expired; if that happens while the
   user types, the rest of the secret and Enter can go into the terminal behind it.
 
-- [`take-over-deletes-delivered-credentials.md`](take-over-deletes-delivered-credentials.md) — Take over, the documented
-  way to recover hosts on a new Mac, removes the GitHub token and API endpoint credentials the old Farhelm delivered to
-  the host; neither the question, the menu, the docs nor any later message says so.
-
 - [`remove-host-hides-lost-settings.md`](remove-host-hides-lost-settings.md) — The Remove question says you can add the
   host again anytime to reconnect, but not that its name, permissions, credentials choice, tunnels, pins, groups and
   mutes are deleted for good.
@@ -1828,10 +1824,6 @@ consequences.
 - [`duplicate-advice-omits-removing-this-entry.md`](duplicate-advice-omits-removing-this-entry.md) — When two entries
   reach one machine, the red duplicate row tells the user to remove the other, working entry or change this address; it
   never says that this extra entry can simply be removed.
-
-- [`menu-take-over-skips-question.md`](menu-take-over-skips-question.md) — Take over in a host's menu acts at once and
-  never says that the other Farhelm loses the host and its sessions; the same action in Add host asks, warns and starts
-  on Cancel.
 
 - [`menu-actions-hide-sign-in-question.md`](menu-actions-hide-sign-in-question.md) — Choosing Retry on a host that needs
   sign-in starts the same sign-in as the Sign in button but never opens the password box, so the question can expire

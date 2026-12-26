@@ -318,7 +318,7 @@ pub fn open_menu(
         retry_focus,
         adopt_focus,
         adopt_target: offers::adoptable(&view.state).map(|_| Rc::new(view.clone())),
-        takeover_target: super::remedies::TakeoverTarget::of(&view.state),
+        takeover_target: super::remedies::TakeoverTarget::of(&view),
         rerun_focus,
         rerun_frame: Default::default(),
         update_focus,
@@ -404,7 +404,7 @@ pub(crate) struct HostMenu {
     /// is refused by the helm. If Adopt first becomes available while the menu is open, the menu closes so reopening
     /// captures the new identity (R-2805S).
     adopt_target: Option<Rc<HostView>>,
-    /// Take over sends the incumbent and installation held at menu open.
+    /// Take over names the same owner here and in the question, even if a new report arrives.
     takeover_target: Option<super::remedies::TakeoverTarget>,
     /// Re-run's focus handle, where the menu starts when it offers no Retry (an environment being deleted) and Re-run
     /// can act, or is the first command drawn when nothing can.
@@ -674,7 +674,10 @@ impl Render for HostMenu {
                     }),
                 )
             });
-        let can_take_over = super::remedies::TakeoverTarget::of(&view.state).is_some();
+        let can_take_over = matches!(
+            view.state,
+            farhelm_proto::ui_channel::HostStateView::OwnedElsewhere { .. }
+        );
         let new_remedy = (offered.adopt.is_some() && self.adopt_target.is_none())
             || (can_take_over && self.takeover_target.is_none());
         let take_over = self
@@ -685,13 +688,13 @@ impl Render for HostMenu {
                 let (menu, host) = (cx.weak_entity(), self.host);
                 let shown = HostSentence::new("host-menu-owner")
                     .text("Managed by helm ")
-                    .mono(&HostText::from_host(target.owner_tag.as_str()));
+                    .mono(&HostText::identity(target.owner.tag.as_str()));
                 hold.draw(
                     MenuItem::new(
                         "host-menu-take-over",
                         Icon::Adopt,
                         "Take over",
-                        HoverHelp::tooltip("Manage this host and its sessions from this Farhelm"),
+                        HoverHelp::tooltip("Manage this host and its sessions from this Farhelm. Taking over can replace or remove credentials the other Farhelm delivered."),
                         Role::MenuItem,
                     ),
                     offered.retry == Some(true),

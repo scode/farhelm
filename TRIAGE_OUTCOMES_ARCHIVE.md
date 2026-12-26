@@ -84171,3 +84171,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the address.
 - Execution: change `wzzykzopxqmkkzlyqswlqnvzusszzumn`, bookmark `plan/confirm-adopt/01-outcome`,
   [#6906](https://github.com/scode/farhelm/pull/6906/changes).
+
+## take-over-deletes-delivered-credentials.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. On takeover the new settings replace delivered credentials. Choosing none
+  removes both files, potentially the last copies. The current warning discusses access. No live reproduction.
+- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
+  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
+  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Ask before
+  Take over from every entry point and explain what happens to credentials. Update R-VFXDK, R-T95MM, R-QXX9C.
+- Completion criteria: Explain that this installation replaces credentials delivered by the former owner. Choosing none
+  removes those copies, possibly the last ones. Keep the existing cleanup behavior.
+- Execution: change `rzlrtxntqtkzkqvpskqsynmrnttmoxqr`, bookmark `plan/confirm-takeover/01-outcome`,
+  https://github.com/scode/farhelm/pull/6902/changes

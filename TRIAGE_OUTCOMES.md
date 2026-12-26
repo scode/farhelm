@@ -168,19 +168,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## take-over-deletes-delivered-credentials.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. On takeover the new settings replace delivered credentials. Choosing none
-  removes both files, potentially the last copies. The current warning discusses access. No live reproduction.
-- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
-  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
-  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Ask before
-  Take over from every entry point and explain what happens to credentials. Update R-VFXDK, R-T95MM, R-QXX9C.
-- Completion criteria: Explain that this installation replaces credentials delivered by the former owner. Choosing none
-  removes those copies, possibly the last ones. Keep the existing cleanup behavior.
-- Execution: planned in `plans/queue/confirm-takeover.md`
-
 ## remove-host-hides-lost-settings.md
 
 - Outcome: `fix code`

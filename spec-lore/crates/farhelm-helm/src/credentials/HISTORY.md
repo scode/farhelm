@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-VFXDK) The maintainer's decision to ask before every Take over (R-T95MM) puts confirmation before
+  recording cleanup. Cancelling the question must leave no cleanup due from that attempt, since a later connection would
+  act on it. Source is the triage outcome `take-over-deletes-delivered-credentials.md`.
+
 - 2026-12-19 (R-TD045, R-M6FBY) The maintainer confirmed during planning of `redaction-audit` that the helm may log
   local SQLite and OS errors while keeping stored secrets, secret-bearing JSON errors and imported database errors
   private. Host credential choices carry names and URLs, so a malformed save can report its decoder error.

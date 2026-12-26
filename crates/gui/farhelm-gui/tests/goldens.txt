@@ -274,8 +274,8 @@ linux/host-add-ssh-sign-in--dark.png 3d85ff5a2bbead2dcb9971389f23c7b8f29851f5
 linux/host-add-ssh-sign-in--light.png 2682791d48554040adb644c1226944594fc966ea
 linux/host-add-tailscale-refusal--dark.png 011bb51bcf5a5db7b1c988006150e3530f736269
 linux/host-add-tailscale-refusal--light.png 892c176c0bd160c9dd8a82679eda9e6dc195ea71
-linux/host-add-takeover--dark.png ede166563b0061cb136ead3edbf121f6bace8766
-linux/host-add-takeover--light.png 6517483891badd8024c96c4ba49000de133ad509
+linux/host-add-takeover--dark.png 5ee9f2c22b516fb5d823abbd50abe9801959954c
+linux/host-add-takeover--light.png db81838058dfb26d41a3d27c8a700ae9d81190eb
 linux/host-add-tensorlake-creation--dark.png a7dc39b5eecfe3e0bc84e49eaad6cab9523a178b
 linux/host-add-tensorlake-creation--light.png c5fc9564b20f100a416c2f3fa0cf3e6d6ba9c76a
 linux/host-add-tensorlake-form--dark.png 7cfddf6431331ac204fb837d3e888776b64ac1da

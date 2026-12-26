@@ -42,6 +42,7 @@
 //! confirmation, and shows the run in the host's row like a setup's. Once the run has forgotten the host, a one-line
 //! removal notice at the top of the panel says where the host's data stays.
 //!
+//! Take over asks before it transfers ownership and replaces or removes delivered credentials.
 //! The menu's Retry tries a host's connection again now, and its Adopt accepts the identity a mismatched host reports
 //! ([`remedies`]); the duplicate entry's remedy ends in Retry, and fixing the destination instead is the host settings
 //! dialog's.

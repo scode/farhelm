@@ -625,9 +625,10 @@ fn add_probes_while_work_that_creates_no_session_is_in_flight(cx: &mut TestAppCo
 
 // ---- The outcomes --------------------------------------------------------------------------------------------------
 
-/// Finding another owner always asks, even when ordinary setup skips its
-/// question. A queued key can reach Take over before GPUI presents the question, so the answer must wait for the
-/// first visible frame. A click on the question's text keeps focus on Cancel (R-K8WN2), so the Enter after it takes
+/// Finding another owner always asks, even when ordinary setup skips its question. Add starts with no credentials
+/// selected, so the warning about losing the last copies matters even before the host has a settings page.
+/// A queued key can reach Take over before GPUI presents the question, so the answer must wait for the
+/// first visible frame. A click on empty space keeps focus on Cancel (R-K8WN2), so the Enter after it takes
 /// nothing over, and Take over sends the displayed probe's one-use id on a separate route.
 #[gpui::test]
 fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
@@ -674,16 +675,36 @@ fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
                 "dev@newbox is managed by another Farhelm (helm ab12). That Farhelm is connected now."
             )
         );
+        let warning = label(cx, "host-take-over-credentials").unwrap();
+        for phrase in [
+            "API",
+            "GitHub token",
+            "No credentials are selected",
+            "remove",
+            "last copies",
+        ] {
+            assert!(
+                warning.contains(phrase),
+                "{phrase:?} missing from {warning:?}"
+            );
+        }
         assert!(
             helm.commands().is_empty(),
             "the question alone cannot register a host"
         );
         if probe_id == "cancelled" {
-            click(cx, "prompt-body");
+            // The longer disclosure has its own scroll stop. Only the footer padding
+            // is empty space here, so clicking there must not arm Take over.
+            let footer = cx.debug_bounds("prompt-answers").unwrap();
+            cx.simulate_click(
+                footer.origin + gpui::point(gpui::px(4.), gpui::px(4.)),
+                gpui::Modifiers::none(),
+            );
+            crate::test_support::check(cx);
             assert_eq!(
                 focused_id(cx).as_deref(),
                 Some("prompt-cancel"),
-                "the click on the text kept focus on Cancel"
+                "the empty click kept focus on Cancel"
             );
             keys(cx, "enter");
             assert_eq!(label(cx, "prompt"), None, "Enter cancelled the question");

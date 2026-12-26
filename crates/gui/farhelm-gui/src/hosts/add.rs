@@ -624,7 +624,40 @@ pub(crate) fn ask_takeover(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = HostText::from_host(destination);
+    // Add consumes a one-use probe. Its dialog handles refusals and keeps the destination draft.
+    prompt::ask(
+        takeover_question(
+            &HostText::from_host(destination),
+            owner,
+            TakeoverCredentials::NewHost,
+            cx,
+        ),
+        None,
+        mark,
+        |(), window, cx| on_confirm(window, cx),
+        window,
+        cx,
+    );
+}
+
+/// Which selections apply after Take over: none for a new host or this machine, and the host's or its recipe's for a
+/// listed one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TakeoverCredentials {
+    NewHost,
+    Local,
+    Listed,
+}
+
+/// Add and the host menu must explain the same loss before either can transfer ownership.
+/// This machine has no selection to apply. Elsewhere it is the settings at delivery time
+/// that matter, so describe the effect of each choice without claiming a file exists.
+pub(super) fn takeover_question(
+    name: &HostText,
+    owner: &HelmOwnerRefusal,
+    credentials: TakeoverCredentials,
+    cx: &App,
+) -> Question<()> {
     let connected = if owner.connected {
         "That Farhelm is connected now.".to_string()
     } else {
@@ -650,9 +683,9 @@ pub(crate) fn ask_takeover(
         }
     };
     let summary = HostSentence::new("host-take-over-summary")
-        .host(&name)
+        .host(name)
         .text(" is managed by another Farhelm (helm ")
-        .mono(&HostText::from_host(owner.tag.as_str()))
+        .mono(&HostText::identity(owner.tag.as_str()))
         .text("). ")
         .text(connected);
     let confirm = Answer::new(
@@ -660,25 +693,34 @@ pub(crate) fn ask_takeover(
         HoverHelp::tooltip("Manage this host and its sessions from this Farhelm"),
         Tier::Primary,
     );
-    let question = Question::new("Take over host", confirm, ())
+    let warning = match credentials {
+        TakeoverCredentials::NewHost => {
+            "No credentials are selected for this new host. This Farhelm will try to remove the GitHub token and \
+             API endpoint credentials the other Farhelm delivered. These may be the last copies."
+        }
+        TakeoverCredentials::Local => {
+            "This Farhelm will try to remove the GitHub token and API endpoint credentials the other Farhelm \
+             delivered to this machine. These may be the last copies."
+        }
+        TakeoverCredentials::Listed => {
+            "This Farhelm will apply its own credential choices, replacing the GitHub token and API endpoint \
+             credentials the other Farhelm delivered. Any credential set to None here is removed. The credentials on \
+             this host may be the last copies."
+        }
+    };
+    Question::new("Take over host", confirm, ())
         .summary(summary)
         .line(concat!(
-            "Taking over hands management of this host to this Farhelm. ",
-            "The other Farhelm will lose access to the host and its sessions unless it takes it back."
+            "This Farhelm will manage the host and its sessions. ",
+            "The other Farhelm will lose access unless it takes the host back."
         ))
+        .line(HostSentence::new("host-take-over-credentials").text(warning))
+        .scroll_stop("Take over details")
         .width(px(WIDTH))
         .starts_on_cancel()
         // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
-        .keeps_focus_on_empty_click();
-    prompt::ask(
-        question,
-        None,
-        mark,
-        |(), window, cx| on_confirm(window, cx),
-        window,
-        cx,
-    );
+        .keeps_focus_on_empty_click()
 }
 
 /// The open SSH or sandbox draft, its layer, and the operation key for its check.
