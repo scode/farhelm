@@ -333,6 +333,7 @@ fn a_clear_hides_the_list_and_its_rows(cx: &mut TestAppContext) {
         "premise: the cleanup is present"
     );
     press(cx, "tensorlake-key-clear");
+    super::tensorlake_tests::confirm_clear(cx);
     let clear = sent(&mut helm);
     assert_eq!(clear.len(), 1, "{clear:?}");
     // A Tensorlake host arriving while the Clear is out reads the list once more, with the key still saved.
@@ -1081,6 +1082,7 @@ fn a_delete_answered_after_a_clear_leaves_the_list_hidden(cx: &mut TestAppContex
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     asking_to_delete(&mut helm, cx);
     press(cx, "tensorlake-key-clear");
+    super::tensorlake_tests::confirm_clear(cx);
     let clear = sent(&mut helm);
     assert_eq!(clear.len(), 1, "{clear:?}");
     assert_eq!(
@@ -1129,6 +1131,7 @@ fn a_clear_answered_while_the_question_is_open_retires_it(cx: &mut TestAppContex
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     asking_to_delete(&mut helm, cx);
     press(cx, "tensorlake-key-clear");
+    super::tensorlake_tests::confirm_clear(cx);
     let clear = sent(&mut helm);
     assert_eq!(clear.len(), 1, "{clear:?}");
     assert!(

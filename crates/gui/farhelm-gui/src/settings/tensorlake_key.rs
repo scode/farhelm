@@ -20,7 +20,8 @@
 //!   placeholder; a failed read shows the helm's reason with "Retry loading", and nothing is editable until a retry
 //!   answers (the old "a failed load seeds nothing editable"). Whatever else reads the account in that opening (the
 //!   Tensorlake section's switch) is locked the same way.
-//! - **Write-only.** The helm never returns the key. Save sends only the typed key, Clear only the clear flag, so
+//! - **Write-only.** Clear asks before removing the saved key, even with a replacement in the field (R-QAZZH).
+//!   The helm never returns the key. Save sends only the typed key, Clear only the clear flag, so
 //!   neither can undo a change made meanwhile to the account's other fields. A done Save or Clear takes the helm's
 //!   answer as the account's new metadata and empties the field; a refusal keeps the typed key with the helm's words.
 //! - **Saves are the operation store's work** under [`OpKey::preferences`], as every other piece of helm configuration
@@ -30,10 +31,13 @@
 //!   how many it sees; it changes nothing, so it is a plain command, as ntfy's Send test is. It waits on Tensorlake, so
 //!   it goes out beside the ordered commands ([`crate::operations::send_unordered`]) and holds none of them up.
 //! - **One piece of key work at a time, over both forms.** While a Save, Clear or Test of either form is out, both are
-//!   locked ([`TensorlakeAccount::key_busy`]), as they are while either checks or asks about a typed key before saving
-//!   it ([`TensorlakeKey::waits_for_key`]). A Test runs beside a save, so a Save or Clear pressed in the other form
+//!   locked ([`TensorlakeAccount::key_busy`]), as they are during a replacement check or either key question
+//!   ([`TensorlakeKey::waits_for_key`]). A Test runs beside a save, so a Save or Clear pressed in the other form
 //!   meanwhile would otherwise leave the Test reporting on a key that is no longer the saved one. Only the form that
 //!   asked holds Settings open for it ([`TensorlakeKey::working`]).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::tensorlake::{
@@ -51,7 +55,7 @@ use crate::components::{Button, HoverHelp, TextInput, TextInputState, Tier};
 use crate::drafts::DraftInput;
 use crate::environment_ui::tensorlake_unconfirmed;
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::session;
@@ -133,7 +137,7 @@ pub(super) struct TensorlakeAccount {
     /// ([`super::tensorlake_ssh_key`]); the reads and saves counted here are answered in the order they were sent, so
     /// any later answer says what the helm stores now.
     answers: u64,
-    /// The form whose typed key is being checked, or waits for its question's answer, before it is saved. Both forms
+    /// The form checking a replacement or asking about saving or clearing the key. Both forms
     /// write the one key, so it holds Save, Clear and Test in both: another write in between would make the check and
     /// the question speak of a saved key that is gone.
     key_check: Option<KeyCheckAt>,
@@ -155,7 +159,7 @@ impl TensorlakeAccount {
         }
     }
 
-    /// Which form checks or asks about a typed key now ([`TensorlakeAccount::key_check`]'s field).
+    /// Which form holds the key for a check or question ([`TensorlakeAccount::key_check`]'s field).
     fn key_check(&self) -> Option<KeyCheckAt> {
         self.key_check
     }
@@ -291,13 +295,12 @@ pub(super) enum Place {
     Tensorlake,
 }
 
-/// Where a typed key is being checked, for the other form, which waits and says why.
+/// What the other form needs to explain the lock. Neither draft ever crosses between forms.
 #[derive(Clone, Copy)]
 struct KeyCheckAt {
-    /// The form the key was typed in.
+    /// The form that holds the lock.
     place: Place,
-    /// Whether the check is over and its question waits for the user there. Until then there is nothing to answer.
-    asking: bool,
+    reason: &'static str,
 }
 
 impl Place {
@@ -354,14 +357,17 @@ pub(super) const REPLACE_HELP: &str = "Paste a new Tensorlake API key to replace
 pub(super) const DASHBOARD_HELP: &str = "Create a key in the Tensorlake dashboard, in the project you want sandboxes \
                                         in. Test lists your sandboxes to check that the saved key works.";
 
-/// Where a Save stands before the key itself is sent.
+/// Only one form can own a key question. Both questions freeze the acknowledged key change
+/// count for this opening. Only Save's callback also needs a copy of the proposed key.
 enum KeyCheckStep {
     /// Nothing is being checked.
     None,
     /// The check is out. It counts as part of the save: the form reads as saving, and a close waits for it.
     Out,
     /// The check named entries, and the user has to choose. The draft reads as unsaved again.
-    Asking(Inline<String>),
+    Asking(Inline<u64>),
+    /// Clear stays open through the request so a refusal can be answered in place.
+    Clearing(Inline<u64>),
 }
 
 /// The key form, a view of its own over the opening's [`TensorlakeAccount`]. Settings makes one with Credentials and
@@ -376,7 +382,7 @@ pub(super) struct TensorlakeKey {
     /// Whether this form's Clear or Test is out; Save's own flight is the draft's. Both forms' work together is the
     /// account's ([`TensorlakeAccount::key_busy`]).
     working: bool,
-    /// What this form's Save waits for before it sends the key.
+    /// A replacement check, its question, or a Clear question through the end of its request.
     check: KeyCheckStep,
     /// How the last Save, Clear or Test went, with the typed key it applies to: the one sent, kept or tested, or the
     /// empty field a done Save or Clear leaves. Shown while the draft still holds that key
@@ -485,21 +491,23 @@ impl TensorlakeKey {
     }
 
     /// Whether the controls take no input: before the account's read has answered, while a Save, Clear or Test of either
-    /// form is out, and while either form checks or asks about a typed key.
+    /// form is out, and while either form checks a replacement or asks a key question.
     fn locked(&self, cx: &App) -> bool {
         self.key_set(cx).is_none() || self.account.read(cx).key_busy() || self.waits_for_key(cx)
     }
 
-    /// Whether either form's typed key is being checked or waits for an answer, which holds Save in both.
+    /// A replacement check or an unanswered key question holds Save in both forms.
     pub(super) fn waits_for_key(&self, cx: &App) -> bool {
         self.account.read(cx).key_check().is_some()
     }
 
-    /// This form's open question about its typed key, if one waits for an answer.
-    pub(super) fn question(&self, cx: &App) -> Option<&Inline<String>> {
+    /// Both key questions exclude import and hold a closing Save, even when the field is blank.
+    pub(super) fn question(&self, cx: &App) -> Option<&Inline<u64>> {
         match &self.check {
-            KeyCheckStep::Asking(question) if question.is_open(cx) => Some(question),
-            KeyCheckStep::Asking(_) | KeyCheckStep::None | KeyCheckStep::Out => None,
+            KeyCheckStep::Asking(question) | KeyCheckStep::Clearing(question) => {
+                question.is_open(cx).then_some(question)
+            }
+            KeyCheckStep::None | KeyCheckStep::Out => None,
         }
     }
 
@@ -569,7 +577,10 @@ impl TensorlakeKey {
     /// Clear the typed replacement without sending a Clear command for the stored key.
     pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
         // Settings can stay open after Discard. Only the form that asked may release the shared lock (R-6Z0H7).
-        if matches!(self.check, KeyCheckStep::Asking(_)) {
+        if matches!(
+            self.check,
+            KeyCheckStep::Asking(_) | KeyCheckStep::Clearing(_)
+        ) {
             self.set_check(KeyCheckStep::None, cx);
         }
         self.key.discard(self.window, cx);
@@ -633,13 +644,21 @@ impl TensorlakeKey {
 
     /// Move to `step`, and hold or release both forms with it.
     fn set_check(&mut self, step: KeyCheckStep, cx: &mut Context<Self>) {
-        let asking = match &step {
-            KeyCheckStep::None => None,
-            KeyCheckStep::Out => Some(false),
-            KeyCheckStep::Asking(_) => Some(true),
-        };
         let place = self.place;
-        let check = asking.map(|asking| KeyCheckAt { place, asking });
+        let reason = match &step {
+            KeyCheckStep::None => None,
+            KeyCheckStep::Out => Some(place.checked_here(false)),
+            KeyCheckStep::Asking(_) => Some(place.checked_here(true)),
+            KeyCheckStep::Clearing(_) => Some(match place {
+                Place::Credentials => {
+                    "Finish removing the saved key or cancel in Settings → Credentials."
+                }
+                Place::Tensorlake => {
+                    "Finish removing the saved key or cancel in Settings → Tensorlake."
+                }
+            }),
+        };
+        let check = reason.map(|reason| KeyCheckAt { place, reason });
         self.check = step;
         self.account
             .update(cx, |account, cx| account.set_key_check(check, cx));
@@ -686,7 +705,7 @@ impl TensorlakeKey {
                 HoverHelp::tooltip(tensorlake_unconfirmed::SAVE_KEY_HELP),
                 Tier::Danger,
             ),
-            key,
+            self.account.read(cx).key_saves(),
         )
         .cancel_answer(Answer::new(
             "Cancel",
@@ -699,7 +718,7 @@ impl TensorlakeKey {
         let question = prompt::ask_inline(
             question,
             &mark,
-            move |key, window, cx| {
+            move |_, window, cx| {
                 let _ = form.update(cx, |form, cx| form.save_checked(&key, window, cx));
             },
             window,
@@ -759,56 +778,127 @@ impl TensorlakeKey {
         sent
     }
 
-    /// Clear the saved key. Does nothing while the form is locked or no key is saved, when Clear is drawn busy or
-    /// unavailable. A done Clear empties the typed key too, as the old form did.
-    fn clear(&mut self, cx: &mut Context<Self>) {
-        if self.locked(cx) || self.key_set(cx) != Some(true) {
+    /// Clear removes the saved key even if someone just pasted a replacement (R-QAZZH).
+    /// Carry the revision shown at the press through confirmation. The helm never returns the
+    /// key itself, and the contents of the field are never the identity of the saved key.
+    fn ask_clear(&mut self, saved: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked(cx)
+            || self.key_set(cx) != Some(true)
+            || self.account.read(cx).key_saves() != saved
+        {
+            return;
+        }
+        let question = Question::new(
+            "Remove the saved Tensorlake API key? Clearing also discards anything in the field without saving it. \
+             Without a key, Farhelm can't manage your Tensorlake sandboxes. They may keep costing money.",
+            Answer::new(
+                "Remove saved key",
+                HoverHelp::tooltip("Remove the saved key from this helm and empty this field"),
+                Tier::Danger,
+            ),
+            saved,
+        )
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip("Keep the saved key and anything you typed"),
+            Tier::Neutral,
+        ))
+        .starts_on_cancel();
+        let form = cx.weak_entity();
+        let question = prompt::ask_inline_fallible(
+            question,
+            &Mark::take(cx),
+            move |saved, attempt, _, cx| {
+                let _ = form.update(cx, |form, cx| form.clear(saved, attempt, cx));
+            },
+            window,
+            cx,
+        );
+        question.on_answered(cx, |form, cx| {
+            if matches!(form.check, KeyCheckStep::Clearing(_)) {
+                form.set_check(KeyCheckStep::None, cx);
+            }
+        });
+        self.set_check(KeyCheckStep::Clearing(question), cx);
+    }
+
+    /// Only the question holding both forms may start Clear. A refused attempt leaves
+    /// the draft and the question intact so the user can retry or cancel.
+    fn clear(&mut self, saved: u64, attempt: prompt::Attempt, cx: &mut Context<Self>) {
+        if !matches!(&self.check, KeyCheckStep::Clearing(question) if attempt.belongs_to(question))
+            || self.key_set(cx) != Some(true)
+            || self.account.read(cx).key_saves() != saved
+            || self.account.read(cx).key_busy()
+        {
+            attempt.failed("The saved key changed. Cancel and try again.", cx);
             return;
         }
         let Some(operations) = session::current_operations(cx) else {
+            attempt.failed(
+                "Farhelm is not connected to the helm. Try again once it reconnects.",
+                cx,
+            );
             return;
         };
         let command = match save_command(&key_clear()) {
             Ok(command) => command,
             Err(error) => {
                 tracing::debug!(?error, "Tensorlake key clear not built");
+                attempt.failed("Couldn't remove the saved key. Cancel and try again.", cx);
                 return;
             }
         };
+        // The store only keeps the completion when it admits the request. On rejection
+        // the caller still needs the attempt to unfreeze the answers.
+        let slot = Rc::new(Cell::new(Some(attempt)));
+        let settling = slot.clone();
         let form = cx.weak_entity();
         let started = operations.update(cx, |operations, cx| {
             operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
                 let outcome = settled.outcome.clone();
+                if let Some(attempt) = settling.take() {
+                    match &outcome {
+                        Outcome::Refused(refusal) => attempt.failed(
+                            HostSentence::new("key-clear-refusal").host(&refusal.words),
+                            cx,
+                        ),
+                        Outcome::Done(_) | Outcome::Accepted(_) => attempt.succeeded(cx),
+                    }
+                }
                 let _ = form.update(cx, |form, cx| {
                     form.finished(cx);
-                    match outcome {
-                        Outcome::Done(body) => {
-                            form.account
-                                .update(cx, |account, cx| account.key_saved(body, cx));
-                            form.record(Ok("API key cleared".into()), String::new(), cx);
-                            form.empty_later(cx);
-                        }
-                        Outcome::Refused(refusal) => {
-                            let typed = form.key.draft().value().clone();
-                            form.record(Err(refusal.words), typed, cx);
-                        }
-                        Outcome::Accepted(_) => {}
+                    // The question already announces a refusal. Only success needs a new
+                    // line on the form since the question goes away then.
+                    let refused = matches!(outcome, Outcome::Refused(_));
+                    if let Outcome::Done(body) = outcome {
+                        form.account
+                            .update(cx, |account, cx| account.key_saved(body, cx));
+                        form.record(Ok("API key cleared".into()), String::new(), cx);
+                        form.empty_later(cx);
                     }
                     form.hold(cx);
                     // After `empty_later`, so a waiting close sees the field emptied.
-                    let refused = matches!(form.outcome, Some((Err(_), ..)));
                     form.save_receipt.settled_other(refused, cx);
                 });
             })
         });
         if started.is_ok() {
             self.working = true;
+            self.started(started, cx);
+        } else if let Some(attempt) = slot.take() {
+            if matches!(started, Err(NotStarted::Busy(_))) {
+                attempt.failed(format!("Key not removed: {}", NotStarted::BUSY_REASON), cx);
+            } else {
+                attempt.failed(
+                    "Farhelm is not connected to the helm. Try again once it reconnects.",
+                    cx,
+                );
+            }
         }
-        self.started(started, cx);
     }
 
-    /// After a Save or Clear was asked: a started one drops the last outcome and the busy line, a busy key says so
-    /// under the form ([`Refused`]).
+    /// A started Save or Clear drops the last outcome and the busy line. A busy Save
+    /// says so under the form ([`Refused`]), while Clear reports that in its own question.
     fn started(&mut self, started: Result<(), NotStarted>, cx: &mut Context<Self>) {
         self.refused.record(ID, &started);
         match started {
@@ -880,7 +970,7 @@ impl Render for TensorlakeKey {
             .read(cx)
             .key_check()
             .filter(|check| check.place != self.place)
-            .map(|check| check.place.checked_here(check.asking));
+            .map(|check| check.reason);
 
         let field = choices::field_with_caption(
             ID,
@@ -939,8 +1029,9 @@ impl Render for TensorlakeKey {
         .busy(busy)
         .on_click({
             let weak = weak.clone();
-            move |_, _, cx| {
-                let _ = weak.update(cx, |form, cx| form.clear(cx));
+            let saved = self.account.read(cx).key_saves();
+            move |_, window, cx| {
+                let _ = weak.update(cx, |form, cx| form.ask_clear(saved, window, cx));
             }
         });
 

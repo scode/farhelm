@@ -65,7 +65,7 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 **Tensorlake key and leftover-sandbox list**
 
 - R-6Z0H7: Settings holds one Tensorlake account context for both key forms; the forms share only acknowledged metadata,
-  counts of key changes and account answers, request serialization and whether a key check or its question is open,
+  counts of key changes and account answers, request serialization and whether a key check or a key question is open,
   never drafts or outcomes, and a form stops showing an outcome once the other form changes the key.
 - R-PWD01: Clearing or replacing the Tensorlake key from either form ends the round, closes any Delete confirmation and
   empties the list at once (undecodable save answers in detail).
@@ -311,7 +311,7 @@ test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_agai
 
 Beyond R-1TKV9: The Settings dialog owns one Tensorlake account context above both mounted panels (Credentials and
 Tensorlake; `crates/gui/farhelm-gui/src/settings/tensorlake_key.rs`). The key editors share only acknowledged metadata,
-the counts of key changes and of account answers, the serialization of key requests, and whether a key check or its
+the counts of key changes and of account answers, the serialization of key requests, and whether a key check or a key
 question is open. A Test moves neither count (R-R2Y93). Each editor's secret draft and its outcomes stay local to that
 editor. An outcome is shown only until the saved key changes: a done Save or Clear in the other form retires it.
 

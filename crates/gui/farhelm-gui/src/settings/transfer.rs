@@ -936,9 +936,7 @@ fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'sta
         .as_ref()
         .is_some_and(|dialog| dialog.read(cx).key_question_open(cx))
     {
-        Some(
-            "Not imported: a new Tensorlake key is waiting for your answer. Save it or cancel, then import again.",
-        )
+        Some("Not imported: confirm or cancel the Tensorlake API key prompt, then import again.")
     } else if dialog
         .as_ref()
         .is_some_and(|dialog| dialog.read(cx).leftover_delete_active(cx))

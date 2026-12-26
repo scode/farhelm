@@ -346,6 +346,7 @@ fn a_key_changed_in_the_other_form_retires_a_tests_result(cx: &mut TestAppContex
         answer_all(&mut helm, cx, "/api/credentials", json!([]));
         if clear {
             press(cx, "tensorlake-key-clear");
+            confirm_clear(cx);
         } else {
             fill(cx, "tensorlake-key", "fictional-replacement");
             click(cx, super::tests::CREDENTIALS_SAVE);
@@ -496,7 +497,7 @@ fn a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form(cx: &mut TestAppC
 
 /// Open Tensorlake with a key saved and answer the leftover-sandbox read a saved key starts, so the key form is shown
 /// clean with nothing out.
-fn show_a_saved_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+pub(super) fn show_a_saved_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let read = show_tensorlake(helm, cx);
     helm.reply(read.id, 200, Some(account(true, false)));
     settle(cx);
@@ -568,14 +569,88 @@ fn a_test_in_one_key_form_holds_the_other_forms_key_work(cx: &mut TestAppContext
     assert_eq!(reads.len(), 1, "the new key's sandboxes: {reads:?}");
     super::tests::into_view(cx, "tensorlake-key-clear");
     click(cx, "tensorlake-key-clear");
+    confirm_clear(cx);
     let (_, body) = one_account_save(&mut helm);
     assert_eq!(body, json!({ "clear_api_key": true }));
 }
 
+/// Start on Cancel in the question just opened. Tab from there to avoid answering a
+/// leftover sandbox's Delete question that can be open on the same page.
+pub(super) fn confirm_clear(cx: &mut VisualTestContext) {
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "space");
+}
+
+/// Clear needs no draft, so checking only for unsaved edits after another page's closing
+/// Save would dismiss a question that opened during that Save (R-56SP9).
+#[gpui::test]
+fn a_closing_save_preserves_a_clear_question_over_an_empty_field(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    let save = super::tests::start_a_closing_checkout_save(&mut helm, cx);
+    click_section(cx, Section::Tensorlake);
+    press(cx, "tensorlake-key-clear");
+    assert!(drawn(cx, "prompt"));
+    super::tests::finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(any_open(cx));
+    assert!(drawn(cx, "prompt"));
+    press(cx, "prompt-cancel");
+    assert!(any_open(cx));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Clear beside Test could silently delete the only saved copy. A replacement in the field
+/// must neither identify the saved key nor be sent in its place. Cancel keeps the draft,
+/// and a refusal leaves the user in the same question with the option to try again.
+#[gpui::test]
+fn clear_asks_about_the_saved_key_and_keeps_the_draft_on_cancel_or_refusal(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    fill(cx, "tensorlake-key", "fictional-replacement");
+    press(cx, "tensorlake-key-clear");
+    assert_eq!(sent(&mut helm), []);
+    let question = label_of(cx, "prompt").unwrap();
+    assert!(question.contains("saved Tensorlake API key"));
+    assert!(question.contains("without saving"));
+    assert!(!question.contains("fictional-replacement"));
+    keys(cx, "enter");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(sent(&mut helm), []);
+    assert_eq!(typed_here(cx), "fictional-replacement");
+
+    press(cx, "tensorlake-key-clear");
+    confirm_clear(cx);
+    let (clear, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "clear_api_key": true }));
+    assert!(drawn(cx, "prompt"));
+    keys(cx, "space");
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "the pending removal cannot be repeated"
+    );
+    helm.reply(clear, 400, Some(json!("removal refused")));
+    settle(cx);
+    assert!(drawn(cx, "prompt"));
+    assert!(painted(cx).contains("removal refused"));
+    assert_eq!(typed_here(cx), "fictional-replacement");
+    press(cx, "prompt-confirm");
+    let (retry, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "clear_api_key": true }));
+    helm.reply(retry, 200, Some(account(false, false)));
+    settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(typed_here(cx), "");
+}
+
 /// Clear empties a key typed into the form, and a close that waited on it must see the field already emptied, or it
 /// would ask to save a key the person just cleared (R-NR1D5, R-4EZSC: the Clear completion settles the close only after
-/// emptying the field). Specified: with a key saved and another typed, Clear and Escape keep Settings open with nothing
-/// asked; the Clear's done answer closes Settings without a question.
+/// emptying the field). With a key saved and another typed, Close waits for the confirmed
+/// removal. Success closes Settings without asking to save the draft.
 #[gpui::test]
 fn a_close_waiting_on_a_key_clear_closes_without_asking_about_the_cleared_key(
     cx: &mut TestAppContext,
@@ -588,11 +663,12 @@ fn a_close_waiting_on_a_key_clear_closes_without_asking_about_the_cleared_key(
         "the premise: the typed key is a draft a close would ask about"
     );
     press(cx, "tensorlake-key-clear");
+    confirm_clear(cx);
     let (clear, body) = one_account_save(&mut helm);
     assert_eq!(body, json!({ "clear_api_key": true }));
-    keys(cx, "escape");
-    assert!(any_open(cx), "Escape waits for the Clear");
-    assert!(!drawn(cx, "prompt"), "and asks nothing yet");
+    click(cx, "settings-close");
+    assert!(any_open(cx), "Close waits for the Clear");
+    assert!(drawn(cx, "prompt"), "the removal is still pending");
     helm.reply(clear, 200, Some(account(false, false)));
     settle(cx);
     assert!(

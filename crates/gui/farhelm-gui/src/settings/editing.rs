@@ -460,7 +460,7 @@ impl Edit {
         }
     }
 
-    /// Whether a typed Tensorlake key's check or question, in either key form, holds this form's Save.
+    /// A replacement check or either form's key question holds this form's Save.
     fn waits_for_key(&self, cx: &App) -> bool {
         matches!(self, Self::Key(_, view) if view.read(cx).waits_for_key(cx))
     }
@@ -1087,6 +1087,8 @@ impl SettingsDialog {
                 self.show_delivery_reports(window, cx);
             } else if self.edits(cx).is_empty()
                 && !self.close_busy(cx)
+                // A Clear question with a blank field leaves no draft in edits().
+                && !self.key_question_open(cx)
                 && !self.leftover_delete_active(cx)
                 && !self.cache_clear_active()
             {
@@ -1113,7 +1115,7 @@ impl SettingsDialog {
                 .is_some_and(|section| section.read(cx).delete_active(cx))
     }
 
-    /// Whether a typed Tensorlake key waits for the user's answer in either form. An import would drop the form and
+    /// Whether Save or Clear waits for an answer in either key form. An import would drop the form and
     /// the question with it (R-818J3).
     pub(super) fn key_question_open(&self, cx: &App) -> bool {
         self.loaded(cx).iter().any(|edit| edit.asks(cx))

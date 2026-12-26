@@ -157,8 +157,9 @@ the environments-sandbox-sessions part.
   never returned except in an explicit opt-in configuration export, and settings replies report only whether one is
   saved.
 - R-QAZZH: Tensorlake key Save stores or replaces a pasted key (whitespace trimmed), asking first when Farhelm could not
-  confirm that the new key can see every recorded sandbox, build and snapshot; a blank field keeps the saved key, and
-  **Clear** removes it.
+  confirm that the new key can see every recorded sandbox, build and snapshot. A blank field keeps the saved key.
+  **Clear** asks first with Cancel focused. Explain that it removes the saved Tensorlake API key even with another key
+  in the field. Do not repeat either value in the question. Only confirmation removes it.
 - R-DHQA5: Tensorlake **Test** lists the account's sandboxes with the saved key, never unsaved text, and reports the
   count or the refusal inline.
 - R-KXZ37: Until Farhelm's Tensorlake SSH key exists, the section offers **Create SSH key**; opening Settings never
@@ -669,10 +670,12 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::the_routes_keep_t
 
 ### R-QAZZH: Saving and clearing the key
 
-The question names them.
+The Save question names the entries the new key might not see. The Clear question identifies the saved key by its
+purpose, even if the user has pasted a replacement.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::saves_keep_replace_and_clear_the_key_explicitly,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_key_that_may_lose_sandboxes_is_saved_only_after_the_question
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_key_that_may_lose_sandboxes_is_saved_only_after_the_question,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::clear_asks_about_the_saved_key_and_keeps_the_draft_on_cancel_or_refusal
 
 ### R-DHQA5: Test
 

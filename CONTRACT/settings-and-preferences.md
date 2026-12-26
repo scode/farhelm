@@ -568,7 +568,8 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_closing_
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_closing_save_keeps_settings_open_under_a_question_left_on_another_page,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_ordinary_close_and_a_discard_do_not_wait_for_a_leftover_delete,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_closing_save_preserves_a_clear_question_over_an_empty_field
 
 ### R-T2QB1: A form's own Delete confirmation does not hold Settings open
 
@@ -701,4 +702,6 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_take
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_that_is_still_waiting,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_an_approval_cards_dialog_imports_nothing,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::an_import_waits_for_the_key_question, review
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::an_import_waits_for_the_key_question,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::clear_holds_the_other_form_and_import_until_cancelled,
+review

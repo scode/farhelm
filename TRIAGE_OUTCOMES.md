@@ -112,19 +112,6 @@
   uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
 - Execution: planned in `plans/queue/failed-first-message.md`
 
-## clear-deletes-tensorlake-key-unasked.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Clear beside Test removes the saved key immediately. Losing the only copy
-  can interrupt sandbox management. Additional charges are possible, not certain. No live reproduction.
-- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
-  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
-  ordinary Undo visible and explain when it ends early. Medium change.” Ask before removing the saved Tensorlake API
-  key. Update R-QAZZH.
-- Completion criteria: Identify the saved Tensorlake key without exposing it. Make clear that confirming removes the
-  saved credential, even if the user just pasted new text. Default to Cancel.
-- Execution: planned in `plans/queue/confirm-tensorlake-key.md`
-
 ## template-undo-offer-out-of-view.md
 
 - Outcome: `fix code`
