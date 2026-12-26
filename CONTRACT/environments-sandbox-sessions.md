@@ -150,8 +150,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-TDR5H: The helm saves the seal before its first destruction attempt and, after a restart, tries once to finish each
   remembered deletion.
 - R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted, with session
-  actions unavailable. On failure Hosts shows the reason with Retry, and the sidebar attention area shows the reason and
-  opens Hosts (**Details**) for retry. While a failed deletion waits for Retry, its session rows say **Delete failed**.
+  actions unavailable. When a failed deletion leaves a seal record with a failure, Hosts shows the reason with **Retry**
+  and the sidebar shows the reason and offers **Details** to open Hosts for retry. The session rows say **Delete
+  failed**. Without a known seal at the start, a failed whole-sandbox Delete restores ordinary rows. The reason comes in
+  the reply or, if late, the notices bell.
 - R-DVKFK: Deleting the last two sessions at once can briefly show "the sandbox stays" for one Delete before the other
   seals; the list then corrects it (known gap).
 
@@ -779,11 +781,14 @@ test:crates/farhelm-helm/src/store.rs::schema_89_remembers_only_the_first_seal_a
 ### R-4S0RT: Showing a deletion
 
 While deletion runs, Hosts and the sidebar attention area show the sandbox as being deleted, and its sessions show as
-being deleted with their actions unavailable. If deletion fails, Hosts shows the reason and waits for **Retry**, while
-the sidebar attention area shows the reason and offers **Details** to open Hosts for retry. A session's row says
-**Deleting…** while the deletion runs and **Delete failed** while a failed deletion waits for Retry. A compact row says
-it in the name of its mark and in the row's description. After a failure the mark's hover help points to Hosts. A late
-failure that leaves the sandbox in its ordinary state (R-AJ1SR) leaves its rows so too.
+being deleted with their actions unavailable. When a failed deletion leaves a seal record with a failure, Hosts shows
+the reason with **Retry**, and the sidebar attention area shows the reason and offers **Details** to open Hosts for
+retry. A session's row says **Deleting…** while the deletion runs and **Delete failed** while a failed deletion waits
+for Retry. A compact row says it in the name of its mark and in the row's description. After a failure awaiting Retry
+the mark's hover help points to Hosts.
+
+A whole-sandbox Delete without a known seal at the start returns the sandbox and its rows to their ordinary state on
+failure. A timely failure gives the reason in the reply (R-XTYXT), a late one in the notices bell (R-AJ1SR).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_row_says_its_sandbox_is_being_deleted,

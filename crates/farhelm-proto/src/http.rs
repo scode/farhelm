@@ -95,6 +95,11 @@ pub const UNINSTALL_REMEDY_REMOVE: &str = "remove-host";
 pub const REMOVE_REMEDY_HEADER: &str = "x-farhelm-remove-remedy";
 /// The one value of [`REMOVE_REMEDY_HEADER`].
 pub const REMOVE_REMEDY_CHECK_FORGET: &str = "check-forget";
+/// Only the helm's own reply deadline can say that an SSH Remove or
+/// confirmed Forget continues. A timeout from the work itself is a failure.
+pub const REMOVAL_TIMEOUT_HEADER: &str = "x-farhelm-removal-timeout";
+/// The one value of [`REMOVAL_TIMEOUT_HEADER`].
+pub const REMOVAL_REPLY_BOUND: &str = "helm-reply-bound";
 /// Marks a Suspend or Resume refused only because another operation on that
 /// host (setup, an update, removal, an edit, another Suspend or Resume) still
 /// holds it. A launch waking its host retries on this marker alone (R-A4G88),

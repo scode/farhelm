@@ -13,7 +13,8 @@ use farhelm_helm_client::collections::decode_changes;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, HostView, KeyedEntry, PREFERENCES_KEY,
+    Collection, CollectionChanges, CollectionState, HelmMarker, HostView, KeyedEntry,
+    PREFERENCES_KEY, RemovalOutcome,
 };
 use gpui::{DriverNode, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -172,6 +173,88 @@ pub(in crate::hosts) fn painted(cx: &mut VisualTestContext) -> String {
         .join(" ")
 }
 
+/// Only the request UUID varies between attempts. Validate it separately so path comparisons
+/// keep checking the full route and reject extra query parameters.
+pub(in crate::hosts) fn tagged(path: &str) -> (&str, &str) {
+    let (route, request) = path.split_once("?request=").expect("a tagged removal");
+    assert_eq!(uuid::Uuid::parse_str(request).unwrap().to_string(), request);
+    (route, request)
+}
+
+/// Take the single SSH Remove or confirmed Forget sent for build-box. The request tag
+/// goes back in the pushed host entry, the envelope id only in the command reply.
+pub(in crate::hosts) fn one_removal(
+    helm: &mut FakeHelm,
+    method: Method,
+    path: &str,
+) -> (u64, String) {
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1, "expected just the removal: {sent:?}");
+    let (route, request) = tagged(&sent[0].path);
+    assert_eq!((sent[0].method, route), (method, path));
+    (sent[0].id, request.to_owned())
+}
+
+/// The helm publishes the attempt and its failure on the ordinary host feed, independently
+/// of the reply. Drive those two inputs in either order.
+pub(in crate::hosts) fn push_report(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    request: &str,
+    reason: Option<&str>,
+) {
+    push_action_report(
+        helm,
+        cx,
+        request,
+        reason,
+        farhelm_proto::ui_channel::RemovalAction::Remove,
+    );
+}
+
+/// Keep the action with the attempt when Forget follows a refused Remove.
+pub(in crate::hosts) fn push_action_report(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    request: &str,
+    reason: Option<&str>,
+    action: farhelm_proto::ui_channel::RemovalAction,
+) {
+    // The main window fixture lists a sandbox beside the three reference hosts. Keep
+    // that order and change only this entry, so no other host appears to have gone.
+    let (mut host, meta) = cx.update(|_, cx| {
+        let store = session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        (
+            collections
+                .get::<HostView>(&HostView::key(2))
+                .unwrap()
+                .clone(),
+            collections.meta(Collection::Hosts).unwrap().clone(),
+        )
+    });
+    host.removal_outcome = Some(RemovalOutcome {
+        action,
+        request: request.to_owned(),
+        reason: reason.map(str::to_owned),
+    });
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta,
+        upsert: hosts(&[host]).entries,
+        remove: vec![],
+    });
+    settle(cx);
+}
+
+/// The visible text can't tell whether the row drew a progress line in the failure color.
+pub(in crate::hosts) fn row_tone(cx: &mut VisualTestContext) -> Option<crate::operations::Tone> {
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx)?;
+        Some(operations.read(cx).removal_line(&OpKey::host("2"))?.tone)
+    })
+}
+
 /// Every command sent since the last call, as "<method> <path>" with its body, sorted so an assertion does not depend
 /// on which of two requests an answer sends first.
 fn sent(helm: &mut FakeHelm) -> Vec<(String, Option<Value>)> {
@@ -180,7 +263,15 @@ fn sent(helm: &mut FakeHelm) -> Vec<(String, Option<Value>)> {
         .into_iter()
         .map(|command| {
             (
-                format!("{:?} {}", command.method, command.path),
+                format!(
+                    "{:?} {}",
+                    command.method,
+                    if command.method == Method::Delete {
+                        tagged(&command.path).0
+                    } else {
+                        &command.path
+                    }
+                ),
                 command.body,
             )
         })
@@ -400,7 +491,7 @@ fn remove_sends_the_delete_under_the_hosts_key(cx: &mut TestAppContext) {
     let commands = helm.commands();
     assert_eq!(commands.len(), 1, "one command: {commands:?}");
     assert_eq!(
-        (commands[0].method, commands[0].path.as_str()),
+        (commands[0].method, tagged(&commands[0].path).0),
         (Method::Delete, "/api/hosts/2")
     );
     assert_eq!(commands[0].body, None);
@@ -485,7 +576,7 @@ fn a_refused_removal_keeps_the_question_up_with_the_reason(cx: &mut TestAppConte
     assert_eq!(
         retry
             .iter()
-            .map(|command| (command.method, command.path.as_str()))
+            .map(|command| (command.method, tagged(&command.path).0))
             .collect::<Vec<_>>(),
         [(Method::Delete, "/api/hosts/2")],
         "Remove sent the removal again"
@@ -535,7 +626,7 @@ fn a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it(cx: &mut Tes
         assert_eq!(
             commands
                 .iter()
-                .map(|command| (command.method, command.path.as_str()))
+                .map(|command| (command.method, tagged(&command.path).0))
                 .collect::<Vec<_>>(),
             [(Method::Delete, "/api/hosts/2")],
             "{how}, the premise: the removal went out"
@@ -642,12 +733,12 @@ fn without_asking_a_refused_removal_opens_the_refusal_dialog(cx: &mut TestAppCon
 
 /// An SSH host's removal can outlast the helm's reply bound too. Its question has nothing left to ask then and closes,
 /// but its row has no "being deleted" state to show, so without the helm's words the user would see an unchanged host
-/// and no reason. Specified: with the question asked, a 504 to Remove closes it and shows the helm's words alone under
+/// and no reason. Specified: with the question asked, a marked 504 closes it and shows the helm's words alone under
 /// `build-box`, without the refusal's "Couldn't remove this host:". With "Remove hosts without asking" on, the 504 shows
 /// the same words there.
 #[gpui::test]
 fn a_late_removal_closes_the_question_and_says_so_under_the_row(cx: &mut TestAppContext) {
-    let words = "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result.";
+    let words = "Removing this host is still in progress.";
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
     for asks in [true, false] {
         press_remove(cx);
@@ -662,11 +753,20 @@ fn a_late_removal_closes_the_question_and_says_so_under_the_row(cx: &mut TestApp
             None,
             "the premise: the row shows no earlier answer"
         );
-        helm.reply(commands[0].id, 504, Some(json!(words)));
+        helm.reply_marked(
+            commands[0].id,
+            504,
+            vec![HelmMarker::RemovalContinues],
+            Some(json!(words)),
+        );
         settle(cx);
         assert!(!any_open(cx), "asked {asks}: no question is left open");
         assert_eq!(
-            label(cx, "host-error-2").as_deref(),
+            row_tone(cx),
+            Some(crate::operations::Tone::Notice { host: 2 })
+        );
+        assert_eq!(
+            label(cx, "host-removal-2").as_deref(),
             Some(words),
             "asked {asks}: the row shows the helm's words alone"
         );
@@ -679,6 +779,131 @@ fn a_late_removal_closes_the_question_and_says_so_under_the_row(cx: &mut TestApp
         });
         settle(cx);
     }
+}
+
+/// The second command can start before the first one's failure is pushed. Only the
+/// second tag may settle that row, including when its own failure beats the reply.
+#[gpui::test]
+fn only_the_current_removal_can_change_the_row(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(true)]);
+    press_remove(cx);
+    let (first, old) = one_removal(&mut helm, Method::Delete, "/api/hosts/2");
+    helm.reply_marked(
+        first,
+        504,
+        vec![HelmMarker::RemovalContinues],
+        Some(json!("Removing this host is still in progress.")),
+    );
+    settle(cx);
+    assert_eq!(
+        row_tone(cx),
+        Some(crate::operations::Tone::Notice { host: 2 })
+    );
+    press_remove(cx);
+    let (second, current) = one_removal(&mut helm, Method::Delete, "/api/hosts/2");
+    assert_ne!(current, old);
+    push_report(&mut helm, cx, &old, Some("old failure"));
+    assert_eq!(label(cx, "host-removal-2"), None, "new work owns the row");
+    push_report(&mut helm, cx, &current, Some("Try Remove again\u{202e}."));
+    helm.reply_marked(
+        second,
+        504,
+        vec![HelmMarker::RemovalContinues],
+        Some(json!("Removing this host is still in progress.")),
+    );
+    settle(cx);
+    assert_eq!(row_tone(cx), Some(crate::operations::Tone::Danger));
+    assert_eq!(
+        label(cx, "host-removal-2").as_deref(),
+        Some("Try Remove again<U+202E>.")
+    );
+    push_report(&mut helm, cx, &old, Some("old failure"));
+    assert_eq!(
+        label(cx, "host-removal-2").as_deref(),
+        Some("Try Remove again<U+202E>.")
+    );
+    assert!(!any_open(cx));
+    assert!(
+        helm.commands().is_empty(),
+        "a late failure never starts an offer check"
+    );
+}
+
+/// The reply code and even the words can also come from a plain timeout. Only
+/// the helm's marker establishes that anything is still running.
+#[gpui::test]
+fn a_timeout_without_the_marker_is_a_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
+    press_remove(cx);
+    click(cx, "prompt-confirm");
+    let (id, _) = one_removal(&mut helm, Method::Delete, "/api/hosts/2");
+    helm.reply(id, 504, Some(json!("timed out")));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-remove-refused").as_deref(),
+        Some("Couldn't remove this host: timed out")
+    );
+    assert_eq!(label(cx, "host-error-2"), None);
+}
+
+/// Losing the UI session discards every local waiter. Only the new snapshot
+/// may bring a report back, including a failure that occurred during the break.
+#[gpui::test]
+fn a_reset_rebuilds_the_removal_line_from_the_host(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(true)]);
+    press_remove(cx);
+    let (id, request) = one_removal(&mut helm, Method::Delete, "/api/hosts/2");
+    helm.reply_marked(
+        id,
+        504,
+        vec![HelmMarker::RemovalContinues],
+        Some(json!("Removing this host is still in progress.")),
+    );
+    settle(cx);
+    assert_eq!(
+        row_tone(cx),
+        Some(crate::operations::Tone::Notice { host: 2 })
+    );
+    helm.break_channel();
+    settle(cx);
+    let mut current = reference_hosts();
+    current
+        .iter_mut()
+        .find(|host| host.id == 2)
+        .unwrap()
+        .removal_outcome = Some(RemovalOutcome {
+        action: farhelm_proto::ui_channel::RemovalAction::Forget,
+        request,
+        reason: None,
+    });
+    helm.connect(vec![hosts(&current)]);
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-removal-2").as_deref(),
+        Some("Forgetting this host is still in progress.")
+    );
+    helm.break_channel();
+    settle(cx);
+    current
+        .iter_mut()
+        .find(|host| host.id == 2)
+        .unwrap()
+        .removal_outcome
+        .as_mut()
+        .unwrap()
+        .reason = Some("The machine answered.".into());
+    helm.connect(vec![hosts(&current)]);
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-removal-2").as_deref(),
+        Some("The machine answered.")
+    );
+    helm.break_channel();
+    settle(cx);
+    helm.connect(vec![hosts(&reference_hosts())]);
+    settle(cx);
+    assert!(node(&frame(cx), "host-row-2").is_some());
+    assert_eq!(row_tone(cx), None);
 }
 
 /// "Remove, don't ask again" is the old app's permanent answer: it removes this host and turns on the shared preference
@@ -716,7 +941,9 @@ fn a_refused_permanent_answer_shows_on_the_panels_line(cx: &mut TestAppContext) 
     let commands = helm.commands();
     let removal = commands
         .iter()
-        .find(|command| command.path == "/api/hosts/2")
+        .find(|command| {
+            command.method == Method::Delete && tagged(&command.path).0 == "/api/hosts/2"
+        })
         .expect("the removal went out");
     let save = commands
         .iter()
@@ -760,7 +987,9 @@ fn a_permanent_answer_whose_removal_the_helm_refuses_keeps_the_question_up(
     let commands = helm.commands();
     let removal = commands
         .iter()
-        .find(|command| command.path == "/api/hosts/2")
+        .find(|command| {
+            command.method == Method::Delete && tagged(&command.path).0 == "/api/hosts/2"
+        })
         .expect("the removal went out");
     assert!(
         commands
@@ -975,7 +1204,7 @@ fn enter_on_the_question_itself_removes_only_while_remove_is_available(cx: &mut 
     let commands = helm.commands();
     assert_eq!(commands.len(), 1, "Enter sent one command: {commands:?}");
     assert_eq!(
-        (commands[0].method, commands[0].path.as_str()),
+        (commands[0].method, tagged(&commands[0].path).0),
         (Method::Delete, "/api/hosts/2")
     );
 }

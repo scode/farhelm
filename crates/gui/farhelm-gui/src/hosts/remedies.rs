@@ -456,7 +456,7 @@ fn send(
                 }
                 return;
             }
-            if !refusal::show_and_forget(
+            if refusal::show_and_forget(
                 host,
                 remedy.action(),
                 refusal,
@@ -464,7 +464,9 @@ fn send(
                 &mark,
                 window,
                 cx,
-            ) {
+            )
+            .is_none()
+            {
                 status::announce(About::Host(host), cx);
             }
         })

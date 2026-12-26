@@ -731,8 +731,9 @@ fn open_hosts_banner(notice: &Notice, words: HostSentence, help: &'static str) -
 
 /// One posted notice as a banner across the top of the window, with the way to dismiss it.
 ///
-/// Only a successful background download gets the neutral band (R-M97AP). Both tones keep the old detach banner's
-/// layout, with the button right after the text. Visible to the crate so the goldens can pin it.
+/// A successful background download and a continuing host removal get the neutral band (R-M97AP).
+/// Both tones keep the old detach banner's layout, with the button right after the text.
+/// Visible to the crate so the goldens can pin it.
 ///
 /// Every notice's words are built here, readable and announced to a screen reader when the banner appears
 /// (R-AMCX3). Their id comes from `sequence`, the post's own number ([`notices::posted_with_sequence`]): a redraw
@@ -763,17 +764,20 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         // As above, but the message can be under the host's row, so the button leads there.
         Notice::HostCommand(command) => {
             let host = command.host();
-            Banner::new(words).flush_wrapped_actions().lead_action(
-                Button::new(
-                    SharedString::from(format!("notice-open-host-{host}")),
-                    "Open Hosts",
-                    HoverHelp::tooltip("Show this host in Hosts"),
-                    Role::Button,
+            Banner::new(words)
+                .when(command.neutral_banner(), Banner::neutral)
+                .flush_wrapped_actions()
+                .lead_action(
+                    Button::new(
+                        SharedString::from(format!("notice-open-host-{host}")),
+                        "Open Hosts",
+                        HoverHelp::tooltip("Show this host in Hosts"),
+                        Role::Button,
+                    )
+                    .on_click(move |_, window, cx| {
+                        crate::session_list::open_host(host, Mark::take(cx), window, cx);
+                    }),
                 )
-                .on_click(move |_, window, cx| {
-                    crate::session_list::open_host(host, Mark::take(cx), window, cx);
-                }),
-            )
         }
         Notice::HostQuestionStays(question) => open_settings_banner(
             &notice,

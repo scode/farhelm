@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::components::Role;
 use crate::hosts::remove::tests::{
-    host_work, label, node, open_hosts, painted, preferences, press_remove, push_removed,
-    start_work,
+    host_work, label, node, one_removal, open_hosts, painted, preferences, press_remove,
+    push_removed, push_report, start_work, tagged,
 };
 use crate::operations::{self, OpKey, Work};
 use crate::test_support::{any_open, click, focused_id, frame, keys, one_command, settle};
@@ -46,7 +46,7 @@ fn offer() -> Value {
 
 /// Have the helm refuse the Remove that is out, and return the check that follows.
 fn refuse_remove(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
-    let (removal, _) = one_command(helm, Method::Delete, REMOVE);
+    let (removal, _) = one_removal(helm, Method::Delete, REMOVE);
     helm.reply_marked(
         removal,
         409,
@@ -97,7 +97,7 @@ fn a_refused_remove_checks_the_machine_and_then_asks(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
     press_remove(cx);
     click(cx, "prompt-confirm");
-    let (removal, _) = one_command(&mut helm, Method::Delete, REMOVE);
+    let (removal, _) = one_removal(&mut helm, Method::Delete, REMOVE);
     helm.reply_marked(
         removal,
         409,
@@ -350,7 +350,7 @@ fn forgetting_sends_what_was_shown_and_closes_with_the_host(cx: &mut TestAppCont
     assert_eq!(commands.len(), 1, "{commands:?}");
     let sent = &commands[0];
     assert_eq!(
-        (sent.method, sent.path.as_str(), sent.lane),
+        (sent.method, tagged(&sent.path).0, sent.lane),
         (Method::Post, FORGET, Lane::Unordered)
     );
     assert_eq!(
@@ -382,7 +382,7 @@ fn a_refused_forget_stays_open_with_the_reason(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
     open_offer(&mut helm, cx, offer());
     click(cx, "prompt-confirm");
-    let (forget, _) = one_command(&mut helm, Method::Post, FORGET);
+    let (forget, _) = one_removal(&mut helm, Method::Post, FORGET);
     helm.reply(forget, 409, Some(json!(CHANGED)));
     settle(cx);
     assert_eq!(title(cx).as_deref(), Some(TITLE));
@@ -396,7 +396,78 @@ fn a_refused_forget_stays_open_with_the_reason(cx: &mut TestAppContext) {
     keys(cx, "escape");
     assert_eq!(title(cx).as_deref(), Some("Remove host · build-box"));
     click(cx, "prompt-confirm");
-    one_command(&mut helm, Method::Delete, REMOVE);
+    one_removal(&mut helm, Method::Delete, REMOVE);
+}
+
+/// A continuing Forget has taken over from the refused Remove. Both the ordinary
+/// question and the skip-confirmation refusal dialog would otherwise leave an
+/// obsolete refusal on screen. A later failure belongs on the same row.
+#[gpui::test]
+fn a_continuing_forget_closes_both_layers(cx: &mut TestAppContext) {
+    use crate::hosts::remove::tests::row_tone;
+    use crate::operations::Tone;
+
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
+    for skipped in [false, true] {
+        let setting = preferences(skipped);
+        helm.push(farhelm_proto::ui_channel::CollectionChanges {
+            collection: setting.collection,
+            meta: setting.meta,
+            upsert: setting.entries,
+            remove: vec![],
+        });
+        settle(cx);
+        press_remove(cx);
+        if !skipped {
+            click(cx, "prompt-confirm");
+        }
+        let (id, remove) = one_removal(&mut helm, Method::Delete, REMOVE);
+        helm.reply_marked(
+            id,
+            409,
+            vec![HelmMarker::CheckForgetHost],
+            Some(json!(IN_USE)),
+        );
+        settle(cx);
+        let parent = if skipped {
+            "host-refusal-reason"
+        } else {
+            "host-remove-refused"
+        };
+        assert!(label(cx, parent).unwrap().contains(IN_USE));
+        let (check, _) = one_command(&mut helm, Method::Post, CHECK);
+        answer(&mut helm, cx, check, offer());
+        assert_eq!(title(cx).as_deref(), Some(TITLE));
+        click(cx, "prompt-confirm");
+        let (id, forget) = one_removal(&mut helm, Method::Post, FORGET);
+        assert_ne!(remove, forget);
+        let words = "Forgetting this host is still in progress.";
+        helm.reply_marked(
+            id,
+            504,
+            vec![HelmMarker::RemovalContinues],
+            Some(json!(words)),
+        );
+        settle(cx);
+        assert!(!any_open(cx), "both layers close, skipped={skipped}");
+        assert_eq!(label(cx, parent), None);
+        assert_eq!(host_work(cx), None);
+        assert_eq!(row_tone(cx), Some(Tone::Notice { host: 2 }));
+        assert_eq!(label(cx, "host-removal-2").as_deref(), Some(words));
+        push_report(&mut helm, cx, &remove, Some("earlier refusal"));
+        assert_eq!(label(cx, "host-removal-2").as_deref(), Some(words));
+        let why = "The recorded machine answered.";
+        crate::hosts::remove::tests::push_action_report(
+            &mut helm,
+            cx,
+            &forget,
+            Some(why),
+            farhelm_proto::ui_channel::RemovalAction::Forget,
+        );
+        assert_eq!(row_tone(cx), Some(Tone::Danger));
+        assert_eq!(label(cx, "host-removal-2").as_deref(), Some(why));
+        assert!(!any_open(cx), "the late result can't reopen either layer");
+    }
 }
 
 /// R-0762X and R-V608W: a launch may be about to use the host, so the two exclude each other as a launch and Remove do.
@@ -431,7 +502,7 @@ fn commands_for_another_host_do_not_wait_for_either_request(cx: &mut TestAppCont
     save_on_gpu(&mut helm, cx);
     answer(&mut helm, cx, check, offer());
     click(cx, "prompt-confirm");
-    one_command(&mut helm, Method::Post, FORGET);
+    one_removal(&mut helm, Method::Post, FORGET);
     save_on_gpu(&mut helm, cx);
     assert_eq!(host_work(cx), Some(Work::ForgetHost));
 }

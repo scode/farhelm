@@ -218,8 +218,9 @@ bell, the host rail's notices and downloads panels, status sounds).
 **Notices, bells and sounds**
 
 - R-48FS7: The notice center alone decides when approval cards, banners and its own notices are posted and withdrawn.
-- R-M97AP: A top banner is the red alert, except that a background download that was saved, and opened if that was asked
-  for, uses the neutral style. A new notice is added only where the product requires one.
+- R-M97AP: A top banner uses the neutral style for a saved background download that also opened if requested, and for an
+  SSH Remove or confirmed Forget that the helm says is still running. Every other top banner uses the red alert style. A
+  new notice is added only where the product requires one.
 - R-V5WP6: The banners for an interrupted upload, for an upload failure that reports in a notice (R-EDBS2), for a
   download that reports in a notice (R-9XT34), for a file-contents copy that reports in a notice (R-NY7J3), for a
   refused tab close, for a host command (R-1AZV3) and for a waiting launch form (R-1ZYR9) carry host text as `HostText`,
@@ -1043,11 +1044,13 @@ enforced_by: lint:crates/gui/clippy.toml::gpui_component::notification::Notifica
 
 ### R-M97AP: Existing surfaces, existing styles
 
-A background download that was saved, and opened if that was asked for, uses the neutral top-banner style. Failures,
-refusals, downloads that were saved but not opened although that was asked for, and every other top banner use the red
-alert style. A new notice is added only where the product requires one, and each is drawn in one of the existing styles.
+A top banner uses the neutral style for a saved background download that also opened if requested, and for an SSH Remove
+or confirmed Forget that the helm says is still running. Every other top banner uses the red alert style. A new notice
+is added only where the product requires one. Each uses one of the existing styles.
 
-enforced_by: test:crates/gui/farhelm-gui/src/main_view_tests.rs::only_a_fully_successful_download_gets_a_neutral_banner,
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_removal_failure_replaces_or_renews_the_notice,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::only_a_fully_successful_download_gets_a_neutral_banner,
 test:crates/gui/farhelm-gui/src/theme.rs::neutral_banner_and_buttons_are_readable_in_both_appearances, review
 
 ### R-V5WP6: Notices carry data

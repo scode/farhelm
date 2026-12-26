@@ -13,11 +13,11 @@
 //!   means they are doing something else (R-V4P1S, R-8E0C9), and the check's answer is then dropped.
 //! - **It never skips the question.** "Remove hosts without asking" is about hosts that adding again brings back. This
 //!   loses sessions for good, so it always asks and starts on Cancel (R-4PAGG). The machine may only be switched off.
-//! - **The answer covers what was listed.** It carries the offer back ([`ForgetHostOffer::request`]), and the helm
-//!   refuses if anything differs or the machine answers again. That refusal shows inside the question, which stays as
-//!   it was asked. To see the new list the user cancels and chooses Remove again.
+//! - **Keep the original offer for every retry** ([`ForgetHostOffer::request`], R-S6JK2). A timely refusal stays
+//!   in the question. To see a new list the user cancels and chooses Remove again.
 //! - **It lies over what shows the refusal**, the Remove question or, for a Remove that asked nothing, the host refusal
-//!   dialog. Cancel goes back there, and a host that was forgotten takes both with it.
+//!   dialog. Cancel goes back there. A host that was forgotten takes both with it. A marked reply that the helm
+//!   is still working also retires both layers. The host row then follows this confirmation's request tag.
 //!
 //! Both requests travel on the unordered lane: either can wait for a machine that never answers, and a command for
 //! another host must not wait with it (R-AHFM9).
@@ -29,7 +29,7 @@ use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::environment::{
     ForgetHostCheck, ForgetHostOffer, ForgetHostRequest, GoneHostFinding,
 };
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{HelmMarker, HostView};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -42,7 +42,7 @@ use crate::assets;
 use crate::components::{HoverHelp, Role, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
-use crate::layers::{LayerId, Subject};
+use crate::layers::{self, LayerId, Subject};
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
@@ -83,7 +83,12 @@ impl Origin {
 ///
 /// A check that fails, or that finds nothing to offer, shows nothing: the refusal on screen already says to choose
 /// Remove again.
-pub(super) fn check_after_refusal(host: i64, origin: Origin, cx: &mut App) {
+pub(super) fn check_after_refusal(
+    host: i64,
+    origin: Origin,
+    refusal: Option<LayerId>,
+    cx: &mut App,
+) {
     const SHOWN: &str = "POST /api/hosts/[host]/forget-check";
     let Ok(path) = ApiPath::api(&["hosts", &HostView::key(host), "forget-check"]) else {
         return;
@@ -92,7 +97,9 @@ pub(super) fn check_after_refusal(host: i64, origin: Origin, cx: &mut App) {
         match operations::decode::<ForgetHostCheck>(answer, SHOWN) {
             Ok(ForgetHostCheck { offer: Some(offer) }) => {
                 let _ = origin.window.update(cx, |_, window, cx| {
-                    let _ = ask(host, offer, &origin.mark, window, cx);
+                    if let Some(layer) = refusal.filter(|id| layers::is_open(*id, window, cx)) {
+                        let _ = ask(host, offer, layer, &origin.mark, window, cx);
+                    }
                 });
             }
             Ok(ForgetHostCheck { offer: None }) => {}
@@ -117,10 +124,11 @@ struct Forget {
 }
 
 /// Open the question for the helm's `offer`, unless the user has moved on since `mark` or the host is no longer
-/// listed. Visible to the crate for tests that draw it.
-pub(crate) fn ask(
+/// listed. Keep the exact refusal that led here so a continuing answer can close the pair.
+fn ask(
     host: i64,
     offer: ForgetHostOffer,
+    refusal: LayerId,
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
@@ -162,15 +170,24 @@ pub(crate) fn ask(
         question,
         Some(subject),
         mark,
-        |forget, attempt, _, cx| submit(&forget, attempt, cx),
+        move |forget, attempt, window, cx| {
+            submit(&forget, attempt, refusal, window.window_handle(), cx)
+        },
         window,
         cx,
     )
 }
 
 /// Send the confirmation under the host's key, or fail `attempt` with why it was not sent. Every outcome settles the
-/// attempt, so a refusal shows inside the question.
-fn submit(forget: &Forget, attempt: Attempt, cx: &mut App) {
+/// attempt. A timely refusal stays in the question. Once the helm says the request is still running,
+/// the row takes over, including any failure already pushed before the answer.
+fn submit(
+    forget: &Forget,
+    attempt: Attempt,
+    parent: LayerId,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
     let not_started = |why: String| {
         HostSentence::new("host-forget-not-started")
             .text("Forget ")
@@ -185,7 +202,11 @@ fn submit(forget: &Forget, attempt: Attempt, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
-    let command = ApiPath::api(&["hosts", &HostView::key(forget.host), "forget"])
+    // A retry of the same frozen offer is a new attempt. Only this tag changes.
+    let host = forget.host;
+    let request = uuid::Uuid::new_v4().to_string();
+    let command = ApiPath::api(&["hosts", &HostView::key(host), "forget"])
+        .and_then(|path| path.with_query(&[("request", &request)]))
         .ok()
         .zip(serde_json::to_value(&forget.request).ok())
         .map(|(path, body)| {
@@ -213,6 +234,22 @@ fn submit(forget: &Forget, attempt: Attempt, cx: &mut App) {
                 return;
             };
             match &settled.outcome {
+                Outcome::Refused(refusal)
+                    if refusal.status == crate::session_list::environment::CARRIES_ON
+                        && refusal.has(HelmMarker::RemovalContinues) =>
+                {
+                    // Closing the original refusal takes its descendant with it and returns
+                    // focus once. The prompt's deferred settlement tolerates a closed layer.
+                    let _ = window.update(cx, |_, window, cx| layers::close(parent, window, cx));
+                    attempt.succeeded(cx);
+                    super::status::removal_continues(
+                        host,
+                        request,
+                        Work::ForgetHost,
+                        refusal.words.clone(),
+                        cx,
+                    );
+                }
                 Outcome::Refused(refusal) => {
                     let line = HostSentence::new("host-forget-refused")
                         .text("Couldn't forget this host: ")

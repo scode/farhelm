@@ -773,6 +773,8 @@ pub struct HostSnapshot {
     /// Stable entry identity from the same registry row as this snapshot's state.
     /// It survives connection replacement and never comes from the supervisor.
     pub entry_uuid: String,
+    /// The latest SSH Remove or confirmed Forget, once its reply deadline passed.
+    pub(crate) removal_outcome: Option<farhelm_proto::ui_channel::RemovalOutcome>,
     pub kind: HostKind,
     /// The captured registry row's resource-lifecycle owner. Owned sandboxes
     /// remain ordinary hosts for connection, update and diagnostic handling.
@@ -1646,11 +1648,25 @@ struct ActorMap {
     /// — so a removed-then-re-added destination gets a genuinely new actor
     /// rather than inheriting the old one's state.
     actors: HashMap<HostId, ActorHandle>,
+    /// Registration and removal of the entry must exclude each other. Keep
+    /// the attempt here so replacing a dead actor leaves it alone, while
+    /// stopping a removed entry (including on import) retires it for good.
+    removals: HashMap<HostId, Removal>,
     /// Set once, by [`ConnectionManager::shutdown`]; never cleared. A
     /// manager is shut down for good — the alternative, a manager that can
     /// be revived, would need an answer for every actor that was mid-dial
     /// when it stopped, and nothing wants one.
     shut_down: bool,
+}
+
+/// One slot shared by Remove and confirmed Forget. The request text is the
+/// GUI's correlation key. The allocation itself identifies this invocation
+/// in the helm, even if a caller were to send the same text twice.
+struct Removal {
+    action: farhelm_proto::ui_channel::RemovalAction,
+    entry_uuid: String,
+    request: Arc<str>,
+    outcome: Option<farhelm_proto::ui_channel::RemovalOutcome>,
 }
 
 /// What a session operation captured about the connection it is about to
@@ -2321,6 +2337,7 @@ impl ConnectionManager {
         // the ones that failed) wakes no client at all.
         let mut shape_changed = false;
         let live: std::collections::HashSet<HostId> = rows.iter().map(|row| row.id).collect();
+        map.removals.retain(|id, _| live.contains(id));
         let mut withdrawn = Vec::new();
         map.actors.retain(|id, handle| {
             if live.contains(id) {
@@ -2751,6 +2768,11 @@ impl ConnectionManager {
                 let sealed = self.sealed_state(handle.row.id);
                 HostSnapshot {
                     id: handle.row.id,
+                    removal_outcome: map
+                        .removals
+                        .get(&handle.row.id)
+                        .filter(|removal| removal.entry_uuid == handle.row.entry_uuid)
+                        .and_then(|removal| removal.outcome.clone()),
                     environment_status: published.environment_status.clone(),
                     entry_uuid: handle.row.entry_uuid.clone(),
                     kind: handle.row.kind,
@@ -3387,6 +3409,60 @@ impl ConnectionManager {
             }
         }
         self.events.bump();
+    }
+
+    /// Supersede an earlier removal before trying even the provisioning lock.
+    /// A busy refusal is itself a newer answer. Untagged callers can also
+    /// supersede an attempt, but have no outcome to publish.
+    pub(crate) fn begin_removal(
+        &self,
+        host: HostId,
+        request: Option<String>,
+        action: farhelm_proto::ui_channel::RemovalAction,
+    ) -> Option<Arc<str>> {
+        let mut map = self.actors.lock().expect("actor map mutex poisoned");
+        let row = &map.actors.get(&host)?.row;
+        if row.kind.is_reserved_local() || row.kind.removal_deletes_machine() {
+            return None;
+        }
+        let entry_uuid = row.entry_uuid.clone();
+        let old = map.removals.remove(&host);
+        let request = request.map(Arc::<str>::from);
+        if let Some(request) = &request {
+            map.removals.insert(
+                host,
+                Removal {
+                    action,
+                    entry_uuid,
+                    request: Arc::clone(request),
+                    outcome: None,
+                },
+            );
+        }
+        drop(map);
+        if old.is_some_and(|old| old.outcome.is_some()) {
+            self.events.bump();
+        }
+        request
+    }
+
+    /// Only the waiter can establish that a request outlasted its reply.
+    /// Publish progress then, followed by the reason if it fails. Neither
+    /// publication can create a slot after replacement or teardown.
+    pub(crate) fn publish_removal(&self, host: HostId, request: &Arc<str>, reason: Option<String>) {
+        let mut map = self.actors.lock().expect("actor map mutex poisoned");
+        let Some(removal) = map.removals.get_mut(&host) else {
+            return;
+        };
+        if Arc::ptr_eq(&removal.request, request) {
+            removal.outcome = Some(farhelm_proto::ui_channel::RemovalOutcome {
+                action: removal.action,
+                request: request.to_string(),
+                reason,
+            });
+            drop(map);
+            self.events.bump();
+        }
     }
 
     /// Publish how a tagged Resume of `host` ended, replacing whatever an
@@ -4245,6 +4321,7 @@ impl ConnectionManager {
         let (stopped, withdrawn) = {
             let _reconcile = self.reconcile.lock().await;
             let mut map = self.actors.lock().expect("actor map mutex poisoned");
+            map.removals.remove(&host);
             match map.actors.remove(&host) {
                 Some(handle) => {
                     let mut withdrawn = None;

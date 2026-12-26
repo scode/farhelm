@@ -93,6 +93,7 @@ pub(crate) mod tests {
             incarnation: 0,
             trash_epoch: 0,
             wake_outcome: None,
+            removal_outcome: None,
             credentials: None,
             outbound_tunnels: None,
             tunnels: None,

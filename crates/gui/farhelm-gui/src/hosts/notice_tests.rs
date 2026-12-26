@@ -8,8 +8,9 @@
 
 use std::rc::Rc;
 
+use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::ui_channel::{Collection, CollectionChanges, HostView, Preferences};
+use farhelm_proto::ui_channel::{Collection, CollectionChanges, HelmMarker, HostView, Preferences};
 use gpui::{App, TestAppContext, VisualTestContext, Window};
 use serde_json::{Value, json};
 
@@ -17,6 +18,7 @@ use crate::focus::Mark;
 use crate::host_text::HostSentence;
 use crate::hosts::environment_tests;
 use crate::hosts::menu::tests::open_from_avatar;
+use crate::hosts::remove::tests::{push_report, tagged};
 use crate::hosts::tests::{
     aliased, answer, connected, host, hosts, hosts_panel_shown, main_view, posted, reference_hosts,
     start_work,
@@ -198,7 +200,8 @@ fn a_late_result_posts_a_notice_that_opens_the_hosts_row(cx: &mut TestAppContext
             _ => {
                 press(cx, |mark, window, cx| remove::start(2, &mark, window, cx));
                 move_on(cx);
-                answer(&mut helm, "/api/hosts/2", 409, refused());
+                let (id, _) = removal(&mut helm);
+                helm.reply(id, 409, refused());
             }
         }
         settle(cx);
@@ -241,24 +244,46 @@ fn a_late_result_posts_a_notice_that_opens_the_hosts_row(cx: &mut TestAppContext
     assert!(!hosts_panel_shown(cx), "Dismiss leaves Sessions showing");
 }
 
+/// MainView sends bookkeeping alongside the user's command. As in `answer`, let
+/// it finish and keep the removal's tag for the independent host push.
+fn removal(helm: &mut FakeHelm) -> (u64, String) {
+    let mut found = None;
+    for command in helm.commands() {
+        if command.method == Method::Delete {
+            let (path, request) = tagged(&command.path);
+            assert_eq!(path, "/api/hosts/2");
+            assert!(found.is_none());
+            found = Some((command.id, request.to_owned()));
+        } else {
+            helm.reply(command.id, 200, None);
+        }
+    }
+    found.expect("the removal went out")
+}
+
+/// Skip confirmation so the banner is the only visible indication of progress.
+fn continue_removal(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
+    press(cx, |mark, window, cx| remove::start(2, &mark, window, cx));
+    let (id, request) = removal(helm);
+    helm.reply_marked(
+        id,
+        504,
+        vec![HelmMarker::RemovalContinues],
+        Some(json!("Removing this host is still in progress.")),
+    );
+    settle(cx);
+    request
+}
+
 /// R-1AZV3, R-TRBNN: an SSH host's removal can outlast the helm's reply bound. That is no refusal, so nothing opens, and
 /// the row's message is the only thing that says the removal is still running.
 ///
-/// Specified: with Sessions showing and nothing pressed since, a 504 to a Remove without asking opens no dialog and
+/// Specified: with Sessions showing and nothing pressed since, a marked 504 to a Remove without asking opens no dialog and
 /// posts the notice about that host. When the removal then ends and the host leaves the list, the notice goes.
 #[gpui::test]
 fn a_removal_still_running_past_its_reply_posts_a_notice(cx: &mut TestAppContext) {
     let (mut helm, cx) = main(cx);
-    press(cx, |mark, window, cx| {
-        remove::start(2, &mark, window, cx);
-    });
-    answer(
-        &mut helm,
-        "/api/hosts/2",
-        504,
-        Some(json!("still removing")),
-    );
-    settle(cx);
+    continue_removal(&mut helm, cx);
     assert!(!any_open(cx), "it isn't a refusal, so no dialog opens");
     assert_eq!(posted(cx), [about(2)]);
     helm.push(CollectionChanges {
@@ -269,6 +294,140 @@ fn a_removal_still_running_past_its_reply_posts_a_notice(cx: &mut TestAppContext
     });
     settle(cx);
     assert_eq!(posted(cx), [], "the host is gone");
+}
+
+/// A new sequence is what makes a screen reader announce the second message.
+/// Check the actual banner's accessible words and its choice of style as well.
+fn removal_banner(cx: &mut VisualTestContext, continuing: bool) -> u64 {
+    assert_eq!(posted(cx), [about(2)]);
+    let (sequence, notice) = cx
+        .update(|_, cx| crate::notices::posted_with_sequence(cx))
+        .pop()
+        .unwrap();
+    let Notice::HostCommand(command) = notice else {
+        panic!("a host notice")
+    };
+    assert_eq!(command.neutral_banner(), continuing);
+    let expected = if continuing {
+        "An action on build-box is still in progress. Open Hosts for details."
+    } else {
+        "An action on build-box didn't finish. Open Hosts for details."
+    };
+    assert_eq!(notice_words(cx).as_deref(), Some(expected));
+    assert_eq!(
+        crate::test_support::announced(cx, &format!("notice-words-{sequence}")),
+        Some((expected.to_owned(), gpui::accesskit::Live::Polite)),
+    );
+    sequence
+}
+
+/// Dismissing progress acknowledges only that the helm is still working. Even
+/// then the failure warrants a new announcement, exactly once, with the reason
+/// available on request in Hosts. Neither result opens a window or moves focus.
+#[gpui::test]
+fn a_late_removal_failure_replaces_or_renews_the_notice(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    for dismiss in [false, true] {
+        let request = continue_removal(&mut helm, cx);
+        let progress = removal_banner(cx, true);
+        if dismiss {
+            click(cx, "notice-dismiss-host-2");
+        }
+        push_report(&mut helm, cx, &request, None);
+        if dismiss {
+            assert_eq!(posted(cx), []);
+        } else {
+            assert_eq!(removal_banner(cx, true), progress);
+        }
+        move_on(cx);
+        let focus = focused_id(cx);
+        push_report(&mut helm, cx, &request, Some(REFUSED));
+        let failed = removal_banner(cx, false);
+        assert!(failed > progress);
+        assert!(!any_open(cx));
+        assert!(!hosts_panel_shown(cx));
+        assert_eq!(focused_id(cx), focus);
+        push_report(&mut helm, cx, &request, Some(REFUSED));
+        assert_eq!(removal_banner(cx, false), failed);
+        click(cx, "notice-open-host-2");
+        assert!(hosts_panel_shown(cx));
+        assert_eq!(label(cx, "host-removal-2").as_deref(), Some(REFUSED));
+        assert_eq!(posted(cx), []);
+        back_to_sessions(cx);
+        push_report(&mut helm, cx, &request, Some(REFUSED));
+        assert_eq!(posted(cx), []);
+    }
+}
+
+/// A blocked Update can replace the progress banner without sending a command.
+/// Clearing its line must retire that banner even though removal is still running.
+/// A later failure of the removal gets a fresh announcement.
+#[gpui::test]
+fn removal_progress_does_not_keep_a_blocked_update_notice_alive(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    let request = continue_removal(&mut helm, cx);
+    removal_banner(cx, true);
+    let _launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    press(cx, |mark, window, cx| update::start(2, mark, window, cx));
+    removal_banner(cx, false);
+    click(cx, "host-rail-add");
+    assert!(any_open(cx));
+    assert_eq!(posted(cx), []);
+    keys(cx, "escape");
+    push_report(&mut helm, cx, &request, Some(REFUSED));
+    let failed = removal_banner(cx, false);
+    push_report(&mut helm, cx, &request, Some(REFUSED));
+    assert_eq!(removal_banner(cx, false), failed);
+}
+
+/// In the opposite order, a command admitted on the host key retires
+/// the progress banner even if a previous Update still has a panel line.
+#[gpui::test]
+fn a_blocked_update_does_not_keep_a_removal_notice_alive(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    press(cx, |mark, window, cx| update::start(2, mark, window, cx));
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert_eq!(posted(cx), [about(2)]);
+    let request = continue_removal(&mut helm, cx);
+    removal_banner(cx, true);
+    let _save = start_work(&mut helm, cx, Work::AdoptHost, OpKey::host("2"));
+    assert_eq!(posted(cx), []);
+    push_report(&mut helm, cx, &request, None);
+    assert_eq!(posted(cx), []);
+    click(cx, "hosts-panel-toggle");
+    assert!(label(cx, "hosts-update-not-started").is_some());
+}
+
+/// An unrelated command takes down the progress banner but cannot
+/// suppress the removal's eventual failure. Both reasons must survive
+/// regardless of which command finishes first.
+#[gpui::test]
+fn removal_failure_is_independent_of_other_host_work(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    for removal_first in [false, true] {
+        let request = continue_removal(&mut helm, cx);
+        push_report(&mut helm, cx, &request, None);
+        let work = start_work(&mut helm, cx, Work::AdoptHost, OpKey::host("2"));
+        assert_eq!(posted(cx), []);
+        if removal_first {
+            push_report(&mut helm, cx, &request, Some(REFUSED));
+            removal_banner(cx, false);
+        }
+        helm.reply(work, 409, Some(json!("new refusal")));
+        settle(cx);
+        if !removal_first {
+            push_report(&mut helm, cx, &request, Some(REFUSED));
+        }
+        let banner = removal_banner(cx, false);
+        push_report(&mut helm, cx, &request, Some(REFUSED));
+        assert_eq!(removal_banner(cx, false), banner);
+        click(cx, "notice-open-host-2");
+        assert_eq!(label(cx, "host-error-2").as_deref(), Some("new refusal"));
+        assert_eq!(label(cx, "host-removal-2").as_deref(), Some(REFUSED));
+        back_to_sessions(cx);
+    }
 }
 
 /// R-1AZV3: a command that a session launch holds back sends nothing, and its reason is a line at the top of Hosts. The

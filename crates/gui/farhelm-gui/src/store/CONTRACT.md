@@ -1,9 +1,9 @@
 +++
 summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), the download store, operation stores and drafts for work that finishes later."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-K0SBY"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-K0SBY","R-1AZV3"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -257,8 +257,11 @@ Within one UI session the following messages can outlast a command's reply.
   (R-VFSWX, R-P529B).
 - The launcher's messages that a session may still start or the outcome is unknown stay with the waiting draft
   (R-Q8HQG).
+- The host row's line for a slow SSH Remove or confirmed **Forget this host** follows its own attempt in the pushed host
+  entry (R-TRBNN, R-Q0EWA).
 
-None of these retries the command, reads or polls on its own. A reset drops them all (R-J76YW).
+None of these retries the command, reads or polls on its own. A reset drops them all (R-J76YW). The host row's removal
+line then comes back only from what the helm still reports (R-J5DDH).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,

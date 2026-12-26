@@ -68,25 +68,54 @@ pub(crate) async fn check(
 pub(crate) async fn forget(
     State(state): State<Arc<AppState>>,
     AxPath(host): AxPath<HostId>,
+    axum::extract::Query(query): axum::extract::Query<ForgetQuery>,
     axum::Json(shown): axum::Json<ForgetHostRequest>,
 ) -> Response {
-    crate::sessions::within_host_reply_bound_saying(
-        async move {
-            match forget_shown(&state, host, &shown).await {
-                Ok(()) => axum::Json(serde_json::json!({})).into_response(),
-                Err(error) => {
-                    tracing::info!(host, %error, "a container host was not forgotten");
-                    http_error(error)
-                }
-            }
-        },
-        format!(
-            "forgetting the host did not finish within {} seconds; it carries on, and the hosts \
-             list will show the result",
-            crate::sessions::HOST_REPLY_BOUND.as_secs()
-        ),
+    let (removal, refusal) = crate::hosts::HostRemoval::new(
+        query.request,
+        farhelm_proto::ui_channel::RemovalAction::Forget,
+    );
+    crate::hosts::bounded_removal(
+        Arc::clone(&state),
+        host,
+        move |_| forget_reply(state, host, shown, refusal),
+        Some(removal),
     )
     .await
+}
+
+/// Preserve the same reason for the timely reply and for the row, even
+/// when the first registry read or the attempt to take a lock fails.
+async fn forget_reply(
+    state: Arc<AppState>,
+    host: HostId,
+    shown: ForgetHostRequest,
+    refusal: tokio::sync::oneshot::Sender<crate::hosts::RemovalFailure>,
+) -> Response {
+    match forget_shown(&state, host, &shown).await {
+        Ok(()) => axum::Json(serde_json::json!({})).into_response(),
+        Err(error) => {
+            tracing::info!(host, %error, "a container host was not forgotten");
+            // A timely refusal still has a Cancel button. By the time the
+            // row takes over, both questions have closed.
+            let late_reason = match error.downcast_ref::<HostStoreError>() {
+                Some(HostStoreError::ForgetChanged) => {
+                    "What Farhelm saved for this host changed after it asked for confirmation. \
+                     Nothing was forgotten. Choose Remove again."
+                        .to_owned()
+                }
+                _ => crate::refusal(&error).2,
+            };
+            let _ = refusal.send(crate::hosts::RemovalFailure::Refused(late_reason));
+            http_error(error)
+        }
+    }
+}
+
+/// Only the confirmation has an outcome. The offer check remains read-only.
+#[derive(serde::Deserialize)]
+pub(crate) struct ForgetQuery {
+    request: Option<String>,
 }
 
 /// The offer for `host`, or `None` when Remove's refusal is all there is to
@@ -233,7 +262,7 @@ async fn forget_shown(
     if gone(state, &row, claim.as_ref()).await?.is_none() {
         return Err(SupervisorError::helm(
             farhelm_proto::ErrorKind::Conflict,
-            "this host answered, so nothing was forgotten. You can delete its containers and \
+            "This host answered, so nothing was forgotten. You can delete its containers and \
              recipe images as usual."
                 .into(),
         )
@@ -305,7 +334,7 @@ fn refuse_recipe_work(
         .recipe_builds()
         .recipe_busy_at(host, &references.recipes)
     {
-        Some(recipe) => Err(refused(format!("work on recipe {recipe} is still running"))),
+        Some(recipe) => Err(refused(format!("Work on recipe {recipe} is still running"))),
         None => Ok(()),
     }
 }

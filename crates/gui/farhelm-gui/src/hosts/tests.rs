@@ -89,6 +89,7 @@ pub(crate) fn host(id: i64, kind: &str, state: HostStateView) -> HostView {
         incarnation: 1,
         trash_epoch: 0,
         wake_outcome: None,
+        removal_outcome: None,
         // As the helm sends them: an ordinary SSH host always carries its own credential choices (all None until
         // chosen), every other kind none.
         credentials: (kind == "ssh").then(farhelm_proto::ui_channel::HostCredentialsView::default),

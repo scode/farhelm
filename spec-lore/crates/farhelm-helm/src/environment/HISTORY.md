@@ -9,6 +9,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   local removal. With either record, deletion without a key still gets 409. Hosts can offer Forget separately only when
   eligible (R-V61JM).
 
+- 2026-12-26 (R-A7P8K) A confirmed Forget that outlasts the reply now reports late failure on the host row. The separate
+  check that offers Forget still makes no change and can be repeated. The maintainer adopted Q2 and Q3 in
+  `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.
+
 - 2026-12-26 (R-3575J, R-A7P8K, R-MGMZY) A whole-environment Delete that fails after its 20-second reply now puts the
   reason in the notices bell. Before, only the helm's log kept the failure unless the helm already knew the host's seal
   and could show it with Retry. This closes the gap in R-AJ1SR for both routes. The request was the TODO entry on late

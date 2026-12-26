@@ -169,7 +169,8 @@ pub(crate) fn open(
 /// `mark`, the window is gone, or the registry no longer lists the host, and the record then stays under the row. How
 /// the Hosts panel's commands show a refusal (`super::lifecycle`, `super::remedies`, `super::remove`, `super::update`).
 ///
-/// Whether the dialog opened. When it didn't and Hosts is closed, nobody sees the row, so the caller announces the
+/// The dialog's layer, so a continuing Forget can take this particular refusal away with its question.
+/// When it didn't open and Hosts is closed, nobody sees the row, so the caller announces the
 /// message ([`super::status::announce`]) unless the refusal raises the host's warning.
 #[must_use]
 pub(super) fn show_and_forget(
@@ -180,18 +181,17 @@ pub(super) fn show_and_forget(
     mark: &Mark,
     window: AnyWindowHandle,
     cx: &mut App,
-) -> bool {
-    let Some(view) = super::listed(host, cx) else {
-        return false;
-    };
+) -> Option<LayerId> {
+    let view = super::listed(host, cx)?;
     let shown = window
         .update(cx, |_, window, cx| {
             open(Refusal::of(action, &view, refusal), mark, window, cx)
         })
         .ok()
-        .flatten()
-        .is_some();
-    if shown && let Some(operations) = crate::session::current_operations(cx) {
+        .flatten();
+    if shown.is_some()
+        && let Some(operations) = crate::session::current_operations(cx)
+    {
         operations.update(cx, |operations, cx| operations.forget(key, cx));
     }
     shown

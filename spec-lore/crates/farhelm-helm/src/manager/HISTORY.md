@@ -5,6 +5,10 @@ nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-Q0EWA) The latest attempt owns the host row's result across both actions. After a retry, a delayed
+  answer from earlier work could otherwise hide the result the user was waiting for. The maintainer adopted Q2 and Q3 in
+  `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.
+
 - 2026-08-04 (R-542A7): the user chose the retry ladder and the 45-second re-probe cadence ("snappy"); source: I0527.1.
 - 2026-10-11 (R-ZHA8A, R-S4PS3): the maintainer confirmed that denial of service by a hostile host is accepted while the
   existing mitigations remain, among them the helm spacing hint-triggered host refreshes by the supervisor's minimum

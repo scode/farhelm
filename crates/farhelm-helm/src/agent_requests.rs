@@ -6116,6 +6116,7 @@ mod tests {
             incarnation: 1,
             trash_epoch: 0,
             wake_outcome: None,
+            removal_outcome: None,
             credentials: None,
             outbound_tunnels: None,
             tunnels: None,
@@ -22991,6 +22992,9 @@ mod tests {
             uri: String,
         ) -> tokio::task::JoinHandle<TimedReply> {
             use tower::ServiceExt as _;
+            // For tagged SSH requests only the marker lets the GUI close
+            // its question. A transport timeout can have the same status.
+            let tagged = uri.starts_with("/api/hosts/") && uri.contains("?request=");
             let request = axum::http::Request::builder()
                 .method(method)
                 .uri(uri)
@@ -23002,6 +23006,11 @@ mod tests {
                 let started = tokio::time::Instant::now();
                 let response = router.oneshot(request).await.unwrap();
                 let waited = started.elapsed();
+                if tagged && response.status() == axum::http::StatusCode::GATEWAY_TIMEOUT {
+                    let (name, value) =
+                        farhelm_proto::ui_channel::HelmMarker::RemovalContinues.header();
+                    assert_eq!(response.headers().get(name).unwrap(), value);
+                }
                 let status = response.status();
                 // Environment and host Deletes have their own follow-through.
                 // The app would wait for a session action on this marker (R-JEEEJ).
@@ -23638,7 +23647,9 @@ mod tests {
 
         /// Force a late SSH refusal by keeping the registry write behind
         /// another writer. A container on that host prevents removal, but
-        /// the SSH host itself owns no machine Delete to report.
+        /// the SSH host itself owns no machine Delete to report. Its row
+        /// must give the actual reason and point to another Remove, since
+        /// the deadline reply cannot trigger the separate offer check.
         #[farhelm_testtrace::test]
         async fn a_late_ssh_removal_failure_skips_the_bell() {
             let (h, _, remote, _) = container_fleet().await;
@@ -23657,14 +23668,22 @@ mod tests {
             assert!(registered(&h, child).await);
             let gate = h.manager.host_write_lock(remote).await.unwrap();
             tokio::time::pause();
-            let call = spawn_timed(&h, "DELETE", format!("/api/hosts/{remote}"));
-            carries_on_at_the_bound(
-                call,
-                "Removing this host didn't finish within 20 seconds. It's still in progress, and \
-                 Hosts will show the result.",
-            )
-            .await;
+            let call = spawn_timed(&h, "DELETE", format!("/api/hosts/{remote}?request=first"));
+            carries_on_at_the_bound(call, "Removing this host is still in progress.").await;
             assert!(h.manager.try_host_provision_lock(remote).is_none());
+            let outcome = || async {
+                crate::hosts::host_views(&h.state)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.id == remote)
+                    .unwrap()
+                    .removal_outcome
+                    .unwrap()
+            };
+            let progress = outcome().await;
+            assert_eq!(progress.request, "first");
+            assert_eq!(progress.reason, None);
             drop(gate);
             tokio::time::resume();
             poll_until(
@@ -23673,9 +23692,70 @@ mod tests {
             )
             .await;
             let reply = crate::test_capture::late_failure_reply().await.unwrap();
-            assert!(reply.contains("forget this host"), "{reply}");
+            assert!(reply.contains("farhelm-sess-kept"), "{reply}");
+            assert!(!reply.contains("checking now"), "{reply}");
+            let reason = poll_until(
+                || async {
+                    let failure = outcome().await;
+                    assert_eq!(failure.request, "first");
+                    failure.reason
+                },
+                || format!("no refusal on SSH host {remote} after {reply}"),
+            )
+            .await;
+            assert!(reason.contains("farhelm-sess-kept"), "{reason}");
+            assert!(
+                reason.contains("If the machine is gone, choose Remove again"),
+                "{reason}"
+            );
+            assert!(!reason.contains("checking now"), "{reason}");
             assert!(registered(&h, remote).await);
             assert!(h.store.notices().await.unwrap().notices.is_empty());
+        }
+
+        /// A successful late Remove takes progress away with its host.
+        /// Re-adding the same destination must not give it the old message.
+        #[farhelm_testtrace::test]
+        async fn a_late_ssh_removal_success_retires_its_attempt() {
+            let (h, _, remote, _) = container_fleet().await;
+            let entry = h.manager.status(remote).unwrap().entry_uuid;
+            let gate = h.manager.host_write_lock(remote).await.unwrap();
+            tokio::time::pause();
+            let call = spawn_timed(&h, "DELETE", format!("/api/hosts/{remote}?request=remove"));
+            carries_on_at_the_bound(call, "Removing this host is still in progress.").await;
+            assert!(h.manager.host_provision_lock_in_use(remote));
+            let progress = h
+                .manager
+                .snapshots()
+                .into_iter()
+                .find(|row| row.id == remote)
+                .unwrap()
+                .removal_outcome
+                .unwrap();
+            assert_eq!(progress.request, "remove");
+            assert_eq!(progress.reason, None);
+            drop(gate);
+            tokio::time::resume();
+            await_unregistered(&h, remote).await;
+            poll_until(
+                || async { h.manager.state(remote).is_none().then_some(()) },
+                || format!("actor for removed host {remote} still present"),
+            )
+            .await;
+            let added = h
+                .store
+                .add_ssh_host("user@builder", None, None)
+                .await
+                .unwrap();
+            h.manager.sync_registry().await.unwrap();
+            let row = crate::hosts::host_views(&h.state)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == added)
+                .unwrap();
+            assert_ne!(row.entry_uuid, entry);
+            assert_eq!(row.removal_outcome, None);
         }
 
         /// Why: Retry runs the same destruction again and can outlast the
