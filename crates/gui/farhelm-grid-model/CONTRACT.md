@@ -2,6 +2,11 @@
 summary = "One terminal attachment's grid screen, history, selection and links from the supervisor's grid stream, without gpui: decode and order checks, link and file-path recognition, link-label disclosure verdicts, unseen-ink contrast."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid"]
 implements = ["terminal-core","terminal-links","file-links","direct-agents","open-url-and-tunnels"]
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) takes the summary to 2.55 KB, over the 2.5 KB cap; left for summary maintenance"
 +++
 
 # Grid model: contract
@@ -18,8 +23,8 @@ in the crate's `README.md` and has no rules here yet.
   link order; `text_links` applies the same rules to one plain-text line, offering no links past the length limit
   (R-1A6GH).
 - R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
-- R-E1B0S: Accepted gap: whitespace, quotes and brackets delimit printed paths, so a file name with spaces is never
-  offered.
+- R-E1B0S: Accepted gap: whitespace, quotes, brackets and the marks R-N67K8 lists delimit printed paths, so a file name
+  containing one is never offered whole.
 - R-H06PD: A cell a program's hyperlink owns never becomes part of a printed path, a path cut, or a cut's padding
   (details in detail).
 - R-1A6GH: A logical line over 8192 UTF-16 units, or reaching more than 128 rows past its first, is not linkified.
@@ -34,7 +39,7 @@ in the crate's `README.md` and has no rules here yet.
 - R-V6974: A run is unseen when it has something to draw and its WCAG contrast against its background is below 1.35:1
   (dim text modeled as a half-alpha blend of encoded sRGB): printed URL detection blanks it and hyperlink identity
   leaves it out.
-- R-D3RVW: U+2500–U+259F delimit printed URLs on the grid and in `text_links`.
+- R-D3RVW: U+2500–U+259F and the marks R-N67K8 lists delimit printed URLs on the grid and in `text_links`.
 - R-53NPC: One OSC 8 resolver gives all visible ranges and one disclosure per link (R-CS2FZ). Over budget (R-6JPXJ),
   return only the hovered range and warn incomplete with no label on every row.
 - R-WESKB: Within budget, changes to visible text or unseen target ink on any row change the link, prompting a fresh
@@ -67,11 +72,12 @@ test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_address
 
 enforced_by: test:tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions
 
-### R-E1B0S: Paths with spaces cannot be offered
+### R-E1B0S: Paths containing a delimiter cannot be offered whole
 
 Refines R-0XTTT.
 
-enforced_by: test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary, review
+enforced_by: test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
+test:tests/paths.rs::cjk_marks_end_printed_paths_and_separate_what_follows, review
 
 ### R-H06PD: A printed path never takes a hyperlink's cells
 
@@ -131,12 +137,13 @@ enforced_by: test:src/colors.rs::unseen_is_concealed_or_low_contrast_with_someth
 test:src/colors.rs::a_dim_glyph_is_the_srgb_midpoint_of_its_colors,
 test:tests/links.rs::a_printed_link_ends_before_hidden_text
 
-### R-D3RVW: Table borders end printed URLs
+### R-D3RVW: What ends a printed URL
 
 Box Drawing and Block Elements often frame table cells. A border against a host name can make the URL unparseable.
 Against a path it can silently include the next column.
 
-enforced_by: test:tests/links.rs::table_borders_end_printed_urls_on_and_off_the_grid
+enforced_by: test:tests/links.rs::table_borders_end_printed_urls_on_and_off_the_grid,
+test:tests/links.rs::cjk_marks_end_printed_urls_on_and_off_the_grid
 
 ### R-53NPC: One extent for the link and its warning
 

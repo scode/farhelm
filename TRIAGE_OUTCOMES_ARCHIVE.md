@@ -78754,3 +78754,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `plan/host-setup-questions-hold/07-host-command-notice`,
   [#6571](https://github.com/scode/farhelm/pull/6571/changes). The
   part of the finding added after this outcome is queued as `launch-refusal-line-outlives-launch.md`.
+
+## cjk-punctuation-joins-printed-links.md
+
+- Outcome: `fix spec+code`
+- Assessment: When an agent writes in Chinese or Japanese and puts a web address or file path right before a full stop,
+  comma or closing bracket of that language, the mark and the text after it can become part of the link. Clicking it
+  opens a wrong address or finds no file. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  The web address pattern in crates/gui/farhelm-grid-model/src/links.rs stops only at ASCII punctuation, whitespace and
+  box-drawing characters. The path scanner's sentence-end, delimiter and chunk-end sets in paths.rs are ASCII only.
+  R-N67K8 says "Diagnostic line/column suffixes and trailing punctuation are excluded from paths"; no rule names these
+  marks for web addresses. Bucket: `high`. high fits those users; other if they are thought few. The address can still
+  be copied by hand.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix spec+code`. Rules to change: R-N67K8.
+- Completion criteria: End links at the ideographic and full-width stops, commas and closing brackets, for both web
+  addresses and paths. About 50 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `nomxlznxzoym`, bookmark
+  `plan/terminal-links-open-whole/01-cjk-marks`,
+  [#6573](https://github.com/scode/farhelm/pull/6573/changes).

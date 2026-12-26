@@ -9,8 +9,9 @@
 //!
 //! The rules, from CONTRACT/file-links.md: absolute and `~/` paths, and relative paths containing a slash or a file
 //! extension, count; plain words, version numbers and scheme-bearing text do not, and file names with whitespace are
-//! not supported. Diagnostic `:line:column` suffixes and trailing sentence punctuation stay outside the link. A path
-//! that a soft wrap splits joins as one logical line. As a deliberate exception, a path a program cut with its own line
+//! not supported. Diagnostic `:line:column` suffixes and trailing sentence punctuation stay outside the link, and an
+//! ideographic or full-width stop, comma or closing bracket ends it wherever it stands ([`CJK_MARKS`]). A path that a
+//! soft wrap splits joins as one logical line. As a deliberate exception, a path a program cut with its own line
 //! break joins across one isolated pair of rows when the continuation could not have fit on the head row (see
 //! [`GridModel::cut_path_link`]).
 //!
@@ -29,7 +30,7 @@
 
 use crate::{
     GridModel, LinkKind, Position, Selection, SelectionMode, TerminalLink, constant_regex,
-    links::is_js_space,
+    links::{CJK_MARKS, is_js_space},
 };
 use regex::Regex;
 use std::sync::LazyLock;
@@ -66,7 +67,8 @@ static LOCATION: LazyLock<Regex> = LazyLock::new(|| constant_regex(r":[0-9]+(?::
 const DELIMITERS: &[char] = &['"', '\'', '`', '<', '>', '(', ')', '{', '}', '[', ']'];
 /// Sentence punctuation dropped from a path's end.
 const SENTENCE_END: &[char] = &['.', ',', ';', '!', '?'];
-/// What the old client stripped from a whole whitespace-delimited chunk's end before judging its scheme.
+/// What the old client stripped from a whole chunk's end before judging its scheme ([`path_tokens`] says what a chunk
+/// is).
 const CHUNK_END: &[char] = &[
     '.', ',', ';', '!', '?', '"', '\'', '`', '<', '>', '(', ')', '{', '}', '[', ']',
 ];
@@ -132,17 +134,27 @@ fn runs(text: &str, separator: impl Fn(char) -> bool) -> Vec<(usize, &str)> {
     found
 }
 
-/// What ends a path token: whitespace (JavaScript's, which the old pattern's `\s` was), quotes and brackets.
-fn separates(ch: char) -> bool {
-    is_js_space(ch) || DELIMITERS.contains(&ch)
+/// What ends a chunk of text: whitespace (JavaScript's, which the old pattern's `\s` was) and the CJK marks, which do
+/// the work of a space in text that has none (R-N67K8).
+fn ends_chunk(ch: char) -> bool {
+    is_js_space(ch) || CJK_MARKS.contains(ch)
 }
 
-/// The byte ranges of `text` that are paths, in order. A whole whitespace-delimited chunk that is scheme-bearing gives
+/// What ends a path token: the end of its chunk, quotes and brackets.
+fn separates(ch: char) -> bool {
+    ends_chunk(ch) || DELIMITERS.contains(&ch)
+}
+
+/// The byte ranges of `text` that are paths, in order. A whole chunk ([`ends_chunk`]) that is scheme-bearing gives
 /// nothing, before it is split at quotes and brackets: otherwise `javascript:alert(document.domain)` would donate
 /// `document.domain` once its scheme-bearing prefix was split off.
+///
+/// A CJK mark starts a new chunk, so a path after `https://a.test/x，` is found. The refusal therefore ends there too:
+/// `javascript:alert。document.domain` offers `document.domain`, as it would after a space, and the host's answer
+/// decides what that is.
 fn path_tokens(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    for (chunk_at, chunk) in runs(text, is_js_space) {
+    for (chunk_at, chunk) in runs(text, ends_chunk) {
         let unwrapped = without_location(
             chunk
                 .trim_start_matches(DELIMITERS)
@@ -490,8 +502,8 @@ impl GridModel {
         let end = a.padded_end();
         // The head row's last path must end exactly at the padding. A path token starts where a run between
         // separators does and loses only what it strips from its end, so a token ending at the padding is the row's
-        // whole last run: no quote or bracket, sentence end or `:line` suffix follows it. A plain word or a URI there
-        // gives no token, and an earlier path then ends short of the padding.
+        // whole last run: no quote, bracket or CJK mark, sentence end or `:line` suffix follows it. A plain word or a
+        // URI there gives no token, and an earlier path then ends short of the padding.
         let (last_at, last_end) = path_tokens(&a.text[..end]).pop()?;
         let indent = b.indentation();
         let rest = &b.text[indent..];

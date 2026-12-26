@@ -17,11 +17,19 @@ use url::Url;
 // the detector's boundaries tied to its actual ECMAScript source.
 pub(super) const JS_SPACE: &str =
     r"\x09-\x0D\x20\u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
-// A table border can sit flush against a URL, including its last character (R-D3RVW).
+/// The ideographic and full-width stops, commas and closing brackets that end a printed web address or path (R-N67K8).
+///
+/// Chinese and Japanese text puts no space after them, so without this the mark and the text after it become part of
+/// the link. The address pattern and the path splitter both read this one list. It names only marks that close or
+/// separate: opening brackets and the full-width `！`, `？`, `：` and `；` are not in it.
+pub(super) const CJK_MARKS: &str = "。．｡、，､〉》」』】〕〗〙〛）］｝｠｣";
+// A table border can sit flush against a URL, including its last character (R-D3RVW), and so can a CJK mark.
 static URLS: LazyLock<Regex> = LazyLock::new(|| {
     constant_regex(
-        &r#"(?:https?|HTTPS?):[/]{2}[^%s\u{2500}-\u{259F}"'!*(){}|\\^<>`]*[^%s\u{2500}-\u{259F}"':,.!?{}|\\^~\[\]`()<>]"#
-            .replace("%s", JS_SPACE),
+        &r#"(?:https?|HTTPS?):[/]{2}[^%s"'!*(){}|\\^<>`]*[^%s"':,.!?{}|\\^~\[\]`()<>]"#.replace(
+            "%s",
+            &format!(r"{JS_SPACE}\u{{2500}}-\u{{259F}}{CJK_MARKS}"),
+        ),
     )
 });
 

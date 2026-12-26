@@ -42,9 +42,9 @@ must hold:
 
 - neither row is part of a soft wrap: the head neither continues the row above nor wraps, the tail does not wrap onto a
   row that exists, and the head is not the last row above an alternate screen;
-- the head's last token has no whitespace, quote or bracket after it apart from space padding, and the existing
-  tokenizer recognizes it as a path (a plain word before an absolute path is not a cut) that ends exactly there, with
-  nothing stripped from its end (sentence punctuation, a `:line:column` suffix) and no trailing colon;
+- the head's last token has no whitespace, quote, bracket or mark R-N67K8 lists after it apart from space padding, and
+  the existing tokenizer recognizes it as a path (a plain word before an absolute path is not a cut) that ends exactly
+  there, with nothing stripped from its end (sentence punctuation, a `:line:column` suffix) and no trailing colon;
 - the tail's first token has only space indentation before it and does not begin with `,`, `;`, `!`, `?` or `:`, with
   `~/`, or with a divider: three or more glyphs in a row, in any mix, from Unicode's Box Drawing and Block Elements
   blocks and the ASCII `-`, `=`, `_`, `*` and `~`;
@@ -64,6 +64,7 @@ there. Fewer than three divider glyphs never count, since a file name may start 
 
 enforced_by: test:tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
+test:tests/paths.rs::a_cut_paths_continuation_ends_at_a_cjk_mark,
 test:tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path,
 test:tests/paths.rs::a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below,
 test:tests/paths.rs::a_tail_that_opens_a_new_home_path_is_never_a_continuation,
