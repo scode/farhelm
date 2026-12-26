@@ -110,20 +110,36 @@ fn pressed_by(
     replace.clone()
 }
 
-/// Make the helm list `a` exited with no terminal tab (nothing alive), as a push while the launcher stays open. The
-/// fixture's row lists one tab, so the push clears them.
+/// Distinguish a warning about stopping a live agent from the one that survives its exit.
+fn assert_running_warning(cx: &mut VisualTestContext) {
+    let warning = name_of(cx, "launcher-source-warning").expect("the source is running");
+    assert!(warning.contains("replacing kills the agent"), "{warning}");
+}
+
+/// Check the whole accessible warning so a stale claim about a running agent or tab cannot pass.
+fn assert_conversation_warning(cx: &mut VisualTestContext) {
+    assert_eq!(
+        name_of(cx, "launcher-source-warning").as_deref(),
+        Some(
+            "If you replace this session, you can't use Restart to resume this conversation in Farhelm."
+        )
+    );
+}
+
+/// The launcher must drop the live warning when the agent exits and its last tab closes, even beside an inline
+/// question. Keep the fixture's Resume offer so the conversation is still at risk.
 fn a_exits(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let exited = session("a")
         .host(9)
+        .restart_offer("resume")
         .status(json!({"state": "exited", "exit_code": 0}));
-    let mut pushed = change(
+    helm.push(change(
         listing_meta(&["a", "b", "c", "d"], 5, false),
         &[exited],
         &[],
-    );
-    pushed.upsert[0].value["tabs"] = json!([]);
-    helm.push(pushed);
+    ));
     settle(cx);
+    assert_conversation_warning(cx);
 }
 
 /// R-VXX1F: the launcher "pre-filled with the source's host, existing directory, title and launch", and R-8885F:
@@ -358,7 +374,6 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
     );
     settle(cx);
     a_exits(&mut helm, cx);
-    assert_eq!(name_of(cx, "launcher-source-warning"), None);
     assert!(replaces(&mut helm, cx).is_empty());
     test_support::click(cx, "prompt-alternative-1");
     cx.run_until_parked();
@@ -373,7 +388,7 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
         &[],
     ));
     settle(cx);
-    assert!(name_of(cx, "launcher-source-warning").is_some());
+    assert_running_warning(cx);
     helm.reply(write.id, 200, Some(json!({})));
     let [retry] = &replaces(&mut helm, cx)[..] else {
         panic!("one retry")
@@ -443,22 +458,55 @@ fn replace_with_keeps_the_failed_run_and_no_tabs_from_its_warning(cx: &mut TestA
     assert_eq!(body["only_if_nothing_alive"], json!(false));
 }
 
-/// The warning follows the source while the launcher stays open, and the guard matches what is drawn at the press, so a
-/// source that ended meanwhile is replaced only if it is still ended (R-2PHC8: "Launching carries the precondition
-/// matching what the launcher showed at the click"). Specified: once a is listed exited with no tabs, the warning is
-/// gone and a press sends `only_if_nothing_alive`.
+/// An exit with no tabs leaves just the conversation warning. One press still sends `only_if_nothing_alive`,
+/// since agreeing to lose that link cannot authorize stopping a restarted agent or closing a new tab.
 #[gpui::test]
 fn replace_with_follows_the_source_and_sends_the_guard_it_shows(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(replace_with(cx, "a"));
-    assert!(
-        name_of(cx, "launcher-source-warning").is_some(),
-        "the premise: a runs"
-    );
+    assert_running_warning(cx);
     a_exits(&mut helm, cx);
-    assert_eq!(name_of(cx, "launcher-source-warning"), None);
     let body = pressed(&mut helm, cx).body.expect("a body");
     assert_eq!(body["only_if_nothing_alive"], json!(true));
+}
+
+/// A late Resume offer can make an interrupted session's conversation the only thing left to lose. Both listings
+/// require the same Delete guard, so that guard alone cannot establish that the warning was on screen for Enter.
+#[gpui::test]
+fn replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let interrupted = |offer| {
+        change(
+            listing_meta(&["a", "b", "c", "d"], 5, false),
+            &[session("a")
+                .host(9)
+                .status(json!({"state": "interrupted"}))
+                .restart_offer(offer)],
+            &[],
+        )
+    };
+    assert!(replace_with(cx, "a"));
+    helm.push(interrupted("not_captured"));
+    settle(cx);
+    assert!(replaces(&mut helm, cx).is_empty());
+    const CHIP: &str = "launcher-harness-Codex";
+    tab_to_chip(cx, CHIP);
+    test_support::show_next_frame(cx);
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    assert!(shown_refusal(cx).is_none());
+
+    // Draw the updated form without presenting it. The first Enter must not carry over to the new warning.
+    helm.push(interrupted("resume"));
+    settle(cx);
+    assert_conversation_warning(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(CHIP));
+    cx.simulate_keystrokes("enter");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some(CHIP));
+    keys(cx, "enter");
+    assert_eq!(only_replace(&mut helm, cx)["only_if_nothing_alive"], true);
 }
 
 /// Open Replace with for running session `a` on host9. The quick-launch shortcut applies these fields
@@ -756,7 +804,6 @@ fn a_replace_that_waited_for_the_setup_setting_keeps_the_warning_it_showed(
         let (mut helm, cx) = window_with(&mut app, Some("a"));
         assert!(replace_with(cx, "a"));
         a_exits(&mut helm, cx);
-        assert_eq!(name_of(cx, "launcher-source-warning"), None);
         assert!(replaces(&mut helm, cx).is_empty());
         tab_to_chip(cx, GROK);
         test_support::show_next_frame(cx);
@@ -774,7 +821,7 @@ fn a_replace_that_waited_for_the_setup_setting_keeps_the_warning_it_showed(
             helm.push(running);
         }
         test_support::show_next_frame(cx);
-        assert!(name_of(cx, "launcher-source-warning").is_some());
+        assert_running_warning(cx);
         let read = grok_read(&mut helm, cx);
         answer_setting(&mut helm, cx, read, Some(true));
         let sent = replaces(&mut helm, cx);
@@ -845,7 +892,6 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(replace_with(cx, "a"));
     a_exits(&mut helm, cx);
-    assert_eq!(name_of(cx, "launcher-source-warning"), None);
     assert!(replaces(&mut helm, cx).is_empty());
 
     offer_grok_setup(&mut helm, cx);
@@ -863,7 +909,7 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
         &[],
     ));
     test_support::show_next_frame(cx);
-    assert!(name_of(cx, "launcher-source-warning").is_some());
+    assert_running_warning(cx);
     helm.reply(write.id, 204, None);
     let [replace] = &replaces(&mut helm, cx)[..] else {
         panic!("successful setup sends one replacement");
@@ -1109,7 +1155,6 @@ fn the_yolo_question_of_a_replace_with_leaves_no_failure_on_the_source(cx: &mut 
     };
     assert_eq!(line(cx), None, "no failure on the source while asked");
     a_exits(&mut helm, cx);
-    assert_eq!(name_of(cx, "launcher-source-warning"), None);
     test_support::click(cx, "prompt-cancel");
     assert!(replaces(&mut helm, cx).is_empty(), "Cancel sends nothing");
     assert!(name_of(cx, "prompt-cancel").is_none());

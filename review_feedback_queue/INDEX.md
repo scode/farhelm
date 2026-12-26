@@ -109,10 +109,6 @@ consequences.
   killed for lack of memory, the agent and everything else in that session or shell tab is ended too, unlike in an SSH
   login, and nothing says that memory was the cause.
 
-- [`replace-with-omits-conversation-loss.md`](replace-with-omits-conversation-loss.md) — Replace with on an ended or
-  interrupted session does not say that the conversation, which Restart could still resume, goes too, although plain
-  Replace on the same session asks and says so.
-
 - [`delete-question-hides-other-computers-sandbox.md`](delete-question-hides-other-computers-sandbox.md) — With one
   Tensorlake project used from two computers, Settings lists the other computer's working sandboxes among leftovers, and
   the Delete question does not say that another Farhelm may be using them (`settings/tensorlake_sandboxes.rs:324`).

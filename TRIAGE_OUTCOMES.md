@@ -465,20 +465,6 @@
   keys to the previous session, retain a draft or replay them later.
 - Execution: planned in `plans/queue/new-tab-focus.md`
 
-## replace-with-omits-conversation-loss.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. Replace with says it deletes the session but omits the
-  lost conversation link for ended sources without tabs. Recovery outside Farhelm was not verified. No live reproduction
-  during triage.
-- Decision: On 2026-12-26, “When should Farhelm ask before stopping, deleting or starting over?” settled 5 items. The
-  maintainer chose “Ask about work at risk — Explain conversation loss in Replace with. Ask once for any batch
-  replacements, interrupted deletions, or stopping busy agents and live shells, including Stop and suspend. Medium
-  change.” Explain conversation loss in Replace with. Update R-2PHC8.
-- Completion criteria: State that replacing removes the link to the old conversation in Farhelm even for ended sessions
-  with no extra tabs. Avoid claims about recovery outside Farhelm.
-- Execution: planned in `plans/queue/replace-history.md`
-
 ## restart-replace-discards-sessions-unasked.md
 
 - Outcome: `fix spec+code`

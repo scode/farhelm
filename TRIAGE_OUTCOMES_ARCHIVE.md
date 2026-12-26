@@ -84065,3 +84065,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   even detached jobs. Change wording only. No additional dialog, job tracking or change to cleanup.
 - Execution: change `ttxtpssnkmqpoqnoyzqqvxmzroosrzql`, bookmark `plan/tab-job-lifetime/01-outcome`,
   https://github.com/scode/farhelm/pull/6891/changes
+
+## replace-with-omits-conversation-loss.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. Replace with says it deletes the session but omits the
+  lost conversation link for ended sources without tabs. Recovery outside Farhelm was not verified. No live reproduction
+  during triage.
+- Decision: On 2026-12-26, “When should Farhelm ask before stopping, deleting or starting over?” settled 5 items. The
+  maintainer chose “Ask about work at risk — Explain conversation loss in Replace with. Ask once for any batch
+  replacements, interrupted deletions, or stopping busy agents and live shells, including Stop and suspend. Medium
+  change.” Explain conversation loss in Replace with. Update R-2PHC8.
+- Completion criteria: State that replacing removes the link to the old conversation in Farhelm even for ended sessions
+  with no extra tabs. Avoid claims about recovery outside Farhelm.
+- Execution: change `znvlqmwvtztxkztkxsltpysossqswvsv`, bookmark `plan/replace-history/01-outcome`
+  [#6894](https://github.com/scode/farhelm/pull/6894/changes)
