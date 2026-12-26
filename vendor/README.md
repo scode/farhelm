@@ -1478,8 +1478,16 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
 - **macos-ax-focus.** AppKit asks the first responder which control has focus. GPUI makes its drawing view first
   responder but installs AccessKit on that view's parent. In a GPUI window on a Mac the parent reported a text field
   while the app reported only the window. Speechify stops there without trying to paste. The layer installs AccessKit on
-  the drawing view and gives it the current focus state in case the window is already key. Drop it when upstream reports
-  the focused control through the application.
+  the drawing view and gives it the current focus state in case the window is already key.
+
+  On upgrade, start with [GPUI #201](https://github.com/zed-industries/gpui/issues/201) (reproducer and proposed fix).
+  [Zed PR #65186](https://github.com/zed-industries/zed/pull/65186/changes) also addresses focus as part of fixing a
+  [window teardown crash](https://github.com/zed-industries/gpui/issues/163). Test the new crate without this layer. Run
+  the reproducer with `--uncached` to isolate it from [GPUI #200](https://github.com/zed-industries/gpui/issues/200),
+  where a redraw can drop the focused field from the accessibility tree. Drop the layer when the application's
+  `AXFocusedUIElement` reports the focused field on first activation, without switching away and back, and follows
+  subsequent focus changes. [GPUI #274](https://github.com/zed-industries/gpui/issues/274) separately tracks exposing
+  the field's text and selection to dictation tools.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
