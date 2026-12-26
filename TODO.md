@@ -259,7 +259,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     have started. Say what cleanup failed and direct the user to check Hosts before deleting or launching again. Don't
     assume the environment is still running (R-S8H3A, R-JT4JY).
 
-  From plan `launch-answers-tell-the-truth`.
+  From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
 
 - **Keep edits and Undo intact when showing invisible characters in the launcher and template editor.** Distinguish text
   the user edited from a loaded value even when the two spellings happen to match (R-YQCPT, R-C4JRZ).
@@ -371,6 +371,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   macOS modifiers on activation. Require release and a new press for any already held, and accept the first deliberate
   press when none were held. Cover both returns with and without hands-free recording in automated tests. From plan
   `keyboards-type-their-letters`. Plan: `plans/queue/mac-dictation-activation-modifiers.md`.
+
+- **Allow Delete on a failed Tensorlake entry without a saved API key when nothing is recorded at Tensorlake.** When a
+  failed Tensorlake row has neither a saved sandbox ID nor an outstanding creation request, Delete makes no Tensorlake
+  request when a key is saved, yet currently refuses without a saved key and can block recipe deletion. Relax `R-SQ526`
+  (and `crates/farhelm-helm/src/tensorlake/INTERNALS.md` `R-7X291`) so Delete removes such a row locally even without a
+  saved API key, without touching any same-name sandbox, and warns the user to check Tensorlake for leftovers in case a
+  crash or an older version lost the tracking record. Keep the saved-key requirement for any entry that has a sandbox ID
+  or an outstanding creation request. From plan `replaced-key-keeps-sandboxes`. Plan:
+  `plans/queue/delete-empty-tensorlake-without-key.md`.
 
 ## Near term
 
