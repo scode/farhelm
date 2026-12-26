@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (20)
 - [Agent setup and restart](#agent-setup-and-restart) (16)
 - [Checkouts and trash](#checkouts-and-trash) (14)
-- [Containers and sandboxes](#containers-and-sandboxes) (36)
+- [Containers and sandboxes](#containers-and-sandboxes) (35)
 - [Conversations and agent activity](#conversations-and-agent-activity) (43)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
@@ -240,10 +240,6 @@
 - [`leftover-container-delete-names-no-host.md`](leftover-container-delete-names-no-host.md) — Settings, Containers
   lists leftover containers by generated name only, so the user confirms a permanent Delete without knowing which host
   the container is on, what it was for, its age or its state.
-
-- [`podman-warning-ids-cannot-be-copied.md`](podman-warning-ids-cannot-be-copied.md) — The warning that Podman may have
-  left containers running tells the user to remove them by ID, but its 64-character IDs cannot be selected or copied
-  from the notification list.
 
 - [`recipe-delete-names-host-by-number.md`](recipe-delete-names-host-by-number.md) — When a recipe cannot be deleted,
   the error names a container host by an internal number and says to delete 'their containers' without saying which

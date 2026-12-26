@@ -236,7 +236,8 @@ async fn podman_notices(h: &Harness, session_id: &str) -> Vec<farhelm_proto::Ses
 /// A failed engine command leaves the process sweep in charge. Stop and
 /// tab close must surface that advisory separately from action success.
 /// A second tab's failure refreshes the notice in the same launch so a
-/// mark on the earlier report cannot hide the next container.
+/// mark on the earlier report cannot hide the next container. The ID
+/// available to Copy must follow the warning through that refresh.
 #[farhelm_testtrace::test]
 async fn failed_podman_stop_warns_without_failing_stop_or_tab_close() {
     let fixture = PodmanFixture::new(true);
@@ -261,6 +262,7 @@ async fn failed_podman_stop_warns_without_failing_stop_or_tab_close() {
     let notices = podman_notices(&h, &session.id).await;
     assert_eq!(notices.len(), 1);
     assert!(notices[0].text.contains(&id) && notices[0].text.contains("podman rm -f"));
+    assert_eq!(notices[0].podman_container_ids, [id]);
 
     let (session, _work) = basic_session(&h).await;
     let mut previous_seq = 0;
@@ -281,6 +283,7 @@ async fn failed_podman_stop_warns_without_failing_stop_or_tab_close() {
         let notices = podman_notices(&h, &session.id).await;
         assert_eq!(notices.len(), 1, "both closes belong to the same launch");
         assert!(notices[0].text.contains(&id));
+        assert_eq!(notices[0].podman_container_ids, [id]);
         assert!(notices[0].seq > previous_seq);
         previous_seq = notices[0].seq;
     }

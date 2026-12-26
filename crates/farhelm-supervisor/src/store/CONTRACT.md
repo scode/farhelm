@@ -63,6 +63,9 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   seal refuses a sealed database.
 - R-BP4V9: `SessionInfo`'s `invocation` (the launch's display command) and `agent_kind` (its integration kind) are
   derived from the stored launch; no column of their own stores them.
+- R-1WTF6: Schema 46 stores the dropped Claude conversation ID or unconfirmed Podman container IDs in the same statement
+  as the session notification's text, so they always match it. Existing rows get SQL `NULL`, without backfill from their
+  text.
 
 **Session launches**
 
@@ -255,6 +258,14 @@ The `invocation`, `agent_kind`, `resume_template` and `launch` columns are gone;
 `agent_kind` as derived conveniences for its readers.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::reload_reports_the_stored_agent_kind, review
+
+### R-1WTF6: Schema 46: copyable notification IDs
+
+Schema 46 adds the nullable TEXT columns `dropped_conversation_id` and `podman_container_ids` (a JSON list) to
+`session_notifications`. A warning updated for different containers (R-XWYAY) replaces text and IDs together.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_46_keeps_older_notifications_text_only,
+test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning_across_refresh_and_reopen
 
 ### R-HSF8C: An empty address means not confirmed
 
