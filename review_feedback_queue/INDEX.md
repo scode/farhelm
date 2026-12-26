@@ -1582,10 +1582,6 @@ consequences.
   (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
   name written with one of them names no address and gets no warning (`R-S42ZX`).
 
-- [`long-wrapped-address-opens-cut-short.md`](long-wrapped-address-opens-cut-short.md) — `url_window`
-  (`farhelm-grid-model/src/links.rs:525`) reads about 2,048 characters either way, so a longer wrapped address opens as
-  a prefix, or as a nested `https://` address, depending on the row clicked.
-
 - [`trailing-colon-blocks-file-link.md`](trailing-colon-blocks-file-link.md) — `path_tokens`
   (`farhelm-grid-model/src/paths.rs:155`) keeps the location in the path when a colon follows it, so files in gcc, clang
   and grep style output (`src/a.c:12:5: error`) never become links (`R-N67K8`).
