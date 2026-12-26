@@ -1071,7 +1071,7 @@ impl SessionPane {
 
     /// New terminal tab's shortcut: open a shell tab in the open session as its New terminal button would
     /// ([`TerminalSet::open_from_shortcut`]). Nothing with no session open or no terminal mounted.
-    pub(crate) fn new_terminal_tab(pane: &Entity<SessionPane>, window: &Window, cx: &mut App) {
+    pub(crate) fn new_terminal_tab(pane: &Entity<SessionPane>, window: &mut Window, cx: &mut App) {
         if let Some(set) = pane.read(cx).mounted_set(cx) {
             TerminalSet::open_from_shortcut(&set, window, cx);
         }

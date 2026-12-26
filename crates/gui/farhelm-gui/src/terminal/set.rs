@@ -47,9 +47,9 @@
 //!   It is refused with the session's other lifecycle commands (`session_list::menu::refused`, which covers the
 //!   questions drawn in place), beside the recovery card, and while a question, dialog or menu holds the keyboard
 //!   (R-DEXZZ, R-M0DN7, R-S4T8H); the helm's refusal shows on the session's row and header as "Open tab: " and the
-//!   helm's words. If the user waited, the tab it opened is chosen and focused once the helm has answered and listed
-//!   it, in either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings
-//!   close side by side and a close holds none of the session's lifecycle actions; it asks first, hung under the ×,
+//!   helm's words. An admitted open takes the keyboard at once. Its local tab gives way to the shell once the helm
+//!   has answered and listed it, in either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that
+//!   tab's own key, so siblings close side by side. A close holds no lifecycle actions. It asks first under the ×,
 //!   naming the tab and that its shell and everything it started die, unless **Skip session confirmations** is on
 //!   (R-CR7XB: the switch skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's
 //!   own ("Close tab: " and the helm's words), until its next close. The line goes with its tab, and the usual refusal
@@ -57,7 +57,8 @@
 //!   it left running. So a refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes
 //!   a window notice that stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
 //!   At the helm's deadline both operations instead leave a neutral line until the pushed result. A late open
-//!   has no reply naming the new tab, so it never selects or focuses it (R-Z6GFB).
+//!   has no reply naming the new tab, so it never selects or focuses it (R-Z6GFB). The opening tab stays selected and
+//!   inert until the user leaves it, so what they type while waiting can't land in the agent.
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -84,8 +85,8 @@
 //!   pane beside a tunnel pill, where the top row's fit leaves the strip less than the main tab's own width) puts
 //!   everything back in the scrolling part instead, so every control stays reachable ([`StripLayout`]).
 //!
-//! - **The chosen tab is scrolled into view, once per choice.** Any way the choice changes (a press, a shortcut, a New
-//!   terminal the user waited for, a close's fallback, a restore) arms one request, which the strip's next draw spends
+//! - **The chosen tab is scrolled into view, once per choice.** A press, a shortcut, an opening tab, the shell that
+//!   replaces it, a close's fallback or a restore arms one request, which the strip's next draw spends
 //!   ([`TerminalSet::reveal_chosen`]); the wheel then moves the strip freely, since nothing is left to pull it back.
 //!   A draw that moves the strip's visible part as it spends the request (its first, a change of layout or width, the
 //!   overflow controls appearing or going) asks once more in the next, since GPUI places a reveal where the frame
@@ -859,8 +860,51 @@ fn agent_tab_face(label: String, ink: Hsla) -> impl IntoElement {
         )
 }
 
-/// Show the new shell and focus it only if the user waited for the reply and row update. Choosing it hides the
-/// current terminal, so even a switch without an explicit focus move could redirect the user's next key.
+/// A local selection layered over the last real choice. It has no host identity, stream or input
+/// buffer. The same focus handle survives a refusal so Enter can't fall through to the agent.
+struct Opening {
+    mark: Mark,
+    focus: FocusHandle,
+    dismiss: FocusHandle,
+    progress: OpeningProgress,
+}
+
+/// How far the request behind an [`Opening`] got. Every state keeps the keyboard and discards what is typed.
+#[derive(Clone, Copy, PartialEq)]
+enum OpeningProgress {
+    /// No reply yet, or a reply naming a tab the list doesn't show yet.
+    Pending,
+    /// The helm stopped holding the reply but still waits for the host (R-Z6GFB). The shell may yet join the
+    /// strip, and no reply will say which tab it is, so this state never resolves itself. Its words must stay true
+    /// after the shell has arrived or failed.
+    Delayed,
+    /// A 500 or 504. The helm may have lost the host's answer, or the host may have failed the open for certain
+    /// (R-068V0 separates the two), and the status can't tell these apart. So the words claim neither, and the
+    /// header gives the reason.
+    Unconfirmed,
+    /// The helm said the open failed.
+    Failed,
+}
+
+impl Opening {
+    /// The strip and All tabs show the same selection without assigning it a shell number.
+    fn words(&self) -> (&'static str, &'static str) {
+        match self.progress {
+            OpeningProgress::Pending => ("Opening…", "Opening a new terminal tab"),
+            OpeningProgress::Delayed => (
+                "Open delayed",
+                "The host didn't confirm the new terminal tab in time to switch to it",
+            ),
+            OpeningProgress::Unconfirmed => {
+                ("Open problem", "The new terminal tab may not have opened")
+            }
+            OpeningProgress::Failed => ("Open failed", "Couldn't open the new terminal tab"),
+        }
+    }
+}
+
+/// Replace only the still-selected placeholder for this request. Typing at it advances the input
+/// mark but still belongs to the new tab. A filter, dialog or other control keeps its own focus.
 fn choose_in(
     set: &Entity<TerminalSet>,
     id: String,
@@ -868,12 +912,15 @@ fn choose_in(
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
-    if focus::has_moved_on(&mark, cx) {
-        return;
-    }
     let set = set.clone();
     let _ = window.update(cx, move |_, window, cx| {
-        set.update(cx, |set, cx| set.choose(Some(id), &mark, window, cx));
+        set.update(cx, |set, cx| {
+            let Some(opening) = &set.opening else { return };
+            if opening.mark != mark || set.parked {
+                return;
+            }
+            set.choose(Some(id), &mark, window, cx);
+        });
     });
 }
 
@@ -985,6 +1032,7 @@ struct DrawnTab {
 /// (R-M0DN7, R-TS3VJ, R-2TZ5M).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DrawnChoice {
+    opening: bool,
     inert: bool,
     tab: Option<DrawnTab>,
 }
@@ -1275,7 +1323,9 @@ pub struct TerminalSet {
     refused_closes: Vec<RefusedClose>,
     /// Whether the session pane holds the set out of view for another session ([`Self::park`]).
     parked: bool,
-    /// The last open whose reply beat the row, with its input mark and window for choosing it if the user waited.
+    /// Cleared by an explicit choice or departure, independently of the operation and pointer guards.
+    opening: Option<Opening>,
+    /// The last open whose reply beat the row. Its mark identifies which placeholder it can replace.
     opened: Option<(String, Mark, AnyWindowHandle)>,
     /// Protect unidentified arrivals between admission of a pointer open and its reply.
     /// One bit suffices because the session's operation key serializes pointer and keyboard opens.
@@ -1411,6 +1461,7 @@ impl TerminalSet {
             shown_choice: RefCell::new(ActionFrame::default()),
             refused_closes: Vec::new(),
             parked: false,
+            opening: None,
             opened: None,
             opening_by_pointer: false,
             pointer_open_unresolved: false,
@@ -1534,9 +1585,14 @@ impl TerminalSet {
             .expect("the session's main surface is a terminal")
     }
 
+    /// Count the strip items the layout pass will actually measure, including the local tab.
+    fn shell_items(&self) -> usize {
+        self.tabs.len() + usize::from(self.opening.is_some())
+    }
+
     /// Whether the main tab is the one drawn now (no shell tab chosen).
     pub fn shows_main(&self) -> bool {
-        self.chosen.is_none()
+        self.opening.is_none() && self.chosen.is_none()
     }
 
     /// Whether the recovery card has the main tab's place, shown or not ([`Self::set_card`]).
@@ -1552,6 +1608,9 @@ impl TerminalSet {
     /// The terminal drawn now: the chosen tab's, or the agent terminal; `None` while a tab past [`MAX_ATTACHED_TABS`]
     /// is chosen, the chosen tab's font could not be measured, or the main tab is shown and is no terminal.
     pub fn shown(&self) -> Option<&Entity<AttachedTerminal>> {
+        if self.opening.is_some() {
+            return None;
+        }
         match &self.chosen {
             None => self.main.terminal(),
             Some(id) => self
@@ -1564,6 +1623,9 @@ impl TerminalSet {
 
     /// Where focus rests in this set: the shown surface's handle, `None` while nothing is shown.
     pub fn home(&self, cx: &App) -> Option<FocusHandle> {
+        if let Some(opening) = &self.opening {
+            return Some(opening.focus.clone());
+        }
         match &self.chosen {
             None => Some(self.main.focus_handle(cx)),
             Some(_) => self
@@ -1640,8 +1702,13 @@ impl TerminalSet {
         // Notified even when the choice stays: the reveal it armed needs a draw of the strip, and a press that moves no
         // focus (one already on the tab, or a macOS click, which leaves a button unfocused) would cause none.
         self.set_choice(id, cx);
+        self.opening = None;
         cx.notify();
         self.take_carried(cx);
+        // A reply can select the shell behind the unavailable card, which owns focus until recovery.
+        if self.inert {
+            return;
+        }
         match self.home(cx) {
             Some(home) => focus::choose_terminal(&home, mark, window, cx),
             None => focus::set_home(None, window, cx),
@@ -1668,6 +1735,14 @@ impl TerminalSet {
                 .filter(|tab| tab.terminal.is_some() && !self.confirmed_closed.contains(&tab.id))
                 .map(|tab| Some(tab.id.as_str())),
         );
+        if self.opening.is_some() {
+            let id = match direction {
+                TabStep::Previous => live.last().copied().flatten().map(str::to_owned),
+                TabStep::Next => None,
+            };
+            self.choose(id, mark, window, cx);
+            return;
+        }
         if live.len() == 1 {
             return;
         }
@@ -1751,11 +1826,14 @@ impl TerminalSet {
 
     /// Whether the shown shell tab went so recently that a Cmd+W on a Mac can still be meant for it
     /// ([`Self::cmd_w_follows_a_tab`]). The session pane then keeps the set, which alone remembers that, although the
-    /// recovery card leaves it nothing to show (R-X3S14).
+    /// recovery card leaves it nothing to show (R-X3S14). The opening tab counts too: it is still selected when the pane
+    /// asks this, and [`Self::set_card`] drops it right after.
     pub(crate) fn just_lost_shown_tab(&self, cx: &App) -> bool {
-        self.main_took_over
-            .as_ref()
-            .is_some_and(|mark| crate::focus::is_first_input_since(mark, cx))
+        self.opening.is_some()
+            || self
+                .main_took_over
+                .as_ref()
+                .is_some_and(|mark| crate::focus::is_first_input_since(mark, cx))
     }
 
     /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but
@@ -1764,16 +1842,21 @@ impl TerminalSet {
     /// The caller notifies so the strip can reveal the chosen tab even when restoring a saved choice.
     fn show_tab(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.chosen != id {
-            let hid = self.hide_shown_terminal(cx);
-            if !hid
-                && self.chosen.is_none()
-                && let Some(view) = self.main.direct_agent()
-            {
-                view.update(cx, |view, cx| view.tab_hidden(cx));
-            }
+            self.hide_shown_surface(cx);
         }
         self.chosen = id;
         self.chosen_reveal.set(ChosenReveal::Wanted);
+    }
+
+    /// Opening hides the active surface once. Replacing the placeholder must not invalidate the
+    /// direct agent's presentation a second time or finish a gesture on an already hidden terminal.
+    fn hide_shown_surface(&self, cx: &mut Context<Self>) {
+        if !self.hide_shown_terminal(cx)
+            && self.shows_main()
+            && let Some(view) = self.main.direct_agent()
+        {
+            view.update(cx, |view, cx| view.tab_hidden(cx));
+        }
     }
 
     /// Tell the terminal the set draws, if it draws one, that it goes out of view while it may stay mounted
@@ -1802,6 +1885,7 @@ impl TerminalSet {
     /// record, which is how [`Self::close_shown`] tells a tab that has just gone from a main terminal the user was
     /// looking at.
     pub(crate) fn park(&mut self, cx: &mut Context<Self>) {
+        self.opening = None;
         self.parked = true;
         self.shown_choice.borrow_mut().clear();
         self.post_refused_closes(|_| true, cx);
@@ -1822,6 +1906,10 @@ impl TerminalSet {
             return;
         }
         self.card = card;
+        // The card takes the opening tab's place, so the next Cmd+W may still be meant for that tab (R-X3S14).
+        if card && self.tabs.is_empty() && self.opening.take().is_some() {
+            self.main_took_over = Some(Mark::take(cx));
+        }
         if card {
             self.main.agent_ended(cx);
         }
@@ -1893,6 +1981,11 @@ impl TerminalSet {
         let Some(listed) = listed else {
             return;
         };
+        // With no listed shell the recovery card stands alone (R-S4T8H), in the opening tab's place (R-X3S14).
+        if self.card && listed.is_empty() && self.opening.take().is_some() {
+            self.main_took_over = Some(Mark::take(cx));
+            cx.notify();
+        }
         self.follow_main_kind(cx);
         let waiting_for_row = self
             .restore
@@ -2036,7 +2129,7 @@ impl TerminalSet {
     fn take_carried(&mut self, cx: &mut Context<Self>) {
         // A parked set can lose a shell tab in the background. Leave its lines for the return
         // ([`Self::returned`]) and its interruptions for the notice center.
-        if self.parked || self.restore.is_some() {
+        if self.parked || self.restore.is_some() || self.opening.is_some() {
             return;
         }
         // One push can close the last shell and put the recovery card in the main tab. If follow_tabs
@@ -2180,13 +2273,14 @@ impl TerminalSet {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let this = set.read(cx);
-        if this.card && this.tabs.is_empty() {
+        if this.card && this.shell_items() == 0 {
             this.close_anchors.borrow_mut().clear();
             this.drawn_layout.set(None);
             // What this frame shows all the same, for the close chord ([`Self::close_shown`]): without it the record
             // would go on naming the last shell tab, and the chord would do nothing for good.
             this.shown_choice.borrow_mut().capture(
                 DrawnChoice {
+                    opening: false,
                     inert: this.inert,
                     tab: None,
                 },
@@ -2203,7 +2297,8 @@ impl TerminalSet {
         let skips = skips_questions(cx);
         let asking = this.asking.clone();
         let layout = this.layout();
-        let shell_tabs = !this.tabs.is_empty();
+        let opening = this.opening.as_ref().map(Opening::words);
+        let shell_tabs = this.shell_items() > 0;
         // The scroll handle's item bounds are still the last frame's, laid out in the layout that frame was built in.
         let last_drawn = this.drawn_layout.replace(Some(layout));
         let last_layout = last_drawn.unwrap_or(layout);
@@ -2275,7 +2370,7 @@ impl TerminalSet {
                    focus: &FocusHandle,
                    revealed: Option<bool>| {
             let set = set.clone();
-            let pressed = chosen == value;
+            let pressed = opening.is_none() && chosen == value;
             let button = Button::new(
                 id,
                 label.clone(),
@@ -2329,7 +2424,7 @@ impl TerminalSet {
         for (index, (id, focus, close_focus, guard)) in listed.into_iter().enumerate() {
             let label = tab_label(index);
             let closing = closing(&key, &id, cx);
-            let selected = chosen.as_deref() == Some(id.as_str());
+            let selected = opening.is_none() && chosen.as_deref() == Some(id.as_str());
             let anchor = Anchor::for_element(
                 SharedString::from(format!("{}-close-anchor", tab_element_id(&id))),
                 window,
@@ -2458,6 +2553,20 @@ impl TerminalSet {
                     .into_any_element(),
             );
         }
+        if let Some((label, help)) = opening {
+            items.push(
+                Button::new(
+                    "terminal-opening-tab",
+                    label,
+                    HoverHelp::tooltip(help),
+                    Role::Button,
+                )
+                .tier(Tier::TerminalTab)
+                .pressed(true)
+                .disabled(true)
+                .into_any_element(),
+            );
+        }
         set.read(cx).close_anchors.replace(close_anchors);
         // What this frame shows, for the close chord ([`Self::close_shown`]).
         let this = set.read(cx);
@@ -2472,6 +2581,7 @@ impl TerminalSet {
         });
         this.shown_choice.borrow_mut().capture(
             DrawnChoice {
+                opening: opening.is_some(),
                 inert,
                 tab: drawn_choice,
             },
@@ -2526,13 +2636,12 @@ impl TerminalSet {
             .disabled(inert || card || refused)
             .on_click(move |event, window, cx| {
                 let mark = Mark::take(cx);
-                let handle = window.window_handle();
                 // A key can arrive between mouse down and up. Use this activation's source, not the window's
                 // last input modality. The button sends a keyboard click for Enter and Space.
                 TerminalSet::open_tab(
                     &set,
                     mark,
-                    handle,
+                    window,
                     !matches!(event, gpui::ClickEvent::Keyboard(_)),
                     cx,
                 );
@@ -2891,7 +3000,7 @@ impl TerminalSet {
     /// no cap or control changes ([`Overflow`]): read from the scrolling part's items while it holds only the shell
     /// tabs (the pinned layout), and from its scrollable width otherwise.
     fn shell_tabs_width(&self) -> Pixels {
-        let count = self.tabs.len();
+        let count = self.shell_items();
         let ends = (count > 0 && self.scroll.children_count() == count)
             .then(|| {
                 let first = self.scroll.bounds_for_item(0)?;
@@ -2997,7 +3106,7 @@ impl TerminalSet {
             Some(StripControl::Close(n)) => self.reveal_close(n, last_layout, layout),
             // Pinned outside the scrolling part, so always in view; otherwise after the shell tabs and the divider.
             Some(StripControl::Add) if pinned => return false,
-            Some(StripControl::Add) => self.scroll.scroll_to_item(self.tabs.len() + first + 1),
+            Some(StripControl::Add) => self.scroll.scroll_to_item(self.shell_items() + first + 1),
             None => return false,
         }
         true
@@ -3027,6 +3136,7 @@ impl TerminalSet {
             return false;
         }
         let index = match &self.chosen {
+            _ if self.opening.is_some() => Some(self.tabs.len() + layout.first_tab_item()),
             None => (layout == StripLayout::Scrolling).then_some(0),
             Some(id) => self
                 .tabs
@@ -3055,7 +3165,7 @@ impl TerminalSet {
         StripLayout::at(
             self.strip_bounds.bounds().size.width,
             self.agent_bounds.bounds().size.width,
-            !self.tabs.is_empty(),
+            self.shell_items() > 0,
         )
     }
 
@@ -3097,9 +3207,8 @@ impl TerminalSet {
     }
 
     /// Open a shell tab in the session (New terminal), under the session's own key, so a pending lifecycle request
-    /// refuses it and it holds the session's lifecycle actions while it runs. Once the helm has answered and listed
-    /// the new tab, the tab is chosen and its terminal takes focus if the user has not moved on since `mark`, as the
-    /// old app selected a tab it opened; a refusal shows on the session's row and header ("Open tab: " and the helm's
+    /// refuses it and it holds the session's lifecycle actions while it runs. Only admission moves focus.
+    /// A refusal shows on the session's row and header ("Open tab: " and the helm's
     /// words). Not keyed for retries: a duplicate tab is visible and closes on its own, and the button sends once per
     /// press. Record a pointer press as soon as the operation is admitted, since the strip can draw the new
     /// tab before this request gets its reply. Neither the shortcut nor Enter or Space needs that guard.
@@ -3111,7 +3220,7 @@ impl TerminalSet {
     fn open_tab(
         set: &Entity<TerminalSet>,
         mark: Mark,
-        window: AnyWindowHandle,
+        window: &mut Window,
         by_pointer: bool,
         cx: &mut App,
     ) {
@@ -3133,8 +3242,10 @@ impl TerminalSet {
             "POST /api/sessions/[session]/tabs",
         );
         let weak = set.downgrade();
+        let handle = window.window_handle();
         let started = operations.update(cx, |operations, cx| {
             operations.start(&OpKey::session(&key), command, cx, move |settled, cx| {
+                let window = handle;
                 let Some(set) = weak.upgrade() else {
                     return;
                 };
@@ -3145,10 +3256,26 @@ impl TerminalSet {
                         set.pointer_open_unresolved = true;
                     }
                 });
-                let Outcome::Done(Some(body)) = &settled.outcome else {
-                    return;
+                let id = match &settled.outcome {
+                    Outcome::Done(Some(body)) => body["tab"]["id"].as_str().map(str::to_owned),
+                    _ => None,
                 };
-                let Some(id) = body["tab"]["id"].as_str().map(str::to_owned) else {
+                let Some(id) = id else {
+                    let progress = match &settled.outcome {
+                        Outcome::Refused(refusal) if refusal.waiting_for_host() => {
+                            OpeningProgress::Delayed
+                        }
+                        Outcome::Refused(refusal) if matches!(refusal.status, 500 | 504) => {
+                            OpeningProgress::Unconfirmed
+                        }
+                        _ => OpeningProgress::Failed,
+                    };
+                    set.update(cx, |set, cx| {
+                        if let Some(opening) = &mut set.opening && opening.mark == mark {
+                            opening.progress = progress;
+                            cx.notify();
+                        }
+                    });
                     return;
                 };
                 if let Some(tab) = set.read(cx).tabs.iter().find(|tab| tab.id == id) {
@@ -3157,18 +3284,35 @@ impl TerminalSet {
                     }
                     choose_in(&set, id, mark, window, cx);
                 } else {
-                    // The reply can beat the pushed row. The mark must still hold when the tab is listed.
-                    set.update(cx, |set, _| {
+                    // The reply can beat the pushed row. Match the two by the helm's id.
+                    set.update(cx, |set, cx| {
                         set.opened_by_pointer.insert(id.clone(), by_pointer);
                         set.opened = Some((id, mark, window));
+                        // A short-lived shell might never appear in the list. A missing row
+                        // proves neither failure nor success, so let the user leave the wait.
+                        cx.notify();
                     });
                 }
             })
         });
         if let Err(not_started) = started {
             tracing::debug!(?not_started, "New terminal sent nothing");
-        } else if by_pointer {
-            set.update(cx, |set, _| set.opening_by_pointer = true);
+        } else {
+            set.update(cx, |set, cx| {
+                set.hide_shown_surface(cx);
+                set.opening_by_pointer = by_pointer;
+                set.restore = None;
+                let focus = cx.focus_handle();
+                set.opening = Some(Opening {
+                    mark,
+                    focus: focus.clone(),
+                    dismiss: cx.focus_handle().tab_stop(true),
+                    progress: OpeningProgress::Pending,
+                });
+                set.chosen_reveal.set(ChosenReveal::Wanted);
+                focus::choose_terminal(&focus, &mark, window, cx);
+                cx.notify();
+            });
         }
     }
 
@@ -3178,9 +3322,9 @@ impl TerminalSet {
     /// a request, its environment changing, or a question drawn in place). The main view has already refused while a
     /// dialog or menu holds the keyboard, which is the button's other refusal, or while the terminal composes. Silent
     /// either way, as R-M0DN7 asks: the button says why on hover, a chord has nowhere to.
-    pub(crate) fn open_from_shortcut(set: &Entity<TerminalSet>, window: &Window, cx: &mut App) {
+    pub(crate) fn open_from_shortcut(set: &Entity<TerminalSet>, window: &mut Window, cx: &mut App) {
         let mark = Mark::take(cx);
-        TerminalSet::open_tab(set, mark, window.window_handle(), false, cx);
+        TerminalSet::open_tab(set, mark, window, false, cx);
     }
 
     /// Close the shown shell tab from a shortcut (R-453WA: Ctrl+Shift+W on Linux, Cmd+W on a Mac), as
@@ -3221,6 +3365,10 @@ impl TerminalSet {
             Some(Some(choice)) if choice.inert => return false,
             None if this.inert => return false,
             _ => {}
+        }
+        // A local tab has no close target. Never reinterpret the chord as Delete on the Mac.
+        if this.opening.is_some() || matches!(shown, Some(Some(choice)) if choice.opening) {
+            return true;
         }
         let shown = shown.map(|choice| choice.map(|choice| &choice.tab));
         let Some(id) = this.chosen.clone() else {
@@ -3477,23 +3625,109 @@ impl Render for TerminalSet {
     /// rest.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let shown = match (self.chosen.is_none(), self.shown()) {
-            (true, _) => div().flex_1().min_h_0().child(self.main.element()),
-            (false, Some(terminal)) => div().flex_1().min_h_0().child(terminal.clone()),
-            (false, None) => {
-                let text =
-                    SharedString::from(not_attached_text(&self.tabs, self.chosen.as_deref()));
-                div().flex_1().min_h_0().child(
-                    div()
-                        .id(NOT_ATTACHED_ID)
-                        .debug_selector(|| NOT_ATTACHED_ID.into())
-                        .role(Role::Label)
-                        .aria_label(text.clone())
-                        .p(px(NOT_ATTACHED_PAD))
-                        .text_size(px(NOT_ATTACHED_TEXT_SIZE))
-                        .text_color(theme::color(palette.fg_dim))
-                        .child(text),
-                )
+        let shown = if let Some(opening) = &self.opening {
+            // Keep the error on the same inert surface. In particular, don't focus Dismiss:
+            // an Enter intended for the shell must not return the next line to the agent.
+            let waiting = self
+                .opened
+                .as_ref()
+                .is_some_and(|(_, mark, _)| *mark == opening.mark);
+            let text = match opening.progress {
+                OpeningProgress::Failed => {
+                    "Couldn't open the terminal. Typing here has no effect. Dismiss this message or choose another tab."
+                }
+                OpeningProgress::Unconfirmed => {
+                    "The terminal may not have opened. If it did, it appears as a separate tab. Typing here has no \
+                     effect. Dismiss this message or choose another tab."
+                }
+                OpeningProgress::Delayed => {
+                    "The host didn't confirm the new terminal in time to switch to it. If it opened or opens later, it \
+                     appears as a separate tab. Check Notifications if opening it fails or can't be confirmed. Typing \
+                     here has no effect. Dismiss this message or choose another tab."
+                }
+                OpeningProgress::Pending if waiting => {
+                    "Waiting for the terminal to appear. It may have closed already. Anything you type now is discarded."
+                }
+                OpeningProgress::Pending => {
+                    "Opening terminal… Anything you type before it’s ready is discarded."
+                }
+            };
+            let dismissable = waiting || opening.progress != OpeningProgress::Pending;
+            let mark = opening.mark;
+            let set = cx.weak_entity();
+            let message = div()
+                .id("terminal-opening")
+                .debug_selector(|| "terminal-opening".into())
+                .text_size(px(NOT_ATTACHED_TEXT_SIZE))
+                .text_color(theme::color(palette.fg_dim))
+                .role(Role::Status)
+                .aria_label(text)
+                .child(text);
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .p(px(NOT_ATTACHED_PAD))
+                .gap(px(8.))
+                // Tab is shell completion, even before the shell exists. Let the terminal
+                // bindings suppress page navigation. The tab-switch shortcuts still work.
+                .child(message.when(!self.inert, |message| {
+                    focus::track(
+                        message.key_context(crate::actions::TERMINAL_CONTEXT),
+                        &opening.focus,
+                        focus::OnPress::Focus,
+                    )
+                }))
+                .when(dismissable && !self.inert, |body| {
+                    body.child(
+                        Button::new(
+                            "terminal-opening-dismiss",
+                            "Dismiss",
+                            HoverHelp::tooltip("Return to the previous tab"),
+                            Role::Button,
+                        )
+                        .focus(&opening.dismiss)
+                        .on_click(move |_, window, cx| {
+                            let Some(set) = set.upgrade() else { return };
+                            set.update(cx, |set, cx| {
+                                if !set.inert
+                                    && set.opening.as_ref().is_some_and(|o| o.mark == mark)
+                                {
+                                    // Dismiss reveals the previous surface, even a fallback. It
+                                    // isn't an explicit choice that overwrites the remembered tab.
+                                    set.opening = None;
+                                    set.chosen_reveal.set(ChosenReveal::Wanted);
+                                    set.take_carried(cx);
+                                    cx.notify();
+                                    if let Some(home) = set.home(cx) {
+                                        focus::choose_terminal(&home, &Mark::take(cx), window, cx);
+                                    }
+                                }
+                            });
+                        }),
+                    )
+                })
+        } else {
+            match (self.chosen.is_none(), self.shown()) {
+                (true, _) => div().flex_1().min_h_0().child(self.main.element()),
+                (false, Some(terminal)) => div().flex_1().min_h_0().child(terminal.clone()),
+                (false, None) => {
+                    let text =
+                        SharedString::from(not_attached_text(&self.tabs, self.chosen.as_deref()));
+                    div().flex_1().min_h_0().child(
+                        div()
+                            .id(NOT_ATTACHED_ID)
+                            .debug_selector(|| NOT_ATTACHED_ID.into())
+                            .role(Role::Label)
+                            .aria_label(text.clone())
+                            .p(px(NOT_ATTACHED_PAD))
+                            .text_size(px(NOT_ATTACHED_TEXT_SIZE))
+                            .text_color(theme::color(palette.fg_dim))
+                            .child(text),
+                    )
+                }
             }
         };
         div()
@@ -3661,10 +3895,16 @@ impl Render for AllTabsMenu {
             return focus::scroll_region(panel, &self.scroll).into_any_element();
         };
         let menu = cx.weak_entity();
-        let (key, chosen, inert, ids) = {
+        let (key, chosen, opening, inert, ids) = {
             let set = set.read(cx);
             let ids: Vec<String> = set.tabs.iter().map(|tab| tab.id.clone()).collect();
-            (set.key.clone(), set.chosen.clone(), set.inert, ids)
+            (
+                set.key.clone(),
+                set.chosen.clone(),
+                set.opening.as_ref().map(Opening::words),
+                set.inert,
+                ids,
+            )
         };
         // Read once per draw, as the strip does: a row's × acts on the value this list was drawn with.
         let skips = skips_questions(cx);
@@ -3676,7 +3916,7 @@ impl Render for AllTabsMenu {
                 main_label,
                 HoverHelp::tooltip(main_help),
                 Role::Button,
-                chosen.is_none(),
+                opening.is_none() && chosen.is_none(),
             )
             .reported_pressed()
             .disabled(inert)
@@ -3705,7 +3945,7 @@ impl Render for AllTabsMenu {
                     label.clone(),
                     HoverHelp::tooltip(format!("Switch to {label}")),
                     Role::Button,
-                    chosen.as_deref() == Some(id.as_str()),
+                    opening.is_none() && chosen.as_deref() == Some(id.as_str()),
                 )
                 .reported_pressed()
                 .disabled(inert)
@@ -3742,6 +3982,20 @@ impl Render for AllTabsMenu {
                     .child(div().flex_1().min_w_0().child(choose))
                     .child(div().flex_none().mr(px(4.)).child(close))
                     .into_any_element(),
+            );
+        }
+        if let Some((label, help)) = opening {
+            rows.push(
+                MenuItem::choice(
+                    "session-terminal-all-tabs-opening",
+                    label,
+                    HoverHelp::tooltip(help),
+                    Role::Button,
+                    true,
+                )
+                .reported_pressed()
+                .disabled(true)
+                .into_any_element(),
             );
         }
         // Rows that went with their tabs drop their handles.

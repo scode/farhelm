@@ -129,10 +129,6 @@ consequences.
   Farhelm to the front also acts on what is under the pointer: it can stop a working agent without a question, open a
   web link, or replace the clipboard with the session's command.
 
-- [`typing-after-new-terminal-goes-to-agent.md`](typing-after-new-terminal-goes-to-agent.md) — A command typed right
-  after New terminal goes to the agent and Enter submits it, and because a key was pressed the new shell then stays in
-  the background.
-
 - [`tab-end-kills-users-tmux-server.md`](tab-end-kills-users-tmux-server.md) — If the user's tmux server was first
   started in a Farhelm tab or session, ending that tab or session ends all their tmux windows, also ones opened over
   SSH, with no warning.

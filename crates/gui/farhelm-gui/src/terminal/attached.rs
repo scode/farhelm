@@ -323,6 +323,10 @@ const MAX_DIMENSION: f32 = 1000.;
 /// unalarming, because every attach passes through it.
 pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this terminal's history…";
 
+/// A listed shell still drops input until replay finishes, including when opened again with no screen yet.
+const SHELL_CONNECTING_TEXT: &str =
+    "Connecting to the terminal… Anything you type before it’s ready is discarded.";
+
 /// The placeholder's text size and padding: `.terminal-connecting`'s `font-size: 14px` and `padding: 2em`.
 const PLACEHOLDER_TEXT: f32 = 14.;
 const PLACEHOLDER_PADDING: f32 = 28.;
@@ -2525,7 +2529,13 @@ impl Render for AttachedTerminal {
                         .text_size(px(PLACEHOLDER_TEXT))
                         // With no screen yet, the terminal uses the same dark ground in both appearances.
                         .text_color(theme::color(theme::DARK.fg_dim))
-                        .child(HostSentence::new("terminal-connecting").text(CONNECTING_TEXT))
+                        .child(HostSentence::new("terminal-connecting").text(
+                            if self.target.tab.is_some() {
+                                SHELL_CONNECTING_TEXT
+                            } else {
+                                CONNECTING_TEXT
+                            },
+                        ))
                 });
         // The reconnect card, never under the veil and only while nothing holds it back (see "The reconnect card" in
         // the module docs). Its spinner turns only while it shows in an active window, like every spinner.

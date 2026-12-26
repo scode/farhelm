@@ -518,6 +518,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::when_another_tab_takes_ov
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_after_the_last_tab_beside_the_recovery_card_goes,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_when_the_shown_tab_goes_with_the_agents_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_when_the_shown_tab_goes_just_before_the_agents_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_when_the_opening_tab_goes_with_the_agents_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_on_the_recovery_card_beside_a_tab_is_the_sessions_delete,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive,
 review

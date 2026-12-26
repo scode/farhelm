@@ -35,8 +35,9 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-Y7VXX: A shell that dies before the tab's open completes refuses the open loudly, with the shell's last words as the
   error.
 - R-Z6GFB: If New terminal is still waiting at the 20-second host reply bound, the session shows a neutral waiting line
-  with the lifetime R-FYHV7 gives it. A tab that opens late is listed without switching to it or taking focus. A late
-  failure or unconfirmed outcome appears in the Notifications bell.
+  with the lifetime R-FYHV7 gives it. The opening tab keeps the keyboard and discards typing until the user dismisses it
+  or moves away, without claiming that the open failed. A tab that opens late is listed without switching to it or
+  taking focus. A late failure or unconfirmed outcome appears in the Notifications bell.
 
 **Closing a tab that cannot confirm its cleanup**
 
@@ -521,7 +522,8 @@ its environment is pending, or one of its lifecycle questions is open (R-DEXZZ),
 (R-S4T8H). The close chord does nothing where the tab's close button is disabled (an inert strip or a close already in
 flight), and also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is gone,
 when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window
-closes it, a remembered tab is restored), and the user presses again once the new tab shows.
+closes it, a remembered tab is restored), and the user presses again once the new tab shows. It also does nothing while
+the opening tab is shown (R-V4P1S). There is no shell to close yet, and the Mac's `Cmd+W` does not delete the session.
 
 Exception: while a card covers every tab, or the recovery card is shown in the main tab's place, the Mac's `Cmd+W` still
 deletes the session, as on the main terminal.
@@ -535,6 +537,7 @@ test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_open_yolo_qu
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_container_suspend_past_the_bound_stays_pending_and_held,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_does_nothing_on_the_opening_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_waits_for_a_parked_sessions_tab_to_be_shown_again,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_does_nothing_when_a_returning_session_becomes_unavailable,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
