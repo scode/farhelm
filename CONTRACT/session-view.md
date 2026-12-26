@@ -64,7 +64,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
   agent-spawned sessions are one instance.
 - R-SXBM3: Opening a session attaches to it, and opening a client counts as opening a session.
 - R-6B2BH: Automatic selection picks the first listed session in the shared visit history (excluding one just removed),
-  else the newest-created listed session (details in detail).
+  else the newest-created listed session, skipping sessions this window knows are being deleted (which ones in detail).
 - R-FK99M: Until visit history exists, automatic choice treats a retained legacy last selection as one visit, under the
   usual listed-row and removed-session rules.
 - R-M95F6: The helm keeps the 32 most recent distinct visits across resets and restarts; row clicks, quick switching,
@@ -321,11 +321,23 @@ Beyond R-0D2WF (the list preferences every client shares, which also carry the v
 and a client whose open session disappears use the same choice. It is the first currently listed session in the helm's
 shared visit history, excluding the session just removed, else the newest-created listed session. While the history is
 empty, the retained last selection counts as one visit under those same rules (R-FK99M). A filter or the listing's cap
-narrows the candidates; exited sessions and sessions on disconnected hosts still count.
+narrows the candidates; exited sessions and sessions on disconnected hosts still count. A session does not count while
+the sandbox or container it runs on (its environment, or a standalone Tensorlake sandbox) is being deleted or that
+deletion waits for Retry, nor after a Delete from this window timed out, since that Delete may still finish; a later
+Delete that gets any answer other than a timeout makes it count again, and so does a window reset (R-J76YW), which
+forgets the timeout. If no other session is left, none is opened. This limits only the automatic choice: an open session
+stays open, and the user can open any listed one.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_automatic_choice_prefers_history_then_the_last_selection_then_the_newest,
-test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::after_a_delete_the_visit_history_beats_a_newer_session_and_an_ended_one_counts
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::after_a_delete_the_visit_history_beats_a_newer_session_and_an_ended_one_counts,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_timed_out_delete_keeps_its_session_from_opening_by_itself,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_refused_delete_after_a_timed_out_one_makes_the_session_count_again,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_click_opens_a_session_whose_delete_timed_out,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_reset_forgets_a_timed_out_delete,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_launch_beside_a_session_being_deleted_opens_nothing_by_itself,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::automatic_selection_skips_the_sessions_of_an_environment_being_deleted,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_timed_out_environment_delete_keeps_its_session_from_opening_by_itself
 
 ### R-FK99M: A legacy last selection counts as one visit
 

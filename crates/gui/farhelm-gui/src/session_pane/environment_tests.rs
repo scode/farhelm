@@ -307,6 +307,8 @@ fn the_suspended_replacement_caret_offers_the_launcher(cx: &mut TestAppContext) 
 fn every_header_action_is_refused_while_the_environment_is_being_deleted(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, deleting(Some("podman rm failed")));
     let (mut fake, cx) = open(cx, &[(idle("a"), 0)], false, &host);
+    // Such a session is never opened automatically (R-6B2BH), but the user can still open it.
+    test_support::click(cx, "session-row-a");
     pending(&mut fake);
     let reason = "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry \
                   deleting it.";
@@ -371,6 +373,8 @@ fn every_header_action_is_refused_while_the_environment_is_being_deleted(cx: &mu
 fn a_cached_session_card_explains_deletion_in_progress(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, deleting(None));
     let (_fake, cx) = open(cx, &[(session("a").stale(), 0)], false, &host);
+    // Such a session is never opened automatically (R-6B2BH), but the user can still open it.
+    test_support::click(cx, "session-row-a");
     assert_eq!(
         label_of(cx, EXPLANATION_ID).as_deref(),
         Some("This session's container is being deleted, so its actions are unavailable.")
@@ -389,6 +393,8 @@ fn a_cached_session_card_sends_a_failed_deletion_to_hosts(cx: &mut TestAppContex
     ] {
         let host = environment_host(provider, deleting(Some("the provider refused")));
         let (_fake, cx) = open(cx, &[(session("a").stale(), 0)], false, &host);
+        // Such a session is never opened automatically (R-6B2BH), but the user can still open it.
+        test_support::click(cx, "session-row-a");
         let expected = format!(
             "Deleting this session's {place} failed, so its actions are unavailable. Open Hosts to retry deleting it."
         );

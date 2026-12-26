@@ -68,9 +68,10 @@ fn stays_idle(main: &mut MainWindow, case: &str) {
 /// is the old feed spec's "a healthy feed performs no periodic reads" in its three windows.
 ///
 /// Specified: once a window has settled and what it sent is answered, ten minutes pass and it sends the helm nothing,
-/// with no session open (an empty fleet, since a listed session is always opened at startup), with a session open on a
-/// reachable host and its terminal live, and with one open on an unreachable host, showing the unavailable card. Only
-/// the UI channel is watched, not a terminal's own stream. Each window gets an app of its own, so each starts fresh.
+/// with no session open (an empty fleet, since a listed session is opened at startup unless it is being deleted), with
+/// a session open on a reachable host and its terminal live, and with one open on an unreachable host, showing the
+/// unavailable card. Only the UI channel is watched, not a terminal's own stream. Each window gets an app of its own,
+/// so each starts fresh.
 ///
 /// The ten minutes run under reduced motion, which stops only the ten-a-second animation redraws (they made the test
 /// take minutes); the ticker's deadlines and clocks, what a re-read would ride on, run all the same (`ticker.rs`).

@@ -2278,10 +2278,10 @@ fn a_long_refusal_scrolls_inside_a_menu_that_stays_in_a_small_window(cx: &mut Te
     assert!(inside(node_bounds(cx, "session-menu-rename")));
 }
 
-/// R-Y9ZAR: automatic selection after Delete waits until every admitted Delete has settled and never opens a session
-/// that is still being deleted. The helm pushes the removal before it answers, so a list that picked the next session
-/// on the removal would open it while the Delete was still on its way. Specified: with a open and its Delete sent, a
-/// pushed listing without a leaves nothing open; once the Delete is answered, b opens and is remembered.
+/// R-Y9ZAR: automatic selection after Delete waits until every admitted Delete has settled. The helm pushes the removal
+/// before it answers, so a list that picked the next session on the removal would open it while the Delete was still on
+/// its way. Specified: with a open and its Delete sent, a pushed listing without a leaves nothing open; once the Delete
+/// is answered, b opens and is remembered.
 #[gpui::test]
 fn the_next_session_opens_only_once_the_delete_has_settled(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));

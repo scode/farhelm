@@ -40,11 +40,12 @@
 //! - **Settling** ([`settle`]). A success records the Delete as this window's own (`super::delete::deleted_here`) and
 //!   puts the result in the Delete notice band: a session-lane reply with a count says the environment stays and how
 //!   many other sessions its Farhelm counted, and every other success retires an earlier count for the same host
-//!   ([`super::delete_notice`]). A 404 counts as deleted: an earlier Delete, perhaps elsewhere, sealed and destroyed the
-//!   environment. The helm's 504 at its 20-second bound is routine, not a failure: the Delete carries on and the pushed
-//!   state shows how it ended, so its record is dropped. A session-lane answer carrying the helm's "unasked" marker
-//!   (the helm could not confirm the outcome) asks the whole-lane question where the first one was asked,
-//!   the row's menu button or the header's Delete, when the user has not moved on since answering (the operation
+//!   ([`super::delete_notice`]). A 404 counts as deleted: an earlier Delete, perhaps elsewhere, sealed and destroyed
+//!   the environment. The helm's 504 at its 20-second bound is routine, not a failure: the Delete carries on and the
+//!   pushed state shows how it ended, so its record is dropped. Automatic selection skips the session from then on,
+//!   until another Delete of it gets an answer (`super::delete::timed_out`). A session-lane answer carrying the helm's
+//!   "unasked" marker (the helm could not confirm the outcome) asks the whole-lane question where the first one was
+//!   asked, the row's menu button or the header's Delete, when the user has not moved on since answering (the operation
 //!   store's [`Settled::user_moved_on`]), and only the helm's own marker does that, never its words. Any other refusal
 //!   stays on the session's key, which the row and the header show as any Delete refusal.
 //! - **No trash cue.** An environment Delete never archives a checkout, so it never plays the archive cue, and the
@@ -283,6 +284,7 @@ fn settle(
     settled: &Settled,
     cx: &mut App,
 ) -> bool {
+    delete::record_answer(&frozen.key, &settled.outcome, cx);
     let refusal = match &settled.outcome {
         Outcome::Done(reply) => {
             delete::record_deleted_here(&frozen.key, cx);

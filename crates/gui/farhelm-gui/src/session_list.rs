@@ -576,6 +576,7 @@ impl SessionList {
         let deleted_here = selected
             .as_deref()
             .is_some_and(|key| delete::deleted_here(key, cx));
+        let timed_out = delete::timed_out(cx);
         let current = self.current.current(cx);
         let Some(store) = session::current_store(cx) else {
             return;
@@ -594,7 +595,14 @@ impl SessionList {
         current
             .marks
             .prune(|key| session::listing_proves_gone(collections, key));
-        let listed = selection::listed(collections);
+        // The sessions being deleted are left out, except the open one, which stays open (`selection`'s "Sessions being
+        // deleted are skipped").
+        let mut listed = selection::listed(collections);
+        listed.retain(|session| {
+            Some(session.key) == selected.as_deref()
+                || !(timed_out.contains(session.key)
+                    || environment::machine_deleting(session.row, collections))
+        });
         // Gone on a complete listing without it, on any available listing without it once the query the helm serves
         // names it and no cap cut it away, or once this window's own Delete of it succeeded and the store no longer
         // holds it (`selection`'s "A selection stays until it is proven gone"); and never while its own Replace is in
@@ -605,8 +613,8 @@ impl SessionList {
                 || (deleted_here && collections.get::<SessionRow>(key).is_none());
             proven && !replace::in_flight(key, cx)
         });
-        // `selection`'s "A launch keeps an empty selection empty": set by a launch seen in flight over an empty list
-        // with nothing open, spent by any selection.
+        // `selection`'s "A launch keeps an empty selection empty": set by a launch seen in flight with nothing open and
+        // no session that may be opened automatically, spent by any selection.
         current.kept_empty =
             selected.is_none() && (current.kept_empty || (launching && listed.is_empty()));
         let change = selection::hold_for_launch(

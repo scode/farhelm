@@ -278,6 +278,15 @@ pub(crate) struct Deleting {
     pub(crate) help: &'static str,
 }
 
+/// Whether the machine `row` runs on is being deleted, or a failed deletion of it waits for Retry: a sandbox or
+/// container made for the session, or a sandbox that stands on its own in Hosts. [`Environment::deleting`] knows only
+/// the first kind. Automatic selection skips both (R-6B2BH), since the session goes with the machine either way.
+pub(super) fn machine_deleting(row: &SessionRow, collections: &Collections) -> bool {
+    collections
+        .get::<HostView>(&HostView::key(row.host))
+        .is_some_and(|host| matches!(host.state, HostStateView::Deleting { .. }))
+}
+
 /// Why `key`'s commands are refused because its environment is being deleted ([`Deleting::help`]), or `None` for a
 /// session whose environment is not, or that is no environment session: [`Environment::deleting`] for a caller that
 /// has only the key (bulk's skipped-row line and its leaving such a session out). Read from the current UI session's

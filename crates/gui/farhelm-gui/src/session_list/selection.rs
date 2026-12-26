@@ -7,9 +7,16 @@
 //! they are tested without a window; the session list applies them whenever the store, the selection or the connection
 //! changes.
 //!
-//! - **Something is always open while the list has rows.** With nothing selected, the list picks one: the most recent
-//!   visit the helm recorded that is still listed, else (only while the helm has recorded no visits) the remembered
-//!   last selection, else the newest-created session.
+//! - **Something is always open while the list has a session to open.** With nothing selected, the list picks one: the
+//!   most recent visit the helm recorded that is still listed, else (only while the helm has recorded no visits) the
+//!   remembered last selection, else the newest-created session.
+//! - **Sessions being deleted are skipped** (R-6B2BH). The pick would otherwise open a session that is about to go: one
+//!   whose sandbox or container is being deleted or waits for Retry, whether it was made for the session or stands on
+//!   its own in Hosts ([`super::environment::machine_deleting`]), or one whose Delete from this window the helm
+//!   answered with its host timeout, since that Delete may still finish ([`super::delete::timed_out`]).
+//!   `SessionList::settle` leaves them out of the sessions it hands the rules here, except the open one, which stays
+//!   open while it is being deleted. If only such sessions are listed, none is opened, and the user can still open any
+//!   of them.
 //! - **A selection stays until it is proven gone.** A selected session missing from the listing is dropped only when
 //!   the listing proves it gone ([`crate::session::listing_proves_gone`], the rule a confirmation about a session uses
 //!   too); a truncated, filtered or unavailable listing keeps it, or a passing read failure would close what the user
@@ -60,19 +67,21 @@
 //! - **A Delete holds the automatic choice back.** While any Delete the list sent is in flight, no session is opened
 //!   automatically, and a selection proven gone is cleared rather than replaced ([`hold_for_deletes`]); the choice is
 //!   made once every Delete has settled. R-Y9ZAR: automatic selection after Delete waits until every admitted Delete
-//!   has settled and never opens a session that is still being deleted. A user's own click is not held back.
-//! - **A launch keeps an empty selection empty.** Once the list is empty with nothing open while a launch (New, Clone
+//!   has settled and skips the sessions being deleted that R-6B2BH names. A user's own click is not held back.
+//! - **A launch keeps an empty selection empty.** Once nothing is open and no listed session may be opened
+//!   automatically (the list is empty, or holds only sessions being deleted) while a launch (New, Clone
 //!   or a quick launch) is in flight, no session opens automatically for the rest of the UI session, until something
 //!   is selected by any other path: the launch opening its session, a click, the quick switcher ([`hold_for_launch`]).
 //!   R-PZA4M: a launch the user moved on from leaves "the selected session and its remembered selection" as they were,
-//!   and over an empty fleet that is nothing. The helm pushes the new row before it answers the create, so without the
+//!   and here that is nothing. The helm pushes the new row before it answers the create, so without the
 //!   hold the first rule above would open the row before the launch could check whether the user moved on; and holding
 //!   only while the launch is in flight would open it as the reply settles. The old app retired its startup pick the
 //!   same way when a create was dispatched with nothing selected (`list/view.rs`,
 //!   `SelectionIntent::create_dispatched`), with two differences that follow R-PZA4M more closely: the old app checked
 //!   only when the launch was sent, and only if nothing had been open since the window loaded, so after the last
-//!   session was deleted a launch the user moved on from still opened its row. While rows wait on a Delete's hold and
-//!   the list is not empty, nothing is set, so the successor pick follows once the Deletes settle. A reset starts a new
+//!   session was deleted a launch the user moved on from still opened its row. A session whose Delete is only in
+//!   flight still counts as one that may be opened, so nothing is set and the successor pick follows once the Deletes
+//!   settle. A reset starts a new
 //!   UI session, and with it the ordinary pick.
 //! - **A Replace keeps its own source open until it answers.** The helm removes a Replace's source before it replies,
 //!   and the reply is what opens the replacement in the source's place (R-WPQ75: "A completed Replace opens its
@@ -162,7 +171,8 @@ pub(crate) enum Change {
     Clear,
 }
 
-/// Where the selection should be, given what is selected, what is listed, whether the selected session is proven gone
+/// Where the selection should be, given what is selected, what is listed (without the sessions being deleted that may
+/// not be opened automatically, unless one of them is selected), whether the selected session is proven gone
 /// (`gone`, by any of the module docs' proofs), and the helm's preferences (its visit history and remembered last
 /// selection).
 pub(crate) fn settle(

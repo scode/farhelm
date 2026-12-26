@@ -82,8 +82,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-Q4DVY: A finished batch clears admitted targets, including failures, unless a newer marking choice, marked menu,
   bulk question or bulk activity check intervened. Skipped rows keep their marks.
 - R-JB2D0: Pending bulk rows do not prevent opening sessions, marking other rows, Clear or actions on other rows.
-- R-Y9ZAR: Automatic selection after Delete waits for every admitted Delete to settle and never opens a session being
-  deleted; pending Stops do not delay it.
+- R-Y9ZAR: Automatic selection after Delete waits for every admitted Delete to settle and skips the sessions being
+  deleted that R-6B2BH names; pending Stops do not delay it.
 - R-3V5KZ: **Restart/Replace** is offered only while some marked displayed row is not a retired containerized session
   and every such row has ended or lost its terminal.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
@@ -569,7 +569,8 @@ Every admitted Delete includes queued rows and other hosts.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::automatic_selection_waits_for_every_admitted_delete,
-test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_stop_batch_holds_no_automatic_selection_back
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_stop_batch_holds_no_automatic_selection_back,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_timed_out_delete_keeps_its_session_from_opening_by_itself
 
 ### R-3V5KZ: When Restart/Replace is offered
 
