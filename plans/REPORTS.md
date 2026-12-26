@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`direct-agent-compact-prompt`](reports/direct-agent-compact-prompt.report.md) landed 2026-12-24 in #6106, #6107: Bottom-align short Farhelm-interface conversations and join Model, Effort, and Permissions into a compact prompt top rule with a green elbow and block caret.
 - [`direct-agent-adaptive-table-widths`](reports/direct-agent-adaptive-table-widths.report.md) landed 2026-12-24 in #6110, #6111: Adapt Farhelm-interface reply table column widths as complete rows arrive, using spare space first and settling identically on closure and replay.
 - [`held-keys-stay-put`](reports/held-keys-stay-put.report.md) landed 2026-12-25 in #6126, #6127, #6128, #6129: Stop the repeats of a held key, and a quick second Enter after Send, from typing into an agent or answering a request.
 - [`questions-need-a-fresh-click`](reports/questions-need-a-fresh-click.report.md) landed 2026-12-25 in #6120, #6121, #6122, #6123, #6124, #6125: Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
