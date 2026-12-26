@@ -22,6 +22,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   confirmations still cannot waive the question for open tabs or permanently lost status. Source was the decision on
   `restart-replace-discards-sessions-unasked.md` in #6855.
 
+- 2026-12-26 (R-6KW0W, R-80P3Q, R-3N6VC, R-E2PP7, R-MC1DX, R-A24HN) The maintainer confirmed that prompt attachments
+  save the user the trouble of making temporary files. Even a local drop supplies a copy so edits leave the original
+  alone. This calls for no extra warning, label or Save control. Undelivered recordings keep their separate recovery
+  guarantee. Source: triage outcome `local-file-drop-gives-copy.md`.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

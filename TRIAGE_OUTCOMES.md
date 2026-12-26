@@ -112,29 +112,6 @@
   uninstalling and mention retained copies in the result. Keep existing retention behavior.
 - Execution: planned in `plans/queue/uninstall-retained-keys.md`
 
-## local-file-drop-gives-copy.md
-
-- Outcome: `fix spec`
-- Assessment: Code inspection confirms the reported behavior. Even a local shell receives an uploaded copy. Edits can
-  disappear with session cleanup. The original stays unchanged. No particular agent edit was observed. No live
-  reproduction during triage.
-- Decision: On 2026-12-26, “When you drop a file into a local session, should the agent edit the original or a copy?”
-  settled 2 items. The maintainer chose “Drop these reports — Remove all reports in this question later without changing
-  Farhelm.” The accompanying instruction makes this a spec-only decision. A file supplied in a prompt is temporary
-  input, including on the same computer. Clarify R-A24HN, R-6KW0W, R-3N6VC, R-80P3Q, R-E2PP7, R-MC1DX. In the
-  maintainer’s words, “These are nonsense findings. The basic functionality of pasting text, pasting audio, uploading,
-  dictating audio, uploading, and pasting files: the whole point is to behave as a temporary thing that you can refer to
-  in a prompt. It is not some kind of deposit box or whatever. We don't add a bunch of weird warnings, this and that,
-  and labels, like the user should not even think about it as if something has been permanently uploaded somewhere. It's
-  just a way of "Hey, here's some content" so that the user doesn't have to manually copy it to some temp file and then
-  refer to it. These are all transient pieces of state that are getting uploaded. This needs to be part of the spec so
-  that this stops showing up as code review feedback in the future.”
-- Completion criteria: Specify in the attachment and dictation contracts why uploaded files, pasted content and audio
-  supplied for a prompt are transient conveniences. Keep local uploads as separate copies to avoid unintended edits to
-  originals. No new labels, warnings, Save controls or behavior changes. Preserve explicit recovery promises for
-  unfinished input.
-- Execution: planned in `plans/queue/temporary-input.md`
-
 ## delete-question-omits-attached-files.md
 
 - Outcome: `fix spec`

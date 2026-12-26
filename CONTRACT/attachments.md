@@ -24,14 +24,14 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-DMFXM: Pasted plain text passes through as ordinary terminal input without ASCII control characters (tabs and line
   breaks stay), or into a directly integrated agent's prompt editor (Paste via file upload intercepts it: R-E2PP7).
 - R-9A5T9: Dropped directories are rejected with a visible error in v1.
-- R-6KW0W: File and image interception is unconditional, for remote and local sessions alike, regardless of the agent's
-  native paste handling.
+- R-6KW0W: Always intercept files and images, regardless of the agent's native paste handling. Even on the same
+  computer, supply a separate copy so editing the prompt attachment leaves the original alone.
 
 **Paste via file upload**
 
-- R-E2PP7: **Paste via file upload** also uploads plain text, as exact UTF-8 bytes named `pasted-<n>.txt` (numbered with
-  pasted images), and inserts the host path instead of the text (a chip, in a directly integrated agent's session; shown
-  instead when R-FSQB0 says so).
+- R-E2PP7: **Paste via file upload** also uploads plain text as a temporary attachment with the exact UTF-8 bytes, named
+  `pasted-<n>.txt` (numbered with pasted images), and inserts the host path instead of the text (a chip, in a directly
+  integrated agent's session; shown instead when R-FSQB0 says so).
 - R-MV5XQ: Paste via file upload is Shift+Cmd+V on macOS and Ctrl+Alt+V on Linux; it works from a focused terminal or
   directly integrated agent's surface, never reaches the program, and uploads once while held.
 - R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal or a directly
@@ -44,9 +44,9 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 **Where attachments live**
 
 - R-3N6VC: Attachment files land in a per-session directory under the supervisor's own data area, never in the working
-  directory.
-- R-A24HN: Attachment files are removed when their session is deleted; a failing Delete may remove them first, with a
-  visible failure and no rollback.
+  directory. These temporary copies belong to the session.
+- R-A24HN: Attachment files are removed when their session is deleted, even local copies. A failed Delete can remove
+  them first, with a visible error and no rollback.
 - R-FGZ0Q: Neither Stop nor a supervisor start removes attachment files, even if its database (such as a restored older
   one) does not list the session; a start only finishes an interrupted Delete (detail).
 - R-49MEY: Attachment bytes go client → helm → supervisor; there is no direct client-to-supervisor path, and the window
@@ -89,8 +89,9 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-KJ9BA: Agent sessions outlive the desktop app under the existing durability contract.
 - R-254X4: Giant bulk uploads (such as 50 GB files) are not an expected attachment use case, yet no new numeric upload
   limit is imposed.
-- R-80P3Q: Attachments are meant for ordinary inputs (screenshots, documents), not giant bulk transfers; this is
-  expected use, not a required numeric size limit.
+- R-80P3Q: Attachments let users refer to text, images, documents or audio in a prompt without making temporary files
+  themselves. These copies need no extra labels, warnings or Save controls. Farhelm promises no permanent storage. Keep
+  the recovery guarantees for unfinished input.
 - R-EMQZT: Credential rotation is a separate operation from Quit and keeps its admission-only contract.
 
 ## Rules
@@ -157,15 +158,15 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_director
 
 ### R-6KW0W: Interception is unconditional
 
-The agent's own paste handling in a plain local terminal does not matter.
+Editing the local copy leaves the original alone.
 
 enforced_by: review
 
 ### R-E2PP7: Paste via file upload intercepts text too
 
-It pastes the same way as an ordinary paste, except that plain text is intercepted too: its exact UTF-8 bytes become an
-attachment named `pasted-<n>.txt`, numbered with pasted images, and the host-side path is inserted instead of the text,
-so a large block of text never reaches an agent's input as typing.
+Follow ordinary paste rules except for plain text. Upload its exact UTF-8 bytes as a temporary prompt attachment
+(R-80P3Q) named `pasted-<n>.txt`, numbered with pasted images. Inserting the path keeps large blocks of text from
+reaching the agent as typing.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead,
@@ -201,18 +202,14 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_file_dropped_on_a_close
 
 ### R-3N6VC: Attachments stay out of the workspace
 
-Why: dropping untracked files into a workspace would be exactly the kind of implicit mutation Farhelm promises not to
-make.
+A drop must never silently add untracked files to the workspace.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path
 
 ### R-A24HN: Delete removes attachments
 
-An explicitly requested Delete may remove the attachment files before a later step fails and leaves the session row for
-retry. That partial deletion is acceptable, with a visible failure and no rollback guarantee.
-
-Accepted gap: a Delete that fails after removing the attachments leaves the session without them.
+Accepted gap: an explicit Delete can leave the session available for retry without its attachments.
 
 enforced_by: test:crates/farhelm/tests/e2e/attachment_uploads.rs::deleting_a_session_removes_its_attachments_directory,
 review
@@ -391,10 +388,10 @@ Quit interrupting a giant upload is acceptable because such uploads are not an e
 
 enforced_by: review
 
-### R-80P3Q: Attachments are for ordinary inputs
+### R-80P3Q: Attachments are temporary prompt inputs
 
-Beyond R-254X4 (no new numeric upload limit): the intended inputs are ordinary session inputs such as screenshots and
-documents.
+A screenshot can go straight into a prompt. Expect ordinary inputs without imposing a numeric limit (R-254X4). Upload
+errors stay visible (R-EDBS2). Undelivered recordings keep their recovery guarantee (R-3J7J9).
 
 enforced_by: review
 

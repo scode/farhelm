@@ -32,6 +32,7 @@ user's edits seem to be ignored. It is not `highest`, because the edits still ex
 
 Possible cover: R-0XTTT (`CONTRACT/file-links.md`) says that files can be downloaded from any host, "including the local
 host", and R-EDXZZ and R-TYWK4 say that the completed save is what opens. None gives a reason for local sessions or
-accepts edits going to a copy. `local-file-drop-gives-copy.md` is the same confusion in the other direction.
+accepts edits going to a copy. `TRIAGE_OUTCOMES_ARCHIVE.md` records the same confusion in the other direction (dropping
+a local file gives a copy).
 
 This came from the whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9`. Nothing was run.

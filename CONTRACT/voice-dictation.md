@@ -50,11 +50,12 @@ connection for dictation.
   session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
   unasked. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX).
   Farhelm saves it privately on this computer until delivery or discard.
-- R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If a listening microphone doesn't close
-  within ten seconds of Send, send nothing, keep the recording and say so (R-3J7J9). If the upload fails, keep the
-  recording with the reason, Send to retry and Discard. If the upload may have arrived, warn of a possible second copy
-  even after later failures until audio is added and kept or the recording goes to another session. At ten minutes of
-  audio stop and keep the recording locally for Send or Discard, even in the background. Never upload empty audio.
+- R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
+  recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
+  recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
+  the upload may have arrived, warn of a possible second copy even after later failures until audio is added and kept or
+  the recording goes to another session. At ten minutes of audio stop and keep the recording locally for Send or
+  Discard, even in the background. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting or ended status at delivery or after a switch, detach or inert state. An
   upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
   uploading again unless audio was added to the recording since. Otherwise paste the preamble and shell-safe path into
@@ -369,8 +370,9 @@ such limit (known gap). Its controls stay, and Send there starts the ten seconds
 opening's limit (R-2P4J5). Hand the audio to the ordinary attachment queue as `voice-<n>.wav` (16 kHz mono 16-bit PCM,
 encoded in memory). At ten minutes of audio stop recording and keep it locally for Send or Discard (R-3J7J9), even in
 the background. Reaching the limit never initiates an upload or submission. If the user already chose Send, finish that
-Send even if the last buffer fills the recording. Never upload an empty recording. The usual file lifetime on the host
-applies (R-3N6VC, R-A24HN, R-FGZ0Q). A failed or interrupted upload keeps the recording (R-3J7J9) instead of leaving a
+Send even if the last buffer fills the recording. Never upload an empty recording. The uploaded WAV is a temporary
+prompt attachment (R-80P3Q) with the usual host lifetime (R-3N6VC, R-A24HN, R-FGZ0Q). Until delivery the local recording
+keeps its separate recovery guarantee (R-3J7J9). A failed or interrupted upload keeps the recording instead of leaving a
 notice. Nothing retries it but the user's own Send. Give the host's own reason if there is one. When the outcome is
 unknown, say that sending again may add a second copy. Keep saying so if a later attempt fails too, until audio is added
 and kept (R-2P4J5) or the recording goes to another session.

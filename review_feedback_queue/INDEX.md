@@ -33,10 +33,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`local-file-drop-gives-copy.md`](local-file-drop-gives-copy.md) — In a session on the user's own computer, dropping a
-  project file types the path of a private copy, so an agent told to fix "this file" edits the copy; nothing says it is
-  a copy, and it goes away with the session.
-
 - [`mac-tab-keeps-delete-chosen.md`](mac-tab-keeps-delete-chosen.md) — With a Mac's default settings, Tab in a Delete
   question does not move from Delete to Cancel, so a user who presses Tab to back out and then Enter deletes the
   session.
