@@ -87,3 +87,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`chat-restart-and-helper-cleanup`](reports/chat-restart-and-helper-cleanup.report.md) landed 2026-12-26 in #6830, #6836, #6838, #6849: Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps.
 - [`active-downloads-list`](reports/active-downloads-list.report.md) landed 2026-12-26 in #6842, #6853, #6864: Compact active-downloads list with progress, Cancel, and unseen finished results.
 - [`background-file-uploads`](reports/background-file-uploads.report.md) landed 2026-12-26 in #6875: Let ordinary file uploads finish across session switches.
+- [`menu-escape-focus-and-waiting-forms`](reports/menu-escape-focus-and-waiting-forms.report.md) landed 2026-12-26 in #6847, #6856, #6861, #6868: Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
