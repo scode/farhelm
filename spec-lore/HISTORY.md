@@ -20,6 +20,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   like Update when no supervisor answers. That check prevents a downgrade. It leaves the upgrade floor and the accepted
   gap in checking ownership unchanged.
 
+- 2026-12-26 (R-ESEV3) In `tensorlake-snapshot-and-setup-follow-ups` (D3), the maintainer chose to direct users
+  launching on a stopped container whose setup failed to delete it in Hosts and start a new one. Hosts can't run setup
+  again for a container (R-45WQF).
 - 2026-12-26 (R-9ANMT, R-ZT96Z, R-ZK4YA, R-0JKHE, R-TE2SD, R-G6YCY, R-NEGBF) In
   `tensorlake-snapshot-and-setup-follow-ups`, the maintainer chose to protect a recipe's base even during builder and
   preparer cleanup. A save that comes too late to prevent deletion is refused while the helm remembers the deletion. The

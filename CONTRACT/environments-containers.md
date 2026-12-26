@@ -146,8 +146,8 @@ credentials in the environments-credentials part.
   attempts one automatic start, whether or not Farhelm is connected on that host. A start refused because the host is
   busy does not count.
 - R-0H0EZ: Stopped is a container state of its own and is never labelled Suspended.
-- R-ESEV3: A launch on a stopped container starts it and says **Starting**; failures speak of starting, never resuming,
-  and restore the draft with **Starting the host failed:**.
+- R-ESEV3: A launch on a stopped container starts it and says **Starting**, except one whose setup never finished, which
+  is refused. Failures speak of starting, never resuming, and restore the draft with **Starting the host failed:**.
 - R-27AG8: While a stopped container starts, the unavailable card says Farhelm is starting it again; a failed start
   shows the reason and offers Resume.
 - R-XNR62: After a container start, sessions get ordinary classification: a host reboot interrupts sessions last known
@@ -709,7 +709,11 @@ A launch on a stopped container that offers Resume starts it and waits for a fre
 **Starting**, and its failures speak of starting it and of it being stopped again, never of resuming or suspension: a
 failed start brings the draft back with **Starting the host failed:** and the reason.
 
+A container whose setup never finished is not started. If it is shown as stopped, New, Clone and Replace with refuse the
+launch and point to Hosts to delete the container, because Hosts offers no setup rerun for one (R-45WQF).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stopped_container_starts_before_creating,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::an_unfinished_stopped_container_is_refused_with_the_delete_remedy,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_refused_container_start_says_start,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_late_container_failure_before_starting_returns_the_draft_with_its_reason
 

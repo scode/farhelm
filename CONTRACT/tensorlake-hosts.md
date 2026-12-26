@@ -425,11 +425,14 @@ launch fails at once, or once its Resume is answered if that comes later, and po
 mismatch that an automatic update may clear. Any other refusal fails it at once.
 
 A sandbox whose setup has not recorded where Farhelm is installed cannot connect until setup is run again in Hosts
-(R-RHMWC).
+(R-RHMWC). Launching on a suspended one from New session, Clone or Replace with is refused with an explanation that its
+setup hasn't finished, pointing to Hosts to resume it and run setup again.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_stays_busy_ends_the_launch_after_a_minute,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unfinished_suspended_sandbox_is_refused_without_a_resume,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::an_unfinished_sandbox_is_not_woken_by_a_launch,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::an_unfinished_unreachable_sandbox_keeps_the_connection_refusal,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_woken_host_that_needs_the_user_points_to_hosts,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_needs_the_user_before_the_resume_reply_is_reported_with_it

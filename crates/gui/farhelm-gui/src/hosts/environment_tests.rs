@@ -386,7 +386,8 @@ fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut 
     for shown in [
         "farhelm-host-k7q2",
         "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and snapshot in \
-         it will be permanently removed, except any snapshot that a recipe uses as its base. This cannot be undone.",
+         it will be permanently removed, except any snapshot that a recipe on this helm \
+         uses as its base. This cannot be undone.",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }

@@ -19976,10 +19976,10 @@ mod tests {
     /// (R-BPR6W).
     ///
     /// Spec: with no install locations, a host with no recorded create is not
-    /// checked at all. An outstanding create that is not found, and no answer,
-    /// leave no observation, not even the Running seen before. All three say to
-    /// run setup again. A saved sandbox that is gone says to delete the host. A
-    /// Running or a failed status never leads to a dial.
+    /// checked, even on Retry. An outstanding create that is not found, and no
+    /// answer, leave no observation, not even the Running seen before. All
+    /// three say to run setup again. A saved sandbox that is gone says to
+    /// delete the host. A Running or a failed status never leads to a dial.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it() {
         let not_found = || {
@@ -20055,8 +20055,9 @@ mod tests {
             let refusal = unreachable_error(manager, host).await;
             assert!(refusal.contains("Run setup again"), "{case}: {refusal}");
             let recorded = saved.is_some() || pending;
+            let mut status = status_receiver(manager, host);
             assert_eq!(
-                status_receiver(manager, host).borrow().environment_status,
+                status.borrow_and_update().environment_status,
                 recorded.then_some(EnvironmentStatus::Running),
                 "{case}"
             );
@@ -20069,6 +20070,34 @@ mod tests {
                 // The second check starts only once the first one's result
                 // has been published.
                 sandboxes.wait_for_checks(checks + 2).await;
+            } else {
+                // Retry nudges a separate channel. The actor keeps the old
+                // Unreachable visible until it publishes the attempt's result,
+                // even when the two failures are identical. Require a fresh
+                // publication before the next scheduled probe can stand in.
+                tokio::time::timeout(REPROBE_INTERVAL / 2, async {
+                    loop {
+                        status.changed().await.expect("actor is running");
+                        if matches!(
+                            status.borrow_and_update().state,
+                            HostState::Unreachable { .. }
+                        ) {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "{case}: retry did not finish: {:?}, checks: {:?}",
+                        status.borrow().state,
+                        sandboxes.checks()
+                    )
+                });
+                assert!(
+                    sandboxes.checks().is_empty(),
+                    "{case}: retry asked Tensorlake"
+                );
             }
             let refusal = unreachable_error(manager, host).await;
             assert!(refusal.contains(advice), "{case}: {refusal}");

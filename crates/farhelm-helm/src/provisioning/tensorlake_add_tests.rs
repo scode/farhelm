@@ -2633,7 +2633,7 @@ async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
     assert!(confirmation.contains("after 30 minutes without a Farhelm connection"));
     assert!(confirmation.contains(
         "Deleting its last session irreversibly removes the sandbox, every process, its files and \
-         snapshots, except any snapshot that a recipe uses as its base."
+         snapshots, except any snapshot that a recipe on this helm uses as its base."
     ));
     assert!(confirmation.contains("If the sandbox has no sessions, delete it in Hosts."));
     assert!(!confirmation.contains("Usage Credits"));

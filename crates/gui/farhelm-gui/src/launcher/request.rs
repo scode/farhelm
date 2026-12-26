@@ -3,7 +3,7 @@
 //! R-ZVB57: "an incomplete attempt says why beside Launch, as does a refused Launch press, and the
 //! greyed-out button's hover names what is missing". [`LaunchDraft::launch_refusal`] is that one reason, the first that
 //! applies in the old app's order (`LaunchPrerequisites::refusal` and the submit-time checks in `create_form.rs` at
-//! reference commit `24bc0580`), worded as it was. The launcher shows it as Launch's hover text while the draft cannot
+//! reference commit `24bc0580`). The launcher shows it as Launch's hover text while the draft cannot
 //! launch, and beside Launch after a press. The helm validates the request again; what is checked here is what the
 //! user can fix before sending.
 //!
@@ -527,41 +527,48 @@ impl LaunchDraft {
     /// recovery first, and a new environment launch has no existing destination to resume. Whether a press may send that
     /// Resume is [`Self::host_refusal`]'s, which also refuses a host whose setup never finished.
     pub(super) fn can_wake(&self, host: &HostView) -> bool {
-        self.target.is_none()
-            && self.host == Some(host.id)
-            && resumable(&host.state)
-            && HostKind::of(host).provider().is_some()
+        self.wake_provider(host).is_some()
+    }
+
+    /// The same eligibility check governs Folder's preview and the launcher's choice of recovery advice.
+    /// An unfinished host offers that advice only in a state where a launch would otherwise wake it.
+    fn wake_provider(&self, host: &HostView) -> Option<ProviderUi> {
+        if self.target.is_none() && self.host == Some(host.id) && resumable(&host.state) {
+            HostKind::of(host).provider().map(ProviderUi)
+        } else {
+            None
+        }
     }
 
     /// The target host's refusal, if it is neither connected nor available to wake. Restart with holds its source's
     /// host, so its remedy cannot ask the user to select another.
     ///
-    /// A host whose setup never finished is refused although it can be woken: the Resume would start charges, and no
-    /// connection could follow it until its setup is run again in Hosts (R-6J06Y). Every wake asks here first.
+    /// Every wake asks here first. Waking an unfinished sandbox would start charges without getting a connection
+    /// (R-6J06Y). Hosts can recover that sandbox, but an unfinished container needs replacing (R-ESEV3).
     pub(super) fn host_refusal(&self, hosts: &[HostView]) -> Option<Refusal> {
         let view = self
             .host
             .and_then(|id| hosts.iter().find(|host| host.id == id));
+        let wake = view.and_then(|host| self.wake_provider(host));
         let words = match (&self.mode, view) {
             (_, Some(host))
                 if matches!(host.state, HostStateView::Connected { .. })
-                    || (self.can_wake(host) && !setup_unfinished(host)) =>
+                    || (wake.is_some() && !setup_unfinished(host)) =>
             {
                 None
             }
             (Mode::RestartWith(_), None) => Some(
-                "Couldn't confirm this session's host. Close this dialog and open Restart with… again."
-                    .to_owned(),
+                "Couldn't confirm this session's host. Close this dialog and open Restart with… again.",
             ),
             (Mode::RestartWith(_), Some(_)) => Some(
-                "This session's host is unavailable. Wait for it to reconnect before restarting."
-                    .to_owned(),
+                "This session's host is unavailable. Wait for it to reconnect before restarting.",
             ),
-            (Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. }, _) => {
-                Some("Choose a connected host before launching".to_owned())
-            }
+            (Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. }, _) => Some(wake.map_or(
+                "Choose a connected host before launching",
+                ProviderUi::unfinished_wake_refusal,
+            )),
         };
-        words.map(|words: String| words.into())
+        words.map(Refusal::from)
     }
 
     /// Request builders require an actual connection even when the press is allowed to wake the host.

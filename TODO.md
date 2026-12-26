@@ -127,36 +127,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   lands (or fold into it if revised before execution). From plans `direct-history-survives-restart` and
   `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
-- **Coordinate Tensorlake sandbox snapshot deletion with recipe saves on this helm.** Across every Tensorlake sandbox
-  cleanup path (deleting a sandbox host in Hosts, deleting a leftover under Sandboxes not on this helm, and automatic
-  cleanup of temporary build sandboxes), coordinate per-snapshot deletion with recipe creation and edits on this helm
-  without holding locks across network calls or blocking unrelated saves: if a recipe is saved before deletion claims a
-  snapshot, spare that snapshot; if deletion has already claimed it (including while a delete request is in flight or
-  timed out with an uncertain outcome), refuse the save with an explanation and keep the user's edits intact. From plan
-  `deletes-spare-what-you-use`. Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
-
-- **Skip reading recipes when a Tensorlake sandbox has no snapshots and narrow stored-recipe reads.** Before reading
-  saved recipes during Tensorlake sandbox cleanup, check Tensorlake's snapshot list and skip recipe reads whenever the
-  sandbox has no snapshots. Across all callers that inspect saved Tensorlake recipes, read only the columns each
-  operation needs — recipe names only when recognizing build sandboxes or starting sessions, and recipe settings rather
-  than past build records when checking snapshot bases — while continuing to refuse deleting actual snapshots and
-  keeping the host listed whenever a sandbox has snapshots and any recipe's settings cannot be read (do not guess by
-  scanning raw unreadable text for snapshot IDs). From plan `deletes-spare-what-you-use`. Plan:
-  `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
-
-- **Spare recipe-base snapshots during automatic cleanup of temporary Tensorlake build sandboxes.** Give automatic
-  cleanup of temporary Tensorlake build and preparation sandboxes the same rule as deleting any other Tensorlake
-  sandbox: spare any snapshot that a recipe on this helm uses as its base, while continuing to refuse recipes based
-  directly on snapshots Farhelm itself built and manages as build outputs. From plan `deletes-spare-what-you-use`. Plan:
-  `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
-
-- **Say "a recipe on this helm" in every Tensorlake sandbox delete confirmation and pre-creation note.** Add "on this
-  helm" to the remaining Tensorlake sandbox delete confirmations (deleting a sandbox host, deleting the last session in
-  a sandbox, and bulk deletion) and to the note shown before creating a new Tensorlake sandbox, matching the phrasing
-  already used under Sandboxes not on this helm. Do this directly without waiting for
-  `review_feedback_queue/delete-question-hides-other-computers-sandbox.md`. From plan `deletes-spare-what-you-use`.
-  Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
-
 - **Keep the currently open session read on screen while Farhelm records its new output.** Treat new output on the
   currently open session as read locally as soon as the automatic read mark is dispatched (synchronously on the store
   push before redraw) until the helm confirms or refuses it, so the open session never briefly flips to unread and its
@@ -454,20 +424,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and avoiding awkward flicker on quick attempts) while an attempt is already underway, enabling it again during
   scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
   `plans/queue/chat-reconnect-and-reload-warnings.md`.
-
-- **Explain unfinished suspended sandboxes in New session, include silent setup exit codes, and tighten the no-record
-  retry test.** Handle three small Tensorlake sandbox setup follow-ups together:
-  - In New session, when you select a suspended sandbox whose setup never finished, explain that its setup is unfinished
-    and point you to Hosts to resume it and run setup again (without waking the sandbox or starting charges) instead of
-    showing "Choose a connected host before launching".
-  - When a remote Tensorlake sandbox setup command (initial connection check or preparation step) exits with an error
-    without printing anything, include its exit status or signal in the error while preserving any output the sandbox
-    did print.
-  - Tighten `an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it` so its `"no create"` retry check actually
-    waits for the retry to finish and re-asserts that Farhelm never contacted Tensorlake with the saved API key. From
-    plan `sandbox-setup-recovers`.
-
-  Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
 
 - **Clean up private export and import working copies on ordinary Quit.** Track active configuration export, import, and
   import-inspection working directories in Farhelm's private data folder and remove them on ordinary Quit (matching how
