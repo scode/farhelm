@@ -81,3 +81,133 @@ and caught a notice identity collision and the hidden Copy issue. The whole-stac
 between Podman cleanup and notification rules. A fresh delta review verified the correction at `8df1bf10`. Gemini 4 Neon
 High reviewed the wording. I addressed all seven findings, keeping the unanswered container request explicit, and
 verified the wording corrections locally at `e455b2e0`.
+
+### Landing
+
+#### What else landed
+
+Two plans landed together in this round, this one first. The other is `chat-restart-and-helper-cleanup` (#6830, #6836,
+#6838 and #6849). Both add an ID to what the hosts report about a session, but not the same one, and neither changes
+what the other does.
+
+Since this plan was started, main had also gained these, besides the bookkeeping of the plans:
+
+- `dictation-kept-recording-follow-ups` (#6813, #6819, #6829, #6835 and #6840), `approval-card-focus-and-shortcut`
+  (#6815, #6824 and #6833), `sidebar-width-drag-and-read-state` (#6822, #6828, #6832 and #6841) and
+  `bulk-action-prompts-and-marks` (#6827, #6831 and #6839).
+- `slash-menu-keeps-the-pick` (#6812 and #6821), `returned-prompt-missing-file-row` (#6823), `recent-agent-views`
+  (#6818) and `launcher-and-template-form-polish` (#6811, #6814, #6817 and #6826).
+- `container-host-and-lifecycle-follow-ups` (#6788, #6795, #6798 and #6808), `config-transfer-follow-ups` (#6780, #6793
+  and #6804), `file-transfer-errors-and-banners` (#6785, #6794, #6803 and #6806), `template-validation-and-stacking`
+  (#6801, #6807 and #6810) and `atomic-template-rename` (#6805 and #6809).
+- `ignore-remote-shell-startup-banners` (#6776, #6784, #6797 and #6800) and `tensorlake-snapshot-and-setup-follow-ups`
+  (#6777, #6783 and #6802).
+- Records of the product council's advice and of your decisions on findings (#6854 and #6855), and a TODO entry (#6858).
+
+`bulk-action-prompts-and-marks` had changed how the session list deletes and replaces sessions, in the same places as
+this plan. The landing joined the two in #6816 and #6825. With both in place, Delete on several sessions, Replace, and
+sessions whose status is lost for good still keep or clear the line about a slow Delete the way the report says. A
+reviewer followed each of these through the code.
+
+#### The landing's review
+
+Five reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read the two plans against each other and against what main gained. They found no bug in what the plan
+does and nothing that needs a decision from you.
+
+They read a version whose app didn't compile yet, for the reason given in the notes of the other plan, and two tests
+didn't compile either. Main had renamed a function that one of this plan's tests calls, and one of main's tests calls a
+function to which this plan adds a value. The landing fixed both tests (#6816).
+
+It also corrected an open finding that this plan had shortened (#6834). The finding quoted a message with an internal
+number, "host 14 is busy", but main no longer shows the number (#6808). The finding now quotes today's message, "This
+host is busy with another operation", and is only about calling a container a host. Two reviewers asked for this
+correction. Nobody else reviewed these fixes, but all the checks below include them.
+
+#### What changed in the report
+
+- The commits and test results in the report are from before the landing's rebase. The results below are from after it.
+- The PRs are no longer drafts.
+- #6820 and #6834 landed together, so every release cut from now on has both or, if it is cut from an older version,
+  neither. The warning about a release between them needs nothing from you.
+- The rest still holds.
+
+#### Leftovers
+
+From the report:
+
+- If an agent's approved launch of a sandbox or container fails, you get no notice when the agent's own command was
+  killed, when the agent's wait ran out just before the helm's, when the connection dropped while the answer was on its
+  way, or when Farhelm quit or the launch crashed. You accepted this at planning, so the plan left it. Only the rules
+  record it.
+- When a slow Delete fails later, the session can still say that Delete is running, until you start another action. You
+  chose this at planning, because an ordinary Delete does the same. Only the rules record it.
+- When removing an ordinary SSH host takes long and then fails, the reason is only in the log. You decided at planning
+  that this plan covers only sandboxes and containers. Only the rules record it.
+- One failed discard can give two notices. You accepted this at planning too.
+- If Retry on a trashed checkout fails before it tries to move or delete the folder, because Farhelm's own database
+  fails for example, the entry keeps its earlier reason. Retry's own answer does show the new error. The executor left
+  it because this plan covers only the move. One reviewer looked at it and saw no reason to change it, but noted that
+  the rules say a later failed Retry replaces the reason, without this exception. The landing left that wording too,
+  because it describes ordinary use. Nothing tracks it.
+- The website's pages on the session list and on Stop, Restart and Resume don't say which notices are now kept in
+  Notifications, or when Hosts offers Retry. Only a docs refresh may edit them, so the plan and the landing left them. A
+  note for the next refresh covers failures that arrive late, but nothing tracks what this plan added.
+- Nobody tried this on a Mac or with a real cloud sandbox. The executor and the landing had only Linux, and the tests
+  use stand-ins for the cloud.
+
+The landing leaves nothing else.
+
+#### Checks
+
+Checks run now, on the two plans of this round together, at commit 6370dce8. What lands is the content of that commit.
+Merging gives the commits new ids. The reviewers read commit dc0ea7fc. After it, the landing made the three fixes to the
+app's code and tests and corrected the finding.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6646 passed, 19 are ignored by
+  design (run a6436a95-1c33-428d-8477-22c5e0da3f67).
+  `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings` passed.
+- The two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 tests in the
+  first, 48 passed, and the one that pastes is always skipped on Linux (run 50435860-f5f6-48bc-8b1d-9b27880cbd27). Every
+  step of the second passed (run 7a903d93-b7f3-43b2-9916-3862fb7b5ba6).
+
+On two rented cloud machines (Linux on x86_64):
+
+- All tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7966 passed, 180 are
+  ignored by design (run 7afa7286-c0b4-469e-9a1b-62f411f19f4f). Two of those that passed checked nothing. One needs zsh,
+  and the machine had none. The other, about a container that can't be stopped when a chat restarts, wrongly decided
+  that the machine couldn't run it, which is a known fault of these tests (`FLAKES.md`). So its group of four ran again,
+  `cargo nextest run --locked --workspace --exclude farhelm-gui -E 'test(/^scoped_podman::/)'` (4 passed, run
+  e05d9abe-91dc-4d30-b9ca-752918e1dc34). This time that test ran in full, and another of the four skipped itself in the
+  same way. That one had run in full the first time.
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  cbdec5c4-cb54-46ab-93eb-0e2a5ba749c1).
+- The clippy command above passed here too, just before the last change, which edited only the text of the finding.
+
+On the development machine, these passed: `python3 -B scripts/spec-for check` (0 errors) at each of the round's 10
+commits, `python3 -B scripts/test-gui-agent.py` (98 tests of the tool with which agents drive the app, run
+24c9fd04-ec75-4784-81bc-6be3c99b91b3), `cargo fmt --all --check`, `python3 -B scripts/check-gui-lints.py`,
+`python3 scripts/check-crate-layering.py`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`, `dprint check` (Markdown
+formatting) on the changed files, and `python -B scripts/check-test-sleeps.py` with the isolated interpreter. They had
+also passed on dc0ea7fc (the 98 tests in run bbc8c4f0-f29e-4b5f-a6f9-04c212a87fd5).
+
+On dc0ea7fc, the app or its tests didn't compile, so these failed before any test ran: the app's unit tests (run
+e3f20486-e6fe-48c2-a356-a77f439fa4e5), all other tests (run 4c2624c1-6195-46d9-9d7f-cfec23519284), the reference
+pictures (run 294be147-bc20-4a6d-b668-14a24ebc4bdc), the first of the two suites that drive the real app (run
+ad84e0e8-7dae-4f00-8752-fa9de3c01724) and clippy. The second of those suites reported a pass there (run
+d06ac54b-fc71-4e7a-ba29-9175d29f780c), but the app didn't build from that commit, so that pass doesn't count. The
+landing's fixes above are the answer to that.
+
+Reused: nothing. The report's own runs are from before the rebase.
+
+Skipped:
+
+- A Mac, a real agent and a real cloud sandbox. The tests use stand-ins.
+- The project's own on-demand CI. Landing does not require it.
+
+While this round was being tested and merged, main also gained four changes that these checks didn't see: changes to the
+instructions for agents (#6859 and #6874), plans for 59 of your review decisions (#6863) and a change to the script that
+checks the instruction files (#6866). None of them touches a file that either plan changes.
