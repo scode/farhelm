@@ -16,9 +16,8 @@ not reproduced.
 
 Coverage check when recorded: not covered.
 
-- `unavailable-card-tests-skip-host-states.md` is the test gap that let this through. PR 5 of its plan,
-  `plans/queue/tests-gui-sessions.md`, adds the case with the words main has when it runs, so it may pin the lower-case
-  name. Whichever lands second adjusts that test.
+- A gap in the tests let this through. The plan `tests-gui-sessions` closed it and pinned the lower-case name, so a fix
+  changes that line of the test too.
 - No TODO.md or BUGS.md entry covers it.
 
 Location: `crates/gui/farhelm-gui/src/session_pane/unavailable.rs:205` (`Notice::heading`)
@@ -30,7 +29,7 @@ cause there that contains a name.
 What the rules say: no rule was found about this.
 
 Verify: in `session_pane/unavailable_tests.rs`, build a notice for a host in `HostStateView::OwnedElsewhere` and compare
-its heading. By reading, no test there checks this heading today.
+its heading. `the_card_words_the_remaining_host_states` there pins the lower-case name, with a comment that says so.
 
 Fix: lower only the cause's first letter. The other causes have no capital after it, and neither do the card's own two
 ("Suspended", "Starting environment").

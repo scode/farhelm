@@ -1276,10 +1276,6 @@ consequences.
   first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are
   still being checked, so it reads as empty.
 
-- [`unavailable-card-tests-skip-host-states.md`](unavailable-card-tests-skip-host-states.md) — Test gap:
-  `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
-  cause but skips five host states and three evidence lines.
-
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — On a Mac, Escape and Cmd+W
   do nothing in the Open-Source Notices window, and Cmd+Q quits all of Farhelm (`R-W8J6F`).
 
