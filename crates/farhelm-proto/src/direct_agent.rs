@@ -164,8 +164,8 @@ pub fn queued_prompt_bytes(
 /// run's while it starts.
 pub const RESTART_SEPARATOR: &str = "Restarted: the conversation continues below";
 
-/// The last text part of a tool call whose diff lost changed lines (R-BGGMT).
-/// Checkpoints hold this sentence verbatim, so its spelling must stay fixed.
+/// What earlier supervisors put last in a tool call's body when a diff in it lost changed lines. Checkpoints still hold it
+/// and viewers recognize a shortened call by it, so the text never changes (R-BGGMT).
 pub const CUT_DIFF_TEXT: &str =
     "This edit is too long to show in full. Any +/− counts above only include the lines shown.";
 
@@ -889,8 +889,8 @@ pub struct ToolDiffTotals {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToolBody {
-    /// A file change. `old_text` is absent for a new file. The two are what a viewer needs to draw the change, seldom the
-    /// whole file, and in a call's own events a long change can be cut to its first lines (R-BGGMT).
+    /// A file change, with no `old_text` for a new file. Both texts keep what a viewer needs to draw the change.
+    /// In a tool event they can be excerpts around the first difference (R-BGGMT).
     Diff {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

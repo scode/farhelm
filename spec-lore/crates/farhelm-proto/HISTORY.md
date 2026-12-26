@@ -346,6 +346,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   as the whole edit. A permission request with a shortened diff is refused, as is an update or finish with counts for a
   body it doesn't supply. The fields default on read so earlier checkpoints stay readable. Source is the
   `chat-shortened-file-edits` plan.
+- 2026-12-26 (R-BGGMT): this supersedes the text part that said a diff was cut. A text part could name neither the file
+  nor the size of the whole edit, and the counts beside it covered only the lines shown. The mark is now a field of the
+  diff, and the counts and the number of parts left out are fields of the event, so neither takes a part's place. The
+  old text stays as `CUT_DIFF_TEXT` because checkpoints hold it. Source is the `chat-shortened-file-edits` plan.
 
 - 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now has
   an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on the echo,

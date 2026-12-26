@@ -439,27 +439,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   without typing into an unattended terminal — or fall back to a clearer cancellation notice if background uploads turn
   out unexpectedly costly. From plan `files-arrive-whole`. Plan: `plans/queue/background-file-uploads.md`.
 
-- **Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and
-  real pre-cut totals.** Fix the remaining rough edges in how the chat view trims and summarizes large edit tool calls
-  in one coordinated follow-up (`review_feedback_queue/cut-diff-shows-untouched-lines-changed.md`; triage
-  `review_feedback_queue/distant-edits-drawn-as-rewrite.md` first so diff line-counting and trimming are not reworked
-  twice):
-  - Distribute a tool call's size budget dynamically across its parts regardless of order so longer edits borrow unused
-    room from shorter ones, and let pure insertions, pure deletions, and new files use the unused room from the empty
-    other side.
-  - Visibly report how many parts of a tool call were omitted past the 64-part cap even before expanding (saying "parts"
-    unless distinct file counts are known).
-  - When an overlong changed line still exceeds its room, show aligned before-and-after excerpts around the first
-    difference (marking omitted beginnings and endings) rather than only matching prefixes.
-  - Send and show real pre-cut `+/−` totals on the tool call's header row (including edits omitted past 64) alongside a
-    visible shortened cue everywhere counts appear — folded row, 12-line preview, copied summaries, and screen readers —
-    hiding the counts rather than showing them unqualified in narrow panes where the cue does not fit. Place the
-    truncation note directly under each shortened file when expanded instead of once after the last file, and mark
-    already-saved edits carrying the existing truncation note (or calls without full totals) as partial. Keep tool
-    approval prompts separate and complete. From plan `direct-transcript-reads-right`.
-
-  Plan: `plans/queue/chat-shortened-file-edits.md`.
-
 - **Recognize tilde code fences (`~~~`) in chat replies.** Render and copy code blocks fenced with three or more tildes
   verbatim like backtick fences, requiring the matching fence character (and at least as many characters) to close and
   keeping the single-line rule so a line like `~~~cargo test~~~` stays visible as literal text

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use agent_host::protocol::{Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::AgentKind;
 use farhelm_proto::direct_agent::{
-    AnsweredField, ContextUsage, DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput,
-    NoticeKind, PromptRecording, QuestionField, QuestionFieldKind, QuestionOption, QuestionOutcome,
-    QuestionValue, ToolBody,
+    AnsweredField, CUT_DIFF_TEXT, ContextUsage, DIRECT_AGENT_MAX_LIST, DirectAgentInput,
+    DirectAgentOutput, NoticeKind, PromptRecording, QuestionField, QuestionFieldKind,
+    QuestionOption, QuestionOutcome, QuestionValue, ToolBody,
 };
 use serde_json::json;
 
@@ -3675,7 +3675,7 @@ fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
 /// paths of about 2.9 KiB and 512 one-letter text parts restores with that
 /// start kept, valid on the stream and within the event bound, its first
 /// path and first part kept, at most the drivers' 64 parts kept, and its
-/// body ending with a part counting the paths and the parts left out.
+/// separate counts for paths and parts left out.
 #[test]
 fn an_older_checkpoints_full_tool_body_is_fitted_valid() {
     let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
@@ -3706,6 +3706,8 @@ fn an_older_checkpoints_full_tool_body_is_fitted_valid() {
         id,
         locations,
         body,
+        omitted_parts,
+        diff_totals: None,
         ..
     } = fitted
     else {
@@ -3719,32 +3721,25 @@ fn an_older_checkpoints_full_tool_body_is_fitted_valid() {
     let Some(ToolBody::Text { text: marker }) = body.last() else {
         panic!("the body ends with the marker")
     };
-    assert!(
-        marker.contains(&format!("{} paths", 48 - locations.len()))
-            && marker.contains(&format!("{} parts", DIRECT_AGENT_MAX_LIST - kept)),
-        "{marker}"
+    assert_eq!(
+        marker,
+        &format!("… [{} paths not shown]", 48 - locations.len())
     );
+    assert_eq!(*omitted_parts as usize, DIRECT_AGENT_MAX_LIST - kept);
 }
 
-/// Why: a restore cuts the diffs of a saved event past the event bound, and
-/// a cut diff adds a sentence to the end of the call's body (R-BGGMT). Beside
-/// a full body that sentence is the 513th part, and the cut diffs can bring
-/// the event under the byte bound, so a check of the bytes alone would pass
-/// it on, and the restore would replace the whole edit with the unreadable
-/// notice (R-77XBE, R-HADPJ).
-///
-/// Specified: a format 2 checkpoint whose transcript holds a start with 512
-/// one-line diffs of about 130 bytes a side restores with that start kept
-/// and valid on the stream: the first 64 diffs, a part counting the ones
-/// left out, and last the sentence about cut changes.
+/// A full body in an older checkpoint once gained a 513th part when
+/// fitted, invalidating the whole event (R-77XBE, R-HADPJ). Keep the
+/// full list if shortening the text suffices and never infer totals from
+/// an older checkpoint, even when all the saved parts are diffs.
 #[test]
 fn an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid() {
     let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
     let parts: Vec<serde_json::Value> = (0..DIRECT_AGENT_MAX_LIST)
         .map(|index| {
             json!({ "t": "diff", "path": format!("/w/{index}"),
-                    "old_text": format!("old {}", "x".repeat(126)),
-                    "new_text": format!("new {}", "y".repeat(126)) })
+                    "old_text": format!("old {}", "x".repeat(256)),
+                    "new_text": format!("new {}", "y".repeat(256)) })
         })
         .collect();
     let started = json!({ "t": "tool_call_started", "id": "full", "kind": "edit",
@@ -3759,35 +3754,143 @@ fn an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid() {
     body["runtime"]["transcript"] = json!([started]);
 
     let restored = decode(&blob_in(FORMAT_V2, &body)).expect("decodes");
-    let [fitted @ DirectAgentOutput::ToolCallStarted { id, body, .. }] =
-        restored.transcript.as_slice()
+    let [
+        fitted @ DirectAgentOutput::ToolCallStarted {
+            id,
+            body,
+            diff_totals: None,
+            omitted_parts,
+            ..
+        },
+    ] = restored.transcript.as_slice()
     else {
         panic!("the start is kept: {:.200?}", restored.transcript)
     };
     fitted.validate().expect("valid on the stream");
     assert_eq!(id, "full");
-    let (diffs, texts) = body.split_at(MAX_KEPT_LIST);
-    assert!(
-        diffs
-            .iter()
-            .all(|part| matches!(part, ToolBody::Diff { .. })),
-        "{diffs:.200?}"
-    );
-    let [
-        ToolBody::Text { text: count },
-        ToolBody::Text { text: sentence },
-    ] = texts
-    else {
-        panic!("the count and the sentence end the body: {texts:?}")
-    };
-    assert!(
-        count.contains(&format!("{} parts", DIRECT_AGENT_MAX_LIST - MAX_KEPT_LIST)),
-        "{count}"
-    );
-    assert_eq!(
-        sentence,
-        "This edit is too long to show in full. Any +/− counts above only include the lines shown."
-    );
+    assert!(encoded_len(fitted) <= MAX_EVENT_BYTES);
+    assert_eq!(body.len(), DIRECT_AGENT_MAX_LIST);
+    assert_eq!(*omitted_parts, 0);
+    assert!(body.iter().all(|part| matches!(
+        part,
+        ToolBody::Diff {
+            truncated: true,
+            ..
+        }
+    )));
+}
+
+/// A saved marker might be the only record that anything was omitted.
+/// Recognize its exact spelling on restore even in a small event, keep
+/// the old sentence last and leave identical live output alone (R-PS4ZX).
+#[test]
+fn only_a_restore_recognizes_the_old_part_count() {
+    for (text, remaining, count) in [
+        ("… [6 parts not shown]", None, 6),
+        (
+            "… [1 path and 1 part not shown]",
+            Some("… [1 path not shown]"),
+            1,
+        ),
+        ("… [1 parts not shown]", Some("… [1 parts not shown]"), 0),
+    ] {
+        for sentence in [false, true] {
+            let mut body = vec![ToolBody::Text { text: text.into() }];
+            if sentence {
+                body.push(ToolBody::Text {
+                    text: CUT_DIFF_TEXT.into(),
+                });
+            }
+            let event = DirectAgentOutput::ToolCallUpdated {
+                id: "c".into(),
+                title: None,
+                locations: None,
+                body: Some(body),
+                diff_totals: None,
+                omitted_parts: 0,
+            };
+            event.validate().expect("valid as saved");
+            assert!(encoded_len(&event) <= MAX_EVENT_BYTES);
+            assert_eq!(fit_event(event.clone()), std::slice::from_ref(&event));
+            let restored =
+                restore_events(FORMAT_V2, vec![serde_json::to_value(event).expect("saved")]);
+            let [
+                DirectAgentOutput::ToolCallUpdated {
+                    body: Some(parts),
+                    diff_totals: None,
+                    omitted_parts,
+                    ..
+                },
+            ] = restored.as_slice()
+            else {
+                panic!("restored update: {restored:?}")
+            };
+            assert_eq!(*omitted_parts, count);
+            let expected: Vec<_> = remaining
+                .into_iter()
+                .chain(sentence.then_some(CUT_DIFF_TEXT))
+                .map(|text| ToolBody::Text { text: text.into() })
+                .collect();
+            assert_eq!(*parts, expected);
+        }
+    }
+}
+
+/// Earlier supervisors put one sentence after all the diffs. Keep it
+/// outside both the part allowance and omitted count, even with a full
+/// list, long paths or a saved counter that cannot grow (R-HADPJ).
+#[test]
+fn an_older_checkpoints_cut_sentence_stays_last() {
+    for (n, long_paths, count) in [
+        (MAX_KEPT_LIST, false, 0),
+        (DIRECT_AGENT_MAX_LIST - 1, false, 0),
+        (MAX_KEPT_LIST, true, 0),
+        (DIRECT_AGENT_MAX_LIST - 1, true, u32::MAX),
+    ] {
+        let path = if long_paths {
+            "p".repeat(4096)
+        } else {
+            "p".into()
+        };
+        let mut parts = vec![json!({"t": "diff", "path": path, "new_text": "x".repeat(2500)}); n];
+        parts.push(json!({"t": "text", "text": CUT_DIFF_TEXT}));
+        let saved =
+            json!({"t": "tool_call_updated", "id": "t", "omitted_parts": count, "body": parts});
+        let event: DirectAgentOutput = serde_json::from_value(saved.clone()).expect("readable");
+        event.validate().expect("valid as saved");
+        assert!(encoded_len(&event) > MAX_EVENT_BYTES);
+        let restored = restore_events(FORMAT_V2, vec![saved]);
+        let [
+            event @ DirectAgentOutput::ToolCallUpdated {
+                body: Some(body),
+                diff_totals: None,
+                omitted_parts,
+                ..
+            },
+        ] = restored.as_slice()
+        else {
+            panic!("kept the call")
+        };
+        event.validate().expect("valid after fitting");
+        assert!(encoded_len(event) <= MAX_EVENT_BYTES);
+        let Some((ToolBody::Text { text }, kept)) = body.split_last() else {
+            panic!("closing sentence")
+        };
+        assert_eq!(text, CUT_DIFF_TEXT);
+        assert!(
+            kept.iter()
+                .all(|part| matches!(part, ToolBody::Diff { .. }))
+        );
+        if long_paths {
+            assert!(!kept.is_empty() && kept.len() < MAX_KEPT_LIST);
+        } else {
+            assert_eq!(kept.len(), n);
+        }
+        assert_eq!(
+            *omitted_parts,
+            count.saturating_add((n - kept.len()) as u32)
+        );
+    }
 }
 
 /// Why: a request held from a format 1 or 2 checkpoint kept its title

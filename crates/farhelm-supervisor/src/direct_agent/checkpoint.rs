@@ -115,7 +115,7 @@ use super::driver::{LaunchPlan, OutboundKind};
 use super::prompts::{PromptRecord, UndeliveredList};
 use super::transcript::{
     MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, current_run_may_have_lost_output, cut_to_fit, encoded_len,
-    fit_event, fits_stream_id,
+    fit_event, fits_stream_id, restore_part_count, tool_body_mut,
 };
 
 /// The blob's first four bytes.
@@ -730,11 +730,11 @@ fn decode_event(format: u16, mut value: Value) -> Option<DirectAgentOutput> {
 /// events that cannot be read becomes one notice saying so, and the rest
 /// are kept.
 ///
-/// Fitting is what an event this build makes goes through before it is
-/// kept (`fit_event`), so an event this build or an older one wrote is
-/// kept as fitted, a tool event however long its paths, and one this
-/// build already fitted comes back unchanged. An event of a kind fitting
-/// cuts that it still leaves past [`MAX_EVENT_BYTES`] ([`cut_to_fit`]), or
+/// Recover older part counts before fitting, even on a call small enough
+/// to pass through untouched. An older writer could have dropped parts
+/// silently, so fitting cannot supply totals the checkpoint lacked (R-PS4ZX).
+///
+/// An event still past [`MAX_EVENT_BYTES`] after fitting ([`cut_to_fit`]), or
 /// that fitting made invalid on the stream, counts as one this build cannot
 /// read: it gets the notice, never a silent gap, which for a tool call's
 /// update would show the call as an earlier update left it (R-HADPJ). The
@@ -769,9 +769,22 @@ fn restore_events(format: u16, values: Vec<Value>) -> Vec<DirectAgentOutput> {
                 {
                     *finished_at_ms = None;
                 }
-                event
+                let unknown = tool_body_mut(&mut event).is_some_and(|(body, totals, omitted)| {
+                    if totals.is_none() && *omitted == 0 {
+                        *omitted = restore_part_count(body);
+                    }
+                    totals.is_none()
+                });
+                let mut fitted = fit_event(event);
+                if unknown {
+                    for part in &mut fitted {
+                        if let Some((_, totals, _)) = tool_body_mut(part) {
+                            *totals = None;
+                        }
+                    }
+                }
+                fitted
             })
-            .map(fit_event)
             .filter(|parts| {
                 parts.iter().all(|part| {
                     (!cut_to_fit(part) || encoded_len(part) <= MAX_EVENT_BYTES)
