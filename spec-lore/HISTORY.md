@@ -1342,6 +1342,8 @@ retired: R-CVE73
 - 2026-12-24 (R-SBZ3E, R-MSEN9): both rules now say what the app already did. A Replace can also be refused before it
   creates anything, and the accepted failed-run gaps last as long as the question or launcher stays open, not one frame;
   source: triage outcome `trailing-consent-rules-misstate-replace-and-gaps.md`.
+- 2026-12-24 (R-7KJS4): the maintainer gave the reason for the accepted gap; source: triage outcome
+  `late-tab-closed-by-open-delete-question.md`.
 
 ## Keyboard focus rulebook
 
