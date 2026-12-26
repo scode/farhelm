@@ -68,6 +68,8 @@ itself in the session-list part.
 - R-JB20V: Host and session reading, sounds and in-flight host work continue while Hosts conceals them; rail menus and
   host dialogs stay available over Sessions.
 - R-TK8NV: Hosts never opens by itself.
+- R-1AZV3: While Hosts is closed, a new host's setup that didn't start posts a notice, if its message shows only in
+  Hosts; the notice's button opens Hosts.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
@@ -390,10 +392,23 @@ review
 
 ### R-TK8NV: Hosts never opens by itself
 
-Not on a failed setup or update either: the rail's warning mark (R-6V03Q) and the attention list (R-QSNZS) lead the user
-there.
+Not on a failed setup or update either: the rail's warning mark (R-6V03Q), the attention list (R-QSNZS) and the notice
+for a refusal waiting in Hosts (R-1AZV3) lead the user there.
 
 enforced_by: review
+
+### R-1AZV3: A refusal waiting in Hosts is announced
+
+The notice says that there is a message, without repeating it. It goes when Hosts opens, when its message is replaced or
+cleared (opening Add host from the rail or Hosts clears it), or on a reset.
+
+Why: Hosts never opens by itself (R-TK8NV), so a message drawn only there would go unseen.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_refused_setup_of_a_new_host_posts_a_notice_that_opens_hosts,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_refused_setup_posts_no_notice_while_hosts_shows,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_setup_held_back_by_a_launch_posts_the_notice,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_setup_notice_goes_with_its_line, review
 
 ### R-VQBJT: The Hosts header
 

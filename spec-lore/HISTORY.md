@@ -1710,6 +1710,9 @@ retired: R-976QA
 - 2026-12-24 (R-X9EF2, R-B6TC1): the maintainer decided that host commands which have to wait for a launch are disabled
   while it runs and name it, as Suspend and Resume are; source: the triage outcome for
   `host-command-refusal-hidden-from-rail`.
+- 2026-12-24 (R-1AZV3): the maintainer decided that an action that fails, is refused or is dropped says so where the
+  user is looking, or in a notice if they moved on; for a message that shows only in Hosts, a notice opens Hosts;
+  source: the triage outcomes for `refused-host-setup-silent-from-rail` and `host-command-refusal-hidden-from-rail`.
 
 ## Host setup and provisioning
 
@@ -2301,6 +2304,12 @@ retired: R-M5WZD
   that start on Cancel, which the 2026-12-13 R-YNKQ8, R-4PAGG entry extended to disposable sandbox and container hosts;
   that entry stands. Source: triage outcome `credential-delete-asks-nothing.md`, executed by plan
   `always-ask-before-hidden-loss`.
+- 2026-12-24 (R-GP73S, R-9BKQW): the maintainer decided that a failure is reported where the user is looking, or in a
+  notice if they moved on, so a "don't ask again" for host setup or removal that could not be saved is reported in a
+  notice while Hosts is closed. The maintainer also approved a button to the setting on that notice, which adds one
+  message to the list settled on 2026-12-23, because it has the same shape as the failed What's new opt-out; source: the
+  triage outcome for `refused-host-setup-silent-from-rail` and the approval of R-9BKQW's wording for the
+  `host-setup-questions-hold` plan.
 
 ## Desktop app chrome
 

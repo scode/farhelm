@@ -75,6 +75,7 @@ use crate::components::{scroll_from_controls, scroll_handle};
 use crate::desktop::linux_title_bar;
 use crate::desktop::title_band::{self, Row};
 use crate::focus::Mark;
+use crate::hosts::HostQuestion;
 use crate::layers::Anchor;
 use crate::notices::{self, Notice};
 use crate::session_list::quick_switcher::Mode;
@@ -584,6 +585,8 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::ReplacementStarted
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
+        | Notice::HostSetupNotStarted
+        | Notice::HostQuestionStays(_)
         | Notice::VoiceInputFailed(_)
         | Notice::MicrophoneNotChanged(..)
         | Notice::KeptRecording(_)
@@ -648,12 +651,13 @@ fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
 
 /// A banner whose words send the user to a setting, with a button that opens Settings there (R-9BKQW), hovering as
 /// `help` says. A press that opens Settings also withdraws the notice, as Open launcher does for a launch notice: the
-/// user is acting on it, so it has nothing left to say.
+/// user is acting on it, so it has nothing left to say. The button's id names the notice, as Open launcher's does and
+/// for the same reason.
 fn open_settings_banner(notice: &Notice, link: Link, help: &'static str) -> Banner {
     let pressed = notice.clone();
-    Banner::new(notice.text()).lead_action(
+    Banner::new(spoken_words(notice)).lead_action(
         Button::new(
-            "notice-open-settings",
+            SharedString::from(format!("notice-open-settings-{notice:?}")),
             link.label(),
             HoverHelp::tooltip(help),
             Role::Button,
@@ -668,6 +672,29 @@ fn open_settings_banner(notice: &Notice, link: Link, help: &'static str) -> Bann
                 notices::withdraw(pressed.clone(), cx);
             }
         }),
+    )
+}
+
+/// A banner for a message that shows only in Hosts, with a button that opens Hosts there (R-1AZV3), hovering as `help`
+/// says. Opening Hosts withdraws the notice by itself (`hosts::status`), however the user got there.
+fn open_hosts_banner(notice: &Notice, help: &'static str) -> Banner {
+    Banner::new(spoken_words(notice)).lead_action(
+        Button::new(
+            SharedString::from(format!("notice-open-hosts-{notice:?}")),
+            "Open Hosts",
+            HoverHelp::tooltip(help),
+            Role::Button,
+        )
+        .on_click(|_, window, cx| crate::session_list::open_hosts(window, cx)),
+    )
+}
+
+/// A notice's fixed words as a text node of their own, which a screen reader reads (R-R6TZG): the page the notice is
+/// about is out of view, so nothing else says it.
+fn spoken_words(notice: &Notice) -> gpui::Text {
+    gpui::Text::new(
+        SharedString::from(format!("notice-words-{notice:?}")).into(),
+        notice.text(),
     )
 }
 
@@ -687,6 +714,17 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             &notice,
             Link::WhatsNew,
             "Open the setting that turns off What's new popups",
+        ),
+        Notice::HostSetupNotStarted => {
+            open_hosts_banner(&notice, "Open Hosts to see why it didn't start")
+        }
+        Notice::HostQuestionStays(question) => open_settings_banner(
+            &notice,
+            Link::HostQuestion(*question),
+            match question {
+                HostQuestion::Setup => "Open \"Set up new hosts without asking\" in Settings",
+                HostQuestion::Remove => "Open \"Remove hosts without asking\" in Settings",
+            },
         ),
         // A voice notice usually outlives the recording pill (a timeout
         // always does), so give its explanation a screen-reader node of

@@ -78699,3 +78699,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wpsxvzqvmmnx`, bookmark
   `plan/host-setup-questions-hold/04-review-host-again`,
   [#6568](https://github.com/scode/farhelm/pull/6568/changes).
+
+## refused-host-setup-silent-from-rail.md
+
+- Outcome: `fix code`
+- Assessment: You add a machine from the plus button in the sidebar, press Set up and go back to typing in a session. If
+  Farhelm then refuses the setup, the only message is in the Hosts view, which isn't open. No host appears and you go on
+  believing that the machine is being set up. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. hosts/setup.rs, submit_plan (about 571-590): a refusal for a new host that reopen_new declines, because
+  the user moved on, only sets the panel's setup line, while the registered case beside it also calls status::failed.
+  Only HostsPanel draws the line (hosts.rs:732-742). refuse_during_launch and stop_asking (both in setup.rs) end the
+  same way. R-V4P1S says that such a result "shows up where it belongs … or as a notice the user can click". The tests
+  use a fixture that always draws the Hosts view. Not verified: Read from source, not run. How often the helm refuses a
+  setup right after accepting its plan is not known. A setup that starts and then fails registers a host and is marked,
+  so it is not affected. Bucket: `high`. `other` fits better taken alone: it needs a refusal in the short time after
+  pressing Set up, and adding the host again works.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: When Hosts is not showing, post a clickable notice ("Host setup didn't start") that opens Hosts
+  with the line. The same notice can serve the sidebar host commands. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `xuqtozkykvpr`, bookmark
+  `plan/host-setup-questions-hold/06-setup-notice`,
+  [#6570](https://github.com/scode/farhelm/pull/6570/changes).

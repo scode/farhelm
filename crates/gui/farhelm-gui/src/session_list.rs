@@ -1496,6 +1496,15 @@ pub(crate) fn show_sessions(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Show Hosts in `window` in place of Sessions, for the press of a notice's Open Hosts (R-1AZV3), which is drawn
+/// outside the list. Call it only from such a press: Hosts never opens by itself (R-TK8NV). [`show_sessions`] says what
+/// a window without a list does and from where this must not be called.
+pub(crate) fn open_hosts(window: &mut Window, cx: &mut App) {
+    if let Some(list) = window_list(window, cx) {
+        list.update(cx, |list, cx| list.show_hosts(cx));
+    }
+}
+
 /// Give an Escape intercepted ahead of Dismiss the same effect on a grip drag
 /// or a Shift sweep as one that reaches the list, including restoring the old marks.
 pub(crate) fn cancel_drag(window: &Window, cx: &mut App) {

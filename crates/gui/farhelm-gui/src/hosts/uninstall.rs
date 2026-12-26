@@ -162,7 +162,7 @@ fn refuse_during_launch(view: &HostView, cx: &mut App) {
         .text("Uninstall ")
         .host(&display_name(view))
         .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-    super::setup::not_started(line, cx);
+    super::setup::not_started(super::status::About::ListedHosts, line, cx);
 }
 
 // ---- Planning --------------------------------------------------------------------------------------------------------

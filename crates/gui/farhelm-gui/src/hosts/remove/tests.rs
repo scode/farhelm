@@ -1008,3 +1008,49 @@ fn a_long_name_leaves_the_removal_questions_answers_on_screen(cx: &mut TestAppCo
         "the destination is painted whole"
     );
 }
+
+/// R-GP73S, R-9BKQW: the same for removing: the question closes with its host, so with Hosts closed a "don't ask again"
+/// that was not saved showed nowhere.
+///
+/// Specified, over the main view with Sessions showing and Remove chosen from `build-box`'s avatar: the helm refusing the
+/// preference save posts a notice that names the question, and its button opens Settings at "Remove hosts without
+/// asking". A second try whose save goes out takes the notice of the first away.
+#[gpui::test]
+fn an_unsaved_dont_ask_again_for_removal_posts_a_notice(cx: &mut TestAppContext) {
+    use crate::hosts::HostQuestion;
+    use crate::hosts::tests::{main_view, posted};
+    use crate::notices::Notice;
+    const OPEN_SETTINGS: &str = "notice-open-settings-HostQuestionStays(Remove)";
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| super::start(2, &Mark::take(cx), window, cx));
+        settle(cx);
+        assert!(any_open(cx), "premise: the question is open");
+    };
+    // The removal is refused too, so the host and its question stay for the second try.
+    let refuse = |helm: &mut FakeHelm, cx: &mut VisualTestContext| {
+        for command in helm.commands() {
+            helm.reply(command.id, 409, Some(json!("refused")));
+        }
+        settle(cx);
+    };
+    ask(cx);
+    click(cx, "prompt-alternative-0");
+    refuse(&mut helm, cx);
+    let notice = [Notice::HostQuestionStays(HostQuestion::Remove)];
+    assert_eq!(posted(cx), notice);
+    click(cx, "prompt-alternative-0");
+    assert_eq!(posted(cx), [], "a newer answer is on its way");
+    refuse(&mut helm, cx);
+    assert_eq!(posted(cx), notice, "and it was refused as well");
+    keys(cx, "escape");
+    assert!(!any_open(cx), "premise: the question closed");
+
+    assert_eq!(
+        label(cx, "notice-words-HostQuestionStays(Remove)").as_deref(),
+        Some("Couldn't turn on \"Remove hosts without asking\". Try again under Settings → Hosts.")
+    );
+    click(cx, OPEN_SETTINGS);
+    assert_eq!(focused_id(cx).as_deref(), Some("settings-skip-host-remove"));
+    assert_eq!(posted(cx), []);
+}

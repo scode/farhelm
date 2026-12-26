@@ -378,6 +378,79 @@ fn open_panel_with(
     (fake, panel, window)
 }
 
+/// The real main view over the reference hosts and `more` collections, with Sessions showing, one session `a` open and
+/// the Welcome card seen, `preferences` saying anything else; in a 1200 by 700 window with every command sent at startup
+/// answered. For what needs the rail, the notices and Hosts open or closed, which the panel by itself doesn't have.
+pub(crate) fn main_view(
+    cx: &mut TestAppContext,
+    preferences: farhelm_proto::ui_channel::Preferences,
+    more: Vec<CollectionState>,
+) -> (FakeHelm, &mut VisualTestContext) {
+    use crate::session_list::host_rail::tests::answer_everything;
+    use crate::session_list::tests::{listing, open_main, preferences_state, session};
+    let mut snapshot = vec![
+        listing(&["a"], &[session("a")]),
+        preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".to_owned()],
+            welcome_seen: Some(true),
+            ..preferences
+        }),
+        hosts(&reference_hosts()),
+    ];
+    snapshot.extend(more);
+    let (mut fake, cx) = open_main(cx, snapshot);
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    answer_everything(&mut fake);
+    test_support::settle(cx);
+    (fake, cx)
+}
+
+/// Answer the one command the window sent to `path` since the last look with `status` and `body`, and any other it
+/// sent meanwhile (the list's own bookkeeping) as done; fails if none went to `path`. It checks nothing about those
+/// others, so a stray request among them goes unnoticed: a test that must show something was not sent looks itself.
+pub(crate) fn answer(
+    fake: &mut FakeHelm,
+    path: &str,
+    status: u16,
+    body: Option<serde_json::Value>,
+) {
+    let mut found = false;
+    for command in fake.commands() {
+        if command.path == path && !found {
+            fake.reply(command.id, status, body.clone());
+            found = true;
+        } else {
+            fake.reply(command.id, 200, None);
+        }
+    }
+    assert!(found, "a command went to {path}");
+}
+
+/// What the window's notices are now, oldest first.
+pub(crate) fn posted(cx: &mut VisualTestContext) -> Vec<crate::notices::Notice> {
+    cx.update(|_, cx| crate::notices::posted(cx))
+}
+
+/// Whether the main view shows Hosts in place of Sessions.
+pub(crate) fn hosts_panel_shown(cx: &mut VisualTestContext) -> bool {
+    frame(cx)
+        .iter()
+        .any(|node| node.element_id.as_deref() == Some("hosts-panel"))
+}
+
+/// Press Shift+Tab until the control drawn as `id` has focus; fails if it never does. Backwards, because a live terminal
+/// keeps Tab for its program, so a walk that enters one never leaves it: from the rail or the sidebar this one goes up
+/// to the banners. Bounded well above the main view's number of stops.
+pub(crate) fn walk_back_to(cx: &mut VisualTestContext, id: &str) {
+    for _ in 0..60 {
+        if test_support::focused_id(cx).as_deref() == Some(id) {
+            return;
+        }
+        test_support::keys(cx, "shift-tab");
+    }
+    panic!("Shift+Tab never reached {id}");
+}
+
 /// Start `work` under `key` in the current operation store, as the launcher, a session's Restart, Replace or Stop, or a
 /// preference save would, and return the id of the one command it sent, which the fake helm leaves unanswered until the
 /// test replies: the work stays in flight until then. Shared by the hosts module's tests of refusals during a launch.

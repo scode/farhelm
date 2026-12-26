@@ -418,10 +418,6 @@ consequences.
   Update, Re-run, Uninstall, Remove, Retry, Adopt and Take over chosen from a sidebar host do nothing, with the reason
   only in the closed Hosts panel (`hosts/remedies.rs:225`; borderline `high`/`other`).
 
-- [`refused-host-setup-silent-from-rail.md`](refused-host-setup-silent-from-rail.md) — If setup of a host added from the
-  sidebar is refused after the user moved on, the only message is in the closed Hosts panel (`hosts/setup.rs:582`), and
-  opening Add host again erases it unread (borderline `high`/`other`).
-
 - [`clone-and-browse-folders-not-tied-to-machine.md`](clone-and-browse-folders-not-tied-to-machine.md) — Clone
   (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
   its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).

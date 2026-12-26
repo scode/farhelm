@@ -14,6 +14,7 @@ use super::{Choice, Section, TrustAgent, frame, open_dialog};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
+use crate::hosts::HostQuestion;
 use crate::layers::LayerId;
 
 /// A control in Settings that something outside the dialog can send the user to.
@@ -28,6 +29,8 @@ pub(crate) enum Link {
     HookSetup(HookAgent),
     /// App's "Show what's new after updates", for a Don't show again the helm refused.
     WhatsNew,
+    /// The Hosts switch that turns this question off, for a "don't ask again" that was not saved.
+    HostQuestion(HostQuestion),
     /// The API key field on the Tensorlake page.
     TensorlakeKey,
     /// Create SSH key on the Tensorlake page. It is there only while Farhelm has no such key.
@@ -48,6 +51,13 @@ impl Link {
             Link::Trust(agent) => (Section::Agent(agent.harness()), Target::Trust(*agent)),
             Link::HookSetup(agent) => (Section::Agent(agent.harness()), Target::HookSetup(*agent)),
             Link::WhatsNew => (Section::App, Target::Choice(Choice::ShowWhatsNew)),
+            Link::HostQuestion(question) => (
+                Section::Hosts,
+                Target::Choice(match question {
+                    HostQuestion::Setup => Choice::SkipHostSetupConfirmation,
+                    HostQuestion::Remove => Choice::SkipHostRemoveConfirmation,
+                }),
+            ),
             Link::TensorlakeKey => (
                 Section::Tensorlake,
                 Target::TensorlakeKey(Place::Tensorlake),
