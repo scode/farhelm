@@ -23,12 +23,12 @@ reason = "R-A70GF's summary names when the note over a put-back prompt retires, 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 130 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
+reason = "15 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 130 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 11.0 KB, over the 3.0 KB cap; left for summary maintenance"
+reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 14 rule summaries it comes to about 11.5 KB, over the 3.0 KB cap; left for summary maintenance"
 +++
 
 # Direct-agent surface: contract

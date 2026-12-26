@@ -2419,8 +2419,8 @@ impl Transcript {
                 let over = self.after(index).is_some();
                 tables.pending = pending && !over;
                 // The trailing reply can still grow while the turn is open. A subsequent item seals
-                // that block even if a background command keeps the turn alive. A fence alone draws
-                // no row, so there's nowhere to put an age in that case.
+                // that block even if a background command keeps the turn alive. A fence or padding
+                // alone draws no row, so there's nowhere to put an age in that case.
                 if (over || self.turn.is_none())
                     && let Some(row) = rows.get_mut(first)
                 {
@@ -3170,7 +3170,8 @@ struct Tables {
 
 /// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
 /// ([`ReplyBlocks`]) opens or closes a code block and is not drawn. An unclosed block runs to the end of its enclosing
-/// quote or, outside a quote, the end of the reply.
+/// quote or, outside a quote, the end of the reply. A reply consisting only of leading padding
+/// contributes no rows, even once complete (R-Z072P).
 ///
 /// Its tables go into `tables`. `end` is [`Transcript::reply_end`]'s answer. Returns whether the last row may still
 /// become a table's delimiter.
@@ -3198,6 +3199,17 @@ fn reply_into(
         let within = table.map(|table| number - table.lines.start);
         if within == Some(1) {
             // The delimiter. All it says is in the table's columns.
+            continue;
+        }
+        // A newline can arrive before the first word. Skip padding here so the table scan and
+        // the rows still agree on source offsets. Layout already expanded tabs. A wider trim
+        // would hide characters such as U+0085 that the host text renderer spells out.
+        if first
+            && depth == 0
+            && place == Place::Text
+            && table.is_none()
+            && body.bytes().all(|b| b == b' ')
+        {
             continue;
         }
         let mark = if std::mem::take(&mut first) {
@@ -7011,8 +7023,8 @@ mod tests {
 
     /// A fence line isn't drawn, so taking a line with a command on it for one would hide the command and turn the
     /// prose after it into code. Specified: three or more backticks open a block only without another backtick on the
-    /// line, and only a bare run at least as long closes it. Every other line is drawn, as code inside a block and as
-    /// ordinary text outside one.
+    /// line, and only a bare run at least as long closes it. Apart from leading prose padding, other lines
+    /// stay visible as code inside a block and ordinary text outside one.
     #[test]
     fn only_fence_lines_are_left_out_of_a_reply() {
         let read = |text: &str| {
@@ -7571,6 +7583,141 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A progress reply may start with a few deltas of line breaks. They must neither claim the bullet
+    /// nor leave a gap above the words. Each stretch between calls gets its own mark and last-chunk age,
+    /// whether it arrived live or in a snapshot.
+    #[test]
+    fn reply_padding_never_takes_the_mark_or_age() {
+        let delta = |text: &str, time| DirectAgentOutput::AssistantTextDelta {
+            text: text.into(),
+            observed_at_ms: Some(time),
+        };
+        let mut history = Vec::new();
+        let mut send = |t: &mut Transcript, event: DirectAgentOutput| {
+            history.push(event.clone());
+            t.apply(event);
+        };
+        let mut live = Transcript::default();
+        send(
+            &mut live,
+            DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 1,
+            },
+        );
+        for time in [2, 3] {
+            send(&mut live, delta("\n", time));
+            assert!(live.rows().is_empty());
+        }
+        send(&mut live, delta("Static checks ", 4));
+        let first = live.rows();
+        assert_eq!(texts(&first), ["Static checks "]);
+        assert_eq!(first[0].mark, Mark::Reply);
+        assert_eq!(first[0].timing, None);
+        send(&mut live, delta("passed.", 5));
+        send(&mut live, delta("  ", 6));
+        send(&mut live, read_call("a"));
+        send(&mut live, finished("a"));
+        send(&mut live, delta("\r\n\t\n", 7));
+        let rows = live.rows();
+        assert_eq!(rows.len(), 2, "reply and folded work only");
+        assert_eq!(texts(&rows)[0], "Static checks passed.  ");
+        assert_eq!(rows[0].timing, Some(Timing::Reply(6)));
+        send(&mut live, delta("| A | B |\n|---|---|\n| 1 | 2 |", 8));
+        assert_eq!(live.rows()[2].timing, None);
+        send(
+            &mut live,
+            DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: Some(9),
+            },
+        );
+        let layout = live.layout();
+        assert_eq!(layout.tables.len(), 1);
+        assert_eq!(layout.tables[0].rows, 2..4);
+        assert_eq!(texts(&layout.rows[2..]), ["A\tB", "1\t2"]);
+        assert_eq!(layout.rows[2].mark, Mark::Reply);
+        assert_eq!(layout.rows[2].timing, Some(Timing::Reply(8)));
+        assert_eq!(layout.rows[3].mark, Mark::None);
+        assert_eq!(layout.rows[3].timing, None);
+        // Reattachment assigns new occurrence IDs. Compare what the reader sees.
+        live.apply(snapshot(history));
+        let replay = live.layout();
+        assert_eq!(texts(&replay.rows), texts(&layout.rows));
+        assert_eq!(replay.tables[0].rows, layout.tables[0].rows);
+        for (a, b) in replay.rows.iter().zip(&layout.rows) {
+            assert_eq!((a.mark, a.timing, a.block), (b.mark, b.timing, b.block));
+        }
+    }
+
+    /// Treating all whitespace alike would hide controls, quote rules and intentional blank code lines.
+    /// Skip only leading prose padding and keep the indentation and paragraph breaks after it.
+    #[test]
+    fn reply_padding_stops_at_the_first_retained_line() {
+        for (source, first, block, quoted) in [
+            ("    indented", "    indented", Block::Text, false),
+            ("# Title", "Title", Block::Heading, false),
+            (">", "", Block::Text, true),
+            ("```\n\n```", "", Block::Code, false),
+            ("\u{85}", "\u{85}", Block::Text, false),
+            ("\r", "\r", Block::Text, false),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(said(&format!(" \t\r\n\n{source}")));
+            let rows = t.rows();
+            assert_eq!(texts(&rows), [first], "{source:?}");
+            assert_eq!(rows[0].mark, Mark::Reply);
+            assert_eq!(rows[0].block, block);
+            assert_eq!(rows[0].indented, quoted);
+        }
+        let mut t = Transcript::default();
+        t.apply(said("\nfirst\n\nsecond\n\n  "));
+        assert_eq!(texts(&t.rows()), ["first", "", "second", "", "  "]);
+    }
+
+    /// A reply with nothing to draw still answers the turn. A synthetic completion row would
+    /// suggest the agent sent no reply and could carry a time of its own.
+    #[test]
+    fn padding_alone_finishes_without_a_row() {
+        let mut t = Transcript::default();
+        t.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        t.apply(DirectAgentOutput::AssistantTextDelta {
+            text: "\n \t\r\n ".into(),
+            observed_at_ms: Some(2),
+        });
+        assert_eq!(t.counted_rows(), 0);
+        t.apply(DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: Some(3),
+        });
+        assert!(t.turn().is_none());
+        assert!(t.rows().is_empty());
+    }
+
+    /// Folding across an invisible reply would make two stretches of work look like one.
+    /// The reply still separates the calls even when it contributes no rows of its own.
+    #[test]
+    fn padding_alone_separates_work_groups() {
+        let mut t = Transcript::default();
+        t.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        t.apply(read_call("a"));
+        t.apply(finished("a"));
+        t.apply(said("\n  "));
+        t.apply(read_call("b"));
+        t.apply(finished("b"));
+        let rows = t.rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| matches!(row.text, RowText::Work(_))));
     }
 
     fn said(text: &str) -> DirectAgentOutput {
