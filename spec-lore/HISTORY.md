@@ -2469,6 +2469,10 @@ retired: R-ZP6WB
   is in flight. New output used to turn the session unread briefly and close its menu. A manual Mark unread leaves the
   pending mark in place because the helm applies the automatic mark first. Otherwise the session could turn unread, read
   and unread again. Source was the maintainer's `TODO.md` entry for plan `sidebar-width-drag-and-read-state`.
+- 2026-12-26 (R-AE8SZ, R-XDAA9): keeping the heading's height steady during a Shift+drag retires the accepted gap where
+  the range would not return to a row it had already ended on. That kept two ranges from taking turns when the marked
+  bar wrapped and moved rows under a still pointer. Source was the maintainer's `TODO.md` entry for plan
+  `sidebar-width-drag-and-read-state`.
 
 ## Deleting sessions
 

@@ -36,8 +36,9 @@ sessions-lifecycle, and the main pane in session-view.
 - R-R3HZT: The open session is separate from the **marked** sessions.
 - R-M35J3: Shift+click marks the range from the open session to the row, without opening it, replacing earlier marks;
   with the open session not displayed it marks only that row.
-- R-AE8SZ: Shift+drag from a row's body replaces the marks with the range to the row under the pointer; Escape, a lost
-  capture or the start row leaving restores the earlier marks (details in detail).
+- R-AE8SZ: Shift+drag from a row's body replaces the marks with the range to the row under the pointer, even when the
+  list moves. The heading keeps the height it had when the sweep started and its controls do nothing until the full bar
+  is shown after release (R-XDAA9). Escape, a lost capture or the start row leaving restores the earlier marks.
 - R-XMZWD: Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included; Shift wins when both
   modifiers are held.
 - R-TH1N5: A plain accepted row click opens that session and clears all marks; row controls keep their own actions.
@@ -58,7 +59,8 @@ sessions-lifecycle, and the main pane in session-view.
 **The marked bar and bulk actions**
 
 - R-XDAA9: With any effective marks, the marked bar (count, applicable lifecycle actions, metadata menu, Clear) replaces
-  the title, count and icon buttons; filters and warnings stay.
+  the title, count and icon buttons. Filters and warnings stay. During a Shift+drag, show only the live count or update
+  just the count on the earlier bar, with its controls fixed in place and inert (R-AE8SZ).
 - R-RY01J: Bulk Stop and Delete target displayed marks outside environments being deleted. Stop also excludes retired
   sessions, sessions requiring Stop and suspend, and sessions whose host ownership or provider is unresolved. The bar
   and marked menu omit plain Stop when every mark is retired or requires Stop and suspend. Unresolved hosts keep Stop
@@ -356,9 +358,15 @@ original row remains its anchor. A Shift press that stays on its row is a Shift+
 keeps the marks without opening a row. Escape, interrupted pointer capture, or the start row leaving the listing
 restores the earlier marks.
 
-Accepted gap: marking can change the marked bar's height and so move the rows under a resting pointer. The range follows
-them, but does not return to a row it already ended on until the pointer moves, the wheel scrolls the list or the
-listing changes, and a release meanwhile keeps the marks shown. Otherwise two ranges could take turns.
+Keep the height of the heading on screen when the sweep starts moving, even if it changed since the press. With no
+displayed marks at that point, show only the live marked count in the title row's space. Otherwise keep the bar's
+controls where they were, inert to pointer and keyboard, and update only the count. This way marking cannot push the
+rows out from under the pointer. Other bands above the rows, such as the hosts attention list (R-BTJAS), a notice or a
+warning, can still appear, go or change height. The range follows the rows then too, just as when the list scrolls or
+the listing changes.
+
+Release keeps the highlighted range and reveals the full wrapping bar (R-XDAA9). Judge the endpoint at release if the
+pointer moved again since the last highlight (R-G9KB0). The bar's controls need a newly shown frame.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_shrinks_back_to_its_start_without_leaving_a_click,
@@ -367,9 +375,13 @@ test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::an_interrupted
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_restores_its_marks_if_the_store_loses_the_source_before_the_frame,
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_crosses_collapsed_groups_without_marking_hidden_members,
 test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_scrolls_to_more_rows_while_its_anchor_is_clipped,
-test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweeps_range_follows_the_rows_its_own_marks_move,
-test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_still_pointer_never_makes_two_ranges_take_turns,
-review
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_keeps_the_heading_height_until_release,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_longer_count_moves_no_marked_bar_control,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_keeps_the_focused_bar_control_inert,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_defers_disabling_the_focused_stop_button,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweeps_clear_and_menu_wait_for_the_released_bar_to_be_shown,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_release_on_the_bar_cannot_finish_an_older_clear_press,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_notice_moves_the_rows_under_a_still_sweep, review
 
 ### R-XMZWD: Toggling one mark
 
@@ -433,8 +445,14 @@ The bar shows **N marked**, **Stop** (R-RY01J), **Restart/Replace** (R-3V5KZ), a
 **Suspend** and **Resume** (R-KS7NC), **Delete**, a metadata menu and Clear. The filters and any truncation warning
 remain available.
 
+During a Shift+drag the heading keeps its height and shows only the count, or the count and the earlier bar's inert
+controls if sessions were already marked and displayed. Release shows the full wrapping bar for the new range (R-AE8SZ).
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_the_heading_and_the_cut_band_stays
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_the_heading_and_the_cut_band_stays,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_keeps_the_heading_height_until_release,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_longer_count_moves_no_marked_bar_control,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_keeps_the_focused_bar_control_inert
 
 ### R-RY01J: Bulk Stop and Delete targets
 
